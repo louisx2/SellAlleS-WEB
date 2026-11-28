@@ -9,7 +9,10 @@ import { useExpenses } from '@/context/expense-provider';
 import { useCompanyProfile } from '@/context/company-profile-provider';
 import { useAuth } from '@/context/auth-provider';
 import { supabase } from '@/lib/supabase/client';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import { rowToCreditNote } from '@/lib/supabase/mappers';
+import { useVentasPeriodo } from '@/hooks/use-ventas-periodo';
+import { rangoDelMes } from '@/lib/periodo';
 import type { CreditNote } from '@/lib/types';
 import { classify606 } from '@/lib/dgii-606';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -41,25 +44,32 @@ export default function TaxesReportPage() {
   // 607) y se filtran por la sucursal activa, como las ventas y los gastos que
   // ya llegan filtrados de sus providers.
   const activeBranchId = appUser?.activeBranchId;
+  const [errorNotas, setErrorNotas] = useState<string | null>(null);
   useEffect(() => {
     if (!activeBranchId) return;
     let cancelled = false;
-    (async () => {
-      const { data } = await supabase
-        .from('credit_notes')
-        .select('*, customers(name, rnc), sales(created_at)')
-        .or(`branch_id.eq.${activeBranchId},branch_id.is.null`)
-        .order('created_at', { ascending: false });
-      if (!cancelled) setCreditNotes((data ?? []).map(rowToCreditNote));
-    })();
+    fetchAllRows((desde, hasta) => supabase
+      .from('credit_notes')
+      .select('*, customers(name, rnc), sales(created_at)')
+      .or(`branch_id.eq.${activeBranchId},branch_id.is.null`)
+      .order('created_at', { ascending: false })
+      .order('id')
+      .range(desde, hasta))
+      .then((filas) => { if (!cancelled) { setCreditNotes(filas.map(rowToCreditNote)); setErrorNotas(null); } })
+      .catch((e: any) => { if (!cancelled) { setCreditNotes([]); setErrorNotas(e?.message ?? 'No se pudieron cargar las notas de crédito.'); } });
     return () => { cancelled = true; };
-  }, [activeBranchId]);
+  }, [activeBranchId, salesRaw]);
 
-  // Ventas del mes local. Se incluyen las que luego se anularon: el ITBIS se
-  // cobró en su mes y su nota de crédito lo revierte en el mes de la NC.
+  // Ventas del mes local, pedidas a la base: las del provider son solo las 1,000
+  // más recientes. Se incluyen las que luego se anularon: el ITBIS se cobró en
+  // su mes y su nota de crédito lo revierte en el mes de la NC.
+  const rangoMes = useMemo(() => rangoDelMes(period), [period]);
+  const { ventas, loading: cargandoVentas, error: errorVentas } = useVentasPeriodo({
+    rango: rangoMes, branchId: activeBranchId ?? '', conItems: false, refrescarCon: salesRaw,
+  });
   const periodSales = useMemo(
-    () => salesRaw.filter((s) => format(s.createdAt, 'yyyy-MM') === period),
-    [salesRaw, period]
+    () => ventas.filter((s) => format(s.createdAt, 'yyyy-MM') === period),
+    [ventas, period]
   );
   const periodNotes = useMemo(
     () => creditNotes.filter((n) => format(n.createdAt, 'yyyy-MM') === period),
@@ -105,7 +115,7 @@ export default function TaxesReportPage() {
       <PageHeader title="Impuestos (ITBIS / IT-1)">
         <ExportButton
           filename={`impuestos_itbis_${period.replace('-', '')}`}
-          rows={taxableSales}
+          rows={cargandoVentas || errorVentas ? [] : taxableSales}
           columns={[
             { header: 'Fecha', value: (s) => new Date(s.createdAt).toLocaleString('es-DO') },
             { header: 'NCF', value: (s) => s.ncf ?? '' },
@@ -128,6 +138,12 @@ export default function TaxesReportPage() {
             className="w-[180px]"
           />
         </div>
+        {cargandoVentas && <p className="text-sm text-muted-foreground">Cargando las ventas del período…</p>}
+        {(errorVentas || errorNotas) && (
+          <p className="text-sm text-destructive">
+            No se pudo cargar todo el período ({errorVentas ?? errorNotas}): los montos no están completos. Recarga la página.
+          </p>
+        )}
       </div>
 
       {/* Estimado IT-1: solo aplica a empresas formalizadas (declaran ITBIS). */}

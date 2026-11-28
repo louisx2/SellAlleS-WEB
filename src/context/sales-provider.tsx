@@ -8,6 +8,7 @@ import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { rowToSale, saleToRow, rowToPaymentResult } from '@/lib/supabase/mappers';
 import { useAuth } from '@/context/auth-provider';
 import { useSharing } from '@/context/sharing-provider';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import { emitirEcf } from '@/lib/ecf-client';
 import { esEcf, tipoDeEncf } from '@/lib/ecf';
 
@@ -133,29 +134,60 @@ export const resolveBranchId = async (branchName?: string): Promise<string | nul
 // El embed de e-CF va por el nombre de la FK: sin él, el día que ecf_documentos
 // gane otra relación con sales PostgREST lo tomaría por ambiguo (300) y nadie
 // vería sus ventas.
-const SALE_SELECT =
+export const SALE_SELECT =
   '*, sale_items(*), customers(*), branches(name), financing_installments(*), ' +
   'ecf_documentos!ecf_documentos_sale_id_fkey(id, tipo_ecf, encf, estado, security_code, qr_url, signed_at, mensajes_dgii, reemplazado_por, created_at)';
+
+/**
+ * Una venta por su id, con lo mismo que trae el provider. Para abrir una que ya
+ * no está en `sales` (que solo trae las 1,000 más recientes). null si no existe
+ * o la RLS no la deja ver.
+ */
+export async function fetchSale(id: string): Promise<Sale | null> {
+  const { data, error } = await supabase.from('sales').select(SALE_SELECT).eq('id', id).maybeSingle();
+  if (error) throw error;
+  return data ? rowToSale(data) : null;
+}
 
 export function SalesProvider({ children }: { children: ReactNode }) {
   const { appUser } = useAuth();
   const { branchesFor, loading: sharingLoading } = useSharing();
   const [sales, setSales] = useState<Sale[]>([]);
+  // Las abiertas (crédito y financiamiento) de la sucursal activa, todas.
+  const [ownFinancing, setOwnFinancing] = useState<Sale[]>([]);
   const [sharedFinancing, setSharedFinancing] = useState<Sale[]>([]);
   const [loading, setLoading] = useState(true);
 
   const activeBranchId = appUser?.activeBranchId;
-  // Solo las OTRAS sucursales del pool: las propias ya vienen en `sales`.
+  // Solo las OTRAS sucursales del pool: las propias van en `ownFinancing`.
   const otrasKey = branchesFor('financiamiento').filter((b) => b !== activeBranchId).join(',');
 
+  // `sales` llega cortada en las 1,000 más recientes (el tope de PostgREST), y
+  // así se queda: traer miles de ventas con sus líneas en cada recarga no
+  // compensa. Pero una deuda vieja no puede desaparecer de lo que se cobra, así
+  // que las abiertas se piden aparte y completas, por páginas. Van en la misma
+  // carga para que tras un abono las dos listas se refresquen juntas.
   const load = useCallback(async () => {
     if (!activeBranchId) return;
-    const { data, error } = await supabase
-      .from('sales')
-      .select(SALE_SELECT)
-      .eq('branch_id', activeBranchId)
-      .order('created_at', { ascending: false });
-    if (!error && data) setSales(data.map(rowToSale));
+    const [recientes, abiertas] = await Promise.all([
+      supabase
+        .from('sales')
+        .select(SALE_SELECT)
+        .eq('branch_id', activeBranchId)
+        .order('created_at', { ascending: false }),
+      fetchAllRows((desde, hasta) => supabase
+        .from('sales')
+        .select(SALE_SELECT)
+        .eq('branch_id', activeBranchId)
+        .in('payment_status', ['credit', 'in_financing'])
+        .is('cancelled_at', null)
+        .order('created_at', { ascending: false })
+        .order('id')
+        .range(desde, hasta))
+        .catch((e) => { console.error('No se pudieron cargar las ventas abiertas:', e); return null; }),
+    ]);
+    if (!recientes.error && recientes.data) setSales(recientes.data.map(rowToSale));
+    if (abiertas) setOwnFinancing(abiertas.map(rowToSale));
     setLoading(false);
   }, [activeBranchId]);
 
@@ -186,11 +218,9 @@ export function SalesProvider({ children }: { children: ReactNode }) {
   useRealtimeReload('sales', reloadAll);
 
   // Una venta a crédito anulada ya no se cobra: fuera de Financiamientos y del
-  // estado de cuenta (sigue en Movimientos, tachada).
-  const financingSales = [
-    ...sales.filter((s) => !s.cancelledAt && (s.paymentStatus === 'credit' || s.paymentStatus === 'in_financing')),
-    ...sharedFinancing,
-  ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  // estado de cuenta (sigue en Movimientos, tachada). El filtro lo hace la base.
+  const financingSales = [...ownFinancing, ...sharedFinancing]
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
   const addSale = async (saleData: Omit<Sale, 'id'>): Promise<Sale> => {
     let branchUuid: string | null = null;
@@ -274,7 +304,8 @@ export function SalesProvider({ children }: { children: ReactNode }) {
   // ocurre en una sola transacción dentro de la base.
   const paySale = async (saleId: string, amount: number, method: PaymentMethod, branchName: string, notes?: string, reference?: string): Promise<PaymentResult> => {
     const branchUuid = await resolveBranchId(branchName);
-    const customerId = sales.find((s) => s.id === saleId)?.customerId;
+    // Una deuda vieja puede no estar en `sales` (solo trae las 1,000 más recientes).
+    const customerId = (financingSales.find((s) => s.id === saleId) ?? sales.find((s) => s.id === saleId))?.customerId;
     const { data, error } = await supabase.rpc('register_sale_payment', {
       p_sale_id: saleId,
       p_amount: amount,

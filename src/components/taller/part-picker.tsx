@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Search } from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
 import { rowToProduct } from '@/lib/supabase/mappers';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import { formatCurrency } from '@/lib/utils';
 import { formatQuantity } from '@/lib/units';
 import type { Product } from '@/lib/types';
@@ -47,11 +48,19 @@ export function PartPicker({
 
   useEffect(() => {
     if (!branchId) return;
-    let query = supabase.from('products').select('*')
-      .eq('branch_id', branchId).eq('is_active', true).eq('es_servicio', false)
-      .order('name').limit(3000);
-    if (locationId) query = query.eq('location_id', locationId);
-    query.then(({ data }) => setProducts((data ?? []).map(rowToProduct)));
+    let vivo = true;
+    // Por páginas: un `.limit(3000)` no pasa del tope de 1,000 filas del servidor,
+    // y en una sucursal con más artículos se perdían los últimos por nombre.
+    fetchAllRows((desde, hasta) => {
+      let query = supabase.from('products').select('*')
+        .eq('branch_id', branchId).eq('is_active', true).eq('es_servicio', false);
+      if (locationId) query = query.eq('location_id', locationId);
+      return query.order('name').order('id').range(desde, hasta);
+    }).then(
+      (rows) => { if (vivo) setProducts(rows.map(rowToProduct)); },
+      (e) => console.error('No se pudieron cargar las piezas:', e),
+    );
+    return () => { vivo = false; };
   }, [branchId, locationId]);
 
   // Cerrar la lista al hacer clic fuera.

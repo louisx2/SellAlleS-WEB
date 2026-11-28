@@ -32,6 +32,7 @@ import { cn, formatCurrency } from '@/lib/utils';
 import type { EcfDocumento, EcfEstado, Vehicle } from '@/lib/types';
 import { fetchVehicle } from '@/hooks/use-vehiculos';
 import { useRecuperaciones } from '@/hooks/use-recuperaciones';
+import { useVenta } from '@/hooks/use-venta';
 import { accionesDeRecuperacion } from '@/lib/motos-recuperacion';
 import { vehicleLabel } from '@/lib/motos';
 import { RecuperarVentaDialog } from '@/components/motos/recuperacion/recuperar-venta-dialog';
@@ -65,9 +66,10 @@ const DESCRIPCION_RESULTADO_ECF: Record<Exclude<ResultadoEcf, 'con_problemas'>, 
 export default function SaleReceiptClient() {
   const searchParams = useSearchParams();
   const saleId = searchParams.get('id') ?? '';
-  const { sales, reload } = useSales();
+  const { reload } = useSales();
   const { appUser } = useAuth();
-  const baseSale = sales.find(s => s.id === saleId);
+  // Del provider si la tiene; si es más vieja que las 1,000 recientes, de la base.
+  const { sale: baseSale, buscando } = useVenta(saleId);
   const receiptRef = useRef<HTMLDivElement>(null);
   const pdfContentRef = useRef<HTMLDivElement>(null);
   
@@ -184,6 +186,10 @@ export default function SaleReceiptClient() {
     // lo dejaba fuera del ticket.
     onBeforeGetContent: () => esperarQrEcf(receiptRef.current),
   });
+
+  if (!sale && buscando) {
+    return <p className="py-10 text-center text-muted-foreground">Buscando la venta…</p>;
+  }
 
   if (!sale) {
     return (

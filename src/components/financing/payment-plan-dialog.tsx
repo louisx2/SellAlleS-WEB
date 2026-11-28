@@ -23,7 +23,7 @@ interface PaymentPlanDialogProps {
 }
 
 export function PaymentPlanDialog({ sale, isOpen, onOpenChange }: PaymentPlanDialogProps) {
-  const { sales } = useSales();
+  const { sales, financingSales } = useSales();
   const printRef = useRef(null);
   const pdfRef = useRef<HTMLDivElement>(null);
 
@@ -35,7 +35,7 @@ export function PaymentPlanDialog({ sale, isOpen, onOpenChange }: PaymentPlanDia
 
   // Versión fresca del provider: trae las cuotas reales generadas por la base
   // (la venta recién guardada del checkout aún no las incluye).
-  const freshSale = sales.find((s) => s.id === sale.id) ?? sale;
+  const freshSale = sales.find((s) => s.id === sale.id) ?? financingSales.find((s) => s.id === sale.id) ?? sale;
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>

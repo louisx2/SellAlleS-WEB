@@ -8,16 +8,14 @@ import { CustomerDialog } from '@/components/customers/customer-dialog';
 import { Button } from '@/components/ui/button';
 import { PlusCircle } from 'lucide-react';
 import { useCustomers } from '@/context/customer-provider';
-import { useSales } from '@/context/sales-provider';
-import { idsClientesEstrella } from '@/lib/estrellas';
+import { useClientesEstrella } from '@/hooks/use-clientes-estrella';
 
 export default function CustomersPage() {
   const { customers } = useCustomers();
-  // La estrella sale de las ventas que ya tiene el provider (sucursal activa,
-  // las más recientes): alcanza para los últimos 90 días de un negocio normal.
-  // El ranking completo, de cualquier rango y sucursal, está en Reportes.
-  const { sales } = useSales();
-  const columns = useMemo(() => buildCustomerColumns(idsClientesEstrella(sales)), [sales]);
+  // La estrella: los que más compraron en la sucursal activa en los últimos 90
+  // días. El ranking completo, de cualquier rango y sucursal, está en Reportes.
+  const estrellas = useClientesEstrella();
+  const columns = useMemo(() => buildCustomerColumns(estrellas), [estrellas]);
 
   return (
     <div>
