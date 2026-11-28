@@ -68,45 +68,58 @@ export function FiltroPeriodo({
         </Select>
       )}
 
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button
-            variant="outline"
-            className={cn('w-[260px] justify-start text-left font-normal', !rango && 'text-muted-foreground')}
-          >
-            <CalendarIcon className="mr-2 h-4 w-4" />
-            {rango?.from ? (
-              rango.to ? (
-                <>
-                  {format(rango.from, 'd LLL y', { locale: es })} – {format(rango.to, 'd LLL y', { locale: es })}
-                </>
-              ) : (
-                format(rango.from, 'd LLL y', { locale: es })
-              )
-            ) : (
-              <span>Elige un rango</span>
-            )}
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-auto p-0" align="end">
-          <div className="flex flex-wrap gap-1 border-b p-2">
-            {ATAJOS.map((a) => (
-              <Button key={a.label} size="sm" variant="ghost" onClick={() => onRango(a.rango())}>
-                {a.label}
-              </Button>
-            ))}
-          </div>
-          <Calendar
-            initialFocus
-            mode="range"
-            defaultMonth={rango?.from}
-            selected={rango}
-            onSelect={onRango}
-            numberOfMonths={2}
-            locale={es}
-          />
-        </PopoverContent>
-      </Popover>
+      <SelectorRango rango={rango} onRango={onRango} />
     </div>
+  );
+}
+
+/** Solo el rango de fechas, con los atajos; para pantallas con su propio selector de sucursal. */
+export function SelectorRango({
+  rango,
+  onRango,
+}: {
+  rango: DateRange | undefined;
+  onRango: (r: DateRange | undefined) => void;
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          className={cn('w-[260px] justify-start text-left font-normal', !rango && 'text-muted-foreground')}
+        >
+          <CalendarIcon className="mr-2 h-4 w-4" />
+          {rango?.from ? (
+            rango.to ? (
+              <>
+                {format(rango.from, 'd LLL y', { locale: es })} – {format(rango.to, 'd LLL y', { locale: es })}
+              </>
+            ) : (
+              format(rango.from, 'd LLL y', { locale: es })
+            )
+          ) : (
+            <span>Elige un rango</span>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-auto p-0" align="end">
+        <div className="flex flex-wrap gap-1 border-b p-2">
+          {ATAJOS.map((a) => (
+            <Button key={a.label} size="sm" variant="ghost" onClick={() => onRango(a.rango())}>
+              {a.label}
+            </Button>
+          ))}
+        </div>
+        <Calendar
+          initialFocus
+          mode="range"
+          defaultMonth={rango?.from}
+          selected={rango}
+          onSelect={onRango}
+          numberOfMonths={2}
+          locale={es}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
