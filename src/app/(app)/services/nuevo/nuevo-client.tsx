@@ -154,8 +154,11 @@ export default function NuevoIngresoClient() {
     inicial.current = true;
     if (!garantiaCaso && !garantiaVenta && activeTypes.length === 1) {
       setFicha((f) => (f.mode === 'none' ? fichaNueva(activeTypes[0].id) : f));
+    } else if (!garantiaCaso && !garantiaVenta && config.settings?.defaultAtCustomer) {
+      // Si la sucursal atiende a domicilio por defecto, arranca en «Al lugar».
+      setFicha((f) => (f.mode === 'none' ? { mode: 'none', lugar: true } : f));
     }
-  }, [config.loading, activeTypes, garantiaCaso, garantiaVenta]);
+  }, [config.loading, activeTypes, garantiaCaso, garantiaVenta, config.settings?.defaultAtCustomer]);
 
   // Una ficha nueva sin tipo, o con uno que no se ofrece, toma el único que hay.
   useEffect(() => {
@@ -234,6 +237,16 @@ export default function NuevoIngresoClient() {
     setCustomer(c);
     // Las fichas guardadas son de cada cliente.
     if (ficha.mode === 'saved') setFicha({ mode: 'none' });
+  };
+
+  // «Al lugar» marca «A domicilio» (se puede desmarcar); al dejar «Al lugar»,
+  // A domicilio vuelve a lo automático (la sucursal o el primer servicio).
+  const elegirFicha = (v: FichaValue) => {
+    const eraLugar = ficha.mode === 'none' && !!ficha.lugar;
+    const esLugar = v.mode === 'none' && !!v.lugar;
+    if (esLugar && !eraLugar) setAtCustomerManual(true);
+    else if (eraLugar && !esLugar) setAtCustomerManual(null);
+    setFicha(v);
   };
 
   // Quien hace cada línea es, por defecto, el responsable: las líneas sin nadie lo toman.
@@ -496,6 +509,32 @@ export default function NuevoIngresoClient() {
           onSubmit={(e) => { e.preventDefault(); save(false); }}
         >
           <div className="space-y-4 lg:col-start-1 lg:row-start-1">
+            {/* Primero qué se atiende y después el cliente: con una ficha, quién lo
+                trae se pide justo debajo y no hay que volver arriba. */}
+            {muestraFicha && (
+              <Card>
+                <CardHeader className={CH}><CardTitle className="text-base">Qué se atiende</CardTitle></CardHeader>
+                <CardContent className={`space-y-3 ${CC}`}>
+                  <FichaPicker
+                    customerId={generic ? undefined : customer!.id}
+                    types={pickerTypes}
+                    value={ficha}
+                    onChange={elegirFicha}
+                    allowNone={!enGarantia}
+                  />
+                  {tipo?.asksPassword && (
+                    <div className="space-y-1.5 sm:max-w-xs">
+                      <Label htmlFor="password">Clave o patrón</Label>
+                      <Input
+                        id="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off"
+                        placeholder={esReparacion ? 'Para probar el equipo' : undefined}
+                      />
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
             <Card>
               <CardContent className="space-y-3 p-3">
                 <div className="flex items-center justify-between gap-3">
@@ -535,30 +574,6 @@ export default function NuevoIngresoClient() {
                 )}
               </CardContent>
             </Card>
-
-            {muestraFicha && (
-              <Card>
-                <CardHeader className={CH}><CardTitle className="text-base">Qué se atiende</CardTitle></CardHeader>
-                <CardContent className={`space-y-3 ${CC}`}>
-                  <FichaPicker
-                    customerId={generic ? undefined : customer!.id}
-                    types={pickerTypes}
-                    value={ficha}
-                    onChange={setFicha}
-                    allowNone={!enGarantia}
-                  />
-                  {tipo?.asksPassword && (
-                    <div className="space-y-1.5 sm:max-w-xs">
-                      <Label htmlFor="password">Clave o patrón</Label>
-                      <Input
-                        id="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off"
-                        placeholder={esReparacion ? 'Para probar el equipo' : undefined}
-                      />
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            )}
           </div>
 
           {/* Panel: fijo bajo el encabezado de la app y nunca más alto que la
