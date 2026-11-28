@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { PlusCircle, Search, Zap, AlertTriangle, BarChart3, ShieldCheck } from 'lucide-react';
+import { PlusCircle, Search, Zap, AlertTriangle, ShieldCheck } from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
 import { rowToService, SERVICE_SELECT } from '@/lib/supabase/mappers';
 import { formatCurrency } from '@/lib/utils';
@@ -42,7 +42,6 @@ export default function ServiciosPage() {
   const { branchesFor, loading: sharingLoading } = useSharing();
   const canCreate = usePermission('services', 'create');
   const seesAll = usePermission('services-all', 'view');
-  const canReports = usePermission('reports', 'view');
 
   const [services, setServices] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);
@@ -133,11 +132,6 @@ export default function ServiciosPage() {
       <PageHeader title="Servicios">
         {canCreate && (
           <div className="flex flex-wrap gap-2">
-            {canReports && (
-              <Button variant="ghost" asChild>
-                <Link href="/reports/servicios"><BarChart3 className="mr-2 h-4 w-4" />Reportes</Link>
-              </Button>
-            )}
             <Button variant="outline" asChild>
               <Link href="/services/nuevo?modo=ahora"><Zap className="mr-2 h-4 w-4" />Atender ahora</Link>
             </Button>
