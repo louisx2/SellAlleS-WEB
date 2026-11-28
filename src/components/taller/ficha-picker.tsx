@@ -25,9 +25,14 @@ export type FichaNueva = {
   notes: string;
 };
 
-/** Qué se atiende: nada, una ficha guardada del cliente o una ficha nueva. Una
- *  ficha guardada puede traer cambios para esta orden (la guardada no cambia). */
-export type FichaValue = { mode: 'none' } | { mode: 'saved'; subject: CustomerSubject } | FichaNueva;
+/** Qué se atiende: sin ficha (el servicio es a la persona o al lugar), una ficha
+ *  guardada del cliente o una ficha nueva. Una ficha guardada puede traer cambios
+ *  para esta orden (la guardada no cambia). `lugar` solo distingue los dos botones
+ *  sin ficha: en la orden no se guarda (lo que cuenta es «A domicilio»). */
+export type FichaValue =
+  | { mode: 'none'; lugar?: boolean }
+  | { mode: 'saved'; subject: CustomerSubject }
+  | FichaNueva;
 
 export const fichaNueva = (equipmentTypeId = ''): FichaNueva =>
   ({ mode: 'new', equipmentTypeId, brand: '', model: '', serial: '', details: {}, notes: '' });
@@ -72,7 +77,7 @@ export function etiquetaDeFicha(s: Campos, tipo?: Pick<EquipmentType, 'name'>): 
  *  sigue ahí, para el teclado y el lector de pantalla. */
 function Opcion({ name, checked, onSelect, title, notas }: {
   name: string; checked: boolean; onSelect: () => void; title: string;
-  /** La ficha guardada tiene notas («muerde», «alérgico a…»). */
+  /** La ficha guardada tiene notas. */
   notas?: boolean;
 }) {
   return (
@@ -160,7 +165,10 @@ export function FichaPicker({ customerId, types, value, onChange, allowNone = tr
   }
 
   // La ayuda de la opción elegida, en una sola línea debajo de los botones.
-  const ayuda = value.mode === 'none' ? (allowNone ? 'El servicio es a la persona o al lugar' : undefined)
+  const ayuda = value.mode === 'none'
+    ? (!allowNone ? undefined
+      : value.lugar ? 'El servicio se hace en un lugar: se marca «A domicilio» para anotar la dirección.'
+      : 'El servicio se le hace a la persona: no trae nada que dejar ni registrar.')
     : value.mode === 'saved' ? typeById.get(value.subject.equipmentTypeId ?? '')?.name
     : customerId ? 'Queda guardada en el cliente para la próxima vez' : 'Sin cliente, queda solo en esta orden';
 
@@ -169,7 +177,16 @@ export function FichaPicker({ customerId, types, value, onChange, allowNone = tr
       <div className="space-y-1.5">
         <div role="radiogroup" aria-label="Qué se atiende" className="flex flex-wrap gap-2">
           {allowNone && (
-            <Opcion name={name} checked={value.mode === 'none'} onSelect={() => onChange({ mode: 'none' })} title="Nada" />
+            <>
+              <Opcion
+                name={name} checked={value.mode === 'none' && !value.lugar}
+                onSelect={() => onChange({ mode: 'none' })} title="A la persona"
+              />
+              <Opcion
+                name={name} checked={value.mode === 'none' && !!value.lugar}
+                onSelect={() => onChange({ mode: 'none', lugar: true })} title="Al lugar"
+              />
+            </>
           )}
           {fichas.map((s) => (
             <Opcion
@@ -243,8 +260,9 @@ export function FichaPicker({ customerId, types, value, onChange, allowNone = tr
           <Label htmlFor={`${name}-notas`}>Notas de la ficha (opcional)</Label>
           <Input
             id={`${name}-notas`} value={value.notes} onChange={(e) => onChange({ ...value, notes: e.target.value })}
-            placeholder="«Muerde», «alérgico a…», «llamar antes de ir»"
+            placeholder="Algo que haya que tener en cuenta cada vez que se atienda"
           />
+          <p className="text-xs text-muted-foreground">Quedan guardadas con la ficha y salen en cada orden nueva de esta ficha.</p>
         </div>
       )}
     </div>
