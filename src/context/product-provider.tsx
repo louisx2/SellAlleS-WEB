@@ -1,9 +1,10 @@
 'use client';
 
-import React, { createContext, useContext, ReactNode, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, ReactNode, useState, useEffect, useCallback, useRef } from 'react';
 import type { Product, ProductPresentation } from '@/lib/types';
 import type { PresentationDraft, PresentationInput } from '@/lib/presentations';
 import { supabase } from '@/lib/supabase/client';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { rowToProduct, productToRow, rowToPresentation } from '@/lib/supabase/mappers';
 import { useAuth } from '@/context/auth-provider';
@@ -125,13 +126,30 @@ export function ProductProvider({ children }: { children: ReactNode }) {
   const { appUser } = useAuth();
   const activeBranchId = appUser?.activeBranchId;
 
+  // Cada carga se numera y solo la última escribe el estado. Con dos o más
+  // páginas una carga tarda más, y una recarga del realtime o un cambio de
+  // sucursal a mitad de camino no debe pisar la lista con datos viejos.
+  const cargaActivos = useRef(0);
+  const cargaArchivados = useRef(0);
+
   const load = useCallback(async () => {
     if (!activeBranchId) return;
-    // Los archivados no se listan: siguen en la base por su historial de ventas.
-    const { data, error } = await supabase.from('products').select(PRODUCT_SELECT)
-      .eq('branch_id', activeBranchId).eq('is_active', true).order('name');
-    if (!error && data) setProducts(data.map(rowToProduct));
-    setLoading(false);
+    const turno = ++cargaActivos.current;
+    try {
+      // Los archivados no se listan: siguen en la base por su historial de ventas.
+      // Por páginas: PostgREST corta en 1,000 filas sin avisar, y una sucursal con
+      // más artículos perdía los últimos por nombre (los VIZZION de Pujols). El `id`
+      // desempata los nombres repetidos para que ninguno salte de página.
+      const rows = await fetchAllRows((desde, hasta) => supabase.from('products').select(PRODUCT_SELECT)
+        .eq('branch_id', activeBranchId).eq('is_active', true)
+        .order('name').order('id').range(desde, hasta));
+      if (turno === cargaActivos.current) setProducts(rows.map(rowToProduct));
+    } catch (e) {
+      // Se queda la lista que había: una a medias pasaría por completa.
+      console.error('No se pudo cargar el inventario:', e);
+    } finally {
+      if (turno === cargaActivos.current) setLoading(false);
+    }
   }, [activeBranchId]);
 
   useEffect(() => { load(); }, [load]);
@@ -180,13 +198,19 @@ export function ProductProvider({ children }: { children: ReactNode }) {
   };
 
   const loadArchived = useCallback(async () => {
+    const turno = ++cargaArchivados.current;
     if (!activeBranchId) { setArchivedProducts([]); return; }
-    const { data } = await supabase.from('products').select(PRODUCT_SELECT)
-      .eq('branch_id', activeBranchId).eq('is_active', false)
-      .order('archived_at', { ascending: false });
-    setArchivedProducts((data ?? []).map((row: any) => ({
-      ...rowToProduct(row), archivedAt: row.archived_at ?? null,
-    })));
+    try {
+      const rows = await fetchAllRows((desde, hasta) => supabase.from('products').select(PRODUCT_SELECT)
+        .eq('branch_id', activeBranchId).eq('is_active', false)
+        .order('archived_at', { ascending: false }).order('id').range(desde, hasta));
+      if (turno !== cargaArchivados.current) return;
+      setArchivedProducts(rows.map((row: any) => ({
+        ...rowToProduct(row), archivedAt: row.archived_at ?? null,
+      })));
+    } catch (e) {
+      console.error('No se pudieron cargar los archivados:', e);
+    }
   }, [activeBranchId]);
 
   const restoreProduct = async (id: string) => {

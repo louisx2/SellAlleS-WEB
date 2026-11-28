@@ -23,6 +23,12 @@ import { SalesDataTable } from '@/components/sales/sales-data-table';
 import { salesColumns } from '@/components/sales/sales-columns';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cuentaComoProblemaEcf } from '@/lib/ecf';
+import { useVentasPeriodo } from '@/hooks/use-ventas-periodo';
+import { useVenta } from '@/hooks/use-venta';
+
+// Lo que trae el provider: las ventas más recientes, hasta el tope de PostgREST.
+const TOPE_RECIENTES = 1000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // La página se exporta estática y useSearchParams necesita su Suspense.
 export default function SalesPage() {
@@ -63,8 +69,26 @@ function SalesContent() {
     }
   }, [userRole, userBranch]);
 
+  // Sin rango se listan las del provider (las más recientes). Con un rango
+  // completo se piden a la base, que es la única forma de ver las de antes del
+  // tope. Completas, porque desde la lista se abre y se anula cada venta.
+  const rangoCompleto = date?.from && date.to ? date : undefined;
+  const { ventas: ventasDelRango, loading: cargandoRango, error: errorRango } = useVentasPeriodo({
+    rango: rangoCompleto,
+    branchId: appUser?.activeBranchId ?? '',
+    conItems: false,
+    completas: true,
+    refrescarCon: sales,
+  });
+  const base = rangoCompleto ? ventasDelRango : sales;
+  const listaCortada = !rangoCompleto && sales.length >= TOPE_RECIENTES;
+
+  // Un ID completo que no está en la lista (una venta vieja) se busca en la base.
+  const idBuscado = UUID.test(searchTerm.trim()) ? searchTerm.trim().toLowerCase() : '';
+  const { sale: ventaBuscada } = useVenta(idBuscado);
+
   const filteredSales = useMemo(() => {
-    let filtered = sales;
+    let filtered = base;
 
     // Filter by branch
     if (selectedBranch === 'all') {
@@ -102,8 +126,14 @@ function SalesContent() {
       filtered = filtered.filter(sale => cuentaComoProblemaEcf(sale.ecf?.estado, !!sale.cancelledAt));
     }
 
+    // La venta del ID buscado, si la lista no la tenía (es de antes del tope o
+    // de fuera del rango elegido).
+    if (filtered.length === 0 && idBuscado && ventaBuscada) {
+      filtered = [ventaBuscada];
+    }
+
     return filtered;
-  }, [sales, selectedBranch, userRole, userBranch, date, searchTerm, soloProblemasEcf]);
+  }, [base, selectedBranch, userRole, userBranch, date, searchTerm, soloProblemasEcf, idBuscado, ventaBuscada]);
 
   return (
     <div>
@@ -188,6 +218,17 @@ function SalesContent() {
           )}
       </div>
 
+      {listaCortada && (
+        <p className="mb-4 text-sm text-muted-foreground">
+          Se muestran las {TOPE_RECIENTES.toLocaleString('es-DO')} ventas más recientes. Elige un rango de fechas para ver las anteriores.
+        </p>
+      )}
+      {rangoCompleto && cargandoRango && (
+        <p className="mb-4 text-sm text-muted-foreground">Cargando las ventas del rango…</p>
+      )}
+      {rangoCompleto && errorRango && (
+        <p className="mb-4 text-sm text-destructive">No se pudieron cargar las ventas del rango ({errorRango}).</p>
+      )}
 
       <SalesDataTable columns={salesColumns} data={filteredSales} />
     </div>

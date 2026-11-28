@@ -31,6 +31,7 @@ import { RefinanceFinancingDialog } from '@/components/financing/refinance-finan
 import { ArrowLeft, CalendarClock, DollarSign, FileText, ListChecks, Pencil, Printer, RefreshCw, Undo2 } from 'lucide-react';
 // Un plan largo (cobro diario, semanal de 2 años) se muestra desde la próxima cuota a cobrar.
 import { ventanaDeCuotas } from '@/lib/plan-largo';
+import { useVenta } from '@/hooks/use-venta';
 
 
 const METHOD_LABEL: Record<PaymentMethod, string> = {
@@ -48,9 +49,10 @@ const INSTALLMENT_STATUS: Record<string, { label: string; variant: 'default' | '
 export default function FinancingDetailClient() {
   const searchParams = useSearchParams();
   const saleId = searchParams.get('id') ?? '';
-  // `financingSales` incluye el pool compartido: un financiamiento cobrable
-  // desde esta sucursal pero originado en otra también abre su detalle.
-  const { sales, financingSales } = useSales();
+  // `useVenta` busca en `financingSales`, que incluye el pool compartido: un
+  // financiamiento cobrable desde esta sucursal pero originado en otra también
+  // abre su detalle. `sales` solo marca cuándo recargar abonos y bitácoras.
+  const { sales } = useSales();
   const { appUser } = useAuth();
   const { profile } = useCompanyProfile();
   const [payments, setPayments] = useState<CreditPayment[]>([]);
@@ -66,10 +68,11 @@ export default function FinancingDetailClient() {
   const [refinancings, setRefinancings] = useState<Refinancing[]>([]);
   const [isRefinanceOpen, setRefinanceOpen] = useState(false);
 
-  const sale = financingSales.find(s => s.id === saleId) ?? sales.find(s => s.id === saleId);
-  // La factura solo abre las ventas propias de la sucursal: una del pool
-  // compartido no está en `sales` y ahí daría "Venta no encontrada".
-  const hasInvoice = sales.some(s => s.id === saleId);
+  // Abierta (del provider, con el pool) o, si ya se saldó y es vieja, de la base.
+  const { sale, buscando } = useVenta(saleId);
+  // La factura solo se ofrece para las ventas propias de la sucursal: el pool
+  // comparte el cobro, no el resto de la venta.
+  const hasInvoice = !!sale && sale.branchId === appUser?.branch;
   const isAdmin = appUser?.role === 'admin';
 
   // Historial de abonos de esta venta; se refresca cuando el provider recarga
@@ -116,6 +119,10 @@ export default function FinancingDetailClient() {
     () => (sale ? calculateFinancingStatus(sale, profile.lateFeeRate, profile.lateFeeGraceDays) : null),
     [sale, profile.lateFeeRate, profile.lateFeeGraceDays]
   );
+
+  if (!sale && buscando) {
+    return <p className="py-10 text-center text-muted-foreground">Buscando el financiamiento…</p>;
+  }
 
   if (!sale || !status) {
     return (

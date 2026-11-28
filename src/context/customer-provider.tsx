@@ -3,6 +3,7 @@
 import React, { createContext, useContext, ReactNode, useState, useEffect, useCallback } from 'react';
 import type { Customer } from '@/lib/types';
 import { supabase } from '@/lib/supabase/client';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import { rowToCustomer, customerToRow } from '@/lib/supabase/mappers';
 import { GENERIC_CUSTOMER } from '@/lib/utils';
 import { useAuth } from '@/context/auth-provider';
@@ -57,12 +58,19 @@ export function CustomerProvider({ children }: { children: ReactNode }) {
     // Se traen los dos ámbitos de una vez y se reparten en memoria; son dos
     // listas de la misma tabla y no vale la pena pagar dos viajes.
     const branchIds = Array.from(new Set([...clientesKey.split(','), ...creditoKey.split(',')].filter(Boolean)));
-    const { data, error } = await supabase
-      .from('customers')
-      .select('*, profiles:created_by(name)')
-      .or(`branch_id.is.null,branch_id.in.(${branchIds.join(',')})`)
-      .order('name');
-    if (!error && data) setAll(data.map(rowToCustomer));
+    // Por páginas: PostgREST corta en 1,000 filas sin avisar, y pasado ese número
+    // los últimos por nombre desaparecerían del POS y de Clientes.
+    try {
+      const rows = await fetchAllRows((desde, hasta) => supabase
+        .from('customers')
+        .select('*, profiles:created_by(name)')
+        .or(`branch_id.is.null,branch_id.in.(${branchIds.join(',')})`)
+        .order('name').order('id')
+        .range(desde, hasta));
+      setAll(rows.map(rowToCustomer));
+    } catch (e) {
+      console.error('No se pudieron cargar los clientes:', e);
+    }
     setLoading(false);
   }, [sharingLoading, activeBranchId, clientesKey, creditoKey]);
 

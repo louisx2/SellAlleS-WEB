@@ -27,7 +27,7 @@ import {
 export default function ReportsDashboardPage() {
   const { appUser } = useAuth();
   const { isModuleEnabled } = useModules();
-  const { sales: allSales } = useSales();
+  const { sales: allSales, financingSales } = useSales();
   const { expenses: allExpenses } = useExpenses();
   const { products: allProducts } = useProducts();
   const { loans: allLoans } = useLoans();
@@ -77,6 +77,14 @@ export default function ReportsDashboardPage() {
     return selectedBranch === 'all' ? active : active.filter((s) => s.branchId === selectedBranch);
   }, [allSales, selectedBranch, appUser]);
 
+  // Las abiertas de la sucursal activa (sin las del pool compartido, que son
+  // de otra sucursal), con el mismo filtro de sucursal de arriba.
+  const filteredOpenSales = React.useMemo(() => {
+    const propias = financingSales.filter((s) => s.branchId === appUser?.branch);
+    if (appUser?.role !== 'admin') return propias;
+    return selectedBranch === 'all' ? propias : propias.filter((s) => s.branchId === selectedBranch);
+  }, [financingSales, selectedBranch, appUser]);
+
   const filteredExpenses = React.useMemo(() => {
     if (appUser?.role !== 'admin') {
       return allExpenses.filter((e) => e.branchId === appUser?.branch);
@@ -125,13 +133,13 @@ export default function ReportsDashboardPage() {
     // 4. Ganancia Neta
     const netProfit = grossProfit - totalExpenses;
 
-    // 5. Cuentas por Cobrar (Crédito + Financiamientos)
+    // 5. Cuentas por Cobrar (Crédito + Financiamientos). De las abiertas propias,
+    // que vienen completas: `filteredSales` son solo las 1,000 más recientes y
+    // una deuda vieja quedaba fuera.
     let pendingReceivables = 0;
-    filteredSales.forEach((sale) => {
-      if (sale.paymentStatus === 'credit' || sale.paymentStatus === 'in_financing') {
-        const remaining = sale.total - sale.amountPaid;
-        if (remaining > 0) pendingReceivables += remaining;
-      }
+    filteredOpenSales.forEach((sale) => {
+      const remaining = sale.total - sale.amountPaid;
+      if (remaining > 0) pendingReceivables += remaining;
     });
 
     // 6. Inventario Valorado
@@ -162,7 +170,7 @@ export default function ReportsDashboardPage() {
       loansBalance: loansOutstandingBalance,
       activeLoansCount: activeLoans.length,
     };
-  }, [filteredSales, filteredExpenses, filteredLoans, allProducts]);
+  }, [filteredSales, filteredOpenSales, filteredExpenses, filteredLoans, allProducts]);
 
   // --- Gráfico de Barra Comparativo ---
   const chartData = React.useMemo(() => {

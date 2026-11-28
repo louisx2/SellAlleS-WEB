@@ -7,12 +7,14 @@ import { useCustomers } from '@/context/customer-provider';
 import { useSales } from '@/context/sales-provider';
 import { useModules } from '@/context/modules-provider';
 import { useSharing } from '@/context/sharing-provider';
+import { useAuth } from '@/context/auth-provider';
 import { supabase } from '@/lib/supabase/client';
-import { rowToService, rowToCoupon, SERVICE_SELECT } from '@/lib/supabase/mappers';
+import { rowToService, rowToCoupon, rowToSale, SERVICE_SELECT } from '@/lib/supabase/mappers';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import { caseNumber, equipmentLabel, statusCtx } from '@/lib/taller';
 import { StatusBadge } from '@/components/taller/status-badge';
 import { formatCurrency } from '@/lib/utils';
-import type { Service, Coupon } from '@/lib/types';
+import type { Service, Coupon, Sale } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -23,7 +25,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from '@/components/ui/dialog';
 import { ArrowLeft, KeyRound, Star } from 'lucide-react';
-import { idsClientesEstrella } from '@/lib/estrellas';
+import { useClientesEstrella } from '@/hooks/use-clientes-estrella';
 import { useToast } from '@/hooks/use-toast';
 import { PasswordInput } from '@/components/ui/password-input';
 
@@ -47,6 +49,7 @@ export default function CustomerHistoryClient() {
   const customerId = searchParams.get('id') ?? '';
   const { customers } = useCustomers();
   const { sales } = useSales();
+  const { appUser } = useAuth();
   const { isModuleEnabled } = useModules();
   const { branchesFor, loading: sharingLoading } = useSharing();
   const { toast } = useToast();
@@ -105,6 +108,29 @@ export default function CustomerHistoryClient() {
     })();
   }, [customerId, portalEnabled]);
 
+  // Todas las ventas del cliente en la sucursal activa, pedidas a la base: el
+  // provider solo trae las 1,000 más recientes de la sucursal y una compra vieja
+  // no salía (ni sumaba en «Total comprado»). Se refrescan con el provider.
+  const activeBranchId = appUser?.activeBranchId;
+  const [ventasCliente, setVentasCliente] = useState<Sale[] | null>(null);
+  const [errorVentas, setErrorVentas] = useState(false);
+  useEffect(() => {
+    if (!customerId || !activeBranchId) return;
+    let cancelado = false;
+    fetchAllRows((desde, hasta) => supabase
+      .from('sales')
+      .select('*')
+      .eq('branch_id', activeBranchId)
+      .eq('customer_id', customerId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(desde, hasta))
+      .then((filas) => { if (!cancelado) { setVentasCliente(filas.map(rowToSale)); setErrorVentas(false); } })
+      .catch(() => { if (!cancelado) setErrorVentas(true); });
+    return () => { cancelado = true; };
+  }, [customerId, activeBranchId, sales]);
+  const esEstrella = useClientesEstrella().has(customerId);
+
   const handleResetPin = async () => {
     if (!/^\d{6,}$/.test(newPin)) {
       toast({ title: 'PIN inválido', description: 'Debe tener al menos 6 dígitos.', variant: 'destructive' });
@@ -143,12 +169,12 @@ export default function CustomerHistoryClient() {
     );
   }
 
-  const customerSales = sales
-    .filter((s) => s.customerId === customer.id)
+  // Mientras llegan (o si la consulta falla), las que tenga el provider.
+  const customerSales = (ventasCliente ?? sales.filter((s) => s.customerId === customer.id))
+    .slice()
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   // Lo que ha comprado (sin anuladas) y si está entre los que más compran.
   const totalComprado = customerSales.filter((s) => !s.cancelledAt).reduce((t, s) => t + s.total, 0);
-  const esEstrella = idsClientesEstrella(sales).has(customer.id);
 
   return (
     <div className="space-y-6">
@@ -275,6 +301,11 @@ export default function CustomerHistoryClient() {
           <CardTitle>Historial de Ventas</CardTitle>
         </CardHeader>
         <CardContent>
+          {errorVentas && (
+            <p className="mb-3 text-sm text-destructive">
+              No se pudo cargar todo el historial: puede faltar alguna compra vieja. Recarga la página.
+            </p>
+          )}
           {customerSales.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-6">
               Este cliente no tiene ventas registradas.

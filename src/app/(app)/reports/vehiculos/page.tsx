@@ -10,7 +10,9 @@ import { ExportButton } from '@/components/reports/export-button';
 import { Bike, HandCoins, ShieldCheck } from 'lucide-react';
 import { useVehiculos } from '@/hooks/use-vehiculos';
 import { useSales } from '@/context/sales-provider';
+import { useAuth } from '@/context/auth-provider';
 import { useSaldosDeVehiculos } from '@/hooks/use-saldos-de-vehiculos';
+import { useVentasPeriodo } from '@/hooks/use-ventas-periodo';
 import { formatCurrency } from '@/lib/utils';
 import { diasDesde, matriculasPorPestana, reporteDeMatriculas, VEHICLE_STATUS, vehicleLabel, type VehicleStatus } from '@/lib/motos';
 import { carteraDeVehiculos, ventasDeVehiculos } from '@/lib/motos-reportes';
@@ -23,6 +25,7 @@ const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 export default function ReporteVehiculosPage() {
   const { vehicles, loading } = useVehiculos();
   const { sales } = useSales();
+  const { appUser } = useAuth();
   const saldos = useSaldosDeVehiculos();
   const hoy = new Date();
   const [desde, setDesde] = useState(ymd(new Date(hoy.getFullYear(), hoy.getMonth(), 1)));
@@ -43,8 +46,18 @@ export default function ReporteVehiculosPage() {
     };
   }, [vehicles, desde, hasta]);
 
+  // Las ventas del período se piden a la base: el provider solo trae las 1,000
+  // más recientes y un período viejo salía sin motos vendidas.
+  const rango = useMemo(
+    () => (desde && hasta ? { from: new Date(`${desde}T00:00:00`), to: new Date(`${hasta}T00:00:00`) } : undefined),
+    [desde, hasta],
+  );
+  const { ventas: ventasDelPeriodo } = useVentasPeriodo({
+    rango, branchId: appUser?.activeBranchId ?? '', conItems: false, refrescarCon: sales,
+  });
+
   const ventas = useMemo(() => {
-    const lista = sales.filter((s) => !s.cancelledAt).map((s) => ({
+    const lista = ventasDelPeriodo.filter((s) => !s.cancelledAt).map((s) => ({
       id: s.id,
       createdAt: new Date(s.createdAt),
       paymentMethod: s.paymentMethod,
@@ -53,7 +66,7 @@ export default function ReporteVehiculosPage() {
       frequency: s.financingDetails?.frequency,
     }));
     return ventasDeVehiculos(vehicles, lista, new Date(`${desde}T00:00:00`), new Date(`${hasta}T23:59:59`));
-  }, [vehicles, sales, desde, hasta]);
+  }, [vehicles, ventasDelPeriodo, desde, hasta]);
 
   const tarjeta = (titulo: string, icono: React.ReactNode, valor: string, nota: string) => (
     <Card className="min-w-0">

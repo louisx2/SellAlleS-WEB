@@ -25,16 +25,18 @@ import { useBranches } from '@/context/branch-provider';
 import { useAuth } from '@/context/auth-provider';
 import { ExportButton } from '@/components/reports/export-button';
 import { supabase } from '@/lib/supabase/client';
-import { fetchAllRows } from '@/lib/supabase/paginate';
+import { fetchAllRows, fetchAllByIds } from '@/lib/supabase/paginate';
+import { rowToSale } from '@/lib/supabase/mappers';
+import { useVentasPeriodo } from '@/hooks/use-ventas-periodo';
 import {
-  ABONO_COBRADO_SELECT, rowToAbonoCobrado, realizaciones, fraccionCobrada, type AbonoCobrado,
+  ABONO_COBRADO_SELECT, rowToAbonoCobrado, realizaciones, fraccionCobrada, repartoDeAbono, type AbonoCobrado,
 } from '@/lib/ganancia-realizada';
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Legend } from 'recharts';
 
 export default function GananciasReportPage() {
-  const { sales: allSalesRaw } = useSales();
-  // Las ventas anuladas no cuentan como ingreso ni como costo.
-  const allSales = React.useMemo(() => allSalesRaw.filter((s) => !s.cancelledAt), [allSalesRaw]);
+  // `allSalesRaw` ya no es la fuente (solo trae las 1,000 más recientes): sirve
+  // para recargar cuando el provider recarga. Las abiertas sí vienen completas.
+  const { sales: allSalesRaw, financingSales } = useSales();
   const { expenses: allExpenses } = useExpenses();
   const { products: allProducts } = useProducts();
   const { branches: allBranches } = useBranches();
@@ -127,12 +129,65 @@ export default function GananciasReportPage() {
     [date]
   );
 
-  // Ventas de la sucursal, de cualquier fecha: el abono de hoy puede ser de una
-  // venta de hace meses.
+  // Las ventas que hacen falta, de la sucursal activa (como antes, cuando salían
+  // del provider), pedidas a la base en tres grupos:
+  //  1. las hechas en el rango (cantidades, y las de contado se cobran ese día);
+  //  2. las de cualquier fecha que recibieron un abono en el rango: el abono de
+  //     hoy puede ser de una venta de hace meses;
+  //  3. las abiertas, para lo que falta por cobrar (vienen completas del provider).
+  const activeBranchId = appUser?.activeBranchId;
+  const { ventas: ventasDelRango, loading: cargandoRango, error: errorRango } = useVentasPeriodo({
+    rango: date, branchId: activeBranchId ?? '', conItems: true, refrescarCon: allSalesRaw,
+  });
+  const abiertasPropias = React.useMemo(
+    () => financingSales.filter((s) => s.branchId === appUser?.branch),
+    [financingSales, appUser?.branch]
+  );
+
+  // Ventas con abonos en el rango que no llegaron por los otros dos caminos.
+  const faltanKey = React.useMemo(() => {
+    const yaEstan = new Set<string>();
+    ventasDelRango.forEach((s) => yaEstan.add(s.id));
+    abiertasPropias.forEach((s) => yaEstan.add(s.id));
+    const faltan = new Set<string>();
+    // Sin rango no se consulta nada (tampoco las ventas del rango).
+    if (!date?.from) return '';
+    for (const a of abonos) {
+      if (!enRango(a.date)) continue;
+      for (const p of repartoDeAbono(a)) if (!yaEstan.has(p.saleId)) faltan.add(p.saleId);
+    }
+    return Array.from(faltan).sort().join(',');
+  }, [abonos, enRango, ventasDelRango, abiertasPropias, date?.from]);
+
+  const [ventasAbonadas, setVentasAbonadas] = React.useState<Sale[]>([]);
+  const [errorAbonadas, setErrorAbonadas] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    const ids = faltanKey.split(',').filter(Boolean);
+    if (!activeBranchId || ids.length === 0) { setVentasAbonadas([]); setErrorAbonadas(null); return; }
+    let cancelado = false;
+    fetchAllByIds(ids, (lote, desde, hasta) =>
+      supabase
+        .from('sales')
+        .select('*, sale_items(*), customers(*), branches(name)')
+        .in('id', lote)
+        .eq('branch_id', activeBranchId)
+        .order('id', { ascending: true })
+        .range(desde, hasta)
+    )
+      .then((filas) => { if (!cancelado) { setVentasAbonadas(filas.map(rowToSale)); setErrorAbonadas(null); } })
+      .catch((e: any) => { if (!cancelado) { setVentasAbonadas([]); setErrorAbonadas(e?.message ?? 'No se pudieron cargar las ventas abonadas.'); } });
+    return () => { cancelado = true; };
+  }, [faltanKey, activeBranchId, allSalesRaw]);
+
+  // Ventas de la sucursal, de cualquier fecha, sin repetir. Las anuladas no
+  // cuentan como ingreso ni como costo.
   const branchSales = React.useMemo(() => {
-    if (appUser?.role !== 'admin') return allSales.filter((s) => s.branchId === appUser?.branch);
-    return selectedBranch === 'all' ? allSales : allSales.filter((s) => s.branchId === selectedBranch);
-  }, [allSales, selectedBranch, appUser]);
+    const porId = new Map<string, Sale>();
+    for (const s of [...ventasAbonadas, ...abiertasPropias, ...ventasDelRango]) porId.set(s.id, s);
+    const todas = Array.from(porId.values()).filter((s) => !s.cancelledAt);
+    if (appUser?.role !== 'admin') return todas.filter((s) => s.branchId === appUser?.branch);
+    return selectedBranch === 'all' ? todas : todas.filter((s) => s.branchId === selectedBranch);
+  }, [ventasAbonadas, abiertasPropias, ventasDelRango, selectedBranch, appUser]);
 
   // Ventas hechas en el rango: para la cantidad vendida y el aviso de rápidas sin costo.
   const filteredSales = React.useMemo(
@@ -325,7 +380,7 @@ export default function GananciasReportPage() {
         <PageHeader title="Reporte de Ganancias Netas">
           <ExportButton
             filename="reporte_ganancias_netas"
-            rows={productProfitability}
+            rows={cargandoRango || errorRango || errorAbonadas ? [] : productProfitability}
             columns={[
               { header: 'Producto', value: (row) => row.name },
               { header: 'Cant. Vendida', value: (row) => formatQty(row.qty) },
@@ -391,6 +446,14 @@ export default function GananciasReportPage() {
           </Popover>
         </div>
       </div>
+
+      {!date?.from && <p className="text-sm text-muted-foreground">Elige un rango de fechas para ver las ganancias.</p>}
+      {cargandoRango && <p className="text-sm text-muted-foreground">Cargando las ventas del rango…</p>}
+      {(errorRango || errorAbonadas) && (
+        <p className="text-sm text-destructive">
+          No se pudo cargar todo el rango ({errorRango ?? errorAbonadas}): los montos no están completos. Recarga la página.
+        </p>
+      )}
 
       {totals.uncostedQuickCount > 0 && (
         <div className="rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4">

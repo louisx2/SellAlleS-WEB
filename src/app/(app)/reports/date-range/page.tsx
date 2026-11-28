@@ -22,35 +22,37 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatCurrency } from '@/lib/utils';
 import { DollarSign, Hash } from 'lucide-react';
 import { useSales } from '@/context/sales-provider';
+import { useAuth } from '@/context/auth-provider';
+import { useVentasPeriodo } from '@/hooks/use-ventas-periodo';
 import { ExportButton } from '@/components/reports/export-button';
 
 export default function DateRangeReportPage() {
-  const { sales: allSalesRaw } = useSales();
-  // Las ventas anuladas no cuentan como ingreso.
-  const allSales = React.useMemo(() => allSalesRaw.filter((s) => !s.cancelledAt), [allSalesRaw]);
+  const { sales } = useSales();
+  const { appUser } = useAuth();
   const [date, setDate] = React.useState<DateRange | undefined>({
     from: new Date(),
     to: new Date(),
   });
-  const [reportData, setReportData] = React.useState<Sale[]>([]);
-  const [showResults, setShowResults] = React.useState(false);
+  // El rango con que se generó el reporte: cambiar el calendario no lo rehace
+  // hasta pulsar el botón, como antes.
+  const [rangoGenerado, setRangoGenerado] = React.useState<DateRange | undefined>(undefined);
+  const showResults = !!rangoGenerado;
+
+  // Las ventas del rango se piden a la base (de la sucursal activa, como las del
+  // provider): el provider solo trae las 1,000 más recientes. Completas, porque
+  // la tabla deja abrir y anular cada venta.
+  const { ventas, loading, error } = useVentasPeriodo({
+    rango: rangoGenerado,
+    branchId: appUser?.activeBranchId ?? '',
+    conItems: false,
+    completas: true,
+    refrescarCon: sales,
+  });
+  // Las ventas anuladas no cuentan como ingreso.
+  const reportData = React.useMemo<Sale[]>(() => ventas.filter((s) => !s.cancelledAt), [ventas]);
 
   const handleGenerateReport = () => {
-    if (date?.from && date.to) {
-      // Set 'to' date to the end of the day to include all sales on that day
-      const toDate = new Date(date.to);
-      toDate.setHours(23, 59, 59, 999);
-
-      const fromDate = new Date(date.from);
-      fromDate.setHours(0, 0, 0, 0);
-
-      const filteredSales = allSales.filter(sale => {
-        const saleDate = new Date(sale.createdAt);
-        return saleDate >= fromDate && saleDate <= toDate;
-      });
-      setReportData(filteredSales);
-      setShowResults(true);
-    }
+    if (date?.from && date.to) setRangoGenerado({ from: date.from, to: date.to });
   };
 
   const totalRevenue = reportData.reduce((acc, sale) => acc + sale.total, 0);
@@ -62,7 +64,7 @@ export default function DateRangeReportPage() {
         {showResults && (
           <ExportButton
             filename="ingresos_por_fecha"
-            rows={reportData}
+            rows={loading || error ? [] : reportData}
             columns={[
               { header: 'Fecha', value: (s) => new Date(s.createdAt).toLocaleString('es-DO') },
               { header: 'Sucursal', value: (s) => s.branchId },
@@ -118,7 +120,11 @@ export default function DateRangeReportPage() {
         <Button onClick={handleGenerateReport}>Generar Reporte</Button>
       </div>
 
-      {showResults ? (
+      {showResults && loading ? (
+        <p className="mt-8 text-muted-foreground">Cargando las ventas del rango…</p>
+      ) : showResults && error ? (
+        <p className="mt-8 text-destructive">No se pudieron cargar las ventas del rango ({error}). Vuelve a generar el reporte.</p>
+      ) : showResults ? (
         <div className="mt-8">
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 mb-6">
                 <Card>
