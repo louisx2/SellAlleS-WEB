@@ -16,7 +16,10 @@ import { formatCurrency, ITBIS_RATE } from '@/lib/utils';
 import { formatQty } from '@/lib/units';
 import { isReportVisible, unionPermissions } from '@/lib/permissions';
 import { isUncostedQuick, lineBase } from '@/lib/quick-sales';
-import { fraccionCobrada } from '@/lib/ganancia-realizada';
+import { realizaciones } from '@/lib/ganancia-realizada';
+import { useVentasDeGanancia } from '@/hooks/use-ventas-de-ganancia';
+import { SelectorRango, rangoMesActual } from '@/components/reports/filtro-periodo';
+import type { DateRange } from 'react-day-picker';
 import { 
   BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Legend 
 } from 'recharts';
@@ -27,13 +30,18 @@ import {
 export default function ReportsDashboardPage() {
   const { appUser } = useAuth();
   const { isModuleEnabled } = useModules();
-  const { sales: allSales, financingSales } = useSales();
+  const { financingSales } = useSales();
   const { expenses: allExpenses } = useExpenses();
   const { products: allProducts } = useProducts();
   const { loans: allLoans } = useLoans();
   const { branches: allBranches } = useBranches();
 
   const [selectedBranch, setSelectedBranch] = React.useState('all');
+  // Ingresos, gastos y ganancia son del período (por defecto, el mes en curso):
+  // sumar el histórico entero obligaba a traer todas las ventas. Lo que se debe,
+  // el inventario y los préstamos son saldos a hoy y no dependen del período.
+  const [rango, setRango] = React.useState<DateRange | undefined>(rangoMesActual);
+  const { ventas: ventasDeGanancia, abonos, enRango, cargando, error } = useVentasDeGanancia(rango);
 
   React.useEffect(() => {
     if (appUser?.role !== 'admin' && appUser?.branch) {
@@ -68,14 +76,27 @@ export default function ReportsDashboardPage() {
   const showRecuperacionesReport = isModuleEnabled('motoprestamos') && isReportVisible(effectivePermissions, 'recuperaciones');
   const showAgingReport = isReportVisible(effectivePermissions, 'antiguedad');
 
-  // --- Filtrado por Sucursal (las ventas anuladas no cuentan como ingreso) ---
-  const filteredSales = React.useMemo(() => {
-    const active = allSales.filter((s) => !s.cancelledAt);
+  // --- Filtrado por Sucursal (las ventas anuladas ya vienen fuera) ---
+  // Ventas de cualquier fecha que hacen falta para la ganancia del período.
+  const branchSales = React.useMemo(() => {
     if (appUser?.role !== 'admin') {
-      return active.filter((s) => s.branchId === appUser?.branch);
+      return ventasDeGanancia.filter((s) => s.branchId === appUser?.branch);
     }
-    return selectedBranch === 'all' ? active : active.filter((s) => s.branchId === selectedBranch);
-  }, [allSales, selectedBranch, appUser]);
+    return selectedBranch === 'all' ? ventasDeGanancia : ventasDeGanancia.filter((s) => s.branchId === selectedBranch);
+  }, [ventasDeGanancia, selectedBranch, appUser]);
+
+  // Las hechas en el período: los ingresos y la cantidad de transacciones.
+  const filteredSales = React.useMemo(
+    () => branchSales.filter((s) => enRango(new Date(s.createdAt))),
+    [branchSales, enRango]
+  );
+
+  // Lo cobrado en el período, como en el reporte de Ganancias: lo de contado el
+  // día de la venta y lo vendido a plazos el día de cada abono.
+  const cobradas = React.useMemo(
+    () => realizaciones(branchSales, abonos).filter((r) => enRango(new Date(r.date))),
+    [branchSales, abonos, enRango]
+  );
 
   // Las abiertas de la sucursal activa (sin las del pool compartido, que son
   // de otra sucursal), con el mismo filtro de sucursal de arriba.
@@ -85,12 +106,14 @@ export default function ReportsDashboardPage() {
     return selectedBranch === 'all' ? propias : propias.filter((s) => s.branchId === selectedBranch);
   }, [financingSales, selectedBranch, appUser]);
 
+  // Gastos del período, con el mismo corte de fechas que el reporte de Ganancias.
   const filteredExpenses = React.useMemo(() => {
+    const delPeriodo = allExpenses.filter((e) => enRango(new Date(e.date)));
     if (appUser?.role !== 'admin') {
-      return allExpenses.filter((e) => e.branchId === appUser?.branch);
+      return delPeriodo.filter((e) => e.branchId === appUser?.branch);
     }
-    return selectedBranch === 'all' ? allExpenses : allExpenses.filter((e) => e.branchId === selectedBranch);
-  }, [allExpenses, selectedBranch, appUser]);
+    return selectedBranch === 'all' ? delPeriodo : delPeriodo.filter((e) => e.branchId === selectedBranch);
+  }, [allExpenses, selectedBranch, appUser, enRango]);
 
   const filteredLoans = React.useMemo(() => {
     if (appUser?.role !== 'admin') {
@@ -105,10 +128,11 @@ export default function ReportsDashboardPage() {
     const salesRevenue = filteredSales.reduce((sum, s) => sum + s.total, 0);
     const salesCount = filteredSales.length;
 
-    // 2. Costo de venta y Ganancia Estimada. Una venta a crédito o financiada
-    // solo aporta la parte que el cliente ya pagó (ver lib/ganancia-realizada).
+    // 2. Costo de venta y Ganancia Estimada de lo cobrado en el período. Una venta
+    // a crédito o financiada aporta la parte que cubrió cada abono del período
+    // (ver lib/ganancia-realizada): la misma cuenta que el reporte de Ganancias.
     let grossProfit = 0;
-    filteredSales.forEach((sale) => {
+    cobradas.forEach(({ sale, fraction }) => {
       let saleCogs = 0;
       // Base (sin ITBIS) de las ventas rápidas sin costo: no se puede calcular su
       // ganancia, así que salen del ingreso en vez de contarse como ganancia pura.
@@ -124,7 +148,7 @@ export default function ReportsDashboardPage() {
         const costo = item.cost ?? allProducts.find((p) => p.id === item.product.id)?.cost ?? 0;
         saleCogs += item.quantity * costo;
       });
-      grossProfit += (sale.subtotal - uncostedQuickBase - saleCogs) * fraccionCobrada(sale);
+      grossProfit += (sale.subtotal - uncostedQuickBase - saleCogs) * fraction;
     });
 
     // 3. Gastos
@@ -133,9 +157,8 @@ export default function ReportsDashboardPage() {
     // 4. Ganancia Neta
     const netProfit = grossProfit - totalExpenses;
 
-    // 5. Cuentas por Cobrar (Crédito + Financiamientos). De las abiertas propias,
-    // que vienen completas: `filteredSales` son solo las 1,000 más recientes y
-    // una deuda vieja quedaba fuera.
+    // 5. Cuentas por Cobrar (Crédito + Financiamientos), a hoy. De las abiertas
+    // propias, que vienen completas aunque la deuda sea vieja.
     let pendingReceivables = 0;
     filteredOpenSales.forEach((sale) => {
       const remaining = sale.total - sale.amountPaid;
@@ -170,7 +193,7 @@ export default function ReportsDashboardPage() {
       loansBalance: loansOutstandingBalance,
       activeLoansCount: activeLoans.length,
     };
-  }, [filteredSales, filteredOpenSales, filteredExpenses, filteredLoans, allProducts]);
+  }, [filteredSales, cobradas, filteredOpenSales, filteredExpenses, filteredLoans, allProducts]);
 
   // --- Gráfico de Barra Comparativo ---
   const chartData = React.useMemo(() => {
@@ -198,32 +221,45 @@ export default function ReportsDashboardPage() {
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <PageHeader title="Panel Consolidado de Reportes" />
 
-        {appUser?.role === 'admin' && (
-          <Select value={selectedBranch} onValueChange={setSelectedBranch}>
-            <SelectTrigger className="w-[200px] bg-card border-muted-foreground/20">
-              <Store className="mr-2 h-4 w-4 text-muted-foreground" />
-              <SelectValue placeholder="Sucursal" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Todas las sucursales</SelectItem>
-              {allBranches.map((branch) => (
-                <SelectItem key={branch.id} value={branch.name}>{branch.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {appUser?.role === 'admin' && (
+            <Select value={selectedBranch} onValueChange={setSelectedBranch}>
+              <SelectTrigger className="w-[200px] bg-card border-muted-foreground/20">
+                <Store className="mr-2 h-4 w-4 text-muted-foreground" />
+                <SelectValue placeholder="Sucursal" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todas las sucursales</SelectItem>
+                {allBranches.map((branch) => (
+                  <SelectItem key={branch.id} value={branch.name}>{branch.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <SelectorRango rango={rango} onRango={setRango} />
+        </div>
       </div>
+
+      {!rango?.from && (
+        <p className="text-sm text-muted-foreground">Elige un período para ver ingresos, gastos y ganancia.</p>
+      )}
+      {cargando && <p className="text-sm text-muted-foreground">Cargando las ventas del período…</p>}
+      {error && (
+        <p className="text-sm text-destructive">
+          No se pudo cargar todo el período ({error}): los ingresos y la ganancia no están completos. Recarga la página.
+        </p>
+      )}
 
       {/* --- Indicadores Principales Consolidados --- */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {hasSales && (
           <Card className="bg-card/40 backdrop-blur-sm border-muted/50">
             <CardHeader className="pb-1">
-              <CardDescription className="text-2xs uppercase font-bold tracking-wider">Ingresos Totales (POS)</CardDescription>
+              <CardDescription className="text-2xs uppercase font-bold tracking-wider">Ingresos del Período (POS)</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="text-xl font-bold">{formatCurrency(stats.revenue)}</div>
-              <p className="text-3xs text-muted-foreground mt-1">Acumulado de {stats.salesCount} transacciones</p>
+              <p className="text-3xs text-muted-foreground mt-1">Vendido en {stats.salesCount} transacciones</p>
             </CardContent>
           </Card>
         )}
@@ -231,7 +267,7 @@ export default function ReportsDashboardPage() {
         {hasExpenses && (
           <Card className="bg-card/40 backdrop-blur-sm border-muted/50">
             <CardHeader className="pb-1">
-              <CardDescription className="text-2xs uppercase font-bold tracking-wider">Egresos Totales</CardDescription>
+              <CardDescription className="text-2xs uppercase font-bold tracking-wider">Egresos del Período</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="text-xl font-bold text-orange-500">{formatCurrency(stats.expenses)}</div>
@@ -247,7 +283,7 @@ export default function ReportsDashboardPage() {
             </CardHeader>
             <CardContent>
               <div className="text-xl font-bold text-blue-500">{formatCurrency(stats.receivables)}</div>
-              <p className="text-3xs text-muted-foreground mt-1">Ventas a crédito pendientes de cobro</p>
+              <p className="text-3xs text-muted-foreground mt-1">Ventas a crédito pendientes de cobro, a hoy</p>
             </CardContent>
           </Card>
         )}
@@ -270,7 +306,7 @@ export default function ReportsDashboardPage() {
         <Card className="md:col-span-4 bg-card/40 backdrop-blur-sm border-muted/50">
           <CardHeader>
             <CardTitle className="text-base font-semibold">Resumen General de Activos y Flujos</CardTitle>
-            <CardDescription className="text-xs">Comparación de saldos en sucursales activas</CardDescription>
+            <CardDescription className="text-xs">Ingresos y gastos del período; por cobrar, préstamos e inventario a hoy</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="h-[250px] w-full">
@@ -290,7 +326,7 @@ export default function ReportsDashboardPage() {
         <Card className="md:col-span-3 bg-card/40 backdrop-blur-sm border-muted/50 bg-gradient-to-br from-emerald-500/5 to-transparent">
           <CardHeader>
             <CardTitle className="text-base font-semibold">Ganancia Neta Estimada</CardTitle>
-            <CardDescription className="text-xs">Utilidad calculada (Ingresos POS - Costos - Gastos). Lo vendido a plazos cuenta según se cobra.</CardDescription>
+            <CardDescription className="text-xs">Del período: lo cobrado sin ITBIS, menos su costo y los gastos. Lo vendido a plazos cuenta el día de cada abono, como en el reporte de Ganancias.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="text-3xl font-extrabold text-emerald-500">
