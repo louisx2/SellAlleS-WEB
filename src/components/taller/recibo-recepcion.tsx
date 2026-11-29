@@ -152,6 +152,10 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
 }) {
   const printRef = useRef<HTMLDivElement>(null);
   const print = useReactToPrint({ content: () => printRef.current });
+  // El PDF sale de una copia fuera de pantalla, con ancho fijo y márgenes, como
+  // el ticket de venta. Sacarlo del recibo del diálogo (con scroll y sin margen
+  // propio) lo dejaba pegado al borde y cortado al final.
+  const pdfRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   const profile = useTicketProfile(service.branchName);
   const seguimiento = useEnlaceSeguimiento()(service.trackingCode);
@@ -166,8 +170,8 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
   const archivo = `recibo-de-recepcion-${caseNumber(service.id).replace('#', '')}.pdf`;
 
   const pdf = async () => {
-    if (!printRef.current) throw new Error('No se pudo ubicar el recibo para generar el PDF.');
-    return generateReceiptPdf(printRef.current, archivo);
+    if (!pdfRef.current) throw new Error('No se pudo ubicar el recibo para generar el PDF.');
+    return generateReceiptPdf(pdfRef.current, archivo);
   };
 
   const porWhatsApp = async () => {
@@ -212,9 +216,9 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
   };
 
   const descargar = async () => {
-    if (!printRef.current) return;
+    if (!pdfRef.current) return;
     setTrabajando(true);
-    try { await downloadReceiptPdfFile(printRef.current, archivo); }
+    try { await downloadReceiptPdfFile(pdfRef.current, archivo); }
     catch (e) { toast({ title: 'No se pudo generar el PDF', description: e instanceof Error ? e.message : String(e), variant: 'destructive' }); }
     finally { setTrabajando(false); }
   };
@@ -228,6 +232,13 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
         </DialogHeader>
         <div className="rounded-md border bg-white p-3">
           <div ref={printRef} className="receipt-container">
+            <Cuerpo service={service} equipmentType={equipmentType} settings={settings} />
+          </div>
+        </div>
+        {/* Copia para el PDF (WhatsApp, correo y descarga): fuera de pantalla, a
+            80 mm como un ticket, con su propio margen. */}
+        <div aria-hidden="true" style={{ position: 'absolute', left: '-9999px', top: '-9999px' }}>
+          <div ref={pdfRef} className="w-[80mm] bg-white p-4 text-black">
             <Cuerpo service={service} equipmentType={equipmentType} settings={settings} />
           </div>
         </div>
