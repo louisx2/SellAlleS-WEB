@@ -189,6 +189,47 @@ export async function compartirReciboDeAbono(
   return { url, venceEl, texto, abrioWhatsApp };
 }
 
+/**
+ * El recibo de recepción de una orden de Servicios por WhatsApp: mismo camino que
+ * el recibo de abono, con `servicio` (el id de la orden). El enlace vive 30 días.
+ */
+export async function compartirReciboDeRecepcion(
+  serviceId: string,
+  pdfBase64: string,
+  mensaje: (url: string, venceEl: string) => string,
+  telefono?: string,
+  ventana?: Window | null,
+): Promise<{ url: string; venceEl: string; texto: string; abrioWhatsApp: boolean }> {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) throw new Error('Tu sesión expiró. Vuelve a entrar y repite el envío.');
+
+  const subida = await llamarReceiptLinkConCuerpo({ servicio: serviceId });
+  const { ruta, uploadToken } = subida as { ruta: string; uploadToken: string };
+  // Un servidor viejo no conoce `servicio` y responde «Se requiere saleId».
+  if (!ruta?.includes('/servicios/')) {
+    throw new Error('El servidor todavía no sabe compartir recibos de recepción. Avísale al administrador del sistema.');
+  }
+  const { error: upErr } = await supabase.storage
+    .from('comprobantes')
+    .uploadToSignedUrl(ruta, uploadToken, base64APdf(pdfBase64), { contentType: 'application/pdf', upsert: true });
+  if (upErr) throw new Error(`No se pudo guardar el PDF: ${upErr.message}`);
+
+  const enlace = await llamarReceiptLinkConCuerpo({ servicio: serviceId, paso: 'enlace' });
+  const { url, venceEl } = enlace as { url: string; venceEl: string };
+  const texto = mensaje(url, venceEl);
+  const abrioWhatsApp = abrirWhatsApp(texto, telefonoNormalizado(telefono), ventana);
+  return { url, venceEl, texto, abrioWhatsApp };
+}
+
+/** El recibo de recepción de una orden de Servicios por correo, con el PDF adjunto. */
+export async function enviarReciboDeRecepcionPorCorreo(serviceId: string, email: string, pdfBase64: string): Promise<void> {
+  const { data, error } = await supabase.functions.invoke('send-sale-receipt', {
+    body: { serviceId, email, pdfBase64 },
+  });
+  const msg = (data as { error?: string } | null)?.error ?? error?.message;
+  if (msg) throw new Error(msg);
+}
+
 /** Abre WhatsApp con un texto ya armado (el reintento del recibo de abono). */
 export function abrirWhatsAppConTexto(texto: string, telefono?: string) {
   abrirWhatsApp(texto, telefonoNormalizado(telefono));

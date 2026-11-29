@@ -6,9 +6,16 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
-import { Printer } from 'lucide-react';
+import { Loader2, MessageSquare, Send } from 'lucide-react';
+import { BotonesDocumento } from '@/components/sharing/compartir-documento';
+import { useToast } from '@/hooks/use-toast';
 import { useTicketProfile } from '@/hooks/use-ticket-profile';
+import {
+  abrirPestanaParaWhatsApp, abrirWhatsAppConTexto, compartirReciboDeRecepcion, downloadReceiptPdfFile,
+  enviarReciboDeRecepcionPorCorreo, generateReceiptPdf,
+} from '@/lib/receipt-sharing';
 import { formatCurrency } from '@/lib/utils';
 import { ANSWER_LABEL, camposDeFicha, caseNumber, valorDeFicha } from '@/lib/taller';
 import { useEnlaceSeguimiento } from './use-enlace-seguimiento';
@@ -143,24 +150,121 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
   equipmentType?: EquipmentType;
   settings?: TallerSettings | null;
 }) {
-  const printRef = useRef(null);
+  const printRef = useRef<HTMLDivElement>(null);
   const print = useReactToPrint({ content: () => printRef.current });
+  const { toast } = useToast();
+  const profile = useTicketProfile(service.branchName);
+  const seguimiento = useEnlaceSeguimiento()(service.trackingCode);
+  const [trabajando, setTrabajando] = useState(false);
+  const [correoAbierto, setCorreoAbierto] = useState(false);
+  const [correo, setCorreo] = useState(service.customer?.email ?? '');
+  // Texto ya armado, por si el navegador bloqueó la pestaña de WhatsApp.
+  const [pendiente, setPendiente] = useState<string | null>(null);
+
+  const telefono = service.customer?.phone || service.broughtByPhone || undefined;
+  const nombre = (service.customer?.name ?? service.broughtByName ?? '').split(' ')[0];
+  const archivo = `recibo-de-recepcion-${caseNumber(service.number).replace('#', '')}.pdf`;
+
+  const pdf = async () => {
+    if (!printRef.current) throw new Error('No se pudo ubicar el recibo para generar el PDF.');
+    return generateReceiptPdf(printRef.current, archivo);
+  };
+
+  const porWhatsApp = async () => {
+    const ventana = abrirPestanaParaWhatsApp(); // antes de cualquier await (escritorio)
+    setTrabajando(true);
+    setPendiente(null);
+    try {
+      const r = await compartirReciboDeRecepcion(service.id, await pdf(), (url, venceEl) => [
+        `Hola${nombre ? ` ${nombre}` : ''}, aquí está el recibo de recepción de tu orden ${caseNumber(service.number)} en ${profile.name}:`,
+        url,
+        `(Disponible hasta el ${new Date(venceEl).toLocaleDateString('es-DO')}.)`,
+        ...(seguimiento ? ['', `Mira cómo va tu orden: ${seguimiento}`] : []),
+      ].join('\n'), telefono, ventana);
+      if (!r.abrioWhatsApp) {
+        setPendiente(r.texto);
+        toast({ title: 'Recibo listo', description: 'Toca «Abrir WhatsApp» para mandarlo.' });
+      }
+    } catch (e) {
+      ventana?.close();
+      toast({ title: 'No se pudo enviar el recibo', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
+    } finally {
+      setTrabajando(false);
+    }
+  };
+
+  const porCorreo = async () => {
+    const destino = correo.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(destino)) {
+      toast({ title: 'Escribe un correo válido', variant: 'destructive' });
+      return;
+    }
+    setTrabajando(true);
+    try {
+      await enviarReciboDeRecepcionPorCorreo(service.id, destino, await pdf());
+      toast({ title: 'Recibo enviado', description: `Se mandó a ${destino}.` });
+      setCorreoAbierto(false);
+    } catch (e) {
+      toast({ title: 'No se pudo enviar el correo', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
+    } finally {
+      setTrabajando(false);
+    }
+  };
+
+  const descargar = async () => {
+    if (!printRef.current) return;
+    setTrabajando(true);
+    try { await downloadReceiptPdfFile(printRef.current, archivo); }
+    catch (e) { toast({ title: 'No se pudo generar el PDF', description: e instanceof Error ? e.message : String(e), variant: 'destructive' }); }
+    finally { setTrabajando(false); }
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-sm max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Recibo de recepción</DialogTitle>
-          <DialogDescription>Imprímelo y entrégaselo al cliente.</DialogDescription>
+          <DialogDescription>Imprímelo o mándaselo al cliente por WhatsApp o correo.</DialogDescription>
         </DialogHeader>
         <div className="rounded-md border bg-white p-3">
           <div ref={printRef} className="receipt-container">
             <Cuerpo service={service} equipmentType={equipmentType} settings={settings} />
           </div>
         </div>
+        <div className="space-y-2">
+          <BotonesDocumento
+            onImprimir={() => print()}
+            onWhatsApp={porWhatsApp}
+            onCorreo={() => setCorreoAbierto((v) => !v)}
+            onPdf={descargar}
+            disabled={trabajando}
+          />
+          {trabajando && (
+            <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" />Preparando el recibo…</p>
+          )}
+          {pendiente && (
+            <Button variant="outline" size="sm" className="w-full" onClick={() => abrirWhatsAppConTexto(pendiente, telefono)}>
+              <MessageSquare className="mr-2 h-4 w-4" />Abrir WhatsApp
+            </Button>
+          )}
+          {correoAbierto && (
+            <form className="space-y-1.5 rounded-md border p-3" onSubmit={(e) => { e.preventDefault(); porCorreo(); }}>
+              <label htmlFor="recibo-correo" className="text-sm font-medium">Correo del cliente</label>
+              <div className="flex gap-2">
+                <Input
+                  id="recibo-correo" type="email" placeholder="ejemplo@correo.com"
+                  value={correo} onChange={(e) => setCorreo(e.target.value)} disabled={trabajando}
+                />
+                <Button type="submit" disabled={trabajando || !correo.trim()}><Send className="mr-1 h-4 w-4" />Enviar</Button>
+              </div>
+              {service.customer && !service.customer.email && (
+                <p className="text-xs text-muted-foreground">El cliente no tiene correo registrado.</p>
+              )}
+            </form>
+          )}
+        </div>
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>Cerrar</Button>
-          <Button onClick={() => print()}><Printer className="mr-2 h-4 w-4" />Imprimir</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
