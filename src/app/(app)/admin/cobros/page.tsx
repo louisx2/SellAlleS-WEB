@@ -15,6 +15,7 @@ import {
 import { SubscriptionPaymentsDialog } from '@/components/admin/subscription-payments-dialog';
 import { COLOR, FilaEmpresa, type Fila, type Plan, type PrecioSucursal, type Sub, type UltimoPago } from '@/components/admin/cobros-fila';
 import { PrecioSucursalDialog } from '@/components/admin/precio-sucursal-dialog';
+import { DiaDeCobroDialog } from '@/components/admin/dia-de-cobro-dialog';
 import {
   BandejaPorConfirmar, ConfirmarComprobanteDialog, RechazarComprobanteDialog,
 } from '@/components/admin/comprobantes-por-confirmar';
@@ -48,6 +49,7 @@ export default function CobrosPage() {
   const [soloVentas, setSoloVentas] = useState<{ company: Company; activar: boolean } | null>(null);
   const [cambiandoSoloVentas, setCambiandoSoloVentas] = useState(false);
   const [editandoPrecio, setEditandoPrecio] = useState<PrecioSucursal | null>(null);
+  const [diaDeCobroDe, setDiaDeCobroDe] = useState<Company | null>(null);
 
   const [tipo, setTipo] = useState<'real' | 'demo' | 'todas'>('real');
   const [grupo, setGrupo] = useState<GrupoCobro | 'todos'>('todos');
@@ -308,6 +310,7 @@ export default function CobrosPage() {
                       onPagar={() => setPagosDe(f.company)}
                       onSoloVentas={(activar) => setSoloVentas({ company: f.company, activar })}
                       onEditarPrecio={setEditandoPrecio}
+                      onEditarDiaDeCobro={() => setDiaDeCobroDe(f.company)}
                     />
                   ))}
                 </div>
@@ -334,6 +337,12 @@ export default function CobrosPage() {
       />
 
       <PrecioSucursalDialog sucursal={editandoPrecio} onClose={() => setEditandoPrecio(null)} onDone={load} />
+      <DiaDeCobroDialog
+        company={diaDeCobroDe}
+        cuenta={diaDeCobroDe ? cuentas[diaDeCobroDe.id] : undefined}
+        onClose={() => setDiaDeCobroDe(null)}
+        onDone={load}
+      />
 
       <ConfirmarComprobanteDialog
         reporte={confirmando}
