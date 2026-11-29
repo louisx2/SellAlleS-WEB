@@ -39,6 +39,7 @@ import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { Skeleton } from '../ui/skeleton';
+import { caseNumber } from '@/lib/taller';
 
 // "c/u" solo tiene sentido cuando se vende por pieza; en peso o medida el
 // precio es por libra, metro, galón…
@@ -222,7 +223,7 @@ export function CartDisplay() {
                         {cart.serviceId && (
                           <p className="mt-2 rounded-md bg-primary/10 px-2 py-1 text-xs">
                             Cobrando la orden{' '}
-                            <span className="font-semibold">#{String(cart.serviceNumber ?? '').padStart(4, '0')}</span>.
+                            <span className="font-semibold">{caseNumber(cart.serviceId)}</span>.
                             Puedes sumar otros artículos.
                           </p>
                         )}
@@ -299,7 +300,7 @@ export function CartDisplay() {
                                         {item.presentation && ` · ${presentationLabel(item.presentation, getUnit(item.product.unit).short)}`}
                                       </p>
                                       {item.isQuick && <Badge variant="secondary">Rápida</Badge>}
-                                      {item.serviceItemId && <Badge variant="secondary">{cart.serviceNumber ? `Orden #${String(cart.serviceNumber).padStart(4, '0')}` : 'Orden'}</Badge>}
+                                      {item.serviceItemId && <Badge variant="secondary">{cart.serviceId ? `Orden ${caseNumber(cart.serviceId)}` : 'Orden'}</Badge>}
                                       {item.vehicleId && <Badge variant="secondary">Vehículo</Badge>}
                                     </div>
                                     {item.product.isVehicle && !item.vehicleId && (

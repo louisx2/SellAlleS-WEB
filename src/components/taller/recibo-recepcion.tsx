@@ -66,7 +66,7 @@ function Cuerpo({ service, equipmentType, settings }: {
       <Separator className="my-2" />
       <div className="text-center">
         <p className="text-sm font-semibold uppercase">Recibo de recepción</p>
-        <p className="text-2xl font-bold tracking-wide">{caseNumber(service.number)}</p>
+        <p className="text-2xl font-bold tracking-wide">{caseNumber(service.id)}</p>
       </div>
       <div className="text-xs space-y-0.5">
         <Linea k="Fecha" v={fecha(service.createdAt)} />
@@ -163,7 +163,7 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
 
   const telefono = service.customer?.phone || service.broughtByPhone || undefined;
   const nombre = (service.customer?.name ?? service.broughtByName ?? '').split(' ')[0];
-  const archivo = `recibo-de-recepcion-${caseNumber(service.number).replace('#', '')}.pdf`;
+  const archivo = `recibo-de-recepcion-${caseNumber(service.id).replace('#', '')}.pdf`;
 
   const pdf = async () => {
     if (!printRef.current) throw new Error('No se pudo ubicar el recibo para generar el PDF.');
@@ -176,7 +176,7 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
     setPendiente(null);
     try {
       const r = await compartirReciboDeRecepcion(service.id, await pdf(), (url, venceEl) => [
-        `Hola${nombre ? ` ${nombre}` : ''}, aquí está el recibo de recepción de tu orden ${caseNumber(service.number)} en ${profile.name}:`,
+        `Hola${nombre ? ` ${nombre}` : ''}, aquí está el recibo de recepción de tu orden ${caseNumber(service.id)} en ${profile.name}:`,
         url,
         `(Disponible hasta el ${new Date(venceEl).toLocaleDateString('es-DO')}.)`,
         ...(seguimiento ? ['', `Mira cómo va tu orden: ${seguimiento}`] : []),

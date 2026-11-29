@@ -117,7 +117,7 @@ export default function ServiciosPage() {
       if (persona !== TODOS && persona !== MIOS && persona !== SIN_ASIGNAR && s.staffId !== persona) return false;
       if (!q) return true;
       const haystack = [
-        caseNumber(s.number), String(s.number), s.customer?.name, s.customer?.phone, s.broughtByName,
+        caseNumber(s.id), s.customer?.name, s.customer?.phone, s.broughtByName,
         s.equipmentBrand, s.equipmentModel, s.equipmentSerial, s.equipmentTypeId ? tipoNombre.get(s.equipmentTypeId) : '',
         s.staff?.name, s.description,
       ].filter(Boolean).join(' ').toLowerCase();
@@ -212,7 +212,7 @@ export default function ServiciosPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="font-semibold">
-                      {caseNumber(s.number)} · {s.customer?.name ?? s.broughtByName ?? 'Consumidor final'}
+                      {caseNumber(s.id)} · {s.customer?.name ?? s.broughtByName ?? 'Consumidor final'}
                     </p>
                     <p className="truncate text-sm text-muted-foreground">
                       {[fichaDe(s), s.description].filter(Boolean).join(' — ')}
@@ -250,7 +250,7 @@ export default function ServiciosPage() {
                   <TableRow key={s.id} className="cursor-pointer" onClick={() => open(s)}>
                     <TableCell className="font-medium">
                       <Link href={`/services/caso?id=${s.id}`} onClick={(e) => e.stopPropagation()} className="hover:underline">
-                        {caseNumber(s.number)}
+                        {caseNumber(s.id)}
                       </Link>
                       {s.isQuick && <span className="ml-1 text-xs text-muted-foreground" title="Atender ahora">⚡</span>}
                       {(s.warrantyOfServiceId || s.warrantySaleId) && (

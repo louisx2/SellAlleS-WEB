@@ -153,10 +153,12 @@ export function valorDeFicha(s: Pick<Service, 'equipmentBrand' | 'equipmentModel
   return key === 'brand' ? s.equipmentBrand : key === 'model' ? s.equipmentModel : s.equipmentSerial;
 }
 
-/** "#0142": con ceros a la izquierda hasta 4 cifras, para que se lea igual en
- *  la lista, el recibo y el POS. */
-export function caseNumber(n: number): string {
-  return `#${String(n).padStart(4, '0')}`;
+/** "#4B9AEECA": como el número de los tickets, las 8 primeras letras del id de
+ *  la orden. El correlativo (`number`) no se muestra: le diría al cliente
+ *  cuántas órdenes lleva el negocio. Se lee igual en la lista, el recibo, el
+ *  POS y el seguimiento (que ya trae el código hecho). */
+export function caseNumber(idOCodigo: string): string {
+  return `#${idOCodigo.slice(0, 8).toUpperCase()}`;
 }
 
 /** Equipo en una línea: "Apple iPhone 13 Pro Max". */
@@ -197,10 +199,11 @@ export function missingRequired(
 }
 
 /** ¿Se muestra la nota de un chequeo? Sin respuesta, no (escribirla contestaría
- *  «Sí» sin querer). Con «No» o con algo escrito, sí; si no, cuando se abre a mano. */
+ *  «Sí» sin querer). Con algo escrito, sí; si no, solo cuando se pulsa «Escribir
+ *  nota» (contestar «No» ya no la abre sola). */
 export function notaVisible(a: ChecklistAnswer | undefined, abierta: boolean): boolean {
   if (!a) return false;
-  return a.answer === 'no' || !!a.note?.trim() || abierta;
+  return !!a.note?.trim() || abierta;
 }
 
 export const ANSWER_LABEL: Record<ChecklistAnswer['answer'], string> = {
@@ -230,10 +233,10 @@ export function trackingUrl(code: string, empresaSlug: string): string {
 
 /** Mensaje para avisarle al cliente cómo va su orden. A domicilio lleva la
  *  dirección del servicio. */
-export function mensajeDeEstado(s: Pick<Service, 'number' | 'status' | 'equipmentBrand' | 'equipmentModel' | 'total' | 'paymentStatus' | 'staysInShop' | 'isRepair' | 'atCustomer' | 'serviceAddress'>,
+export function mensajeDeEstado(s: Pick<Service, 'id' | 'status' | 'equipmentBrand' | 'equipmentModel' | 'total' | 'paymentStatus' | 'staysInShop' | 'isRepair' | 'atCustomer' | 'serviceAddress'>,
   cliente: string | undefined, negocio: string, enlace?: string): string {
   const ficha = equipmentLabel(s);
-  const sobre = ficha ? `${ficha} (orden ${caseNumber(s.number)})` : `tu orden ${caseNumber(s.number)}`;
+  const sobre = ficha ? `${ficha} (orden ${caseNumber(s.id)})` : `tu orden ${caseNumber(s.id)}`;
   const saludo = cliente ? `Hola ${cliente.split(' ')[0]}` : 'Hola';
   let texto = `${saludo}, te escribimos de ${negocio} sobre ${sobre}: ${customerText(s.status, statusCtx(s))}.`;
   const direccion = s.atCustomer ? s.serviceAddress?.trim() : '';

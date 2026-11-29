@@ -373,7 +373,7 @@ export default function CasoClient() {
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight">Orden {caseNumber(service.number)}</h1>
+            <h1 className="text-2xl font-bold tracking-tight">Orden {caseNumber(service.id)}</h1>
             <StatusBadge status={service.status} ctx={ctx} />
             {service.isQuick && <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Zap className="h-3 w-3" />Atender ahora</span>}
             {isLate(service) && <span className="text-xs font-medium text-destructive">Atrasada</span>}
@@ -386,7 +386,7 @@ export default function CasoClient() {
             <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-900 dark:bg-sky-900/60 dark:text-sky-100">
               <ShieldCheck className="h-3.5 w-3.5" />
               Reingreso por garantía
-              {origen && <> de la <Link className="underline" href={`/services/caso?id=${origen.id}`}>orden {caseNumber(origen.number)}</Link></>}
+              {origen && <> de la <Link className="underline" href={`/services/caso?id=${origen.id}`}>orden {caseNumber(origen.id)}</Link></>}
               {service.warrantySaleId && <> de <Link className="underline" href={`/sales/detail?id=${service.warrantySaleId}`}>una venta</Link></>}
             </p>
           )}
@@ -781,7 +781,7 @@ export default function CasoClient() {
       <Dialog open={closeOpen} onOpenChange={setCloseOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{closeLabel(ctx)} la orden {caseNumber(service.number)}</DialogTitle>
+            <DialogTitle>{closeLabel(ctx)} la orden {caseNumber(service.id)}</DialogTitle>
             <DialogDescription>
               {ctx.staysInShop
                 ? `${service.status === 'not_repaired' ? 'Se entrega sin reparar. ' : esReparacion ? 'Se entrega reparado. ' : ''}Queda registrado quién lo entregó y quién lo retiró.`
@@ -807,7 +807,7 @@ export default function CasoClient() {
       <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>¿Cancelar la orden {caseNumber(service.number)}?</DialogTitle>
+            <DialogTitle>¿Cancelar la orden {caseNumber(service.id)}?</DialogTitle>
             <DialogDescription>
               {parts.length > 0
                 ? `${parts.length === 1

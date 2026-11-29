@@ -11,7 +11,8 @@ import type { ServiceStatus } from '@/lib/types';
 type Seguimiento = {
   negocio: { nombre: string; telefono?: string | null; direccion?: string | null; logo?: string | null };
   caso: {
-    numero: number; estado: ServiceStatus; equipo?: string | null; tipo_equipo?: string | null; cliente?: string;
+    /** El código de la orden (#4B9AEECA). Antes era el correlativo. */
+    numero: string | number; codigo?: string; estado: ServiceStatus; equipo?: string | null; tipo_equipo?: string | null; cliente?: string;
     ingreso: string; prometido?: string | null; listo?: string | null; entregado?: string | null;
     total: number; cobrado: boolean; garantia_hasta?: string | null;
     /** El camino de la orden (antes de Servicios no venían: taller de reparación que se queda). */
@@ -117,7 +118,7 @@ export default function SeguimientoClient() {
 
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
           <p className="text-sm text-slate-500">
-            {caso.cliente ? `Hola ${caso.cliente}, esta es tu ` : 'Tu '}orden {caseNumber(caso.numero)}
+            {caso.cliente ? `Hola ${caso.cliente}, esta es tu ` : 'Tu '}orden {caseNumber(String(caso.codigo ?? caso.numero))}
           </p>
           {conFicha && (
             <p className="mt-1 flex items-center gap-2 font-medium">
@@ -197,7 +198,7 @@ export default function SeguimientoClient() {
             )}
             {wa && (
               <a
-                href={`https://api.whatsapp.com/send?phone=${wa}&text=${encodeURIComponent(`Hola, pregunto por mi orden ${caseNumber(caso.numero)}.`)}`}
+                href={`https://api.whatsapp.com/send?phone=${wa}&text=${encodeURIComponent(`Hola, pregunto por mi orden ${caseNumber(String(caso.codigo ?? caso.numero))}.`)}`}
                 target="_blank" rel="noopener noreferrer"
                 className="flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2.5 text-sm font-medium text-white"
               >
