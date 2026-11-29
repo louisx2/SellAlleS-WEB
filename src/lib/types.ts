@@ -1063,6 +1063,21 @@ export type ServiceType = {
     /** Precio e ITBIS vigentes, del artículo de servicio. */
     price: number;
     itbis: boolean;
+    /** Artículos que lleva (el aceite y el filtro de un cambio de aceite): entran
+     *  solos a la orden como materiales al agregar el servicio. */
+    materiales: ServiceMaterial[];
+};
+
+/** Un artículo que lleva un servicio del catálogo, con su cantidad. */
+export type ServiceMaterial = {
+    productId: string;
+    quantity: number;
+    name: string;
+    price: number;
+    stock: number;
+    tracksStock: boolean;
+    unit: Product['unit'];
+    isActive: boolean;
 };
 
 export type ServiceStatus =

@@ -18,7 +18,7 @@ const MAX_RESULTADOS = 40;
  *  repuestos si está configurada), sin los artículos de servicio. «Pieza» y
  *  «taller» solo en órdenes de reparación; en las demás se dice «material». */
 export function PartPicker({
-  branchId, locationId, suggestedCategoryId, onPick, autoFocus, material = false, enLinea = false,
+  branchId, locationId, suggestedCategoryId, onPick, autoFocus, material = false, enLinea = false, permiteAgotados = false,
 }: {
   branchId?: string;
   locationId?: string;
@@ -31,6 +31,8 @@ export function PartPicker({
   /** La lista va en el flujo, no flotando: para un contenedor con desplazamiento
    *  propio (el panel de Nueva orden), donde una lista flotante quedaría cortada. */
   enLinea?: boolean;
+  /** Deja elegir artículos sin existencias (al configurar lo que lleva un servicio). */
+  permiteAgotados?: boolean;
 }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [q, setQ] = useState('');
@@ -120,11 +122,12 @@ export function PartPicker({
               </p>
             ) : results.map((p) => {
               const agotado = p.tracksStock && p.stock <= 0;
+              const bloqueado = agotado && !permiteAgotados;
               return (
                 <button
                   key={p.id}
                   type="button"
-                  disabled={agotado}
+                  disabled={bloqueado}
                   onClick={() => pick(p)}
                   className="flex w-full items-center justify-between gap-3 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
                 >

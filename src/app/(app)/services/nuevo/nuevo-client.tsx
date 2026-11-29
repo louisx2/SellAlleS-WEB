@@ -27,7 +27,7 @@ import { PartPicker } from '@/components/taller/part-picker';
 import {
   FichaPicker, SELECT_CLASS, copiaDeFicha, fichaNueva, fichaVacia, tipoIdDeFicha, type FichaValue,
 } from '@/components/taller/ficha-picker';
-import { LineasNuevas, type LineaNueva } from '@/components/taller/lineas-nuevas';
+import { LineasNuevas, faltaMaterial, totalMateriales, type LineaNueva } from '@/components/taller/lineas-nuevas';
 import { abrirCobroDelCaso } from '@/components/taller/cobrar';
 import { subirFotoDelCaso } from '@/components/taller/fotos';
 import { useAuth } from '@/context/auth-provider';
@@ -200,7 +200,7 @@ export default function NuevoIngresoClient() {
   const catalog = useMemo(
     () => config.catalog
       .filter((s) => s.isActive && s.productId && sirvePara(s, tipo?.id))
-      .map((s) => (enGarantia ? { ...s, price: 0 } : s)),
+      .map((s) => (enGarantia ? { ...s, price: 0, materiales: s.materiales.map((m) => ({ ...m, price: 0 })) } : s)),
     [config.catalog, tipo?.id, enGarantia],
   );
   const catalogById = useMemo(() => new Map(catalog.map((s) => [s.id, s])), [catalog]);
@@ -230,7 +230,8 @@ export default function NuevoIngresoClient() {
   // La pieza, como en la reparación rápida: solo al atender ahora una ficha de reparación.
   const muestraPieza = ahora && esReparacion;
   const pieza = muestraPieza ? part : null;
-  const total = lineas.reduce((a, l) => a + l.price, 0) + (pieza && !enGarantia ? pieza.price * partQty : 0);
+  const total = lineas.reduce((a, l) => a + l.price, 0) + totalMateriales(lineas)
+    + (pieza && !enGarantia ? pieza.price * partQty : 0);
   const ofreceCobro = ahora && !enGarantia && total > 0;
 
   const elegirCliente = (c: Customer | null) => {
@@ -271,6 +272,8 @@ export default function NuevoIngresoClient() {
     if (atCustomer && !orden.service_address) return 'Escribe la dirección del servicio.';
     if (esReparacion && !ahora && estimate.trim() && !(Number(estimate) >= 0)) return 'El presupuesto no es un número válido.';
     if (pieza && pieza.tracksStock && partQty > pieza.stock) return `Solo quedan ${formatQuantity(pieza.stock, pieza.unit)} de ${pieza.name}.`;
+    const falta = faltaMaterial(lineas);
+    if (falta) return falta;
     const missing = missingRequired(checks, answers, ahora);
     if (missing) return `Falta el chequeo «${missing.label}».`;
     return null;
@@ -353,6 +356,13 @@ export default function NuevoIngresoClient() {
       quantity: 1, price: Math.round(l.price * 100) / 100, kind: 'labor', service_type_id: l.serviceTypeId,
     }));
     const rows: Record<string, unknown>[] = [...labor];
+    // Lo que lleva cada servicio, como materiales/piezas con su precio.
+    for (const l of lineas) for (const m of l.materiales) {
+      rows.push({
+        id: crypto.randomUUID(), service_id: data.id, product_id: m.productId, quantity: m.quantity,
+        price: m.price, kind: 'part', service_type_id: null,
+      });
+    }
     if (pieza) {
       rows.push({
         id: crypto.randomUUID(), service_id: data.id, product_id: pieza.id, quantity: partQty,
