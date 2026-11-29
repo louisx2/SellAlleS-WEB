@@ -151,7 +151,7 @@ export function ChecklistTab({ config, canEdit }: { config: TallerConfig; canEdi
               aria-label="Nuevo chequeo"
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="Ej.: Faltan teclas, Face ID funciona, Luces…"
+              placeholder="Algo que se revisa al llegar: Llegó completo, Tiene golpes o rayones, Funciona…"
             />
             <Button type="submit" disabled={busy || !label.trim()}><Plus className="mr-1 h-4 w-4" />Agregar</Button>
           </form>

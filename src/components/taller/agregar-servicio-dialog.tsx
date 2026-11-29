@@ -10,6 +10,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase/client';
 import { formatCurrency } from '@/lib/utils';
+import { formatQuantity } from '@/lib/units';
 import type { ServiceType, Staff } from '@/lib/types';
 import { SELECT_CLASS } from './ficha-picker';
 import { PersonasCasillas } from './personas-linea-dialog';
@@ -36,9 +37,15 @@ export function AgregarServicioDialog({ serviceId, catalog, staff, defaultStaffI
   );
   const [busy, setBusy] = useState(false);
   const st = catalog.find((s) => s.id === serviceTypeId);
+  const materiales = st?.materiales.filter((m) => m.isActive) ?? [];
 
   const save = async () => {
     if (!st?.productId) return;
+    const falta = materiales.find((m) => m.tracksStock && m.quantity > m.stock);
+    if (falta) {
+      toast({ title: `Solo quedan ${formatQuantity(falta.stock, falta.unit)} de ${falta.name}`, description: 'Agrégalo sin ese artículo o ajusta la cantidad en el catálogo.', variant: 'destructive' });
+      return;
+    }
     setBusy(true);
     // El id sale de aquí para poner a las personas en esta línea.
     const id = crypto.randomUUID();
@@ -46,6 +53,16 @@ export function AgregarServicioDialog({ serviceId, catalog, staff, defaultStaffI
       id, service_id: serviceId, product_id: st.productId, quantity: 1,
       price: enGarantia ? 0 : st.price, kind: 'labor', service_type_id: st.id,
     });
+    // Lo que lleva el servicio entra como materiales/piezas (se pueden quitar en la orden).
+    const { error: matError } = error || !materiales.length ? { error: null } : await supabase.from('service_items').insert(
+      materiales.map((m) => ({
+        service_id: serviceId, product_id: m.productId, quantity: m.quantity,
+        price: enGarantia ? 0 : m.price, kind: 'part', service_type_id: null,
+      })),
+    );
+    if (matError) {
+      toast({ title: 'El servicio se agregó, pero no los artículos que lleva', description: matError.message, variant: 'destructive' });
+    }
     if (error) {
       setBusy(false);
       toast({ title: 'No se pudo agregar el servicio', description: error.message, variant: 'destructive' });
@@ -94,6 +111,17 @@ export function AgregarServicioDialog({ serviceId, catalog, staff, defaultStaffI
                 ))}
               </select>
             </div>
+            {materiales.length > 0 && (
+              <div className="rounded-md bg-muted/40 p-2 text-sm">
+                <p className="text-xs text-muted-foreground">También agrega lo que lleva:</p>
+                {materiales.map((m) => (
+                  <p key={m.productId}>
+                    {m.name} × {formatQuantity(m.quantity, m.unit)}
+                    <span className="text-xs text-muted-foreground"> · {formatCurrency(enGarantia ? 0 : m.price * m.quantity)}</span>
+                  </p>
+                ))}
+              </div>
+            )}
             <fieldset>
               <legend className="mb-1.5 text-sm font-medium">Lo hace</legend>
               <PersonasCasillas staff={staff} value={staffIds} onChange={setStaffIds} />

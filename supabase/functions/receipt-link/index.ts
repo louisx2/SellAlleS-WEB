@@ -27,10 +27,13 @@
 // comparte el recibo de un abono (cobranza en la calle, Motopréstamos 3B): mismos
 // dos pasos, su propia carpeta y su enlace en `receipt_links` sin venta. Sin
 // `abono`, el camino de la venta no cambia.
+//
+// Con `servicio` (el id de una orden de Servicios) comparte su recibo de
+// recepción: igual que el abono, con su carpeta y `receipt_links.service_id`.
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import {
-  abonoValido, DIAS_RECIBO, diasDeValidez, documentoValido, NOMBRE_RECIBO, nombreDeDescarga, rutaDelDocumento,
-  rutaDelRecibo,
+  abonoValido, DIAS_RECEPCION, DIAS_RECIBO, diasDeValidez, documentoValido, NOMBRE_RECEPCION, NOMBRE_RECIBO,
+  nombreDeDescarga, rutaDelDocumento, rutaDelRecibo, rutaDeRecepcion, servicioValido,
 } from '../_shared/documentos.ts';
 
 const cors = {
@@ -169,6 +172,90 @@ async function reciboDeAbono(
   });
 }
 
+/** El recibo de recepción de una orden de Servicios: comprueba que la orden es
+ *  de la empresa y no está cancelada, y da la subida o el enlace corto. */
+async function reciboDeRecepcion(
+  admin: Admin,
+  userId: string,
+  perfil: { is_super_admin: boolean | null; company_id: string | null },
+  serviceId: string,
+  paso: 'subida' | 'enlace',
+): Promise<Response> {
+  const { data: orden } = await admin
+    .from('services')
+    .select('id, company_id, status')
+    .eq('id', serviceId)
+    .maybeSingle();
+  if (!orden) return json(404, { error: 'Orden no encontrada.' });
+  if (perfil.is_super_admin !== true && perfil.company_id !== orden.company_id) {
+    return json(403, { error: 'No tienes permiso para acceder a esta orden.' });
+  }
+  if (orden.status === 'cancelled') return json(409, { error: 'Esta orden fue cancelada.' });
+
+  const ruta = rutaDeRecepcion(orden.company_id, orden.id);
+
+  if (paso === 'subida') {
+    const { data: subida, error: upErr } = await admin.storage
+      .from('comprobantes')
+      .createSignedUploadUrl(ruta, { upsert: true });
+    if (upErr || !subida) {
+      console.error('Fallo creando la URL de subida del recibo de recepción:', upErr?.message);
+      return json(502, { error: `No se pudo preparar la subida: ${upErr?.message ?? 'desconocido'}` });
+    }
+    return json(200, { ok: true, ruta, uploadToken: subida.token });
+  }
+
+  const { data: empresa } = await admin
+    .from('companies')
+    .select('name, link_slug')
+    .eq('id', orden.company_id)
+    .maybeSingle();
+  const empresaSlug = empresa?.link_slug?.trim() || slug(empresa?.name);
+  const vence = new Date(Date.now() + DIAS_RECEPCION * 24 * 60 * 60 * 1000);
+
+  // Reenviar el mismo recibo renueva el plazo y conserva la dirección.
+  const { data: existente } = await admin
+    .from('receipt_links')
+    .select('code')
+    .eq('storage_path', ruta)
+    .gt('expires_at', new Date().toISOString())
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  let code = existente?.code as string | undefined;
+  if (code) {
+    const { error: renErr } = await admin.from('receipt_links').update({ expires_at: vence.toISOString() }).eq('code', code);
+    if (renErr) return json(502, { error: `No se pudo renovar el enlace: ${renErr.message}` });
+  }
+  for (let intento = 0; intento < 3 && !code; intento++) {
+    const candidato = codigoNuevo();
+    const { error: insErr } = await admin.from('receipt_links').insert({
+      code: candidato,
+      service_id: orden.id,
+      company_id: orden.company_id,
+      company_slug: empresaSlug,
+      storage_path: ruta,
+      download_name: NOMBRE_RECEPCION,
+      expires_at: vence.toISOString(),
+      created_by: userId,
+    });
+    if (!insErr) code = candidato;
+    else if (insErr.code !== '23505') {
+      console.error('Fallo guardando el enlace del recibo de recepción:', insErr.message);
+      return json(502, { error: `No se pudo generar el enlace: ${insErr.message}` });
+    }
+  }
+  if (!code) return json(502, { error: 'No se pudo generar el enlace. Intenta de nuevo.' });
+
+  return json(200, {
+    ok: true,
+    ruta,
+    url: `${BASE_ENLACE}/${empresaSlug}/c/${code}`,
+    diasValidez: DIAS_RECEPCION,
+    venceEl: vence.toISOString(),
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json(405, { error: 'Metodo no permitido.' });
@@ -200,6 +287,13 @@ Deno.serve(async (req) => {
       const abono = abonoValido(body.abono);
       if (!abono) return json(400, { error: 'Abono no válido.' });
       return await reciboDeAbono(admin, caller.user.id, perfil, abono, body?.paso === 'enlace' ? 'enlace' : 'subida');
+    }
+
+    // Recibo de recepción de una orden de Servicios: otro camino, la venta no se toca.
+    if (body?.servicio !== undefined) {
+      const serviceId = servicioValido(body.servicio);
+      if (!serviceId) return json(400, { error: 'Orden no válida.' });
+      return await reciboDeRecepcion(admin, caller.user.id, perfil, serviceId, body?.paso === 'enlace' ? 'enlace' : 'subida');
     }
 
     const saleId = body?.saleId;

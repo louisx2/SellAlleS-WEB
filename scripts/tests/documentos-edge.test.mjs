@@ -13,6 +13,10 @@ import {
   asuntoDelCorreo,
   tituloDelCorreo,
   adjuntoDelCorreo,
+  rutaDeRecepcion,
+  servicioValido,
+  DIAS_RECEPCION,
+  NOMBRE_RECEPCION,
 } from '../../supabase/functions/_shared/documentos.ts';
 
 test('sin documento o con uno desconocido es la factura', () => {
@@ -92,4 +96,18 @@ test('abono válido: tipo préstamo o venta y un uuid; si no, nada', () => {
   assert.equal(abonoValido({ tipo: 'prestamo', paymentId: 'x' }), null);
   assert.equal(abonoValido(undefined), null);
   assert.equal(abonoValido('prestamo'), null);
+});
+
+test('recibo de recepción: su carpeta, su nombre y 30 días', () => {
+  assert.equal(rutaDeRecepcion('emp', 'ord'), 'emp/servicios/ord.pdf');
+  assert.equal(NOMBRE_RECEPCION, 'recibo-de-recepcion.pdf');
+  assert.equal(DIAS_RECEPCION, 30);
+});
+
+test('servicioValido: solo un uuid', () => {
+  const id = '6d40d2eb-1e6f-4802-b5f8-27f5f8112daf';
+  assert.equal(servicioValido(id), id);
+  assert.equal(servicioValido('../otra-empresa'), null);
+  assert.equal(servicioValido(undefined), null);
+  assert.equal(servicioValido(42), null);
 });

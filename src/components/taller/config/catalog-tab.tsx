@@ -10,13 +10,15 @@ import { Badge } from '@/components/ui/badge';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
-import { Pencil, Plus } from 'lucide-react';
+import { Pencil, Plus, Trash } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useCategories } from '@/context/category-provider';
 import { supabase } from '@/lib/supabase/client';
 import { formatCurrency } from '@/lib/utils';
-import type { ServiceType } from '@/lib/types';
+import { formatQuantity } from '@/lib/units';
+import type { Product, ServiceMaterial, ServiceType } from '@/lib/types';
 import type { TallerConfig } from '../use-taller-config';
+import { PartPicker } from '../part-picker';
 
 const NINGUNO = 'none';
 
@@ -24,7 +26,7 @@ const NINGUNO = 'none';
 const SELECT_CLASS =
   'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-type Comision = 'persona' | 'porcentaje' | 'monto';
+type Comision = 'persona' | 'porcentaje' | 'monto' | 'ninguna';
 type Articulo = { id: string; name: string; price: number; esServicio: boolean };
 
 type Draft = {
@@ -44,6 +46,8 @@ type Draft = {
   esServicio: boolean;
   /** Artículo existente que se usa como servicio (solo al crear o sin artículo). */
   linkProduct?: Articulo;
+  /** Artículos que lleva el servicio, con su cantidad (texto mientras se escribe). */
+  materiales: (ServiceMaterial & { qtyText: string })[];
   isActive: boolean;
 };
 
@@ -51,7 +55,21 @@ const COMISIONES: [Comision, string][] = [
   ['persona', '% de la persona'],
   ['porcentaje', 'Un % de este servicio'],
   ['monto', 'Un monto fijo (RD$)'],
+  ['ninguna', 'Ninguna: este servicio no paga comisión'],
 ];
+
+/** Cómo se guardó la comisión. «Ninguna» se guarda como 0 % propio del servicio,
+ *  que pisa el % de la persona. */
+function comisionDe(s?: ServiceType): Comision {
+  if (s?.commissionAmount != null) return s.commissionAmount === 0 ? 'ninguna' : 'monto';
+  if (s?.commissionRate != null) return s.commissionRate === 0 ? 'ninguna' : 'porcentaje';
+  return 'persona';
+}
+
+const materialDe = (p: Product): ServiceMaterial => ({
+  productId: p.id, quantity: 1, name: p.name, price: p.price, stock: p.stock,
+  tracksStock: p.tracksStock, unit: p.unit, isActive: true,
+});
 
 export function CatalogTab({ config, canEdit }: { config: TallerConfig; canEdit: boolean }) {
   const { toast } = useToast();
@@ -77,11 +95,12 @@ export function CatalogTab({ config, canEdit }: { config: TallerConfig; canEdit:
       partCategoryId: s?.partCategoryId ?? NINGUNO,
       warrantyDays: s?.warrantyDays?.toString() ?? '',
       durationMin: s?.durationMin?.toString() ?? '',
-      comision: s?.commissionAmount != null ? 'monto' : s?.commissionRate != null ? 'porcentaje' : 'persona',
-      comisionValor: (s?.commissionAmount ?? s?.commissionRate)?.toString() ?? '',
+      comision: comisionDe(s),
+      comisionValor: comisionDe(s) === 'ninguna' ? '' : (s?.commissionAmount ?? s?.commissionRate)?.toString() ?? '',
       repeatEveryDays: s?.repeatEveryDays?.toString() ?? '',
       atCustomerDefault: s?.atCustomerDefault ?? false,
       esServicio: true,
+      materiales: (s?.materiales ?? []).map((m) => ({ ...m, qtyText: String(m.quantity) })),
       isActive: s?.isActive ?? true,
     });
   };
@@ -136,15 +155,18 @@ export function CatalogTab({ config, canEdit }: { config: TallerConfig; canEdit:
       return;
     }
     const cv = Number(draft.comisionValor);
-    if (draft.comision !== 'persona') {
+    if (draft.comision === 'porcentaje' || draft.comision === 'monto') {
       const mal = draft.comisionValor.trim() === '' || !Number.isFinite(cv) || cv < 0 || (draft.comision === 'porcentaje' && cv > 100);
       if (mal) {
         toast({ title: draft.comision === 'porcentaje' ? 'La comisión va de 0 a 100 %' : 'Escribe el monto de la comisión', variant: 'destructive' });
         return;
       }
     }
+    const materiales = draft.materiales.map((m) => ({ ...m, quantity: Number(m.qtyText) }));
+    const malo = materiales.find((m) => !Number.isFinite(m.quantity) || m.quantity <= 0);
+    if (malo) { toast({ title: `Escribe la cantidad de ${malo.name}`, variant: 'destructive' }); return; }
     setSaving(true);
-    const { error } = await supabase.rpc('taller_guardar_servicio', {
+    const { data: guardado, error } = await supabase.rpc('taller_guardar_servicio', {
       p: {
         id: draft.id ?? null,
         branch_id: config.branchId,
@@ -159,7 +181,7 @@ export function CatalogTab({ config, canEdit }: { config: TallerConfig; canEdit:
         position: draft.id ? undefined : config.catalog.length,
         duration_min: draft.durationMin.trim() === '' ? null : Number(draft.durationMin),
         // Nunca los dos a la vez (lo exige la base).
-        commission_rate: draft.comision === 'porcentaje' ? cv : null,
+        commission_rate: draft.comision === 'porcentaje' ? cv : draft.comision === 'ninguna' ? 0 : null,
         commission_amount: draft.comision === 'monto' ? cv : null,
         repeat_every_days: draft.repeatEveryDays.trim() === '' ? null : Number(draft.repeatEveryDays),
         at_customer_default: draft.atCustomerDefault,
@@ -167,8 +189,33 @@ export function CatalogTab({ config, canEdit }: { config: TallerConfig; canEdit:
         link_product_id: usarExistente ? draft.linkProduct?.id ?? null : null,
       },
     });
+    if (error) {
+      setSaving(false);
+      toast({ title: 'No se pudo guardar', description: error.message, variant: 'destructive' });
+      return;
+    }
+    // Lo que lleva: se reemplaza entero (son pocas filas), solo si cambió.
+    const stId = (guardado as { id?: string } | null)?.id ?? draft.id;
+    const antes = config.catalog.find((c) => c.id === stId)?.materiales ?? [];
+    const cambio = antes.length !== materiales.length
+      || antes.some((m, i) => m.productId !== materiales[i].productId || m.quantity !== materiales[i].quantity);
+    if (stId && cambio) {
+      const { error: delError } = await supabase.from('service_type_products').delete().eq('service_type_id', stId);
+      const { error: insError } = delError || !materiales.length ? { error: null } : await supabase.from('service_type_products').insert(
+        materiales.map((m, i) => ({
+          service_type_id: stId, product_id: m.productId,
+          quantity: Math.round(m.quantity * 1000) / 1000, position: i,
+        })),
+      );
+      const fallo = delError ?? insError;
+      if (fallo) {
+        setSaving(false);
+        toast({ title: 'El servicio se guardó, pero no los artículos que lleva', description: fallo.message, variant: 'destructive' });
+        config.reload();
+        return;
+      }
+    }
     setSaving(false);
-    if (error) { toast({ title: 'No se pudo guardar', description: error.message, variant: 'destructive' }); return; }
     toast({ title: draft.id ? 'Servicio actualizado' : 'Servicio creado' });
     close();
     config.reload();
@@ -212,13 +259,18 @@ export function CatalogTab({ config, canEdit }: { config: TallerConfig; canEdit:
                 {typeName(s.equipmentTypeId) ? ` · ${typeName(s.equipmentTypeId)}` : ''}
                 {categoryName(s.partCategoryId) ? ` · piezas: ${categoryName(s.partCategoryId)}` : ''}
                 {s.durationMin ? ` · ${s.durationMin} min` : ''}
-                {s.commissionAmount != null
-                  ? ` · comisión ${formatCurrency(s.commissionAmount)}`
+                {comisionDe(s) === 'ninguna' ? ' · sin comisión'
+                  : s.commissionAmount != null ? ` · comisión ${formatCurrency(s.commissionAmount)}`
                   : s.commissionRate != null ? ` · comisión ${s.commissionRate}%` : ''}
                 {s.repeatEveryDays ? ` · volver cada ${s.repeatEveryDays} días` : ''}
                 {s.atCustomerDefault ? ' · a domicilio' : ''}
                 {s.warrantyDays ? ` · garantía ${s.warrantyDays} días` : ''}
               </p>
+              {s.materiales.length > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Lleva: {s.materiales.map((m) => `${m.name} × ${formatQuantity(m.quantity, m.unit)}`).join(', ')}
+                </p>
+              )}
             </div>
             {canEdit && (
               <Button variant="ghost" size="icon" aria-label={`Editar ${s.name}`} onClick={() => open(s)}><Pencil className="h-4 w-4" /></Button>
@@ -274,7 +326,7 @@ export function CatalogTab({ config, canEdit }: { config: TallerConfig; canEdit:
                     {t}
                   </label>
                 ))}
-                {draft.comision !== 'persona' && (
+                {(draft.comision === 'porcentaje' || draft.comision === 'monto') && (
                   <Input
                     aria-label={draft.comision === 'porcentaje' ? 'Porcentaje de comisión' : 'Monto de comisión'}
                     inputMode="decimal" className="max-w-[10rem]" value={draft.comisionValor}
@@ -282,6 +334,51 @@ export function CatalogTab({ config, canEdit }: { config: TallerConfig; canEdit:
                     placeholder={draft.comision === 'porcentaje' ? '10' : '200'}
                   />
                 )}
+              </fieldset>
+              <fieldset className="space-y-2 rounded-md border p-3">
+                <legend className="px-1 text-sm font-medium">Artículos que lleva (opcional)</legend>
+                <p className="text-xs text-muted-foreground">
+                  Se agregan solos a la orden con su precio y descuentan existencias. Ej.: un cambio
+                  de aceite lleva 4 cuartos de aceite y el filtro. En cada orden se pueden cambiar.
+                </p>
+                {draft.materiales.map((m, i) => (
+                  <div key={m.productId} className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm">{m.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {formatCurrency(m.price)} c/u{m.tracksStock ? ` · quedan ${formatQuantity(m.stock, m.unit)}` : ''}
+                        {!m.isActive ? ' · inactivo' : ''}
+                      </p>
+                    </div>
+                    <Input
+                      aria-label={`Cantidad de ${m.name}`} inputMode="decimal" className="h-8 w-20 text-right"
+                      value={m.qtyText}
+                      onChange={(e) => setDraft({
+                        ...draft,
+                        materiales: draft.materiales.map((x, j) => (j === i ? { ...x, qtyText: e.target.value.replace(/[^\d.]/g, '') } : x)),
+                      })}
+                    />
+                    <Button
+                      type="button" variant="ghost" size="icon" className="h-8 w-8 text-destructive" aria-label={`Quitar ${m.name}`}
+                      onClick={() => setDraft({ ...draft, materiales: draft.materiales.filter((_, j) => j !== i) })}
+                    >
+                      <Trash className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ))}
+                <PartPicker
+                  branchId={config.branchId}
+                  suggestedCategoryId={draft.partCategoryId === NINGUNO ? undefined : draft.partCategoryId}
+                  material enLinea permiteAgotados
+                  onPick={(p) => {
+                    if (p.id === (draft.linkProduct?.id ?? editingProductId)) {
+                      toast({ title: 'Ese es el artículo del servicio', description: 'Elige los materiales o piezas que lleva.', variant: 'destructive' });
+                      return;
+                    }
+                    if (draft.materiales.some((m) => m.productId === p.id)) return;
+                    setDraft({ ...draft, materiales: [...draft.materiales, { ...materialDe(p), qtyText: '1' }] });
+                  }}
+                />
               </fieldset>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
@@ -317,8 +414,14 @@ export function CatalogTab({ config, canEdit }: { config: TallerConfig; canEdit:
                         if (!e.target.checked) setDraft({ ...draft, linkProduct: undefined });
                       }}
                     />
-                    Usar un artículo que ya existe
+                    Este servicio ya existe como artículo en Inventario
                   </label>
+                  {!usarExistente && (
+                    <p className="text-xs text-muted-foreground">
+                      Se cobra con ese artículo en vez de crear uno nuevo. Para lo que el servicio
+                      gasta (aceite, filtro…) usa «Artículos que lleva».
+                    </p>
+                  )}
                   {usarExistente && (draft.linkProduct ? (
                     <p className="text-sm">
                       {draft.linkProduct.name} · {formatCurrency(draft.linkProduct.price)}{' '}

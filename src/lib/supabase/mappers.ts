@@ -728,7 +728,9 @@ export const saleItemToRow = (item: CartItem, saleId: string) => ({
 });
 
 // ---------- Taller (services) ----------
-// Para leer un servicio del catálogo con su artículo: select('*, products(price, itbis)').
+// Para leer un servicio del catálogo con su artículo y lo que lleva: select(SERVICE_TYPE_SELECT).
+export const SERVICE_TYPE_SELECT =
+  '*, products(price, itbis), service_type_products(product_id, quantity, position, products(name, price, stock, tracks_stock, unit, is_active))';
 export const rowToServiceType = (r: any): import('@/lib/types').ServiceType => ({
   id: r.id,
   name: r.name,
@@ -748,6 +750,19 @@ export const rowToServiceType = (r: any): import('@/lib/types').ServiceType => (
   position: Number(r.position ?? 0),
   price: Number(r.products?.price ?? r.base_price ?? 0),
   itbis: !!r.products?.itbis,
+  materiales: [...(r.service_type_products ?? [])]
+    .sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
+    .filter((m: any) => m.products)
+    .map((m: any) => ({
+      productId: m.product_id,
+      quantity: Number(m.quantity ?? 1),
+      name: m.products.name,
+      price: Number(m.products.price ?? 0),
+      stock: Number(m.products.stock ?? 0),
+      tracksStock: m.products.tracks_stock !== false,
+      unit: normalizeUnitCode(m.products.unit),
+      isActive: m.products.is_active !== false,
+    })),
 });
 
 export const rowToEquipmentType = (r: any): import('@/lib/types').EquipmentType => ({

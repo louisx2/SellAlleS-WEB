@@ -111,7 +111,7 @@ export default function CasoClient() {
       const { data: o } = await supabase.from('services').select('id, number').eq('id', s.warrantyOfServiceId).maybeSingle();
       setOrigen(o ? { id: o.id, number: Number(o.number) } : null);
     }
-    // Las notas de la ficha guardada del cliente («muerde», «alérgico a…»).
+    // Las notas de la ficha guardada del cliente.
     if (s.subjectId) {
       const { data: f } = await supabase.from('customer_subjects').select('notes').eq('id', s.subjectId).maybeSingle();
       setFichaNotas(f?.notes?.trim() || null);

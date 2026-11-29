@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { StickyNote } from 'lucide-react';
+import { Plus, StickyNote } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase/client';
 import { rowToCustomerSubject } from '@/lib/supabase/mappers';
@@ -25,9 +25,14 @@ export type FichaNueva = {
   notes: string;
 };
 
-/** Qué se atiende: nada, una ficha guardada del cliente o una ficha nueva. Una
- *  ficha guardada puede traer cambios para esta orden (la guardada no cambia). */
-export type FichaValue = { mode: 'none' } | { mode: 'saved'; subject: CustomerSubject } | FichaNueva;
+/** Qué se atiende: sin ficha (el servicio es a la persona o al lugar), una ficha
+ *  guardada del cliente o una ficha nueva. Una ficha guardada puede traer cambios
+ *  para esta orden (la guardada no cambia). `lugar` solo distingue los dos botones
+ *  sin ficha: en la orden no se guarda (lo que cuenta es «A domicilio»). */
+export type FichaValue =
+  | { mode: 'none'; lugar?: boolean }
+  | { mode: 'saved'; subject: CustomerSubject }
+  | FichaNueva;
 
 export const fichaNueva = (equipmentTypeId = ''): FichaNueva =>
   ({ mode: 'new', equipmentTypeId, brand: '', model: '', serial: '', details: {}, notes: '' });
@@ -70,20 +75,24 @@ export function etiquetaDeFicha(s: Campos, tipo?: Pick<EquipmentType, 'name'>): 
 
 /** Una opción de «Qué se atiende» como botón redondo; el radio queda oculto pero
  *  sigue ahí, para el teclado y el lector de pantalla. */
-function Opcion({ name, checked, onSelect, title, notas }: {
-  name: string; checked: boolean; onSelect: () => void; title: string;
-  /** La ficha guardada tiene notas («muerde», «alérgico a…»). */
+function Opcion({ name, checked, onSelect, children, notas, ayudaRaton, soloIcono }: {
+  name: string; checked: boolean; onSelect: () => void; children: React.ReactNode;
+  /** La ficha guardada tiene notas. */
   notas?: boolean;
+  /** Texto al pasar el ratón (para el botón que es solo un ícono). */
+  ayudaRaton?: string;
+  soloIcono?: boolean;
 }) {
   return (
-    <label className={cn(
-      'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors',
+    <label title={ayudaRaton} className={cn(
+      'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border py-1.5 text-sm transition-colors',
+      soloIcono ? 'px-2.5' : 'px-3',
       // Anillo solo con el teclado (no tras un clic), sobre el color del fondo.
       'ring-offset-background has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2',
       checked ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted',
     )}>
       <input type="radio" name={name} checked={checked} onChange={onSelect} className="sr-only" />
-      <span className="min-w-0 break-words font-medium">{title}</span>
+      <span className="inline-flex min-w-0 items-center break-words font-medium">{children}</span>
       {notas && (
         <>
           <StickyNote className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -159,39 +168,72 @@ export function FichaPicker({ customerId, types, value, onChange, allowNone = tr
     );
   }
 
-  // La ayuda de la opción elegida, en una sola línea debajo de los botones.
-  const ayuda = value.mode === 'none' ? (allowNone ? 'El servicio es a la persona o al lugar' : undefined)
+  const conFicha = value.mode === 'saved' || value.mode === 'new';
+  const nueva = () => fichaNueva(types.length === 1 ? types[0].id : '');
+  // «Usar ficha»: la más reciente del cliente (se cambia en la fila de abajo) o,
+  // si no tiene, una nueva.
+  const usarFicha = () => {
+    if (conFicha) return;
+    const reciente = fichas[fichas.length - 1];
+    onChange(reciente ? { mode: 'saved', subject: reciente } : nueva());
+  };
+
+  // La ayuda de la opción elegida, en una sola línea debajo de su fila.
+  const ayuda = value.mode === 'none'
+    ? (!allowNone ? undefined
+      : value.lugar ? 'El servicio se hace en un lugar: se marca «A domicilio» para anotar la dirección.'
+      : 'El servicio se le hace a la persona: no trae nada que dejar ni registrar.')
     : value.mode === 'saved' ? typeById.get(value.subject.equipmentTypeId ?? '')?.name
-    : customerId ? 'Queda guardada en el cliente para la próxima vez' : 'Sin cliente, queda solo en esta orden';
+    : customerId ? 'Ficha nueva: queda guardada en el cliente para la próxima vez.' : 'Ficha nueva: sin cliente, queda solo en esta orden.';
 
   return (
     <div className="space-y-3">
-      <div className="space-y-1.5">
-        <div role="radiogroup" aria-label="Qué se atiende" className="flex flex-wrap gap-2">
-          {allowNone && (
-            <Opcion name={name} checked={value.mode === 'none'} onSelect={() => onChange({ mode: 'none' })} title="Nada" />
-          )}
-          {fichas.map((s) => (
-            <Opcion
-              key={s.id} name={name}
-              checked={value.mode === 'saved' && value.subject.id === s.id}
-              onSelect={() => onChange({ mode: 'saved', subject: s })}
-              title={etiquetaDeFicha(s, typeById.get(s.equipmentTypeId ?? ''))}
-              notas={!!s.notes?.trim()}
-            />
-          ))}
-          {types.length > 0 && (
-            <Opcion
-              name={name} checked={value.mode === 'new'}
-              onSelect={() => { if (value.mode !== 'new') onChange(fichaNueva(types.length === 1 ? types[0].id : '')); }}
-              title="+ Nueva ficha"
-            />
-          )}
+      {allowNone && (
+        <div className="space-y-1.5">
+          <div role="radiogroup" aria-label="Qué se atiende" className="flex flex-wrap gap-2">
+            <Opcion name={name} checked={value.mode === 'none' && !value.lugar} onSelect={() => onChange({ mode: 'none' })}>
+              A la persona
+            </Opcion>
+            <Opcion name={name} checked={value.mode === 'none' && !!value.lugar} onSelect={() => onChange({ mode: 'none', lugar: true })}>
+              Al lugar
+            </Opcion>
+            <Opcion name={name} checked={conFicha} onSelect={usarFicha}>
+              Usar ficha{fichas.length > 0 && !conFicha ? ` (${fichas.length})` : ''}
+            </Opcion>
+          </div>
+          {!conFicha && ayuda && <p className="text-xs text-muted-foreground">{ayuda}</p>}
         </div>
-        {ayuda && <p className="text-xs text-muted-foreground">{ayuda}</p>}
-        {loading && <p className="text-sm text-muted-foreground">Buscando las fichas del cliente…</p>}
-        {error && <p className="text-sm text-destructive">No se pudieron leer las fichas del cliente: {error}</p>}
-      </div>
+      )}
+
+      {/* Las fichas del cliente y el + para una nueva (en garantía, siempre). */}
+      {(conFicha || !allowNone) && (
+        <div className="space-y-1.5">
+          <div role="radiogroup" aria-label="Ficha" className="flex flex-wrap gap-2">
+            {fichas.map((s) => (
+              <Opcion
+                key={s.id} name={`${name}-ficha`}
+                checked={value.mode === 'saved' && value.subject.id === s.id}
+                onSelect={() => onChange({ mode: 'saved', subject: s })}
+                notas={!!s.notes?.trim()}
+              >
+                {etiquetaDeFicha(s, typeById.get(s.equipmentTypeId ?? ''))}
+              </Opcion>
+            ))}
+            {types.length > 0 && (
+              <Opcion
+                name={`${name}-ficha`} checked={value.mode === 'new'} soloIcono ayudaRaton="Nueva ficha"
+                onSelect={() => { if (value.mode !== 'new') onChange(nueva()); }}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span className="sr-only">Nueva ficha</span>
+              </Opcion>
+            )}
+          </div>
+          {conFicha && ayuda && <p className="text-xs text-muted-foreground">{ayuda}</p>}
+          {loading && <p className="text-sm text-muted-foreground">Buscando las fichas del cliente…</p>}
+          {error && <p className="text-sm text-destructive">No se pudieron leer las fichas del cliente: {error}</p>}
+        </div>
+      )}
 
       {value.mode === 'saved' && value.subject.notes && (
         <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
@@ -243,8 +285,9 @@ export function FichaPicker({ customerId, types, value, onChange, allowNone = tr
           <Label htmlFor={`${name}-notas`}>Notas de la ficha (opcional)</Label>
           <Input
             id={`${name}-notas`} value={value.notes} onChange={(e) => onChange({ ...value, notes: e.target.value })}
-            placeholder="«Muerde», «alérgico a…», «llamar antes de ir»"
+            placeholder="Algo que haya que tener en cuenta cada vez que se atienda"
           />
+          <p className="text-xs text-muted-foreground">Quedan guardadas con la ficha y salen en cada orden nueva de esta ficha.</p>
         </div>
       )}
     </div>

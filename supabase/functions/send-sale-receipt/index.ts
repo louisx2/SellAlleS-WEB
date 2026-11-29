@@ -1,5 +1,5 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import { adjuntoDelCorreo, asuntoDelCorreo, documentoValido, tituloDelCorreo } from '../_shared/documentos.ts';
+import { adjuntoDelCorreo, asuntoDelCorreo, documentoValido, NOMBRE_RECEPCION, servicioValido, tituloDelCorreo } from '../_shared/documentos.ts';
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -52,6 +52,67 @@ async function sendEmailWithAttachment(to: string, subject: string, html: string
   }
 }
 
+/** Escapa lo que escribió el usuario (nombres) antes de meterlo en el HTML. */
+function esc(texto: string): string {
+  return texto.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+}
+
+/** Número de orden como lo ve el cliente: #0007. */
+const numeroDeOrden = (n: number) => `#${String(n).padStart(4, '0')}`;
+
+/** Correo con el recibo de recepción de una orden de Servicios. */
+async function correoDeRecepcion(
+  admin: ReturnType<typeof createClient>,
+  perfil: { is_super_admin: boolean | null; company_id: string | null },
+  serviceId: string,
+  email: string,
+  pdfBase64: string,
+): Promise<Response> {
+  const { data: orden } = await admin
+    .from('services')
+    .select('id, company_id, branch_id, number, created_at, status')
+    .eq('id', serviceId)
+    .maybeSingle();
+  if (!orden) return json(404, { error: 'Orden no encontrada.' });
+  if (perfil.is_super_admin !== true && perfil.company_id !== orden.company_id) {
+    return json(403, { error: 'No tienes permiso para acceder a esta orden.' });
+  }
+  if (orden.status === 'cancelled') return json(409, { error: 'Esta orden fue cancelada.' });
+
+  const { data: company } = await admin.from('companies').select('name').eq('id', orden.company_id).single();
+  const { data: branch } = orden.branch_id
+    ? await admin.from('branches').select('name, display_name, receipt_email_show_branch').eq('id', orden.branch_id).maybeSingle()
+    : { data: null };
+
+  const companyName = company?.name ?? 'SellAlleS';
+  const branchName = branch?.display_name || branch?.name || null;
+  const mostrarSucursal = (branch?.receipt_email_show_branch ?? true) && !!branchName;
+  const lugar = esc(mostrarSucursal ? `${companyName} — ${branchName}` : companyName);
+  const fecha = new Date(orden.created_at).toLocaleDateString('es-DO', { day: '2-digit', month: 'long', year: 'numeric' });
+  const numero = numeroDeOrden(Number(orden.number ?? 0));
+
+  const html = `
+      <div style="font-family: sans-serif; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 5px;">
+        <h2 style="color: #4F46E5; border-bottom: 2px solid #F3F4F6; padding-bottom: 10px;">Recibo de Recepción</h2>
+        <p>Estimado(a) cliente,</p>
+        <p>Le hacemos llegar el recibo de recepción de su orden en <strong>${lugar}</strong>, del ${fecha}.</p>
+        <p>En el archivo adjunto encontrará el recibo en formato PDF. Preséntelo al retirar; con el código QR puede ver cómo va su orden.</p>
+        <div style="background-color: #F9FAFB; padding: 15px; border-radius: 5px; margin: 20px 0;">
+          <table style="width: 100%; border-collapse: collapse;">
+            <tr><td style="padding: 5px 0; font-weight: bold;">Orden:</td><td style="padding: 5px 0;">${numero}</td></tr>
+            ${mostrarSucursal ? `<tr><td style="padding: 5px 0; font-weight: bold;">Sucursal:</td><td style="padding: 5px 0;">${esc(branchName!)}</td></tr>` : ''}
+            <tr><td style="padding: 5px 0; font-weight: bold;">Fecha:</td><td style="padding: 5px 0;">${fecha}</td></tr>
+          </table>
+        </div>
+        <p style="font-size: 12px; color: #9CA3AF; text-align: center; margin-top: 30px;">
+          Este correo fue enviado de forma automática por la plataforma SellAlleS. Por favor no responda directamente a este mensaje.
+        </p>
+      </div>
+    `;
+  await sendEmailWithAttachment(email, `Recibo de Recepción ${numero} - ${companyName}`, html, pdfBase64, NOMBRE_RECEPCION);
+  return json(200, { ok: true });
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json(405, { error: 'Método no permitido.' });
@@ -78,6 +139,16 @@ Deno.serve(async (req) => {
 
     // Parse request body
     const body = await req.json().catch(() => null);
+
+    // Recibo de recepción de una orden de Servicios: otro camino, la venta no se toca.
+    if (body?.serviceId !== undefined) {
+      const serviceId = servicioValido(body.serviceId);
+      if (!serviceId || !body?.email || !body?.pdfBase64) {
+        return json(400, { error: 'Solicitud inválida. Se requiere serviceId, email y pdfBase64.' });
+      }
+      return await correoDeRecepcion(admin, callerProfile, serviceId, body.email, body.pdfBase64);
+    }
+
     const saleId = body?.saleId;
     const email = body?.email;
     const pdfBase64 = body?.pdfBase64;

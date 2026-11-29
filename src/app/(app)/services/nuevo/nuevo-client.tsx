@@ -27,7 +27,7 @@ import { PartPicker } from '@/components/taller/part-picker';
 import {
   FichaPicker, SELECT_CLASS, copiaDeFicha, fichaNueva, fichaVacia, tipoIdDeFicha, type FichaValue,
 } from '@/components/taller/ficha-picker';
-import { LineasNuevas, type LineaNueva } from '@/components/taller/lineas-nuevas';
+import { LineasNuevas, faltaMaterial, totalMateriales, type LineaNueva } from '@/components/taller/lineas-nuevas';
 import { abrirCobroDelCaso } from '@/components/taller/cobrar';
 import { subirFotoDelCaso } from '@/components/taller/fotos';
 import { useAuth } from '@/context/auth-provider';
@@ -154,8 +154,11 @@ export default function NuevoIngresoClient() {
     inicial.current = true;
     if (!garantiaCaso && !garantiaVenta && activeTypes.length === 1) {
       setFicha((f) => (f.mode === 'none' ? fichaNueva(activeTypes[0].id) : f));
+    } else if (!garantiaCaso && !garantiaVenta && config.settings?.defaultAtCustomer) {
+      // Si la sucursal atiende a domicilio por defecto, arranca en «Al lugar».
+      setFicha((f) => (f.mode === 'none' ? { mode: 'none', lugar: true } : f));
     }
-  }, [config.loading, activeTypes, garantiaCaso, garantiaVenta]);
+  }, [config.loading, activeTypes, garantiaCaso, garantiaVenta, config.settings?.defaultAtCustomer]);
 
   // Una ficha nueva sin tipo, o con uno que no se ofrece, toma el único que hay.
   useEffect(() => {
@@ -197,7 +200,7 @@ export default function NuevoIngresoClient() {
   const catalog = useMemo(
     () => config.catalog
       .filter((s) => s.isActive && s.productId && sirvePara(s, tipo?.id))
-      .map((s) => (enGarantia ? { ...s, price: 0 } : s)),
+      .map((s) => (enGarantia ? { ...s, price: 0, materiales: s.materiales.map((m) => ({ ...m, price: 0 })) } : s)),
     [config.catalog, tipo?.id, enGarantia],
   );
   const catalogById = useMemo(() => new Map(catalog.map((s) => [s.id, s])), [catalog]);
@@ -227,13 +230,24 @@ export default function NuevoIngresoClient() {
   // La pieza, como en la reparación rápida: solo al atender ahora una ficha de reparación.
   const muestraPieza = ahora && esReparacion;
   const pieza = muestraPieza ? part : null;
-  const total = lineas.reduce((a, l) => a + l.price, 0) + (pieza && !enGarantia ? pieza.price * partQty : 0);
+  const total = lineas.reduce((a, l) => a + l.price, 0) + totalMateriales(lineas)
+    + (pieza && !enGarantia ? pieza.price * partQty : 0);
   const ofreceCobro = ahora && !enGarantia && total > 0;
 
   const elegirCliente = (c: Customer | null) => {
     setCustomer(c);
     // Las fichas guardadas son de cada cliente.
     if (ficha.mode === 'saved') setFicha({ mode: 'none' });
+  };
+
+  // «Al lugar» marca «A domicilio» (se puede desmarcar); al dejar «Al lugar»,
+  // A domicilio vuelve a lo automático (la sucursal o el primer servicio).
+  const elegirFicha = (v: FichaValue) => {
+    const eraLugar = ficha.mode === 'none' && !!ficha.lugar;
+    const esLugar = v.mode === 'none' && !!v.lugar;
+    if (esLugar && !eraLugar) setAtCustomerManual(true);
+    else if (eraLugar && !esLugar) setAtCustomerManual(null);
+    setFicha(v);
   };
 
   // Quien hace cada línea es, por defecto, el responsable: las líneas sin nadie lo toman.
@@ -258,6 +272,8 @@ export default function NuevoIngresoClient() {
     if (atCustomer && !orden.service_address) return 'Escribe la dirección del servicio.';
     if (esReparacion && !ahora && estimate.trim() && !(Number(estimate) >= 0)) return 'El presupuesto no es un número válido.';
     if (pieza && pieza.tracksStock && partQty > pieza.stock) return `Solo quedan ${formatQuantity(pieza.stock, pieza.unit)} de ${pieza.name}.`;
+    const falta = faltaMaterial(lineas);
+    if (falta) return falta;
     const missing = missingRequired(checks, answers, ahora);
     if (missing) return `Falta el chequeo «${missing.label}».`;
     return null;
@@ -340,6 +356,13 @@ export default function NuevoIngresoClient() {
       quantity: 1, price: Math.round(l.price * 100) / 100, kind: 'labor', service_type_id: l.serviceTypeId,
     }));
     const rows: Record<string, unknown>[] = [...labor];
+    // Lo que lleva cada servicio, como materiales/piezas con su precio.
+    for (const l of lineas) for (const m of l.materiales) {
+      rows.push({
+        id: crypto.randomUUID(), service_id: data.id, product_id: m.productId, quantity: m.quantity,
+        price: m.price, kind: 'part', service_type_id: null,
+      });
+    }
     if (pieza) {
       rows.push({
         id: crypto.randomUUID(), service_id: data.id, product_id: pieza.id, quantity: partQty,
@@ -496,6 +519,32 @@ export default function NuevoIngresoClient() {
           onSubmit={(e) => { e.preventDefault(); save(false); }}
         >
           <div className="space-y-4 lg:col-start-1 lg:row-start-1">
+            {/* Primero qué se atiende y después el cliente: con una ficha, quién lo
+                trae se pide justo debajo y no hay que volver arriba. */}
+            {muestraFicha && (
+              <Card>
+                <CardHeader className={CH}><CardTitle className="text-base">Qué se atiende</CardTitle></CardHeader>
+                <CardContent className={`space-y-3 ${CC}`}>
+                  <FichaPicker
+                    customerId={generic ? undefined : customer!.id}
+                    types={pickerTypes}
+                    value={ficha}
+                    onChange={elegirFicha}
+                    allowNone={!enGarantia}
+                  />
+                  {tipo?.asksPassword && (
+                    <div className="space-y-1.5 sm:max-w-xs">
+                      <Label htmlFor="password">Clave o patrón</Label>
+                      <Input
+                        id="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off"
+                        placeholder={esReparacion ? 'Para probar el equipo' : undefined}
+                      />
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
             <Card>
               <CardContent className="space-y-3 p-3">
                 <div className="flex items-center justify-between gap-3">
@@ -535,30 +584,6 @@ export default function NuevoIngresoClient() {
                 )}
               </CardContent>
             </Card>
-
-            {muestraFicha && (
-              <Card>
-                <CardHeader className={CH}><CardTitle className="text-base">Qué se atiende</CardTitle></CardHeader>
-                <CardContent className={`space-y-3 ${CC}`}>
-                  <FichaPicker
-                    customerId={generic ? undefined : customer!.id}
-                    types={pickerTypes}
-                    value={ficha}
-                    onChange={setFicha}
-                    allowNone={!enGarantia}
-                  />
-                  {tipo?.asksPassword && (
-                    <div className="space-y-1.5 sm:max-w-xs">
-                      <Label htmlFor="password">Clave o patrón</Label>
-                      <Input
-                        id="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off"
-                        placeholder={esReparacion ? 'Para probar el equipo' : undefined}
-                      />
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            )}
           </div>
 
           {/* Panel: fijo bajo el encabezado de la app y nunca más alto que la

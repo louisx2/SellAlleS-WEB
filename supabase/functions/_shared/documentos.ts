@@ -86,3 +86,20 @@ export function abonoValido(x: unknown): { tipo: 'prestamo' | 'venta'; paymentId
   if ((tipo !== 'prestamo' && tipo !== 'venta') || typeof paymentId !== 'string' || !UUID.test(paymentId)) return null;
   return { tipo, paymentId };
 }
+
+// ---------- Recibo de recepción de una orden de Servicios ----------
+// Lo que el negocio le entrega al cliente al recibir su equipo, mascota o lo
+// que deje. Va en su propia carpeta y vive más que la factura: la orden puede
+// quedarse semanas en el negocio.
+
+export const NOMBRE_RECEPCION = 'recibo-de-recepcion.pdf';
+export const DIAS_RECEPCION = 30;
+
+export function rutaDeRecepcion(companyId: string, serviceId: string): string {
+  return `${companyId}/servicios/${serviceId}.pdf`;
+}
+
+/** La orden que pide el navegador, o null si no es un uuid. */
+export function servicioValido(x: unknown): string | null {
+  return typeof x === 'string' && UUID.test(x) ? x : null;
+}

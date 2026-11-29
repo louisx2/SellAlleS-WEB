@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { useAuth } from '@/context/auth-provider';
 import {
-  rowToChecklistItem, rowToEquipmentType, rowToServiceType, rowToStaff, rowToTallerSettings,
+  SERVICE_TYPE_SELECT, rowToChecklistItem, rowToEquipmentType, rowToServiceType, rowToStaff, rowToTallerSettings,
 } from '@/lib/supabase/mappers';
 import type { ChecklistItem, EquipmentType, ServiceType, Staff, TallerSettings } from '@/lib/types';
 
@@ -41,7 +41,7 @@ export function useTallerConfig(): TallerConfig {
     const [eq, ck, cat, st, sf] = await Promise.all([
       supabase.from('service_equipment_types').select('*').order('position').order('name'),
       supabase.from('service_checklist_items').select('*').order('position').order('label'),
-      supabase.from('service_types').select('*, products(price, itbis)')
+      supabase.from('service_types').select(SERVICE_TYPE_SELECT)
         .or(`branch_id.eq.${branchId},branch_id.is.null`).order('position').order('name'),
       supabase.from('taller_settings').select('*').eq('branch_id', branchId).maybeSingle(),
       supabase.from('service_staff').select('*').eq('branch_id', branchId).order('position').order('name'),
