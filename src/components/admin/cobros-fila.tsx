@@ -2,7 +2,7 @@
 
 // Una empresa en Cobros (/admin/cobros), pintada con el color de su grupo.
 
-import { ChevronDown, ChevronRight, Clock, Lock, LockOpen, Pencil, PlusCircle, Store } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronRight, Clock, Lock, LockOpen, Pencil, PlusCircle, Store } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
@@ -96,7 +96,7 @@ export function detalleEstado(c: CobroEmpresa): string | null {
  *  día de cuota con ese precio (null = sin fin). */
 export interface PrecioSucursal { id: string; nombre: string; precio: number | null; hasta: string | null; tarifa: number }
 
-export function FilaEmpresa({ fila, abierta, onToggle, onPagar, onSoloVentas, onEditarPrecio }: {
+export function FilaEmpresa({ fila, abierta, onToggle, onPagar, onSoloVentas, onEditarPrecio, onEditarDiaDeCobro }: {
   fila: Fila;
   abierta: boolean;
   onToggle: () => void;
@@ -105,6 +105,8 @@ export function FilaEmpresa({ fila, abierta, onToggle, onPagar, onSoloVentas, on
   onSoloVentas: (activar: boolean) => void;
   /** Cambiar el precio propio de una sucursal (solo con planes por sucursal). */
   onEditarPrecio: (sucursal: PrecioSucursal) => void;
+  /** Poner o quitar el día de cobro de la empresa. */
+  onEditarDiaDeCobro: () => void;
 }) {
   const { company, plan, cobro, ultimoPago, grupo } = fila;
   const color = COLOR[grupo];
@@ -303,6 +305,17 @@ export function FilaEmpresa({ fila, abierta, onToggle, onPagar, onSoloVentas, on
                   <span className={cn(cobro.saldo > 0 && color.texto)}>
                     {cobro.saldo > 0 ? 'Debe' : cobro.saldo < 0 ? 'A favor' : 'Saldo'}: <strong>{formatCurrency(Math.abs(cobro.saldo))}</strong>
                   </span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1.5">
+                    <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                    {cobro.diaDeCobro != null
+                      ? `Pagan todas el día ${cobro.diaDeCobro} de cada mes, desde el ${fmtDate(cobro.diaDeCobroDesde)}.`
+                      : 'Cada sucursal paga el día de su alta.'}
+                  </span>
+                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={onEditarDiaDeCobro}>
+                    Día de cobro
+                  </Button>
                 </div>
                 {inactivas > 0 && (
                   <p className="mt-1 text-xs text-muted-foreground">

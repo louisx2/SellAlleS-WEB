@@ -188,6 +188,10 @@ export interface CobroEmpresa {
   soloVentasSugerirDias: number;
   /** Cuántas sucursales activas tienen precio propio. */
   preciosEspeciales: number;
+  /** Día del mes en que pagan todas las sucursales (null = cada una en el
+   *  aniversario de su alta) y desde cuándo rige. */
+  diaDeCobro: number | null;
+  diaDeCobroDesde: string | null;
 }
 
 const num = (v: unknown, def = 0): number => {
@@ -237,6 +241,8 @@ export function cuentaDesdeJson(j: any): CobroEmpresa {
     sugerirSoloVentas: !!j?.sugerir_solo_ventas,
     soloVentasSugerirDias: num(j?.solo_ventas_sugerir_dias, 10),
     preciosEspeciales: num(j?.precios_especiales),
+    diaDeCobro: numONull(j?.dia_de_cobro),
+    diaDeCobroDesde: texto(j?.dia_de_cobro_desde),
   };
 }
 
