@@ -27,6 +27,24 @@ export function ComprobanteVista({ reporte, className, grande = false }: {
     return () => { cancelado = true; };
   }, [reporte.filePath]);
 
+  // El enlace firmado vence a los 10 minutos: si la página lleva rato abierta,
+  // el de la miniatura ya no sirve. Al tocar se pide uno nuevo. La pestaña se
+  // abre antes de esperar, para que el navegador no la bloquee.
+  const abrir = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    const pestana = window.open('', '_blank');
+    if (pestana) pestana.opener = null;
+    try {
+      const fresca = await urlDelComprobante(reporte.filePath);
+      setUrl(fresca);
+      if (pestana) pestana.location.href = fresca;
+      else window.location.href = fresca;
+    } catch {
+      pestana?.close();
+      setError(true);
+    }
+  };
+
   const caja = cn(
     'flex items-center justify-center overflow-hidden rounded-md border bg-muted/40',
     grande ? 'max-h-[45vh] w-full' : 'h-24 w-20 shrink-0',
@@ -41,7 +59,7 @@ export function ComprobanteVista({ reporte, className, grande = false }: {
   }
   if (!imagen) {
     return (
-      <a href={url} target="_blank" rel="noopener noreferrer" className={cn(caja, 'flex-col gap-1 p-2 text-center text-xs text-primary hover:bg-muted')}>
+      <a href={url} target="_blank" rel="noopener noreferrer" onClick={abrir} className={cn(caja, 'flex-col gap-1 p-2 text-center text-xs text-primary hover:bg-muted')}>
         <FileText className="h-6 w-6" />
         <span className="line-clamp-2 break-all">{reporte.fileName ?? 'Abrir PDF'}</span>
         {grande && <span className="inline-flex items-center gap-1">Abrir <ExternalLink className="h-3 w-3" /></span>}
@@ -49,7 +67,7 @@ export function ComprobanteVista({ reporte, className, grande = false }: {
     );
   }
   return (
-    <a href={url} target="_blank" rel="noopener noreferrer" className={caja} title="Ver el comprobante completo">
+    <a href={url} target="_blank" rel="noopener noreferrer" onClick={abrir} className={caja} title="Ver el comprobante completo">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={url}
