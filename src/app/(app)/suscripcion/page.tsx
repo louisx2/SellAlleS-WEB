@@ -271,8 +271,14 @@ export default function SuscripcionPage() {
                     ))}
                   </ul>
                   <div className="mt-2 flex flex-wrap justify-end gap-x-6 gap-y-1 border-t pt-2 text-xs">
-                    <span>Total de cuotas: <strong>{formatCurrency(cuenta.cargado)}</strong></span>
-                    <span>Pagado: <strong>{formatCurrency(cuenta.pagado)}</strong></span>
+                    {/* Lo cargado y lo pagado en total solo lo ve el super admin
+                        (también al entrar como la empresa); el cliente ve lo que debe. */}
+                    {appUser?.isSuperAdmin && (
+                      <>
+                        <span>Total de cuotas: <strong>{formatCurrency(cuenta.cargado)}</strong></span>
+                        <span>Pagado: <strong>{formatCurrency(cuenta.pagado)}</strong></span>
+                      </>
+                    )}
                     <span className={cn(cuenta.saldo > 0 && 'text-red-700 dark:text-red-400')}>
                       {cuenta.saldo > 0 ? 'Debes' : cuenta.saldo < 0 ? 'A favor' : 'Saldo'}: <strong>{formatCurrency(Math.abs(cuenta.saldo))}</strong>
                     </span>
