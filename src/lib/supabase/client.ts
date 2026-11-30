@@ -29,12 +29,27 @@ const impersonatedCompany =
  *  hay que rehacer el módulo con una recarga dura. */
 export const cabeceraImpersonacionHorneada = impersonatedCompany;
 
+// El enlace de recuperación de contraseña (/reset-password#access_token…&type=
+// recovery) NUNCA se convierte en la sesión de este cliente. Esa página usa su
+// propio cliente, solo en memoria (ver reset-password/page.tsx). Si este
+// cliente lo procesara, la sesión de recuperación iría a localStorage y se
+// avisaría por BroadcastChannel a las demás pestañas abiertas de la app: o
+// entraban al panel sin contraseña, o la cerraban en el servidor antes de que
+// el usuario pudiera fijar la nueva (el enlace "expiraba" solo). Normalmente el
+// script inline del layout ya quitó el hash; esto cubre el caso en que el
+// bundle corre primero. Fuera de /reset-password, la detección por defecto.
+const auth = {
+  detectSessionInUrl: (url: URL, params: Record<string, string>) =>
+    url.pathname.replace(/\/$/, '') !== '/reset-password' &&
+    Boolean(params.access_token || params.error || params.error_description || params.error_code),
+};
+
 export const supabase = createClient(
   supabaseUrl,
   supabaseAnonKey,
   impersonatedCompany
-    ? { global: { headers: { 'x-impersonate-company': impersonatedCompany } } }
-    : undefined,
+    ? { auth, global: { headers: { 'x-impersonate-company': impersonatedCompany } } }
+    : { auth },
 );
 
 // La cabecera se le quita al cliente de Edge Functions y se le deja al de datos.
