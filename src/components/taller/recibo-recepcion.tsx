@@ -162,10 +162,14 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
   const [trabajando, setTrabajando] = useState(false);
   const [correoAbierto, setCorreoAbierto] = useState(false);
   const [correo, setCorreo] = useState(service.customer?.email ?? '');
+  // WhatsApp pregunta el número antes de mandar: viene el del cliente (o el de
+  // quien lo trajo) y se puede cambiar. Vacío, WhatsApp abre para elegir el chat.
+  const [whatsAbierto, setWhatsAbierto] = useState(false);
   // Texto ya armado, por si el navegador bloqueó la pestaña de WhatsApp.
   const [pendiente, setPendiente] = useState<string | null>(null);
 
   const telefono = service.customer?.phone || service.broughtByPhone || undefined;
+  const [numero, setNumero] = useState(telefono ?? '');
   const nombre = (service.customer?.name ?? service.broughtByName ?? '').split(' ')[0];
   const archivo = `recibo-de-recepcion-${caseNumber(service.id).replace('#', '')}.pdf`;
 
@@ -184,10 +188,12 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
         url,
         `(Disponible hasta el ${new Date(venceEl).toLocaleDateString('es-DO')}.)`,
         ...(seguimiento ? ['', `Mira cómo va tu orden: ${seguimiento}`] : []),
-      ].join('\n'), telefono, ventana);
+      ].join('\n'), numero.trim() || undefined, ventana);
       if (!r.abrioWhatsApp) {
         setPendiente(r.texto);
         toast({ title: 'Recibo listo', description: 'Toca «Abrir WhatsApp» para mandarlo.' });
+      } else {
+        setWhatsAbierto(false);
       }
     } catch (e) {
       ventana?.close();
@@ -245,8 +251,8 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
         <div className="space-y-2">
           <BotonesDocumento
             onImprimir={() => print()}
-            onWhatsApp={porWhatsApp}
-            onCorreo={() => setCorreoAbierto((v) => !v)}
+            onWhatsApp={() => { setCorreoAbierto(false); setPendiente(null); setWhatsAbierto(true); }}
+            onCorreo={() => { setWhatsAbierto(false); setCorreoAbierto((v) => !v); }}
             onPdf={descargar}
             disabled={trabajando}
           />
@@ -254,9 +260,26 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
             <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" />Preparando el recibo…</p>
           )}
           {pendiente && (
-            <Button variant="outline" size="sm" className="w-full" onClick={() => abrirWhatsAppConTexto(pendiente, telefono)}>
+            <Button variant="outline" size="sm" className="w-full" onClick={() => abrirWhatsAppConTexto(pendiente, numero.trim() || undefined)}>
               <MessageSquare className="mr-2 h-4 w-4" />Abrir WhatsApp
             </Button>
+          )}
+          {whatsAbierto && !pendiente && (
+            // El envío sale del botón de este formulario: es un clic del usuario,
+            // así el navegador deja abrir la pestaña de WhatsApp.
+            <form className="space-y-1.5 rounded-md border p-3" onSubmit={(e) => { e.preventDefault(); porWhatsApp(); }}>
+              <label htmlFor="recibo-whatsapp" className="text-sm font-medium">WhatsApp del cliente</label>
+              <div className="flex gap-2">
+                <Input
+                  id="recibo-whatsapp" type="tel" inputMode="tel" autoFocus placeholder="809-000-0000"
+                  value={numero} onChange={(e) => setNumero(e.target.value)} disabled={trabajando}
+                />
+                <Button type="submit" disabled={trabajando}><MessageSquare className="mr-1 h-4 w-4" />Enviar</Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {numero.trim() ? 'Revisa que sea el número correcto.' : 'Sin número, WhatsApp abre para que elijas el chat.'}
+              </p>
+            </form>
           )}
           {correoAbierto && (
             <form className="space-y-1.5 rounded-md border p-3" onSubmit={(e) => { e.preventDefault(); porCorreo(); }}>

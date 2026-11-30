@@ -93,6 +93,7 @@ export function CartDisplay() {
     updateQuantity,
     setSelectedCustomer,
     setCoupon,
+    setEntregaActiva,
     getGenericCustomer
   } = useCart();
 
@@ -221,11 +222,22 @@ export function CartDisplay() {
                           </Button>
                         </div>
                         {cart.serviceId && (
-                          <p className="mt-2 rounded-md bg-primary/10 px-2 py-1 text-xs">
-                            Cobrando la orden{' '}
-                            <span className="font-semibold">{caseNumber(cart.serviceId)}</span>.
-                            Puedes sumar otros artículos.
-                          </p>
+                          <div className="mt-2 space-y-1 rounded-md bg-primary/10 px-2 py-1 text-xs">
+                            <p>
+                              Cobrando la orden{' '}
+                              <span className="font-semibold">{caseNumber(cart.serviceId)}</span>.
+                              Puedes sumar otros artículos.
+                            </p>
+                            {cart.entrega && (
+                              <label className="flex items-center gap-2 font-medium">
+                                <input
+                                  type="checkbox" checked={cart.entrega.activa}
+                                  onChange={(e) => setEntregaActiva(e.target.checked)}
+                                />
+                                {cart.entrega.terminar ? 'Terminar la orden al cobrar' : 'Entregar al cobrar: se la lleva ahora'}
+                              </label>
+                            )}
+                          </div>
                         )}
                         {cart.selectedCustomer?.id !== '0' && cart.selectedCustomer?.creditBalance > 0 && (
                           <Badge variant="destructive" className="mt-2">

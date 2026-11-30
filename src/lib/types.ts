@@ -351,9 +351,13 @@ export type Cart = {
   selectedCustomer: Customer;
   quoteId?: string; // si el carrito viene de una cotización cargada
   coupon?: Coupon; // cupón de fidelidad seleccionado para esta venta
-  // Caso del taller que se está cobrando (y su número, para mostrarlo).
+  // Orden de Servicios que se está cobrando (su código sale del id).
   serviceId?: string;
+  /** @deprecated Ya no se muestra el correlativo; queda por los carritos guardados. */
   serviceNumber?: number;
+  /** «Cobrar y entregar»: al grabar la venta, la orden se entrega (o se termina)
+   *  sola. `activa` es la casilla del POS; `recoge`, quién se la lleva. */
+  entrega?: { activa: boolean; recoge?: string; terminar?: boolean };
 };
 
 // Plan de financiamiento tal como queda grabado en la venta. Lo arma el

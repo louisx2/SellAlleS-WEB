@@ -60,6 +60,8 @@ interface CartActions {
   setActiveCart: (cartId: string) => void;
   setSelectedCustomer: (customer: Customer) => void;
   setCoupon: (coupon: Coupon | undefined) => void;
+  /** Casilla «Entregar al cobrar» del carrito de una orden de Servicios. */
+  setEntregaActiva: (activa: boolean) => void;
 
   _init: () => void;
 }
@@ -346,7 +348,7 @@ const cartStore = create<CartStore>()(
       clearCart: () => set(state => ({
         carts: state.carts.map(cart =>
           cart.id === state.activeCartId
-            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined }
+            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined, entrega: undefined }
             : cart
         ),
       })),
@@ -413,6 +415,12 @@ const cartStore = create<CartStore>()(
           cart.id === state.activeCartId ? { ...cart, coupon } : cart
         ),
       })),
+
+      setEntregaActiva: (activa) => set(state => ({
+        carts: state.carts.map(cart =>
+          cart.id === state.activeCartId && cart.entrega ? { ...cart, entrega: { ...cart.entrega, activa } } : cart
+        ),
+      })),
     }),
     {
       name: 'sellalles-cart-storage', // name of the item in the storage (must be unique)
@@ -470,11 +478,13 @@ export function openQuoteCart(items: CartItem[], customer: Customer | undefined,
   return false;
 }
 
-// Carga un caso del taller como carrito activo para cobrarlo. Si ya hay un carrito
-// con ese caso, lo reemplaza (las líneas pudieron cambiar en el taller).
+// Carga una orden de Servicios como carrito activo para cobrarla. Si ya hay un
+// carrito con esa orden, lo reemplaza (las líneas pudieron cambiar en la orden).
+// Con `entrega`, al grabar la venta la orden se entrega sola («Cobrar y entregar»).
 // Devuelve false si ya hay MAX_CARTS carritos con artículos.
 export function openServiceCart(
-  items: CartItem[], customer: Customer | undefined, serviceId: string, serviceNumber: number,
+  items: CartItem[], customer: Customer | undefined, serviceId: string,
+  entrega?: { recoge?: string; terminar?: boolean },
 ): boolean {
   const state = cartStore.getState();
   const newCart: Cart = {
@@ -482,7 +492,7 @@ export function openServiceCart(
     items,
     selectedCustomer: customer ?? getGenericCustomer(),
     serviceId,
-    serviceNumber,
+    ...(entrega ? { entrega: { activa: true, ...entrega } } : {}),
   };
   const existing = state.carts.find(c => c.serviceId === serviceId);
   const active = state.carts.find(c => c.id === state.activeCartId);

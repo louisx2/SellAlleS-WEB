@@ -232,10 +232,16 @@ export default function CasoClient() {
     load();
   };
 
+  // Lista para entregar (o una que no se queda): se cobra y se entrega de una vez.
+  // En el POS una casilla deja solo cobrar (paga uno y la recoge otro, otro día…).
   const cobrar = async () => {
     if (!service) return;
     setBusy(true);
-    const r = await abrirCobroDelCaso(service);
+    const ctxCobro = statusCtx(service);
+    const conEntrega = canClose(service.status, ctxCobro);
+    const r = await abrirCobroDelCaso(service, conEntrega
+      ? { recoge: service.customer?.name ?? service.broughtByName ?? undefined, terminar: !service.staysInShop }
+      : undefined);
     setBusy(false);
     if (!r.ok) return fail('No se pudo abrir el cobro', { message: r.error });
     router.push('/pos');
@@ -412,7 +418,10 @@ export default function CasoClient() {
             <Button variant="outline" size="sm" onClick={() => setReciboOpen(true)}><Printer className="mr-1 h-4 w-4" />Recibo</Button>
           )}
           {open && canEdit && unpaid && items.length > 0 && (
-            <Button size="sm" onClick={cobrar} disabled={busy}><HandCoins className="mr-1 h-4 w-4" />Cobrar {formatCurrency(service.total)}</Button>
+            <Button size="sm" onClick={cobrar} disabled={busy}>
+              <HandCoins className="mr-1 h-4 w-4" />
+              {canClose(service.status, ctx) ? `Cobrar y ${closeLabel(ctx).toLowerCase()}` : 'Cobrar'} {formatCurrency(service.total)}
+            </Button>
           )}
           {canClose(service.status, ctx) && canEdit && !unpaid && (
             <Button size="sm" onClick={() => { setPickedUpBy(contactName ?? ''); setCloseNote(''); setCloseOpen(true); }} disabled={busy}>
@@ -470,7 +479,7 @@ export default function CasoClient() {
       )}
       {ctx.staysInShop && isReadyToDeliver(service.status) && unpaid && (
         <p className="mb-4 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
-          Está listo, pero falta cobrarlo: {formatCurrency(service.total)}. Después de cobrar en el POS, vuelve aquí para entregarlo.
+          Está listo, pero falta cobrarlo: {formatCurrency(service.total)}. Con «Cobrar y entregar» se cobra en el POS y queda entregado al terminar la venta.
         </p>
       )}
 

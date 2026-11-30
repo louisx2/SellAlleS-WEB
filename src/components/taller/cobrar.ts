@@ -8,8 +8,11 @@ import type { CartItem, Service } from '@/lib/types';
 export type CobroResult = { ok: true } | { ok: false; error: string };
 
 /** Abre en el POS un carrito con las líneas de la orden. Las líneas se leen de la
- *  base en este momento (no de la pantalla) para cobrar exactamente lo que hay. */
-export async function abrirCobroDelCaso(service: Service): Promise<CobroResult> {
+ *  base en este momento (no de la pantalla) para cobrar exactamente lo que hay.
+ *  Con `entrega` («Cobrar y entregar»), al grabar la venta la orden se entrega sola. */
+export async function abrirCobroDelCaso(
+  service: Service, entrega?: { recoge?: string; terminar?: boolean },
+): Promise<CobroResult> {
   const { data, error } = await supabase
     .from('service_items')
     .select('*, products(*)')
@@ -28,7 +31,7 @@ export async function abrirCobroDelCaso(service: Service): Promise<CobroResult> 
     serviceItemId: l.id,
   }));
 
-  const ok = openServiceCart(items, service.customer, service.id, service.number);
+  const ok = openServiceCart(items, service.customer, service.id, entrega);
   if (!ok) {
     return { ok: false, error: 'Los carritos del POS están llenos. Cobra o cierra alguno e inténtalo de nuevo.' };
   }
