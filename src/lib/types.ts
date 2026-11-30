@@ -1424,3 +1424,97 @@ export type CobroDeRuta = {
 
 /** Lo que devuelve recibir una entrega. */
 export type EntregaRecibida = { settlementId: string; expected: number; received: number; difference: number; payments: number };
+
+// ── Restaurante ──────────────────────────────────────────────────────────────
+export type RestaurantChargeMode = 'upfront' | 'at_end';
+export type RestaurantOrderType = 'table' | 'counter' | 'takeout' | 'delivery';
+export type RestaurantOrderStatus = 'open' | 'paid' | 'cancelled';
+export type RestaurantItemStatus = 'pending' | 'in_kitchen' | 'ready' | 'delivered' | 'void';
+
+export type ProductOption = {
+  id: string;
+  groupId: string;
+  name: string;
+  priceDelta: number;
+  isAvailable: boolean;
+  /** Fecha (AAAA-MM-DD) en que se agotó; solo vale ese día. */
+  soldOutOn: string | null;
+  stationId: string | null;
+  position: number;
+};
+
+export type OptionGroup = {
+  id: string;
+  productId: string;
+  name: string;
+  minSelect: number;
+  maxSelect: number;
+  position: number;
+  options: ProductOption[];
+};
+
+/** Lo que el mesero eligió, congelado en la línea del pedido. */
+export type ChosenOption = {
+  groupName: string;
+  optionId: string;
+  name: string;
+  priceDelta: number;
+  stationId: string | null;
+};
+
+export type RestaurantSettings = {
+  branchId: string;
+  chargeMode: RestaurantChargeMode;
+  usesTables: boolean;
+  orderTypes: RestaurantOrderType[];
+  waiterCommission: boolean;
+  warnMinutes: number;
+  lateMinutes: number;
+};
+
+export type RestaurantOrder = {
+  id: string;
+  branchId: string;
+  number: number;
+  businessDate: string;
+  placeId: string | null;
+  orderType: RestaurantOrderType;
+  customerName?: string;
+  customerPhone?: string;
+  staffId: string | null;
+  commissionRate: number | null;
+  status: RestaurantOrderStatus;
+  notes?: string;
+  createdAt: Date;
+  paidAt?: Date;
+  saleId?: string;
+  saleCancelled?: boolean;
+};
+
+export type RestaurantOrderItem = {
+  id: string;
+  orderId: string;
+  productId: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  options: ChosenOption[];
+  note?: string;
+  hold: boolean;
+  status: RestaurantItemStatus;
+  sentAt?: Date;
+  readyAt?: Date;
+  deliveredAt?: Date;
+  cancelReason?: string;
+};
+
+export type KitchenTicket = {
+  id: string;
+  itemId: string;
+  orderId: string;
+  stationId: string | null;
+  parts: string[];
+  status: 'in_kitchen' | 'ready';
+  sentAt: Date;
+  readyAt?: Date;
+};

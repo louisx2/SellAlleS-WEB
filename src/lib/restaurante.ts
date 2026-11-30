@@ -1,0 +1,116 @@
+// Reglas puras del Restaurante: plato armado, estaciones, tiempos y estado de la
+// mesa. Sin React ni Supabase, y solo `import type` (Node la carga en las pruebas).
+// Los mensajes de validarEleccion se repiten igual en SQL: no los cambies sueltos.
+import type {
+  ChosenOption, OptionGroup, RestaurantItemStatus, RestaurantOrder, RestaurantOrderItem,
+  RestaurantOrderType, RestaurantSettings,
+} from './types';
+
+export const ORDER_TYPE_LABEL: Record<RestaurantOrderType, string> = {
+  table: 'Mesa',
+  counter: 'Mostrador',
+  takeout: 'Para llevar',
+  delivery: 'Delivery',
+};
+
+export const ITEM_STATUS_LABEL: Record<RestaurantItemStatus, string> = {
+  pending: 'Por enviar',
+  in_kitchen: 'En cocina',
+  ready: 'Listo',
+  delivered: 'Entregado',
+  void: 'Anulado',
+};
+
+/** Día del negocio ('AAAA-MM-DD') en hora de RD: UTC−4 fijo, sin horario de verano. */
+export function fechaDeNegocio(d: Date): string {
+  return new Date(d.getTime() - 4 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** Precio del plato armado: base más lo que suma cada opción, a centavos. */
+export function precioDelPlato(base: number, elegidas: Pick<ChosenOption, 'priceDelta'>[]): number {
+  const total = elegidas.reduce((s, o) => s + o.priceDelta, base);
+  return Math.round(total * 100) / 100;
+}
+
+/** «Plato del día (Moro, Habichuela, Chivo)»; sin opciones, solo el nombre. */
+export function nombreDelPlato(producto: string, elegidas: Pick<ChosenOption, 'name'>[]): string {
+  return elegidas.length ? `${producto} (${elegidas.map((o) => o.name).join(', ')})` : producto;
+}
+
+/** null si la elección vale; si no, el mensaje para el mesero. */
+export function validarEleccion(grupos: OptionGroup[], ids: string[], hoy: string): string | null {
+  const ordenados = [...grupos].sort((a, b) => a.position - b.position);
+  const todas = ordenados.flatMap((g) => g.options);
+  for (const id of ids) {
+    if (!todas.some((o) => o.id === id)) return 'Esa opción no es de este plato.';
+  }
+  for (const id of ids) {
+    const o = todas.find((x) => x.id === id)!;
+    if (!o.isAvailable || o.soldOutOn === hoy) return `«${o.name}» no hay hoy.`;
+  }
+  for (const g of ordenados) {
+    const n = g.options.filter((o) => ids.includes(o.id)).length;
+    if (n < g.minSelect) {
+      return g.minSelect === 1 ? `Elige ${g.name}.` : `Elige al menos ${g.minSelect} en ${g.name}.`;
+    }
+  }
+  for (const g of ordenados) {
+    const n = g.options.filter((o) => ids.includes(o.id)).length;
+    if (n > g.maxSelect) return `En ${g.name} van como máximo ${g.maxSelect}.`;
+  }
+  return null;
+}
+
+/**
+ * A qué estación va cada parte del plato. Las opciones con estación propia (distinta de
+ * la del producto) van a la suya; el resto se queda con la del producto. Sin ninguna
+ * estación en juego, una sola fila con `stationId: null` (la pantalla «Todas»).
+ */
+export function estacionesDelPlato(
+  estacionDelProducto: string | null,
+  elegidas: Pick<ChosenOption, 'name' | 'stationId'>[],
+  nombre: string,
+): { stationId: string | null; parts: string[] }[] {
+  const propias = new Map<string, string[]>();
+  const sueltas: string[] = [];
+  for (const o of elegidas) {
+    if (o.stationId && o.stationId !== estacionDelProducto) {
+      propias.set(o.stationId, [...(propias.get(o.stationId) ?? []), o.name]);
+    } else {
+      sueltas.push(o.name);
+    }
+  }
+  const filas: { stationId: string | null; parts: string[] }[] = [];
+  if (estacionDelProducto || sueltas.length > 0 || propias.size === 0) {
+    filas.push({ stationId: estacionDelProducto, parts: [nombre, ...sueltas] });
+  }
+  for (const [stationId, parts] of propias) filas.push({ stationId, parts });
+  return filas;
+}
+
+/** Color del contador de una comanda según los minutos que lleva. */
+export function colorDelTiempo(
+  minutos: number,
+  s: Pick<RestaurantSettings, 'warnMinutes' | 'lateMinutes'>,
+): 'normal' | 'warn' | 'late' {
+  if (minutos >= s.lateMinutes) return 'late';
+  if (minutos >= s.warnMinutes) return 'warn';
+  return 'normal';
+}
+
+/** Un pedido pagado sigue activo mientras quede algún plato por entregar. */
+export function pedidoActivo(
+  o: Pick<RestaurantOrder, 'status'>,
+  items: Pick<RestaurantOrderItem, 'status'>[],
+): boolean {
+  if (o.status === 'open') return true;
+  if (o.status === 'cancelled') return false;
+  return items.some((i) => i.status !== 'delivered' && i.status !== 'void');
+}
+
+export function estadoDeLaMesa(
+  o: { activo: boolean; items: Pick<RestaurantOrderItem, 'status'>[] } | null,
+): 'free' | 'busy' | 'ready' {
+  if (!o || !o.activo) return 'free';
+  return o.items.some((i) => i.status === 'ready') ? 'ready' : 'busy';
+}
