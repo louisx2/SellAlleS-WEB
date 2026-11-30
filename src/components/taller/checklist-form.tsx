@@ -10,7 +10,7 @@ import type { ChecklistAnswer, ChecklistAnswerValue, ChecklistItem } from '@/lib
 const VALUES: ChecklistAnswerValue[] = ['si', 'no', 'np'];
 
 /** Chequeos de llegada, dos por fila: cada uno se contesta Sí / No / No se pudo
- *  probar. La nota sale sola con «No» o si ya tiene algo; si no, con el ícono. */
+ *  probar. La nota sale con el ícono «Escribir nota» (o si ya tiene algo escrito). */
 export function ChecklistForm({ items, answers, onChange, requiredOf }: {
   items: ChecklistItem[];
   answers: Record<string, ChecklistAnswer | undefined>;
@@ -49,7 +49,7 @@ export function ChecklistForm({ items, answers, onChange, requiredOf }: {
       {items.map((item) => {
         const a = answers[item.id];
         const conNota = notaVisible(a, abiertas.has(item.id));
-        // Con «No» o con algo escrito la nota se ve sola: el ícono no hace falta.
+        // Con algo escrito la nota se queda a la vista: el ícono no hace falta.
         const forzada = notaVisible(a, false);
         return (
           <div key={item.id} className="rounded-md border p-2">

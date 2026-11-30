@@ -367,7 +367,7 @@ export default function ServiciosReportPage() {
                   filename="servicios_listos_sin_retirar"
                   rows={sinRetirar}
                   columns={[
-                    { header: 'Orden', value: (c) => caseNumber(c.number) },
+                    { header: 'Orden', value: (c) => caseNumber(c.id) },
                     { header: 'Cliente', value: (c) => c.customerName ?? '' },
                     { header: 'Telefono', value: (c) => c.customerPhone ?? '' },
                     { header: 'Ficha', value: (c) => c.equipment ?? '' },
@@ -383,7 +383,7 @@ export default function ServiciosReportPage() {
                     {sinRetirar.slice(0, 30).map((c) => (
                       <TableRow key={c.id}>
                         <TableCell>
-                          <Link className="font-medium hover:underline" href={`/services/caso?id=${c.id}`}>{caseNumber(c.number)}</Link>
+                          <Link className="font-medium hover:underline" href={`/services/caso?id=${c.id}`}>{caseNumber(c.id)}</Link>
                           <div className="text-xs text-muted-foreground">{c.customerName ?? 'Consumidor final'}{c.customerPhone ? ` · ${c.customerPhone}` : ''}</div>
                         </TableCell>
                         <TableCell className="text-sm">{c.equipment ?? '—'}</TableCell>

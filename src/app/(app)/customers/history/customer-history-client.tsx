@@ -368,7 +368,7 @@ export default function CustomerHistoryClient() {
                     <TableRow key={service.id}>
                       <TableCell>{service.createdAt.toLocaleDateString('es-DO')}</TableCell>
                       <TableCell>
-                        <Link href={`/services/caso?id=${service.id}`} className="font-medium hover:underline">{caseNumber(service.number)}</Link>
+                        <Link href={`/services/caso?id=${service.id}`} className="font-medium hover:underline">{caseNumber(service.id)}</Link>
                         <span className="text-muted-foreground"> · {[equipmentLabel(service), service.description].filter(Boolean).join(' — ')}</span>
                       </TableCell>
                       <TableCell className="text-right">{formatCurrency(service.total)}</TableCell>

@@ -51,6 +51,8 @@ export default function NuevoIngresoClient() {
   const { appUser } = useAuth();
   const { toast } = useToast();
   const canCreate = usePermission('services', 'create');
+  // Agregar un tipo de ficha desde la orden: lo mismo que pide la configuración.
+  const canConfig = usePermission('service-types', 'edit');
   const config = useTallerConfig();
 
   useEffect(() => {
@@ -492,7 +494,7 @@ export default function NuevoIngresoClient() {
             {garantia.tipo === 'caso' ? (
               <>
                 Reingreso por garantía de la orden{' '}
-                <Link className="underline" href={`/services/caso?id=${garantia.id}`}>{caseNumber(garantia.numero)}</Link>.{' '}
+                <Link className="underline" href={`/services/caso?id=${garantia.id}`}>{caseNumber(garantia.id)}</Link>.{' '}
                 {garantia.hasta
                   ? (warrantyActive(garantia.hasta)
                     ? `Garantía vigente hasta el ${fmtDate(garantia.hasta)}.`
@@ -531,6 +533,7 @@ export default function NuevoIngresoClient() {
                     value={ficha}
                     onChange={elegirFicha}
                     allowNone={!enGarantia}
+                    onTipoCreado={canConfig ? config.reload : undefined}
                   />
                   {tipo?.asksPassword && (
                     <div className="space-y-1.5 sm:max-w-xs">
@@ -738,7 +741,7 @@ export default function NuevoIngresoClient() {
                 <CardHeader className={CH}><CardTitle className="text-base">Recepción</CardTitle></CardHeader>
                 <CardContent className={`space-y-4 ${CC}`}>
                   <div className="space-y-2">
-                    <Label htmlFor="otros-accesorios">{esReparacion ? 'Deja con el equipo' : 'Lo que deja (opcional)'}</Label>
+                    <Label htmlFor="otros-accesorios">{esReparacion ? '¿Qué deja con el equipo?' : '¿Qué deja? (opcional)'}</Label>
                     {esReparacion && (
                       <div className="flex flex-wrap gap-2">
                         {ACCESORIOS.map((a) => (

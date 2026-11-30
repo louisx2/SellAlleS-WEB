@@ -322,6 +322,27 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
       // cuotas y actualizan el balance del cliente en la misma transacción.
       const savedSale = await addSaleToContext(sale);
 
+      // «Cobrar y entregar»: con la venta grabada la orden ya está pagada y se
+      // entrega (o se termina). Si falla, la venta queda igual y se avisa.
+      const entrega = activeCart?.serviceId && activeCart.entrega?.activa ? activeCart.entrega : undefined;
+      let entregada = false;
+      if (entrega && activeCart?.serviceId) {
+        const { error: entregaError } = await supabase.rpc('taller_entregar', {
+          p_service_id: activeCart.serviceId,
+          p_picked_up_by: entrega.terminar ? null : entrega.recoge?.trim() || null,
+          p_note: null,
+        });
+        if (entregaError) {
+          toast({
+            title: `La venta quedó, pero la orden no se ${entrega.terminar ? 'terminó' : 'entregó'}`,
+            description: `${entregaError.message} Hazlo desde Servicios.`,
+            variant: 'destructive',
+          });
+        } else {
+          entregada = true;
+        }
+      }
+
       // La base descuenta y valida el stock en la misma inserción de cada
       // detalle de venta. Releemos para mostrar el inventario real, incluso
       // si otra caja vendió al mismo tiempo.
@@ -342,7 +363,8 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
 
       toast({
         title: '¡Venta completada!',
-        description: `Venta registrada con éxito${savedSale.ncf ? ` — ${esEcf(savedSale.ncf) ? 'e-NCF' : 'NCF'} ${savedSale.ncf}` : ''}.`,
+        description: `Venta registrada con éxito${savedSale.ncf ? ` — ${esEcf(savedSale.ncf) ? 'e-NCF' : 'NCF'} ${savedSale.ncf}` : ''}.`
+          + (entregada ? ` La orden quedó ${entrega?.terminar ? 'terminada' : 'entregada'}.` : ''),
       });
     } catch (e: any) {
       console.error('Error al registrar la venta:', e);

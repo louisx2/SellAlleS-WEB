@@ -23,9 +23,9 @@ const D = 24 * H;
 const t0 = new Date('2026-11-01T12:00:00Z');
 const at = (h) => new Date(t0.getTime() + h * H);
 
-test('número de caso con ceros', () => {
-  assert.equal(caseNumber(7), '#0007');
-  assert.equal(caseNumber(12345), '#12345');
+test('número de orden como el de los tickets, sin el correlativo', () => {
+  assert.equal(caseNumber('4b9aeeca-1e6f-4802-b5f8-27f5f8112daf'), '#4B9AEECA');
+  assert.equal(caseNumber('4B9AEECA'), '#4B9AEECA', 'el código que ya trae el seguimiento');
 });
 
 test('estados abiertos y listos', () => {
@@ -66,11 +66,12 @@ test('chequeos por tipo de equipo y obligatorios', () => {
   assert.equal(missingRequired(tel, { a: { itemId: 'a', label: 'Prende', answer: 'si' } }, false), null);
 });
 
-test('la nota del chequeo se ve con «No», con nota escrita o abierta a mano', () => {
+test('la nota del chequeo se ve con nota escrita o abierta a mano, no sola con «No»', () => {
   assert.equal(notaVisible(undefined, false), false);
   assert.equal(notaVisible(undefined, true), false, 'sin respuesta no hay nota');
   assert.equal(notaVisible({ itemId: 'a', label: 'Prende', answer: 'si' }, false), false);
-  assert.equal(notaVisible({ itemId: 'a', label: 'Prende', answer: 'no' }, false), true);
+  assert.equal(notaVisible({ itemId: 'a', label: 'Prende', answer: 'no' }, false), false, '«No» no abre la nota');
+  assert.equal(notaVisible({ itemId: 'a', label: 'Prende', answer: 'no' }, true), true);
   assert.equal(notaVisible({ itemId: 'a', label: 'Prende', answer: 'si', note: 'raya leve' }, false), true, 'de «No» a «Sí» no esconde lo escrito');
   assert.equal(notaVisible({ itemId: 'a', label: 'Prende', answer: 'si', note: '   ' }, false), false);
   assert.equal(notaVisible({ itemId: 'a', label: 'Prende', answer: 'np' }, true), true);
@@ -86,9 +87,9 @@ test('teléfono para WhatsApp: los 10 dígitos de RD llevan el 1', () => {
 test('enlace de seguimiento y mensaje al cliente', () => {
   assert.equal(trackingUrl('Ab3xYz7kQp', 'delmastechnology'), 'https://sellalles.com/delmastechnology/c/Ab3xYz7kQp');
   assert.equal(trackingUrl('Ab3xYz7kQp', ''), 'https://sellalles.com/taller/c/Ab3xYz7kQp');
-  const s = { number: 42, status: 'ready', equipmentBrand: 'Samsung', equipmentModel: 'A15', total: 1500, paymentStatus: 'pending', staysInShop: true, isRepair: true };
+  const s = { id: '0000aa42-0000-4000-8000-000000000000', status: 'ready', equipmentBrand: 'Samsung', equipmentModel: 'A15', total: 1500, paymentStatus: 'pending', staysInShop: true, isRepair: true };
   const m = mensajeDeEstado(s, 'Pedro Pérez', 'DelmasTechnology', 'https://x/seguimiento?c=1');
-  assert.match(m, /^Hola Pedro, te escribimos de DelmasTechnology sobre Samsung A15 \((orden #0042)\): ¡Ya está listo!/);
+  assert.match(m, /^Hola Pedro, te escribimos de DelmasTechnology sobre Samsung A15 \((orden #0000AA42)\): ¡Ya está listo!/);
   assert.match(m, /El total es RD\$1,500\.00\./);
   assert.match(m, /https:\/\/x\/seguimiento\?c=1$/);
   const pagado = mensajeDeEstado({ ...s, paymentStatus: 'paid' }, undefined, 'X');
@@ -194,13 +195,13 @@ test('campos de la ficha', () => {
 });
 
 test('mensaje sin ficha', () => {
-  const m = mensajeDeEstado({ number: 142, status: 'delivered', total: 0, paymentStatus: 'paid', ...NO }, 'Ana Gómez', 'Salón X');
-  assert.match(m, /sobre tu orden #0142/);
+  const m = mensajeDeEstado({ id: 'abc00142-0000-4000-8000-000000000000', status: 'delivered', total: 0, paymentStatus: 'paid', ...NO }, 'Ana Gómez', 'Salón X');
+  assert.match(m, /sobre tu orden #ABC00142/);
   assert.match(m, /¡Gracias por visitarnos!/);
 });
 
 test('mensaje a domicilio con la dirección', () => {
-  const s = { number: 7, status: 'received', total: 0, paymentStatus: 'pending', ...NO, atCustomer: true, serviceAddress: '  Calle 5 #12, Naco ' };
+  const s = { id: '00000007-0000-4000-8000-000000000000', status: 'received', total: 0, paymentStatus: 'pending', ...NO, atCustomer: true, serviceAddress: '  Calle 5 #12, Naco ' };
   const m = mensajeDeEstado(s, 'Ana', 'Limpia RD', 'https://x/c/1');
   assert.match(m, /: Ya te anotamos\. Dirección del servicio: Calle 5 #12, Naco\.\n\n/);
   assert.doesNotMatch(mensajeDeEstado({ ...s, atCustomer: false }, 'Ana', 'Limpia RD'), /Dirección/);

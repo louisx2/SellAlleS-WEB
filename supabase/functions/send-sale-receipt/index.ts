@@ -57,8 +57,9 @@ function esc(texto: string): string {
   return texto.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
 
-/** Número de orden como lo ve el cliente: #0007. */
-const numeroDeOrden = (n: number) => `#${String(n).padStart(4, '0')}`;
+/** Número de orden como lo ve el cliente: #4B9AEECA, como el de los tickets
+ *  (el correlativo le diría cuántas órdenes lleva el negocio). */
+const numeroDeOrden = (id: string) => `#${id.slice(0, 8).toUpperCase()}`;
 
 /** Correo con el recibo de recepción de una orden de Servicios. */
 async function correoDeRecepcion(
@@ -70,7 +71,7 @@ async function correoDeRecepcion(
 ): Promise<Response> {
   const { data: orden } = await admin
     .from('services')
-    .select('id, company_id, branch_id, number, created_at, status')
+    .select('id, company_id, branch_id, created_at, status')
     .eq('id', serviceId)
     .maybeSingle();
   if (!orden) return json(404, { error: 'Orden no encontrada.' });
@@ -89,7 +90,7 @@ async function correoDeRecepcion(
   const mostrarSucursal = (branch?.receipt_email_show_branch ?? true) && !!branchName;
   const lugar = esc(mostrarSucursal ? `${companyName} — ${branchName}` : companyName);
   const fecha = new Date(orden.created_at).toLocaleDateString('es-DO', { day: '2-digit', month: 'long', year: 'numeric' });
-  const numero = numeroDeOrden(Number(orden.number ?? 0));
+  const numero = numeroDeOrden(orden.id);
 
   const html = `
       <div style="font-family: sans-serif; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 5px;">

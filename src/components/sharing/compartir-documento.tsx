@@ -41,6 +41,18 @@ export const DESCRIPCION_CORREO: Record<DocumentoVenta, string> = {
 export function PanelWhatsApp({ c }: { c: Compartir }) {
   return (
     <div className="flex flex-col gap-3">
+      {/* El número se confirma antes de mandar: viene el del cliente y se puede
+          cambiar (lo recoge otra persona, otro número…). Vacío, se elige el chat. */}
+      <div className="space-y-1.5">
+        <label htmlFor="whatsapp-destino" className="text-sm font-medium">WhatsApp del cliente:</label>
+        <Input
+          id="whatsapp-destino" type="tel" inputMode="tel" placeholder="809-000-0000"
+          value={c.telefono} onChange={(e) => c.setTelefono(e.target.value)} disabled={c.enviandoEnlace}
+        />
+        <p className="text-xs text-muted-foreground">
+          {c.telefono.trim() ? 'Revisa que sea el número correcto.' : 'Sin número, WhatsApp abre para que elijas el chat.'}
+        </p>
+      </div>
       {/* whitespace-normal: el Button base trae whitespace-nowrap y estas
           descripciones largas se salían del botón. */}
       <Button

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Plus, StickyNote } from 'lucide-react';
@@ -41,6 +42,9 @@ export const tipoIdDeFicha = (v: FichaValue): string | undefined =>
   v.mode === 'saved' ? v.subject.equipmentTypeId : v.mode === 'new' ? v.equipmentTypeId || undefined : undefined;
 
 type Campos = Pick<CustomerSubject, 'brand' | 'model' | 'serial' | 'details'>;
+
+/** Valor del <select> de tipo que abre «Agregar otro tipo». */
+const OTRO_TIPO = '__otro';
 
 const camposDe = (v: FichaValue): Campos | null => (v.mode === 'saved' ? v.subject : v.mode === 'new' ? v : null);
 
@@ -106,7 +110,7 @@ function Opcion({ name, checked, onSelect, children, notas, ayudaRaton, soloIcon
 /** Elige qué se atiende. Con cliente salen sus fichas activas (de los tipos que se
  *  ofrecen); sin cliente, solo «nada» o una ficha nueva que queda solo en la orden.
  *  Guardar la ficha nueva en el cliente lo hace quien crea la orden. */
-export function FichaPicker({ customerId, types, value, onChange, allowNone = true }: {
+export function FichaPicker({ customerId, types, value, onChange, allowNone = true, onTipoCreado }: {
   customerId?: string;
   /** Tipos de ficha que se ofrecen (activos). */
   types: EquipmentType[];
@@ -114,11 +118,18 @@ export function FichaPicker({ customerId, types, value, onChange, allowNone = tr
   onChange: (v: FichaValue) => void;
   /** En una garantía hace falta la ficha. */
   allowNone?: boolean;
+  /** Quien puede configurar Servicios agrega un tipo de ficha que falta sin salir
+   *  de la orden. Recarga los tipos; sin esto no sale «Agregar otro tipo». */
+  onTipoCreado?: () => Promise<void>;
 }) {
   const name = useId();
   const [saved, setSaved] = useState<CustomerSubject[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Tipo de ficha nuevo, escrito aquí mismo.
+  const [otroTipo, setOtroTipo] = useState<{ nombre: string; seQueda: boolean; reparacion: boolean } | null>(null);
+  const [guardandoTipo, setGuardandoTipo] = useState(false);
+  const [errorTipo, setErrorTipo] = useState<string | null>(null);
 
   useEffect(() => {
     setSaved([]);
@@ -158,6 +169,31 @@ export function FichaPicker({ customerId, types, value, onChange, allowNone = tr
     else if (value.mode === 'new') onChange({ ...value, details: { ...value.details, [k]: x } });
   };
 
+  const guardarTipo = async () => {
+    if (!otroTipo || value.mode !== 'new' || !onTipoCreado) return;
+    const nombre = otroTipo.nombre.trim();
+    if (!nombre) { setErrorTipo('Escribe el nombre del tipo.'); return; }
+    if (types.some((t) => t.name.trim().toLowerCase() === nombre.toLowerCase())) {
+      setErrorTipo(`«${nombre}» ya existe: elígelo en la lista.`);
+      return;
+    }
+    setGuardandoTipo(true);
+    setErrorTipo(null);
+    const { data, error: e } = await supabase.from('service_equipment_types')
+      .insert({ name: nombre, stays_in_shop: otroTipo.seQueda, is_repair: otroTipo.reparacion, position: types.length })
+      .select('id').single();
+    if (e || !data) {
+      setGuardandoTipo(false);
+      setErrorTipo(e?.message ?? 'No se pudo guardar el tipo.');
+      return;
+    }
+    // Primero que el tipo llegue a la lista; si no, la orden lo daría por inválido.
+    await onTipoCreado();
+    setGuardandoTipo(false);
+    setOtroTipo(null);
+    onChange({ ...value, equipmentTypeId: data.id, details: {} });
+  };
+
   if (types.length === 0 && value.mode !== 'saved') {
     return (
       <p className="text-sm text-muted-foreground">
@@ -184,7 +220,11 @@ export function FichaPicker({ customerId, types, value, onChange, allowNone = tr
       : value.lugar ? 'El servicio se hace en un lugar: se marca «A domicilio» para anotar la dirección.'
       : 'El servicio se le hace a la persona: no trae nada que dejar ni registrar.')
     : value.mode === 'saved' ? typeById.get(value.subject.equipmentTypeId ?? '')?.name
-    : customerId ? 'Ficha nueva: queda guardada en el cliente para la próxima vez.' : 'Ficha nueva: sin cliente, queda solo en esta orden.';
+    : customerId
+      ? (fichas.length === 0
+        ? 'El cliente no tiene fichas guardadas: llena esta y queda guardada para la próxima vez.'
+        : 'Ficha nueva: queda guardada en el cliente para la próxima vez.')
+      : 'Ficha nueva: sin cliente, queda solo en esta orden.';
 
   return (
     <div className="space-y-3">
@@ -219,13 +259,13 @@ export function FichaPicker({ customerId, types, value, onChange, allowNone = tr
                 {etiquetaDeFicha(s, typeById.get(s.equipmentTypeId ?? ''))}
               </Opcion>
             ))}
-            {types.length > 0 && (
+            {types.length > 0 && (fichas.length > 0 || !allowNone) && (
               <Opcion
-                name={`${name}-ficha`} checked={value.mode === 'new'} soloIcono ayudaRaton="Nueva ficha"
+                name={`${name}-ficha`} checked={value.mode === 'new'}
                 onSelect={() => { if (value.mode !== 'new') onChange(nueva()); }}
               >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span className="sr-only">Nueva ficha</span>
+                <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
+                Nueva ficha
               </Opcion>
             )}
           </div>
@@ -242,16 +282,51 @@ export function FichaPicker({ customerId, types, value, onChange, allowNone = tr
         </div>
       )}
 
-      {value.mode === 'new' && types.length > 1 && (
+      {value.mode === 'new' && (types.length > 1 || !!onTipoCreado) && (
         <div className="space-y-1.5">
           <Label htmlFor={`${name}-tipo`}>Tipo de ficha</Label>
           <select
-            id={`${name}-tipo`} className={SELECT_CLASS} value={value.equipmentTypeId}
-            onChange={(e) => onChange({ ...value, equipmentTypeId: e.target.value, details: {} })}
+            id={`${name}-tipo`} className={SELECT_CLASS} value={otroTipo ? OTRO_TIPO : value.equipmentTypeId}
+            onChange={(e) => {
+              if (e.target.value === OTRO_TIPO) {
+                setErrorTipo(null);
+                setOtroTipo({ nombre: '', seQueda: true, reparacion: !allowNone });
+                return;
+              }
+              setOtroTipo(null);
+              onChange({ ...value, equipmentTypeId: e.target.value, details: {} });
+            }}
           >
             <option value="">Elige el tipo</option>
             {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            {onTipoCreado && <option value={OTRO_TIPO}>+ Agregar otro tipo…</option>}
           </select>
+          {otroTipo && (
+            <div className="space-y-2 rounded-md border p-3">
+              <Label htmlFor={`${name}-otro`}>Nombre del tipo nuevo</Label>
+              <Input
+                id={`${name}-otro`} autoFocus value={otroTipo.nombre} placeholder="Laptop, Moto, Perro…"
+                onChange={(e) => setOtroTipo({ ...otroTipo, nombre: e.target.value })}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); guardarTipo(); } }}
+              />
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={otroTipo.seQueda} onChange={(e) => setOtroTipo({ ...otroTipo, seQueda: e.target.checked })} />
+                Se deja en el negocio (lleva recibo de recepción)
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={otroTipo.reparacion} onChange={(e) => setOtroTipo({ ...otroTipo, reparacion: e.target.checked })} />
+                Es de reparación (pide la falla, presupuesto y garantía)
+              </label>
+              <p className="text-xs text-muted-foreground">Sus campos y chequeos se ajustan después en Configuración de Servicios.</p>
+              {errorTipo && <p className="text-sm text-destructive">{errorTipo}</p>}
+              <div className="flex gap-2">
+                <Button type="button" size="sm" onClick={guardarTipo} disabled={guardandoTipo}>
+                  {guardandoTipo ? 'Guardando…' : 'Agregar tipo'}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setOtroTipo(null)} disabled={guardandoTipo}>Cancelar</Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

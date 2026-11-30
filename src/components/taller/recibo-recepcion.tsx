@@ -66,7 +66,7 @@ function Cuerpo({ service, equipmentType, settings }: {
       <Separator className="my-2" />
       <div className="text-center">
         <p className="text-sm font-semibold uppercase">Recibo de recepción</p>
-        <p className="text-2xl font-bold tracking-wide">{caseNumber(service.number)}</p>
+        <p className="text-2xl font-bold tracking-wide">{caseNumber(service.id)}</p>
       </div>
       <div className="text-xs space-y-0.5">
         <Linea k="Fecha" v={fecha(service.createdAt)} />
@@ -152,22 +152,30 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
 }) {
   const printRef = useRef<HTMLDivElement>(null);
   const print = useReactToPrint({ content: () => printRef.current });
+  // El PDF sale de una copia fuera de pantalla, con ancho fijo y márgenes, como
+  // el ticket de venta. Sacarlo del recibo del diálogo (con scroll y sin margen
+  // propio) lo dejaba pegado al borde y cortado al final.
+  const pdfRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   const profile = useTicketProfile(service.branchName);
   const seguimiento = useEnlaceSeguimiento()(service.trackingCode);
   const [trabajando, setTrabajando] = useState(false);
   const [correoAbierto, setCorreoAbierto] = useState(false);
   const [correo, setCorreo] = useState(service.customer?.email ?? '');
+  // WhatsApp pregunta el número antes de mandar: viene el del cliente (o el de
+  // quien lo trajo) y se puede cambiar. Vacío, WhatsApp abre para elegir el chat.
+  const [whatsAbierto, setWhatsAbierto] = useState(false);
   // Texto ya armado, por si el navegador bloqueó la pestaña de WhatsApp.
   const [pendiente, setPendiente] = useState<string | null>(null);
 
   const telefono = service.customer?.phone || service.broughtByPhone || undefined;
+  const [numero, setNumero] = useState(telefono ?? '');
   const nombre = (service.customer?.name ?? service.broughtByName ?? '').split(' ')[0];
-  const archivo = `recibo-de-recepcion-${caseNumber(service.number).replace('#', '')}.pdf`;
+  const archivo = `recibo-de-recepcion-${caseNumber(service.id).replace('#', '')}.pdf`;
 
   const pdf = async () => {
-    if (!printRef.current) throw new Error('No se pudo ubicar el recibo para generar el PDF.');
-    return generateReceiptPdf(printRef.current, archivo);
+    if (!pdfRef.current) throw new Error('No se pudo ubicar el recibo para generar el PDF.');
+    return generateReceiptPdf(pdfRef.current, archivo);
   };
 
   const porWhatsApp = async () => {
@@ -176,14 +184,16 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
     setPendiente(null);
     try {
       const r = await compartirReciboDeRecepcion(service.id, await pdf(), (url, venceEl) => [
-        `Hola${nombre ? ` ${nombre}` : ''}, aquí está el recibo de recepción de tu orden ${caseNumber(service.number)} en ${profile.name}:`,
+        `Hola${nombre ? ` ${nombre}` : ''}, aquí está el recibo de recepción de tu orden ${caseNumber(service.id)} en ${profile.name}:`,
         url,
         `(Disponible hasta el ${new Date(venceEl).toLocaleDateString('es-DO')}.)`,
         ...(seguimiento ? ['', `Mira cómo va tu orden: ${seguimiento}`] : []),
-      ].join('\n'), telefono, ventana);
+      ].join('\n'), numero.trim() || undefined, ventana);
       if (!r.abrioWhatsApp) {
         setPendiente(r.texto);
         toast({ title: 'Recibo listo', description: 'Toca «Abrir WhatsApp» para mandarlo.' });
+      } else {
+        setWhatsAbierto(false);
       }
     } catch (e) {
       ventana?.close();
@@ -212,9 +222,9 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
   };
 
   const descargar = async () => {
-    if (!printRef.current) return;
+    if (!pdfRef.current) return;
     setTrabajando(true);
-    try { await downloadReceiptPdfFile(printRef.current, archivo); }
+    try { await downloadReceiptPdfFile(pdfRef.current, archivo); }
     catch (e) { toast({ title: 'No se pudo generar el PDF', description: e instanceof Error ? e.message : String(e), variant: 'destructive' }); }
     finally { setTrabajando(false); }
   };
@@ -231,11 +241,18 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
             <Cuerpo service={service} equipmentType={equipmentType} settings={settings} />
           </div>
         </div>
+        {/* Copia para el PDF (WhatsApp, correo y descarga): fuera de pantalla, a
+            80 mm como un ticket, con su propio margen. */}
+        <div aria-hidden="true" style={{ position: 'absolute', left: '-9999px', top: '-9999px' }}>
+          <div ref={pdfRef} className="w-[80mm] bg-white p-4 text-black">
+            <Cuerpo service={service} equipmentType={equipmentType} settings={settings} />
+          </div>
+        </div>
         <div className="space-y-2">
           <BotonesDocumento
             onImprimir={() => print()}
-            onWhatsApp={porWhatsApp}
-            onCorreo={() => setCorreoAbierto((v) => !v)}
+            onWhatsApp={() => { setCorreoAbierto(false); setPendiente(null); setWhatsAbierto(true); }}
+            onCorreo={() => { setWhatsAbierto(false); setCorreoAbierto((v) => !v); }}
             onPdf={descargar}
             disabled={trabajando}
           />
@@ -243,9 +260,26 @@ export function ReciboRecepcionDialog({ open, onOpenChange, service, equipmentTy
             <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" />Preparando el recibo…</p>
           )}
           {pendiente && (
-            <Button variant="outline" size="sm" className="w-full" onClick={() => abrirWhatsAppConTexto(pendiente, telefono)}>
+            <Button variant="outline" size="sm" className="w-full" onClick={() => abrirWhatsAppConTexto(pendiente, numero.trim() || undefined)}>
               <MessageSquare className="mr-2 h-4 w-4" />Abrir WhatsApp
             </Button>
+          )}
+          {whatsAbierto && !pendiente && (
+            // El envío sale del botón de este formulario: es un clic del usuario,
+            // así el navegador deja abrir la pestaña de WhatsApp.
+            <form className="space-y-1.5 rounded-md border p-3" onSubmit={(e) => { e.preventDefault(); porWhatsApp(); }}>
+              <label htmlFor="recibo-whatsapp" className="text-sm font-medium">WhatsApp del cliente</label>
+              <div className="flex gap-2">
+                <Input
+                  id="recibo-whatsapp" type="tel" inputMode="tel" autoFocus placeholder="809-000-0000"
+                  value={numero} onChange={(e) => setNumero(e.target.value)} disabled={trabajando}
+                />
+                <Button type="submit" disabled={trabajando}><MessageSquare className="mr-1 h-4 w-4" />Enviar</Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {numero.trim() ? 'Revisa que sea el número correcto.' : 'Sin número, WhatsApp abre para que elijas el chat.'}
+              </p>
+            </form>
           )}
           {correoAbierto && (
             <form className="space-y-1.5 rounded-md border p-3" onSubmit={(e) => { e.preventDefault(); porCorreo(); }}>
