@@ -393,8 +393,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (loading) return;
 
-    // BLINDAJE DEL ENLACE DE RECUPERACIÓN.
-    // Al abrir el enlace del correo, /reset-password llama a setSession() con
+    // BLINDAJE DEL ENLACE DE RECUPERACIÓN — HOY SOLO LIMPIA RESTOS.
+    // Desde el 30-nov-2026 /reset-password abre la sesión de recuperación en un
+    // cliente propio, solo en memoria: nunca llega a localStorage y nadie pone
+    // ya 'pwRecoveryPending'. Lo que sigue queda para los navegadores que aún
+    // guarden una sesión de recuperación de la versión anterior. Ojo: este
+    // efecto corre en TODAS las pestañas que comparten localStorage; por eso la
+    // versión anterior fallaba (la pestaña de /login cerraba en el servidor la
+    // sesión que la de /reset-password necesitaba). No volver a marcar nada
+    // aquí desde /reset-password.
+    //
+    // Historia: al abrir el enlace del correo, /reset-password llamaba a setSession() con
     // los tokens de recovery: eso crea una sesión real y persistente de
     // Supabase (guardada en localStorage). Esa sesión SOLO debe servir para
     // fijar una nueva contraseña dentro de /reset-password; jamás debe valer

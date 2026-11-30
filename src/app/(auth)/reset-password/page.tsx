@@ -9,7 +9,34 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Store, Loader2, Eye, EyeOff, AlertTriangle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase/client';
+
+// La sesión de recuperación vive SOLO en la memoria de esta pestaña, en un
+// cliente aparte. Antes se abría en el cliente de la app: quedaba en
+// localStorage y supabase-js la avisaba por BroadcastChannel a todas las
+// pestañas abiertas. La pestaña donde el usuario pidió el enlace (casi siempre
+// sigue en /login) la veía fuera de /reset-password y la cerraba en el servidor
+// a los pocos milisegundos; al guardar la contraseña ya no había sesión y la
+// página decía que el enlace había expirado. Sin persistencia no hay
+// localStorage ni BroadcastChannel: ninguna otra pestaña se entera, y la sesión
+// no puede servir para entrar a la app.
+let clienteRecuperacion: SupabaseClient | null = null;
+function recuperacion(): SupabaseClient {
+  clienteRecuperacion ??= createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL ?? '',
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '',
+    {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+        storageKey: 'sellalles-recuperacion',
+      },
+    },
+  );
+  return clienteRecuperacion;
+}
 
 // Misma política que el registro (login/page.tsx).
 function validatePassword(pw: string): string | null {
@@ -36,40 +63,25 @@ export default function ResetPasswordPage() {
 
   // El hash del enlace de recuperación (#access_token...&type=recovery) lo
   // captura un script inline en el layout raíz ANTES de que cargue cualquier
-  // bundle (sessionStorage 'pwRecoveryHash') — así no hay carrera posible con
-  // supabase-js consumiéndolo y disparando PASSWORD_RECOVERY antes de que
-  // esta página se monte (eso era lo que hacía fallar el flujo en producción).
-  // Aquí la página establece la sesión ELLA MISMA con esos tokens: si son
-  // forjados o vencidos, el servidor los rechaza → inválido. NUNCA se confía
-  // en una sesión ya abierta (getSession) — eso permitiría cambiar la clave
-  // de un navegador logueado sin conocer la contraseña anterior.
+  // bundle (sessionStorage 'pwRecoveryHash'), y el cliente de la app tampoco lo
+  // procesa en esta ruta (lib/supabase/client.ts). Aquí la página establece la
+  // sesión ELLA MISMA, en su cliente en memoria: si los tokens son forjados o
+  // vencidos, el servidor los rechaza → inválido. NUNCA se confía en una sesión
+  // ya abierta (getSession) — eso permitiría cambiar la clave de un navegador
+  // logueado sin conocer la contraseña anterior.
   useEffect(() => {
     let cancelled = false;
-    // El hash guardado solo se borra al validar CON ÉXITO (markReady): así un
-    // refresh (o el doble-mount de StrictMode en dev) reproduce el mismo
-    // resultado en vez de caer al mensaje genérico de "sin enlace".
-    const markReady = () => {
-      sessionStorage.removeItem('pwRecoveryHash');
-      sessionStorage.setItem('passwordRecoveryActive', '1');
-      // Marcador DURABLE (localStorage, por-origen): la sesión de recuperación
-      // que Supabase persiste en localStorage puede sobrevivir a que el usuario
-      // salga de la app (p. ej. "Volver al inicio" → sellalles.com) y regrese.
-      // sessionStorage se pierde al cruzar de origen; localStorage no. Con este
-      // marcador, el AuthProvider reconoce esa sesión como "de recuperación" al
-      // volver y la cierra en vez de dejar entrar al perfil sin la contraseña.
-      localStorage.setItem('pwRecoveryPending', '1');
-      if (!cancelled) setStatus('ready');
-    };
     const markInvalid = (reason: string) => {
       if (!cancelled) { setInvalidReason(reason); setStatus('invalid'); }
     };
 
     (async () => {
+      // Se conserva en sessionStorage (solo esta pestaña) hasta que la
+      // contraseña quede cambiada: como la sesión no se persiste, un refresh
+      // (o el doble-mount de StrictMode en dev) la vuelve a validar con esto.
       const rawHash = sessionStorage.getItem('pwRecoveryHash');
 
       if (!rawHash) {
-        // Refresh de la pestaña después de que el flujo ya validó una vez.
-        if (sessionStorage.getItem('passwordRecoveryActive') === '1') { markReady(); return; }
         markInvalid('Abre esta página desde el enlace de recuperación que te enviamos por correo. Si ya lo usaste, solicita uno nuevo desde "¿Olvidaste tu contraseña?".');
         return;
       }
@@ -92,21 +104,15 @@ export default function ResetPasswordPage() {
         return;
       }
 
-      const { error } = await supabase.auth.setSession({ access_token, refresh_token });
-      if (error) {
+      const { data, error } = await recuperacion().auth.setSession({ access_token, refresh_token });
+      if (error || !data.session) {
         markInvalid('El enlace de recuperación es inválido o ya expiró. Solicita uno nuevo desde "¿Olvidaste tu contraseña?".');
         return;
       }
-      markReady();
+      if (!cancelled) setStatus('ready');
     })();
 
-    // Redundancia: si por algún motivo el script inline no capturó el hash y
-    // supabase-js sí lo procesó, el evento PASSWORD_RECOVERY también habilita.
-    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY') markReady();
-    });
-
-    return () => { cancelled = true; sub.subscription.unsubscribe(); };
+    return () => { cancelled = true; };
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -123,14 +129,22 @@ export default function ResetPasswordPage() {
 
     setIsSaving(true);
     try {
-      const { error } = await supabase.auth.updateUser({ password });
+      const cliente = recuperacion();
+      const { data, error } = await cliente.auth.updateUser({ password });
       if (error) throw error;
 
-      // Cerrar la sesión de recuperación: el usuario entra de nuevo con su
-      // contraseña nueva (y no queda una sesión de recuperación abierta).
-      await supabase.auth.signOut();
-      sessionStorage.removeItem('passwordRecoveryActive');
-      localStorage.removeItem('pwRecoveryPending');
+      // Cerrar la sesión de recuperación y, con ella, las demás sesiones de la
+      // cuenta (alcance global): tras cambiar la contraseña, todos los
+      // dispositivos entran de nuevo con la nueva.
+      await cliente.auth.signOut();
+      sessionStorage.removeItem('pwRecoveryHash');
+      // Si este navegador tenía abierta la sesión normal de ESA misma cuenta,
+      // el cierre global ya la revocó en el servidor: soltarla también aquí
+      // para que /login no rebote al panel con una sesión muerta.
+      const { data: actual } = await supabase.auth.getSession();
+      if (data.user && actual.session?.user.id === data.user.id) {
+        await supabase.auth.signOut({ scope: 'local' });
+      }
       toast({ title: 'Contraseña actualizada', description: 'Ya puedes iniciar sesión con tu nueva contraseña.' });
       router.replace('/login');
     } catch (err: any) {
