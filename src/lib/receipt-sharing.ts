@@ -109,6 +109,9 @@ export async function shareSalePdfLinkViaWhatsApp(
   companyName?: string,
   ventana?: Window | null,
   documento: DocumentoVenta = 'factura',
+  /** El número que escribió el cajero (puede ser otro que el del cliente). Sin
+   *  esto se usa el del cliente; vacío, WhatsApp abre para elegir el chat. */
+  telefono?: string,
 ): Promise<{ url: string; validez: ValidezEnlace; abrioWhatsApp: boolean }> {
   // El PDF NO viaja dentro del JSON de la función: por ahí no cabía y la
   // petición ni siquiera llegaba ("Failed to send a request to the Edge
@@ -150,7 +153,7 @@ export async function shareSalePdfLinkViaWhatsApp(
 
   const abrioWhatsApp = abrirWhatsApp(
     mensajeWhatsApp(documento, url, validez, companyName),
-    telefonoParaWhatsApp(sale),
+    telefono !== undefined ? telefonoNormalizado(telefono) : telefonoParaWhatsApp(sale),
     ventana,
   );
   return { url, validez, abrioWhatsApp };
@@ -257,8 +260,12 @@ export function abrirWhatsAppConEnlace(
   validez: ValidezEnlace,
   companyName?: string,
   documento: DocumentoVenta = 'factura',
+  telefono?: string,
 ) {
-  abrirWhatsApp(mensajeWhatsApp(documento, url, validez, companyName), telefonoParaWhatsApp(sale));
+  abrirWhatsApp(
+    mensajeWhatsApp(documento, url, validez, companyName),
+    telefono !== undefined ? telefonoNormalizado(telefono) : telefonoParaWhatsApp(sale),
+  );
 }
 
 /** Llama a la Edge Function y desenreda los dos sitios donde puede venir el

@@ -80,6 +80,8 @@ export function CobrarDialog({ parada, nombre, open, onOpenChange, onCobrar, tel
   const [fechaCobro, setFechaCobro] = useState<Date>(new Date());
   const [enviando, setEnviando] = useState(false);
   const [mensaje, setMensaje] = useState<string | null>(null);
+  // WhatsApp al que va el recibo: el del cliente, y el cobrador lo puede cambiar.
+  const [numero, setNumero] = useState(telefono ?? '');
   const printRef = useRef<HTMLDivElement>(null);
   const pdfRef = useRef<HTMLDivElement>(null);
   const imprimir = useReactToPrint({ content: () => printRef.current });
@@ -98,6 +100,7 @@ export function CobrarDialog({ parada, nombre, open, onOpenChange, onCobrar, tel
     setNota('');
     setHecho(null);
     setMensaje(null);
+    setNumero(telefono ?? '');
     requestId.current = crypto.randomUUID();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -158,7 +161,7 @@ export function CobrarDialog({ parada, nombre, open, onOpenChange, onCobrar, tel
           vence: new Date(venceEl).toLocaleDateString('es-DO'),
           empresa,
         }),
-        telefono,
+        numero.trim() || undefined,
         ventana,
       );
       setMensaje(r.texto);
@@ -200,12 +203,20 @@ export function CobrarDialog({ parada, nombre, open, onOpenChange, onCobrar, tel
             )}
             {datosRecibo && (
               <div className="grid grid-cols-2 gap-2">
+                <div className="col-span-2 space-y-1">
+                  <Label htmlFor="abono-whatsapp">WhatsApp del cliente</Label>
+                  <Input
+                    id="abono-whatsapp" type="tel" inputMode="tel" placeholder="809-000-0000"
+                    value={numero} onChange={(e) => setNumero(e.target.value)} disabled={enviando}
+                  />
+                  {!numero.trim() && <p className="text-xs text-muted-foreground">Sin número, WhatsApp abre para que elijas el chat.</p>}
+                </div>
                 <Button variant="outline" onClick={imprimir}><Printer className="mr-2 h-4 w-4" /> Imprimir recibo</Button>
                 <Button variant="outline" onClick={enviarRecibo} disabled={enviando}>
                   <MessageCircle className="mr-2 h-4 w-4" /> {enviando ? 'Preparando…' : mensaje ? 'Enviar otra vez' : 'Enviar por WhatsApp'}
                 </Button>
                 {mensaje && (
-                  <Button className="col-span-2" variant="secondary" onClick={() => abrirWhatsAppConTexto(mensaje, telefono)}>
+                  <Button className="col-span-2" variant="secondary" onClick={() => abrirWhatsAppConTexto(mensaje, numero.trim() || undefined)}>
                     Abrir WhatsApp
                   </Button>
                 )}

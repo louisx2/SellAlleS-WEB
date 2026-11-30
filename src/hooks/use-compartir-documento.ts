@@ -30,6 +30,9 @@ export interface CompartirDocumento {
   sale: Sale;
   correo: string;
   setCorreo: (correo: string) => void;
+  /** WhatsApp al que se manda: viene el del cliente y el cajero lo puede cambiar. */
+  telefono: string;
+  setTelefono: (telefono: string) => void;
   enviandoCorreo: boolean;
   /** true si salió; los errores se avisan con un toast. */
   enviarCorreo: () => Promise<boolean>;
@@ -58,6 +61,7 @@ export function useCompartirDocumento({
   const { toast } = useToast();
   const { profile } = useCompanyProfile();
   const [correo, setCorreo] = useState(sale.customer?.email || '');
+  const [telefono, setTelefono] = useState(sale.customer?.phone || '');
   const [enviandoCorreo, setEnviandoCorreo] = useState(false);
   const [enviandoEnlace, setEnviandoEnlace] = useState(false);
   // Enlace ya generado: se deja a la vista para copiarlo o reabrir el chat si
@@ -67,8 +71,9 @@ export function useCompartirDocumento({
   // Otra venta, otro cliente: ni el correo ni el enlace de la anterior sirven.
   useEffect(() => {
     setCorreo(sale.customer?.email || '');
+    setTelefono(sale.customer?.phone || '');
     setEnlace(null);
-  }, [sale.id, sale.customer?.email]);
+  }, [sale.id, sale.customer?.email, sale.customer?.phone]);
 
   const filename = nombreArchivoPdf(documento, sale);
 
@@ -85,7 +90,7 @@ export function useCompartirDocumento({
     try {
       const pdfBase64 = await generateReceiptPdf(pdfRef.current, filename);
       const { url, validez, abrioWhatsApp } = await shareSalePdfLinkViaWhatsApp(
-        sale.id, pdfBase64, sale, profile.name, ventana, documento,
+        sale.id, pdfBase64, sale, profile.name, ventana, documento, telefono.trim(),
       );
       setEnlace({ url, validez });
       const vigencia = vigenciaDelEnlace(validez);
@@ -123,7 +128,7 @@ export function useCompartirDocumento({
   };
 
   const reabrirWhatsApp = () => {
-    if (enlace) abrirWhatsAppConEnlace(sale, enlace.url, enlace.validez, profile.name, documento);
+    if (enlace) abrirWhatsAppConEnlace(sale, enlace.url, enlace.validez, profile.name, documento, telefono.trim());
   };
 
   const enviarCorreo = async (): Promise<boolean> => {
@@ -181,7 +186,7 @@ export function useCompartirDocumento({
   };
 
   return {
-    documento, sale, correo, setCorreo, enviandoCorreo, enviarCorreo,
+    documento, sale, correo, setCorreo, telefono, setTelefono, enviandoCorreo, enviarCorreo,
     enviandoEnlace, enlace, compartirWhatsApp, copiarEnlace, reabrirWhatsApp, descargarPdf,
   };
 }
