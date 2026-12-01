@@ -297,7 +297,8 @@ export type PermissionResource =
   | 'prestamos' | 'caja' | 'expenses' | 'payables' | 'reports' | 'products' | 'customers'
   | 'suppliers' | 'company-profile' | 'users' | 'branches' | 'roles' | 'suscripcion'
   | 'service-types' | 'quick-sales' | 'services-all' | 'motos' | 'motos-config'
-  | 'cobranza' | 'cobranza-all' | 'cobranza-cuadre';
+  | 'cobranza' | 'cobranza-all' | 'cobranza-cuadre'
+  | 'restaurant' | 'restaurant-void' | 'restaurant-kitchen' | 'restaurant-config';
 
 // reports_visible: slugs de src/lib/permissions.ts#REPORT_ITEMS que este rol
 // puede ver dentro de "Reportes"; ausente = todos visibles.
@@ -1523,4 +1524,29 @@ export type KitchenTicket = {
   status: 'in_kitchen' | 'ready';
   sentAt: Date;
   readyAt?: Date;
+};
+
+export type RestaurantZone = { id: string; branchId: string; name: string; position: number };
+
+export type RestaurantPlace = {
+  id: string;
+  branchId: string;
+  zoneId: string | null;
+  name: string;
+  kind: 'table' | 'room';
+  isActive: boolean;
+  position: number;
+};
+
+export type RestaurantStation = { id: string; branchId: string; name: string; isActive: boolean; position: number };
+
+export type RestaurantStaff = {
+  id: string;
+  branchId: string;
+  name: string;
+  phone?: string;
+  commissionRate: number | null;
+  profileId: string | null;
+  isActive: boolean;
+  position: number;
 };

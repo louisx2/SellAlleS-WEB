@@ -81,3 +81,15 @@ test('etiquetas', () => {
   assert.deepEqual(Object.values(ORDER_TYPE_LABEL), ['Mesa', 'Mostrador', 'Para llevar', 'Delivery']);
   assert.deepEqual(Object.values(ITEM_STATUS_LABEL), ['Por enviar', 'En cocina', 'Listo', 'Entregado', 'Anulado']);
 });
+
+// ── Módulo ───────────────────────────────────────────────────────────────────
+import { resolveEnabledModules, moduleForRoute } from '../../src/lib/modules.ts';
+
+test('el módulo Restaurante nace apagado y manda sus rutas', () => {
+  assert.equal(resolveEnabledModules([]).has('restaurant'), false);
+  assert.equal(resolveEnabledModules([{ module_key: 'restaurant', enabled: true }]).has('restaurant'), true);
+  assert.equal(moduleForRoute('/restaurante'), 'restaurant');
+  assert.equal(moduleForRoute('/restaurante/cocina'), 'restaurant');
+  assert.equal(moduleForRoute('/reports/camareros'), 'restaurant');
+  assert.equal(moduleForRoute('/reports/sales-summary'), 'reports');
+});

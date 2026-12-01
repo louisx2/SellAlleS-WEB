@@ -1,0 +1,95 @@
+// Envoltorios tipados de las RPC del Restaurante (migraciones de pedidos y cobro).
+// Todas devuelven `{ ok: true, data } | { ok: false, error }` con el mensaje que
+// escribió la base, que ya viene en español y listo para mostrar.
+// Las `_restaurante_*` y `restaurante_vincular_venta` no se llaman desde la app.
+import { supabase } from '@/lib/supabase/client';
+import { rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
+import type { RestaurantOrder, RestaurantOrderItem, RestaurantOrderType } from '@/lib/types';
+
+export type RpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
+
+async function llamar<T>(
+  fn: string,
+  args: Record<string, unknown>,
+  leer: (data: any) => T,
+): Promise<RpcResult<T>> {
+  const { data, error } = await supabase.rpc(fn, args);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, data: leer(data) };
+}
+
+const nada = () => undefined;
+
+export type AbrirPedido = {
+  branchId: string;
+  orderType: RestaurantOrderType;
+  placeId?: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  staffId?: string | null;
+};
+
+export const abrirPedido = (a: AbrirPedido): Promise<RpcResult<RestaurantOrder>> =>
+  llamar('restaurante_abrir_pedido', {
+    p_branch_id: a.branchId,
+    p_order_type: a.orderType,
+    p_place_id: a.placeId ?? null,
+    p_customer_name: a.customerName ?? null,
+    p_customer_phone: a.customerPhone ?? null,
+    p_staff_id: a.staffId ?? null,
+  }, rowToRestaurantOrder);
+
+export type AgregarPlato = {
+  orderId: string;
+  productId: string;
+  quantity: number;
+  optionIds?: string[];
+  note?: string | null;
+  hold?: boolean;
+};
+
+export const agregarPlato = (a: AgregarPlato): Promise<RpcResult<RestaurantOrderItem>> =>
+  llamar('restaurante_agregar_plato', {
+    p_order_id: a.orderId,
+    p_product_id: a.productId,
+    p_quantity: a.quantity,
+    p_option_ids: a.optionIds ?? [],
+    p_note: a.note ?? null,
+    p_hold: a.hold ?? false,
+  }, rowToRestaurantOrderItem);
+
+/** Devuelve cuántos platos salieron a cocina. */
+export const enviarACocina = (orderId: string, incluirRetenidos = false): Promise<RpcResult<number>> =>
+  llamar('restaurante_enviar_a_cocina', { p_order_id: orderId, p_incluir_retenidos: incluirRetenidos }, (d) => Number(d ?? 0));
+
+export const marcarListo = (ticketId: string): Promise<RpcResult<void>> =>
+  llamar('restaurante_marcar_listo', { p_ticket_id: ticketId }, nada);
+
+export const deshacerListo = (ticketId: string): Promise<RpcResult<void>> =>
+  llamar('restaurante_deshacer_listo', { p_ticket_id: ticketId }, nada);
+
+export const entregar = (itemIds: string[]): Promise<RpcResult<void>> =>
+  llamar('restaurante_entregar', { p_item_ids: itemIds }, nada);
+
+export const anularPlato = (itemId: string, reason: string): Promise<RpcResult<void>> =>
+  llamar('restaurante_anular_plato', { p_item_id: itemId, p_reason: reason }, nada);
+
+export const moverPedido = (orderId: string, placeId: string | null): Promise<RpcResult<void>> =>
+  llamar('restaurante_mover_pedido', { p_order_id: orderId, p_place_id: placeId }, nada);
+
+export const cambiarCamarero = (orderId: string, staffId: string | null): Promise<RpcResult<void>> =>
+  llamar('restaurante_cambiar_camarero', { p_order_id: orderId, p_staff_id: staffId }, nada);
+
+export const cancelarPedido = (orderId: string, reason: string): Promise<RpcResult<void>> =>
+  llamar('restaurante_cancelar_pedido', { p_order_id: orderId, p_reason: reason }, nada);
+
+/** Agota (o vuelve a poner) un plato o una opción por hoy. Con `optionId` null es el plato. */
+export const marcarAgotado = (
+  branchId: string, productId: string, optionId: string | null, agotado: boolean,
+): Promise<RpcResult<void>> =>
+  llamar('restaurante_agotado', {
+    p_branch_id: branchId, p_product_id: productId, p_option_id: optionId, p_agotado: agotado,
+  }, nada);
+
+export const reabrirPedido = (orderId: string): Promise<RpcResult<void>> =>
+  llamar('restaurante_reabrir_pedido', { p_order_id: orderId }, nada);

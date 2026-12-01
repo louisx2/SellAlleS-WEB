@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Sidebar, SidebarTrigger, SidebarContent, SidebarMenu, SidebarMenuItem, SidebarMenuButton, SidebarHeader, useSidebar, SidebarFooter, SidebarSeparator } from '@/components/ui/sidebar';
-import { ArrowRightLeft, BadgeDollarSign, Building, Building2, ChevronDown, CircleUserRound, CreditCard, History, Landmark, LayoutGrid, LineChart, LogOut, Package, PanelLeft, Settings, Shield, ShoppingCart, Store, Truck, Users, UsersRound, UserCog, Wallet, FileText, FolderOpen, MapPin, ConciergeBell, PenTool, Briefcase, Sun, Moon, HandCoins, Coins, Receipt, ReceiptText, LifeBuoy, Mail, RefreshCw, FileCheck, Lock, Bike, Settings2, Route, ListChecks, Calculator, MessageCircle } from 'lucide-react';
+import { ArrowRightLeft, BadgeDollarSign, Building, Building2, ChevronDown, CircleUserRound, CreditCard, History, Landmark, LayoutGrid, LineChart, LogOut, Package, PanelLeft, Settings, Shield, ShoppingCart, Store, Truck, Users, UsersRound, UserCog, Wallet, FileText, FolderOpen, MapPin, ConciergeBell, PenTool, Briefcase, Sun, Moon, HandCoins, Coins, Receipt, ReceiptText, LifeBuoy, Mail, RefreshCw, FileCheck, Lock, Bike, Settings2, Route, ListChecks, Calculator, MessageCircle, UtensilsCrossed, ChefHat, BookOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Separator } from '@/components/ui/separator';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -67,6 +67,9 @@ const featuresNavItems: NavItem[] = [
   { href: '/motos/cobranza/avisos', icon: MessageCircle, label: 'Avisos de cobro', module: 'motoprestamos', permission: 'cobranza' },
   { href: '/motos/cobranza/asignar', icon: ListChecks, label: 'Asignar cartera', module: 'motoprestamos', permission: 'cobranza-all' },
   { href: '/motos/cobranza/cuadre', icon: Calculator, label: 'Cuadre de cobradores', module: 'motoprestamos', permission: 'cobranza-cuadre' },
+  { href: '/restaurante', icon: UtensilsCrossed, label: 'Pedidos', module: 'restaurant', permission: 'restaurant' },
+  { href: '/restaurante/cocina', icon: ChefHat, label: 'Cocina', module: 'restaurant', permission: 'restaurant-kitchen' },
+  { href: '/restaurante/menu', icon: BookOpen, label: 'Menú de hoy', module: 'restaurant', permission: 'restaurant' },
   { href: '/caja', icon: Coins, label: 'Caja', module: 'caja', permission: 'caja' },
   { href: '/expenses', icon: Wallet, label: 'Gastos', module: 'expenses', permission: 'expenses' },
 ];
@@ -92,6 +95,7 @@ const reportsNavItems = [
     { href: '/reports/compras-606', label: 'Compras (Formato 606)' },
     { href: '/reports/ventas-607', label: 'Ventas (Formato 607)' },
     { href: '/reports/anulados-608', label: 'NCF Anulados (Formato 608)' },
+    { href: '/reports/camareros', label: 'Camareros' },
 ];
 
 const adminNavItems: NavItem[] = [
@@ -370,6 +374,7 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
     if (slug === 'comisiones' && !isModuleEnabled('commissions')) return false;
     // El de servicios, solo con el módulo encendido.
     if (slug === 'taller' && !isModuleEnabled('services')) return false;
+    if (slug === 'camareros' && !isModuleEnabled('restaurant')) return false;
     if ((slug === 'vehiculos' || slug === 'cobranza' || slug === 'cuadres' || slug === 'recuperaciones') && !isModuleEnabled('motoprestamos')) return false;
     return isReportVisible(effectivePermissions, slug);
   });
