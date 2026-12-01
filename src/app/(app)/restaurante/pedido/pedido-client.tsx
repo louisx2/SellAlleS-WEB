@@ -46,7 +46,8 @@ export default function PedidoClient() {
 
   const [order, setOrder] = useState<RestaurantOrder | null>(null);
   const [items, setItems] = useState<RestaurantOrderItem[]>([]);
-  const [estado, setEstado] = useState<'cargando' | 'listo' | 'no-existe'>('cargando');
+  const [estado, setEstado] = useState<'cargando' | 'listo' | 'no-existe' | 'error'>('cargando');
+  const cargado = useRef(false);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -56,14 +57,21 @@ export default function PedidoClient() {
       supabase.from('restaurant_orders').select('*, sales(id, date, cancelled_at)').eq('id', id).maybeSingle(),
       supabase.from('restaurant_order_items').select('*').eq('order_id', id).order('created_at').order('id'),
     ]);
-    if (o.error) return; // Se queda lo que había; la próxima recarga lo intenta de nuevo.
+    if (o.error || it.error) {
+      // Con el pedido ya en pantalla se queda lo que había (la próxima recarga lo
+      // intenta de nuevo); sin nada cargado, se dice en vez de dejar el esqueleto
+      // o una cuenta vacía que no es real.
+      if (!cargado.current) setEstado('error');
+      return;
+    }
     if (!o.data) { setOrder(null); setEstado('no-existe'); return; }
     setOrder(rowToRestaurantOrder(o.data));
-    if (!it.error) setItems((it.data ?? []).map(rowToRestaurantOrderItem));
+    setItems((it.data ?? []).map(rowToRestaurantOrderItem));
+    cargado.current = true;
     setEstado('listo');
   }, [id]);
 
-  useEffect(() => { setEstado('cargando'); void load(); }, [load]);
+  useEffect(() => { cargado.current = false; setEstado('cargando'); void load(); }, [load]);
   useRealtimeReload('restaurant_orders', load);
   useRealtimeReload('restaurant_order_items', load);
   useEffect(() => {
@@ -146,8 +154,16 @@ export default function PedidoClient() {
     if (enCurso.current) return null;
     enCurso.current = true;
     setBusy(true);
-    const r = await fn().finally(() => { enCurso.current = false; });
-    setBusy(false);
+    let r: Awaited<ReturnType<typeof fn>>;
+    try {
+      r = await fn();
+    } catch (e) {
+      fail(titulo, e instanceof Error ? e.message : String(e));
+      return null;
+    } finally {
+      enCurso.current = false;
+      setBusy(false);
+    }
     if (!r.ok) { fail(titulo, r.error); return null; }
     void load();
     return r;
@@ -177,10 +193,19 @@ export default function PedidoClient() {
   };
 
   const cobrar = async () => {
-    if (!order) return;
+    if (!order || enCurso.current) return;
+    enCurso.current = true;
     setBusy(true);
-    const r = await abrirCobroDelPedido(order.id);
-    setBusy(false);
+    let r: Awaited<ReturnType<typeof abrirCobroDelPedido>>;
+    try {
+      r = await abrirCobroDelPedido(order.id);
+    } catch (e) {
+      fail('No se pudo abrir el cobro', e instanceof Error ? e.message : String(e));
+      return;
+    } finally {
+      enCurso.current = false;
+      setBusy(false);
+    }
     if (!r.ok) { fail('No se pudo abrir el cobro', r.error); return; }
     router.push('/pos');
   };
@@ -275,6 +300,17 @@ export default function PedidoClient() {
       </div>
     );
   }
+  if (estado === 'error') {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-destructive">No se pudo cargar el pedido. Revisa la conexión e inténtalo de nuevo.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => { setEstado('cargando'); void load(); }}>Reintentar</Button>
+          <Button variant="outline" asChild><Link href="/restaurante">Volver a Pedidos</Link></Button>
+        </div>
+      </div>
+    );
+  }
   if (estado === 'no-existe' || !order) {
     return (
       <div className="space-y-3">
@@ -319,7 +355,7 @@ export default function PedidoClient() {
   );
 
   const cuenta = (
-    <Card className="overflow-hidden">
+    <Card>
       <CardContent className="p-0">
         {items.length === 0 ? (
           <p className="p-4 text-sm text-muted-foreground">
@@ -341,7 +377,7 @@ export default function PedidoClient() {
           </div>
         )}
 
-        <div className="sticky bottom-0 space-y-3 border-t bg-background p-3">
+        <div className="sticky bottom-0 space-y-3 rounded-b-lg border-t bg-background p-3">
           <div className="flex items-baseline justify-between">
             <span className="text-sm text-muted-foreground">Total</span>
             <span className="text-xl font-bold tabular-nums">{formatCurrency(total)}</span>
@@ -353,7 +389,7 @@ export default function PedidoClient() {
             </p>
           )}
 
-          {puedeOperar && !cancelado && (
+          {puedeOperar && !cancelado && !config.loading && (
             <div className="grid gap-2 sm:grid-cols-2">
               {listos.length > 1 && (
                 <Button variant="secondary" disabled={busy} onClick={() => void entregarPlatos(listos.map((i) => i.id))}>
@@ -377,7 +413,7 @@ export default function PedidoClient() {
               )}
               {cobrado && order.saleCancelled && (
                 <Button className="sm:col-span-2" disabled={busy} onClick={() => void reabrir()}>
-                  Volver a cobrar
+                  Abrir de nuevo para cobrar
                 </Button>
               )}
             </div>

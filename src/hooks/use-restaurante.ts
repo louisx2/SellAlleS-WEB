@@ -54,7 +54,7 @@ export function useRestauranteConfig(branchId: string) {
   return { settings, zones, places, stations, staff, loading, reload };
 }
 
-/** Pedidos de hoy y de ayer que siguen activos (abiertos, o pagados con platos por entregar). */
+/** Pedidos de hoy y de ayer que siguen activos (abiertos, pagados con platos por entregar, o pagados con la venta anulada). */
 export function usePedidos(branchId: string) {
   const [orders, setOrders] = useState<RestaurantOrder[]>([]);
   const [itemsByOrder, setItemsByOrder] = useState<Map<string, RestaurantOrderItem[]>>(new Map());
@@ -89,7 +89,10 @@ export function usePedidos(branchId: string) {
         if (lista) lista.push(it); else porPedido.set(it.orderId, [it]);
       }
     }
-    const activos = todos.filter((o) => pedidoActivo(o, porPedido.get(o.id) ?? []));
+    // Un pedido cobrado cuya venta se anuló sigue a la vista aunque ya se haya
+    // entregado todo: desde aquí se abre de nuevo para cobrarlo.
+    const activos = todos.filter((o) =>
+      pedidoActivo(o, porPedido.get(o.id) ?? []) || (o.status === 'paid' && o.saleCancelled === true));
     const vivos = new Map<string, RestaurantOrderItem[]>();
     for (const o of activos) vivos.set(o.id, porPedido.get(o.id) ?? []);
     setOrders(activos);

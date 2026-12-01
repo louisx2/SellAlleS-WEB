@@ -69,7 +69,7 @@ export default function RestaurantePedidosPage() {
     <div>
       <PageHeader title="Pedidos">
         {canCreate && branchId && (
-          <Button onClick={() => setNuevo({ placeId: null })}>
+          <Button disabled={config.loading} onClick={() => setNuevo({ placeId: null })}>
             <Plus className="mr-1 h-4 w-4" /> Nuevo pedido
           </Button>
         )}
@@ -144,9 +144,13 @@ export default function RestaurantePedidosPage() {
                               {listos} {listos === 1 ? 'listo' : 'listos'}
                             </span>
                           )}
-                          <span className={`text-xs ${o.status === 'open' ? 'text-muted-foreground' : 'font-medium text-blue-700'}`}>
-                            {o.status === 'open' ? formatCurrency(total) : 'Cobrado'}
-                          </span>
+                          {o.status === 'open' ? (
+                            <span className="text-xs text-muted-foreground">{formatCurrency(total)}</span>
+                          ) : o.saleCancelled ? (
+                            <span className="text-xs font-medium text-red-700">Venta anulada</span>
+                          ) : (
+                            <span className="text-xs font-medium text-blue-700">Cobrado</span>
+                          )}
                         </div>
                       </Link>
                     );
