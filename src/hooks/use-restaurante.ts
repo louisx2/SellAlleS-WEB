@@ -4,6 +4,7 @@
 // decide qué se ve); lo que escribe va por restaurante-api.ts (RPC).
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
+import { fetchAllByIds, fetchAllRows } from '@/lib/supabase/paginate';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { fechaDeNegocio, pedidoActivo } from '@/lib/restaurante';
 import {
@@ -17,6 +18,8 @@ import type {
 } from '@/lib/types';
 
 const AYER_MS = 86_400_000;
+/** Cuánto sigue un plato listo en la columna «Listos» de la cocina. */
+export const VENTANA_LISTOS_MS = 10 * 60_000;
 
 /** Configuración de la sucursal. Sin fila de settings valen los valores por defecto. */
 export function useRestauranteConfig(branchId: string) {
@@ -54,41 +57,54 @@ export function useRestauranteConfig(branchId: string) {
   return { settings, zones, places, stations, staff, loading, reload };
 }
 
-/** Pedidos de hoy y de ayer que siguen activos (abiertos, pagados con platos por entregar, o pagados con la venta anulada). */
+/**
+ * Pedidos que siguen activos: todos los abiertos (aunque sean de días atrás:
+ * siguen ocupando su mesa) y los cobrados de hoy y de ayer con platos por
+ * entregar o con la venta anulada.
+ */
 export function usePedidos(branchId: string) {
   const [orders, setOrders] = useState<RestaurantOrder[]>([]);
   const [itemsByOrder, setItemsByOrder] = useState<Map<string, RestaurantOrderItem[]>>(new Map());
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    if (!branchId) { setOrders([]); setItemsByOrder(new Map()); setLoading(false); return; }
+    if (!branchId) { setOrders([]); setItemsByOrder(new Map()); setError(null); setLoading(false); return; }
     const desde = fechaDeNegocio(new Date(Date.now() - AYER_MS));
-    const { data, error } = await supabase
-      .from('restaurant_orders')
-      .select('*, sales(id, date, cancelled_at)')
-      .eq('branch_id', branchId)
-      .in('status', ['open', 'paid'])
-      .gte('business_date', desde)
-      .order('business_date', { ascending: false })
-      .order('number', { ascending: false });
-    if (error) { setLoading(false); return; }
-    const todos = (data ?? []).map(rowToRestaurantOrder);
-
-    const ids = todos.map((o) => o.id);
+    let todos: RestaurantOrder[];
     const porPedido = new Map<string, RestaurantOrderItem[]>();
-    if (ids.length > 0) {
-      const { data: platos } = await supabase
+    try {
+      const filas = await fetchAllRows((d, h) => supabase
+        .from('restaurant_orders')
+        .select('*, sales(id, date, cancelled_at)')
+        .eq('branch_id', branchId)
+        .or(`status.eq.open,and(status.eq.paid,business_date.gte.${desde})`)
+        .order('business_date', { ascending: false })
+        .order('number', { ascending: false })
+        .order('id')
+        .range(d, h));
+      todos = filas.map(rowToRestaurantOrder);
+
+      // Los platos por lotes de ids: un `in` con cientos de uuids no cabe en la URL (414).
+      const platos = await fetchAllByIds(todos.map((o) => o.id), (lote, d, h) => supabase
         .from('restaurant_order_items')
         .select('*')
-        .in('order_id', ids)
+        .in('order_id', lote)
         .order('created_at')
-        .order('id');
-      for (const r of platos ?? []) {
+        .order('id')
+        .range(d, h));
+      for (const r of platos) {
         const it = rowToRestaurantOrderItem(r);
         const lista = porPedido.get(it.orderId);
         if (lista) lista.push(it); else porPedido.set(it.orderId, [it]);
       }
+    } catch (e: any) {
+      // Se deja lo último que se cargó bien y se avisa: una lista a medias engaña.
+      setError(e?.message ? `No se pudieron cargar los pedidos: ${e.message}` : 'No se pudieron cargar los pedidos.');
+      setLoading(false);
+      return;
     }
+    setError(null);
     // Un pedido cobrado cuya venta se anuló sigue a la vista aunque ya se haya
     // entregado todo: desde aquí se abre de nuevo para cobrarlo.
     const activos = todos.filter((o) =>
@@ -104,7 +120,7 @@ export function usePedidos(branchId: string) {
   useRealtimeReload('restaurant_orders', reload);
   useRealtimeReload('restaurant_order_items', reload);
 
-  return { orders, itemsByOrder, loading, reload };
+  return { orders, itemsByOrder, loading, error, reload };
 }
 
 export type TicketDeCocina = KitchenTicket & { order: RestaurantOrder; item: RestaurantOrderItem };
@@ -113,20 +129,39 @@ export type TicketDeCocina = KitchenTicket & { order: RestaurantOrder; item: Res
 export function useCocina(branchId: string, stationId: string | null) {
   const [tickets, setTickets] = useState<TicketDeCocina[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    if (!branchId) { setTickets([]); setLoading(false); return; }
-    let q = supabase
-      .from('restaurant_kitchen_tickets')
-      .select('*, restaurant_order_items!inner(*), restaurant_orders!inner(*, sales(id, date, cancelled_at))')
-      .eq('branch_id', branchId)
-      .order('sent_at')
-      .order('id');
-    if (stationId) q = q.eq('station_id', stationId);
-    const { data, error } = await q;
-    if (error) { setLoading(false); return; }
+    if (!branchId) { setTickets([]); setError(null); setLoading(false); return; }
+    // El filtro va en el servidor: la tabla crece con cada plato y PostgREST
+    // corta en 1000 filas sin avisar. Solo lo vivo: en cocina, o listo hace
+    // menos de 10 minutos (lo que la pantalla muestra en «Listos»), de platos
+    // que siguen en cocina o listos, y enviados en los últimos dos días como tope.
+    const ahora = Date.now();
+    const listosDesde = new Date(ahora - VENTANA_LISTOS_MS).toISOString();
+    const enviadosDesde = new Date(ahora - 2 * AYER_MS).toISOString();
+    let data: any[];
+    try {
+      data = await fetchAllRows((d, h) => {
+        let q = supabase
+          .from('restaurant_kitchen_tickets')
+          .select('*, restaurant_order_items!inner(*), restaurant_orders!inner(*, sales(id, date, cancelled_at))')
+          .eq('branch_id', branchId)
+          .gte('sent_at', enviadosDesde)
+          .or(`status.eq.in_kitchen,and(status.eq.ready,ready_at.gte."${listosDesde}")`)
+          .in('restaurant_order_items.status', ['in_kitchen', 'ready'])
+          .in('restaurant_orders.status', ['open', 'paid']);
+        if (stationId) q = q.eq('station_id', stationId);
+        return q.order('sent_at').order('id').range(d, h);
+      });
+    } catch (e: any) {
+      setError(e?.message ? `No se pudo cargar la cocina: ${e.message}` : 'No se pudo cargar la cocina.');
+      setLoading(false);
+      return;
+    }
+    setError(null);
     const lista: TicketDeCocina[] = [];
-    for (const r of (data ?? []) as any[]) {
+    for (const r of data) {
       const item = rowToRestaurantOrderItem(r.restaurant_order_items);
       const order = rowToRestaurantOrder(r.restaurant_orders);
       // La cocina solo ve lo vivo: un plato entregado o anulado, o un pedido cancelado, ya no.
@@ -144,7 +179,7 @@ export function useCocina(branchId: string, stationId: string | null) {
   useRealtimeReload('restaurant_order_items', reload);
   useRealtimeReload('restaurant_orders', reload);
 
-  return { tickets, loading, reload };
+  return { tickets, loading, error, reload };
 }
 
 export type PlatoDelMenu = {

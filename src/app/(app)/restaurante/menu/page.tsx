@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { PageHeader } from '@/components/page-header';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -136,6 +137,14 @@ export default function RestauranteMenuPage() {
                             {agotado && ' · Agotado hasta mañana'}
                             {p.groups.length > 0 && ` · ${p.groups.length} ${p.groups.length === 1 ? 'grupo' : 'grupos'} de opciones`}
                           </div>
+                          {p.product.tracksStock && (
+                            <div className={`mt-1 text-xs ${p.product.stock > 0 ? 'text-amber-700' : 'font-medium text-red-700'}`}>
+                              Lleva inventario: {p.product.stock} en existencia.
+                              {p.product.stock > 0 ? ' Al acabarse no se podrá pedir.' : ' No se puede pedir.'}
+                              {' '}Si es un plato preparado, apaga «Maneja existencias» en{' '}
+                              <Link href="/inventory" className="underline">Inventario</Link>.
+                            </div>
+                          )}
                         </div>
                         {canConfig && (
                           <label className="flex items-center gap-2 text-sm">

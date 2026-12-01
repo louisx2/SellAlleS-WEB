@@ -8,13 +8,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/context/auth-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
-import { useCocina, useRestauranteConfig, type TicketDeCocina } from '@/hooks/use-restaurante';
+import { VENTANA_LISTOS_MS, useCocina, useRestauranteConfig, type TicketDeCocina } from '@/hooks/use-restaurante';
 import { colorDelTiempo } from '@/lib/restaurante';
 import { deshacerListo, marcarListo } from '@/lib/restaurante-api';
 import { TicketCocina } from '@/components/restaurante/ticket-cocina';
 import { ListosRecientes } from '@/components/restaurante/listos-recientes';
 
-const VENTANA_LISTOS_MS = 10 * 60_000;
 
 function leer(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -65,7 +64,7 @@ export default function CocinaClient() {
   const estaciones = useMemo(() => config.stations.filter((s) => s.isActive), [config.stations]);
   // Mientras la configuración carga se confía en el id guardado, para no pasar por «Todas».
   const estacionValida = estacionId && (config.loading || estaciones.some((s) => s.id === estacionId)) ? estacionId : '';
-  const { tickets, loading, reload } = useCocina(listoEstacion && canView ? branchId : '', estacionValida || null);
+  const { tickets, loading, error, reload } = useCocina(listoEstacion && canView ? branchId : '', estacionValida || null);
 
   const elegirEstacion = (id: string) => {
     setEstacionId(id);
@@ -273,6 +272,10 @@ export default function CocinaClient() {
             </Button>
           </div>
         </div>
+
+        {error && (
+          <p role="alert" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>
+        )}
 
         <div className="flex flex-col gap-3 lg:flex-row">
           <div className="min-w-0 flex-1">

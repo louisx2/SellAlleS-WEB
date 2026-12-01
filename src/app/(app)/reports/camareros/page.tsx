@@ -133,7 +133,7 @@ export default function CamarerosReportPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><Utensils className="h-5 w-5" /><span>Ventas y comisión de cada camarero</span></CardTitle>
           <CardDescription>
-            La comisión es el % que tenía el pedido al abrirlo sobre lo vendido sin ITBIS (incluye los artículos sueltos). Los pedidos anulados no cuentan.
+            La comisión es el % que tenía el camarero cuando se cobró el pedido (queda fijo desde entonces) sobre lo vendido sin ITBIS (incluye los artículos sueltos). Los pedidos anulados no cuentan.
           </CardDescription>
         </CardHeader>
         <CardContent>

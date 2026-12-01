@@ -281,6 +281,20 @@ begin
     raise exception '«%» no hay hoy.', v_product.name;
   end if;
 
+  -- Un plato que lleva inventario se descuenta al cobrar, y la venta falla si no
+  -- alcanza. Para no cocinar algo que luego no se puede cobrar, se compara la
+  -- existencia con lo ya pedido en cuentas abiertas (todavía sin descontar) más
+  -- lo que se pide ahora. (Sin dato, lleva inventario: como el trigger de la venta.)
+  if coalesce(v_product.tracks_stock, true) and coalesce(v_product.stock, 0) < p_quantity + coalesce((
+    select sum(i.quantity)
+      from public.restaurant_order_items i
+      join public.restaurant_orders o on o.id = i.order_id
+     where i.product_id = p_product_id and i.status <> 'void'
+       and o.company_id = v_order.company_id and o.status = 'open'
+  ), 0) then
+    raise exception '«%» no hay hoy (sin existencia).', v_product.name;
+  end if;
+
   -- Ids repetidos cuentan una vez (como en el TS).
   v_ids := array(select distinct x from unnest(coalesce(p_option_ids, '{}'::uuid[])) x);
 
@@ -694,7 +708,7 @@ begin
      set status = 'void', cancelled_by = auth.uid(), cancelled_at = now(), cancel_reason = v_reason
    where order_id = p_order_id and status in ('in_kitchen', 'ready', 'delivered');
   update public.restaurant_orders
-     set status = 'cancelled', cancelled_at = now(), cancel_reason = v_reason
+     set status = 'cancelled', cancelled_at = now(), cancelled_by = auth.uid(), cancel_reason = v_reason
    where id = p_order_id;
 end;
 $$;

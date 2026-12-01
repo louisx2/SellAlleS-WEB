@@ -662,6 +662,8 @@ begin
     -- Sin nada enviado, el cajero cancela sin motivo.
     perform restaurante_cancelar_pedido(pg_temp.id('o2'), null);
     perform pg_temp.igual((select status from restaurant_orders where id = pg_temp.id('o2')), 'cancelled', 'cancelado');
+    perform pg_temp.igual((select cancelled_by from restaurant_orders where id = pg_temp.id('o2')),
+                          '00000000-0000-0000-0000-00000000f1f2'::uuid, 'quién canceló (cajero)');
     perform pg_temp.debe_fallar(format('select restaurante_cancelar_pedido(%L, null)', pg_temp.id('o2')), 'Este pedido ya está cerrado.');
     perform pg_temp.debe_fallar(format('select restaurante_agregar_plato(%L, %L, 1, %L::uuid[], null, false)', pg_temp.id('o2'),
       '00000000-0000-0000-0000-00000000f101', array['00000000-0000-0000-0000-00000000f183', '00000000-0000-0000-0000-00000000f182']),
@@ -684,6 +686,10 @@ begin
     perform restaurante_cancelar_pedido(v_m.id, 'El cliente se fue');
     perform pg_temp.igual((select status from restaurant_orders where id = v_m.id), 'cancelled', 'mesa cancelada');
     perform pg_temp.igual((select cancel_reason from restaurant_orders where id = v_m.id), 'El cliente se fue', 'motivo del pedido');
+    perform pg_temp.igual((select cancelled_by from restaurant_orders where id = v_m.id),
+                          '00000000-0000-0000-0000-00000000f1f1'::uuid, 'quién canceló (admin)');
+    perform pg_temp.igual((select cancelled_by from restaurant_order_items where order_id = v_m.id),
+                          '00000000-0000-0000-0000-00000000f1f1'::uuid, 'quién anuló el plato');
     perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_m.id), 1, 'el retenido se borró');
     perform pg_temp.igual((select status from restaurant_order_items where order_id = v_m.id), 'void', 'el enviado quedó anulado');
     perform pg_temp.igual((select count(*)::int from restaurant_kitchen_tickets where order_id = v_m.id), 0, 'sin tickets');
@@ -826,6 +832,58 @@ begin
     insert into rst_resultado values ('P10 sin permiso del restaurante', null);
   exception when others then
     insert into rst_resultado values ('P10 sin permiso del restaurante', sqlerrm);
+  end;
+end $$;
+
+-- P11. Un plato que lleva inventario no se pide sin existencia: con 0 (Pescado) no;
+--      con 1 (Langosta) sí uno, pero no dos, ni otro más mientras el primero espera
+--      en una cuenta abierta. Al cancelar esa cuenta, se vuelve a poder.
+do $$
+declare
+  v_a   restaurant_orders;
+  v_b   restaurant_orders;
+  v_it  restaurant_order_items;
+  v_sql text := 'select restaurante_agregar_plato(%L, %L, %s, ''{}''::uuid[], null, false)';
+begin
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    insert into products (id, company_id, branch_id, category_id, name, price, cost, stock, tracks_stock) values
+      ('00000000-0000-0000-0000-00000000f103', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1',
+       '00000000-0000-0000-0000-00000000f1c1', 'Pescado frito', 500, 200, 0, true),
+      ('00000000-0000-0000-0000-00000000f104', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1',
+       '00000000-0000-0000-0000-00000000f1c1', 'Langosta', 900, 400, 1, true);
+    insert into restaurant_menu_items (id, company_id, branch_id, product_id) values
+      ('00000000-0000-0000-0000-00000000f1e2', '00000000-0000-0000-0000-00000000f1a0',
+       '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f103'),
+      ('00000000-0000-0000-0000-00000000f1e3', '00000000-0000-0000-0000-00000000f1a0',
+       '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f104');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_a := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'counter', null, 'Stock', null, null);
+    perform pg_temp.debe_fallar(format(v_sql, v_a.id, '00000000-0000-0000-0000-00000000f103', 1),
+      '«Pescado frito» no hay hoy (sin existencia).');
+    perform pg_temp.debe_fallar(format(v_sql, v_a.id, '00000000-0000-0000-0000-00000000f104', 2),
+      '«Langosta» no hay hoy (sin existencia).');
+    v_it := restaurante_agregar_plato(v_a.id, '00000000-0000-0000-0000-00000000f104', 1, '{}'::uuid[], null, false);
+    perform pg_temp.igual(v_it.quantity, 1::numeric, 'una sí');
+    v_b := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'counter', null, 'Stock 2', null, null);
+    perform pg_temp.debe_fallar(format(v_sql, v_b.id, '00000000-0000-0000-0000-00000000f104', 1),
+      '«Langosta» no hay hoy (sin existencia).');
+    perform restaurante_cancelar_pedido(v_a.id, null);
+    v_it := restaurante_agregar_plato(v_b.id, '00000000-0000-0000-0000-00000000f104', 1, '{}'::uuid[], null, false);
+    perform pg_temp.igual(v_it.order_id, v_b.id, 'libre al cancelar la otra cuenta');
+    perform restaurante_cancelar_pedido(v_b.id, null);
+    reset role;
+    perform pg_temp.igual((select stock from products where id = '00000000-0000-0000-0000-00000000f104'), 1::numeric, 'pedir no descuenta');
+    -- El reporte de platos anulados embebe por el nombre de estas dos FK.
+    perform pg_temp.igual((select count(*)::int from pg_constraint
+                            where conrelid = 'public.restaurant_order_items'::regclass and contype = 'f'
+                              and conname in ('restaurant_order_items_cancelled_by_fkey', 'restaurant_order_items_order_id_fkey')),
+                          2, 'FK que usa el reporte de anulados');
+    insert into rst_resultado values ('P11 plato sin existencia', null);
+  exception when others then
+    insert into rst_resultado values ('P11 plato sin existencia', sqlerrm);
   end;
 end $$;
 
@@ -1169,8 +1227,8 @@ declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from rst_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from rst_resultado) <> 21 then
-    raise exception 'corrieron % casos de 21', (select count(*) from rst_resultado);
+  if (select count(*) from rst_resultado) <> 22 then
+    raise exception 'corrieron % casos de 22', (select count(*) from rst_resultado);
   end if;
 end $$;
 

@@ -26,7 +26,7 @@ export default function RestaurantePedidosPage() {
   const canView = usePermission('restaurant', 'view');
   const canCreate = usePermission('restaurant', 'create');
   const config = useRestauranteConfig(branchId);
-  const { orders, itemsByOrder, loading } = usePedidos(branchId);
+  const { orders, itemsByOrder, loading, error } = usePedidos(branchId);
   const [nuevo, setNuevo] = useState<{ placeId: string | null } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   // El esqueleto solo en la primera carga: las recargas en vivo no deben parpadear.
@@ -74,6 +74,10 @@ export default function RestaurantePedidosPage() {
           </Button>
         )}
       </PageHeader>
+
+      {branchId && error && (
+        <p role="alert" className="mb-4 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>
+      )}
 
       {!branchId ? (
         <p className="text-sm text-muted-foreground">Elige una sucursal para ver los pedidos.</p>

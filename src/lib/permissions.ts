@@ -119,6 +119,7 @@ export const REPORT_ITEMS: { slug: string; label: string }[] = [
   { slug: 'anulados-608', label: 'NCF Anulados (Formato 608)' },
   { slug: 'ventas-rapidas', label: 'Ventas Rápidas' },
   { slug: 'camareros', label: 'Camareros (ventas y comisión)' },
+  { slug: 'platos-anulados', label: 'Platos anulados (restaurante)' },
 ];
 
 // Red de seguridad: si por algún motivo no aparece la fila del rol de

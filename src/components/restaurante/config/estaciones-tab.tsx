@@ -96,7 +96,10 @@ export function EstacionesTab({ branchId, config, canEdit }: { branchId: string;
     <Card>
       <CardHeader>
         <CardTitle>Estaciones de cocina</CardTitle>
-        <CardDescription>Cocina, Parrilla, Bar… Cada categoría va a una sola estación.</CardDescription>
+        <CardDescription>
+          Cocina, Parrilla, Bar… Cada categoría va a una sola estación. Los platos cuya categoría no está en
+          ninguna estación van a la primera estación activa de la lista.
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {config.stations.length === 0 && <p className="text-sm text-muted-foreground">Aún no hay estaciones.</p>}

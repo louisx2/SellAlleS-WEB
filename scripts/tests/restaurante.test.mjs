@@ -91,6 +91,7 @@ test('el módulo Restaurante nace apagado y manda sus rutas', () => {
   assert.equal(moduleForRoute('/restaurante'), 'restaurant');
   assert.equal(moduleForRoute('/restaurante/cocina'), 'restaurant');
   assert.equal(moduleForRoute('/reports/camareros'), 'restaurant');
+  assert.equal(moduleForRoute('/reports/platos-anulados'), 'restaurant');
   assert.equal(moduleForRoute('/reports/sales-summary'), 'reports');
 });
 

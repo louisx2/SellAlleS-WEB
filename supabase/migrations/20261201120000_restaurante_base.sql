@@ -477,6 +477,10 @@ create table public.restaurant_orders (
   created_at     timestamptz not null default now(),
   paid_at        timestamptz,
   cancelled_at   timestamptz,
+  -- Quién canceló. Sin FK a propósito: opened_by ya apunta a profiles, y una
+  -- segunda FK a la misma tabla vuelve ambiguo el embed `profiles(...)` de
+  -- PostgREST (responde 300 y la consulta sale vacía). El nombre se busca aparte.
+  cancelled_by   uuid,
   cancel_reason  text
 );
 create unique index restaurant_orders_branch_day_number_uq on public.restaurant_orders(branch_id, business_date, number);
