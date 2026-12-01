@@ -110,6 +110,7 @@ const adminNavItems: NavItem[] = [
     { href: '/branches', icon: Store, label: 'Sucursales', permission: 'branches' },
     { href: '/roles', icon: Shield, label: 'Roles', permission: 'roles' },
     { href: '/service-types', icon: PenTool, label: 'Configuración de Servicios', module: 'services', permission: 'service-types' },
+    { href: '/restaurante/config', icon: UtensilsCrossed, label: 'Configuración del restaurante', module: 'restaurant', permission: 'restaurant-config' },
     { href: '/motos/config', icon: Settings2, label: 'Configuración de Motopréstamos', module: 'motoprestamos', permission: 'motos-config' },
     { href: '/settings', icon: Settings, label: 'Ajustes', permission: 'company-profile' },
 ];
