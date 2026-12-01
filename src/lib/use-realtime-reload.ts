@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { supabase } from '@/lib/supabase/client';
 
 /**
@@ -19,6 +19,10 @@ const ESPERA_MS = 800;
 export function useRealtimeReload(tabla: string, reload: () => void | Promise<void>) {
   // El provider recrea `reload` cuando cambian sus dependencias; la suscripción
   // no debe rehacerse por eso, así que se lee siempre la última por referencia.
+  // Id único por uso del hook: dos hooks sobre la misma tabla en una pantalla no
+  // deben compartir canal (el segundo .on() fallaría y el cleanup del primero
+  // quitaría la suscripción del otro).
+  const idUnico = useId();
   const reloadRef = useRef(reload);
   useEffect(() => { reloadRef.current = reload; }, [reload]);
 
@@ -31,7 +35,7 @@ export function useRealtimeReload(tabla: string, reload: () => void | Promise<vo
     };
 
     const canal = supabase
-      .channel(`recargar:${tabla}`)
+      .channel(`recargar:${tabla}:${idUnico}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: tabla }, pedirRecarga)
       .subscribe();
 
@@ -48,5 +52,5 @@ export function useRealtimeReload(tabla: string, reload: () => void | Promise<vo
       document.removeEventListener('visibilitychange', alVolverAPrimerPlano);
       supabase.removeChannel(canal);
     };
-  }, [tabla]);
+  }, [tabla, idUnico]);
 }

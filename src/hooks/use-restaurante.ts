@@ -135,7 +135,11 @@ export function useCocina(branchId: string, stationId: string | null) {
   }, [branchId, stationId]);
 
   useEffect(() => { setLoading(true); void reload(); }, [reload]);
+  // El estado del plato vive en restaurant_order_items y el del pedido en
+  // restaurant_orders: entregar o cobrar no toca el ticket.
   useRealtimeReload('restaurant_kitchen_tickets', reload);
+  useRealtimeReload('restaurant_order_items', reload);
+  useRealtimeReload('restaurant_orders', reload);
 
   return { tickets, loading, reload };
 }
