@@ -170,6 +170,7 @@ export default function RestauranteMenuPage() {
         plato={plato}
         stations={config.stations}
         canEdit={canConfig}
+        canOperate={canOperate}
         onChanged={reload}
       />
 

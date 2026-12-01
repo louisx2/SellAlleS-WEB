@@ -65,7 +65,7 @@ export function ElegirOpciones({ groups, hoy, basePrice, onConfirm }: Props) {
                     className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm ${marcada ? 'border-primary bg-primary/5' : ''} ${agotada || lleno ? 'cursor-not-allowed opacity-50' : ''}`}
                   >
                     <input
-                      type={unica ? 'radio' : 'checkbox'}
+                      type={unica && g.minSelect > 0 ? 'radio' : 'checkbox'}
                       name={`grupo-${g.id}`}
                       className="h-4 w-4"
                       checked={marcada}
