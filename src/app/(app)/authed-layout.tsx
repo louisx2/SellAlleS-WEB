@@ -407,6 +407,8 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
   };
   
   const isPosPage = pathname === '/pos';
+  // La pantalla de cocina (tablet/TV) va a pantalla completa, sin menú lateral.
+  const sinMenuLateral = pathname.startsWith('/restaurante/cocina');
 
   const logoLink = isSuperAdmin && !isImpersonating 
     ? '/admin/companies' 
@@ -492,7 +494,7 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
         hasTopBanner ? "top-7" : "top-0"
       )}>
         <div className="flex items-center gap-4">
-          <SidebarTrigger className="md:hidden" />
+          {!sinMenuLateral && <SidebarTrigger className="md:hidden" />}
           <Link href={logoLink} className="flex items-center gap-2">
             {logoImgUrl ? (
               <img src={logoImgUrl} alt="Logo" className="h-8 w-auto object-contain max-w-[140px]" />
@@ -635,6 +637,7 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
         )}
       </header>
 
+      {!sinMenuLateral && (
       <Sidebar
         collapsible="icon"
         className={cn(
@@ -936,12 +939,13 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
           </SidebarMenuButton>
         </SidebarFooter>
       </Sidebar>
+      )}
 
       <div className={cn('transition-all duration-300 ease-in-out',
         hasTopBanner ? 'pt-[4.25rem] md:pt-[4.75rem]' : 'pt-14 md:pt-16',
-        state === 'expanded' ? 'md:ml-[var(--sidebar-width)]' : 'md:ml-[var(--sidebar-width-icon)]'
+        sinMenuLateral ? '' : state === 'expanded' ? 'md:ml-[var(--sidebar-width)]' : 'md:ml-[var(--sidebar-width-icon)]'
       )}>
-        <main className={cn(!isPosPage && "p-4 sm:p-6 lg:p-8")}>
+        <main className={cn(!isPosPage && (sinMenuLateral ? "p-2" : "p-4 sm:p-6 lg:p-8"))}>
           {bloqueoBlocked && bloqueo ? (
             <div className="flex flex-col items-center justify-center py-24 text-center gap-3">
               <Lock className="h-10 w-10 text-muted-foreground" />
