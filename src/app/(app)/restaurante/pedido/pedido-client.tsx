@@ -54,7 +54,7 @@ export default function PedidoClient() {
   const load = useCallback(async () => {
     if (!id) { setEstado('no-existe'); return; }
     const [o, it] = await Promise.all([
-      supabase.from('restaurant_orders').select('*, sales(id, date, cancelled_at)').eq('id', id).maybeSingle(),
+      supabase.from('restaurant_orders').select('*, sales(id, created_at, cancelled_at)').eq('id', id).maybeSingle(),
       supabase.from('restaurant_order_items').select('*').eq('order_id', id).order('created_at').order('id'),
     ]);
     if (o.error || it.error) {

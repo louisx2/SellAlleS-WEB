@@ -1311,7 +1311,7 @@ export const rowToRestaurantStaff = (r: any): RestaurantStaff => ({
  *  es la más reciente que no esté anulada; si todas lo están, la última (anulada). */
 export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
   const ventas: any[] = Array.isArray(r.sales) ? r.sales : r.sales ? [r.sales] : [];
-  const orden = [...ventas].sort((a, b) => String(a.date ?? '').localeCompare(String(b.date ?? '')));
+  const orden = [...ventas].sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
   const vigente = [...orden].reverse().find((s) => !s.cancelled_at);
   const venta = vigente ?? orden[orden.length - 1];
   return {

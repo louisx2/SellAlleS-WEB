@@ -76,7 +76,7 @@ export function usePedidos(branchId: string) {
     try {
       const filas = await fetchAllRows((d, h) => supabase
         .from('restaurant_orders')
-        .select('*, sales(id, date, cancelled_at)')
+        .select('*, sales(id, created_at, cancelled_at)')
         .eq('branch_id', branchId)
         .or(`status.eq.open,and(status.eq.paid,business_date.gte.${desde})`)
         .order('business_date', { ascending: false })
@@ -145,7 +145,7 @@ export function useCocina(branchId: string, stationId: string | null) {
       data = await fetchAllRows((d, h) => {
         let q = supabase
           .from('restaurant_kitchen_tickets')
-          .select('*, restaurant_order_items!inner(*), restaurant_orders!inner(*, sales(id, date, cancelled_at))')
+          .select('*, restaurant_order_items!inner(*), restaurant_orders!inner(*, sales(id, created_at, cancelled_at))')
           .eq('branch_id', branchId)
           .gte('sent_at', enviadosDesde)
           .or(`status.eq.in_kitchen,and(status.eq.ready,ready_at.gte."${listosDesde}")`)
