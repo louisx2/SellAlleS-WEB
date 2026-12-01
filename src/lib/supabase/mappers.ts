@@ -584,6 +584,7 @@ export const rowToSale = (r: any): Sale => ({
   commissionRate: r.commission_rate != null ? Number(r.commission_rate) : undefined,
   ncf: r.ncf ?? undefined, ncfType: r.ncf_type, ncfRequested: !!r.ncf_requested,
   quoteId: r.quote_id ?? undefined,
+  restaurantOrderId: r.restaurant_order_id ?? undefined,
   couponId: r.coupon_id ?? undefined,
   cancelledAt: r.cancelled_at ? new Date(r.cancelled_at) : undefined,
   recoveredAt: r.recovered_at ? new Date(r.recovered_at) : undefined,
@@ -644,6 +645,8 @@ export const saleToRow = (s: Omit<Sale, 'id'>, branchUuid: string | null) => ({
   ...(isUuid(s.sellerId) ? { seller_id: s.sellerId } : {}),
   // Venta de un caso del taller: la base comprueba sus líneas y lo marca cobrado.
   ...(isUuid(s.serviceId) ? { service_id: s.serviceId } : {}),
+  // Venta de un pedido del restaurante: la base comprueba sus platos y lo marca cobrado.
+  ...(isUuid(s.restaurantOrderId) ? { restaurant_order_id: s.restaurantOrderId } : {}),
 });
 
 // ---------- Coupon (fidelidad) ----------

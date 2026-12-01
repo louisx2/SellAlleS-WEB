@@ -343,6 +343,9 @@ export type CartItem = {
   serviceItemId?: string;
   // Línea de un vehículo (vehicles.id): cantidad 1, no se fusiona con otras.
   vehicleId?: string;
+  // Plato de un pedido del restaurante (restaurant_order_items.id). Su cantidad
+  // viene del pedido y no cambia en el POS; la base exige todos los platos, una vez.
+  restaurantItemId?: string;
 };
 
 export type Cart = {
@@ -358,6 +361,8 @@ export type Cart = {
   /** «Cobrar y entregar»: al grabar la venta, la orden se entrega (o se termina)
    *  sola. `activa` es la casilla del POS; `recoge`, quién se la lleva. */
   entrega?: { activa: boolean; recoge?: string; terminar?: boolean };
+  // Pedido del restaurante que se está cobrando (la base lo marca cobrado).
+  restaurantOrderId?: string;
 };
 
 // Plan de financiamiento tal como queda grabado en la venta. Lo arma el
@@ -546,6 +551,7 @@ export type Sale = {
   ncfRequested?: boolean;
   quoteId?: string; // cotización de origen (se marca convertida al cobrar)
   serviceId?: string; // caso del taller que se cobra (la base lo marca cobrado)
+  restaurantOrderId?: string; // pedido del restaurante que se cobra (la base lo marca cobrado)
   couponId?: string; // cupón de fidelidad canjeado en esta venta
   coupon?: Coupon; // objeto completo, solo para mostrarlo en el recibo (no se persiste aparte de couponId)
   // Venta anulada con nota de crédito (RPC annul_sale). La venta no se borra:

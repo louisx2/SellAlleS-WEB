@@ -168,11 +168,13 @@ const cartStore = create<CartStore>()(
             const toAdd = normalizeQty(Math.min(quantity, room), presentation ? COUNTABLE_UNIT : product.unit);
             // Find an item with the same product ID, the same presentation (or both
             // loose) and no custom price
-            // Las líneas de un caso del taller no se fusionan: su cantidad es la del caso.
+            // Las líneas de un caso del taller (o de un pedido del restaurante) no se
+            // fusionan: su cantidad es la del caso (o la del plato).
             const existingItem = cart.items.find(item =>
               item.product.id === product.id
               && item.customPrice === undefined
               && !item.serviceItemId
+              && !item.restaurantItemId
               && sameLinePresentation(item.presentation, presentation));
             if (existingItem) {
               // If found, just increase its quantity
@@ -235,6 +237,11 @@ const cartStore = create<CartStore>()(
           setTimeout(() => set({ toast: null }), 3000);
           return { toast: 'Esta línea viene de una orden de servicio: quítala allí o vacía el carrito.' };
         }
+        // Igual con el pedido del restaurante: la base exige todos sus platos.
+        if (active?.items.find(i => i.cartItemId === cartItemId)?.restaurantItemId) {
+          setTimeout(() => set({ toast: null }), 3000);
+          return { toast: 'Este plato viene de un pedido: anúlalo en Pedidos o vacía el carrito.' };
+        }
         return {
           carts: state.carts.map(cart =>
             cart.id === state.activeCartId
@@ -258,6 +265,11 @@ const cartStore = create<CartStore>()(
             }
             if (itemToUpdate.serviceItemId) {
               set({ toast: 'La cantidad viene de la orden de servicio: cámbiala allí.' });
+              setTimeout(() => set({ toast: null }), 3000);
+              return cart;
+            }
+            if (itemToUpdate.restaurantItemId) {
+              set({ toast: 'La cantidad viene del pedido: cámbiala en Pedidos.' });
               setTimeout(() => set({ toast: null }), 3000);
               return cart;
             }
@@ -305,7 +317,9 @@ const cartStore = create<CartStore>()(
                 // no, quedaría una línea de 1 y otra de 0.7000000000000002, y
                 // con 0.5 lb se partía en 1 y -0.5.
                 // Una línea del taller no se parte: el caso la cobra entera, una vez.
+                // Un plato del restaurante tampoco: la base lo exige en una sola línea.
                 const canSplit = !itemToChange.serviceItemId
+                  && !itemToChange.restaurantItemId
                   && !unitAllowsDecimals(itemToChange.product.unit)
                   && Number.isInteger(itemToChange.quantity)
                   && itemToChange.quantity > 1;
@@ -348,7 +362,7 @@ const cartStore = create<CartStore>()(
       clearCart: () => set(state => ({
         carts: state.carts.map(cart =>
           cart.id === state.activeCartId
-            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined, entrega: undefined }
+            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined, entrega: undefined, restaurantOrderId: undefined }
             : cart
         ),
       })),
@@ -495,6 +509,34 @@ export function openServiceCart(
     ...(entrega ? { entrega: { activa: true, ...entrega } } : {}),
   };
   const existing = state.carts.find(c => c.serviceId === serviceId);
+  const active = state.carts.find(c => c.id === state.activeCartId);
+  const target = existing ?? (active && active.items.length === 0 ? active : undefined);
+  if (target) {
+    cartStore.setState({
+      carts: state.carts.map(c => (c.id === target.id ? newCart : c)),
+      activeCartId: newCart.id,
+    });
+    return true;
+  }
+  if (state.carts.length < MAX_CARTS) {
+    cartStore.setState({ carts: [...state.carts, newCart], activeCartId: newCart.id });
+    return true;
+  }
+  return false;
+}
+
+// Carga un pedido del restaurante como carrito activo para cobrarlo (como
+// openServiceCart). Si ya hay un carrito con ese pedido, lo reemplaza (los platos
+// pudieron cambiar). Devuelve false si ya hay MAX_CARTS carritos con artículos.
+export function openRestaurantCart(items: CartItem[], orderId: string, customer?: Customer): boolean {
+  const state = cartStore.getState();
+  const newCart: Cart = {
+    id: `cart-${Date.now()}-${Math.random()}`,
+    items,
+    selectedCustomer: customer ?? getGenericCustomer(),
+    restaurantOrderId: orderId,
+  };
+  const existing = state.carts.find(c => c.restaurantOrderId === orderId);
   const active = state.carts.find(c => c.id === state.activeCartId);
   const target = existing ?? (active && active.items.length === 0 ? active : undefined);
   if (target) {
@@ -665,6 +707,7 @@ export const useCart = () => {
       ncfType: options.ncfType ?? activeCart.selectedCustomer?.ncfType ?? 'consumer',
       quoteId: activeCart.quoteId, // si vino de una cotización, se marcará convertida
       serviceId: activeCart.serviceId, // si es un caso del taller, la base lo marca cobrado
+      restaurantOrderId: activeCart.restaurantOrderId, // si es un pedido del restaurante, la base lo marca cobrado
       couponId: activeCart.coupon?.id, // se canjea en el servidor tras crear la venta
       coupon: activeCart.coupon, // solo para mostrarlo en el recibo
     };

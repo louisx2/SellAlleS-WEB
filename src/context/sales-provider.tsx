@@ -266,6 +266,9 @@ export function SalesProvider({ children }: { children: ReactNode }) {
         service_item_id: item.serviceItemId ?? null,
         // Línea de un vehículo: la base vende ESA unidad (motos_vincular_venta).
         vehicle_id: item.vehicleId ?? null,
+        // Plato de un pedido del restaurante: la base comprueba que sea del pedido
+        // (restaurante_vincular_venta). El pedido viaja en p_sale.restaurant_order_id.
+        restaurant_item_id: item.restaurantItemId ?? null,
       })),
     });
     if (error) throw error;

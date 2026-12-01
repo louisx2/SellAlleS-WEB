@@ -3,9 +3,11 @@
 -- revierte, después del SQL de las migraciones (o sola, si ya están aplicadas):
 --
 --   begin; <20261201120000_restaurante_base.sql> <20261201130000_restaurante_pedidos.sql>
---          <este archivo> rollback;
+--          <20261201140000_restaurante_cobro.sql> <este archivo> rollback;
 --
 -- B* = tablas, RLS y permisos (Task 2). P* = pedidos, cocina y anulaciones por RPC (Task 3).
+-- C* = cobro por el POS con create_sale_with_items (Task 4). Las ventas de los C* son de
+-- la empresa de prueba (sin comprobante, en efectivo, sin caja ni e-CF encendidos).
 --
 -- Usa dos empresas de prueba propias (…f1XX y …f2XX) y usuarios de prueba que nacen
 -- aquí mismo (auth.users → profiles), no la demo ni usuarios reales:
@@ -827,13 +829,348 @@ begin
   end;
 end $$;
 
-do $$
+-- =============================================================================
+-- C*. Cobro por el POS con create_sale_with_items (migración 20261201140000).
+-- =============================================================================
+
+-- …f1b1 cobra al pedir y con la comisión del camarero (Juan, 5 %). Las ventas son en
+-- efectivo, sin comprobante, en la empresa de prueba (sin caja ni e-CF).
+select set_config('request.jwt.claims', '', true);
+update restaurant_settings set charge_mode = 'upfront', waiter_commission = true
+ where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+
+-- Una venta como la arma el POS: total = suma de las líneas, en efectivo y pagada.
+create function pg_temp.venta(p_order uuid, p_items jsonb,
+                              p_branch uuid default '00000000-0000-0000-0000-00000000f1b1') returns sales
+language sql as $
+  select create_sale_with_items(
+    jsonb_build_object('branch_id', p_branch, 'subtotal', s.t, 'itbis_amount', 0, 'total', s.t,
+                       'payment_method', 'cash', 'payment_status', 'paid', 'amount_paid', s.t,
+                       'ncf_type', 'consumer', 'ncf_requested', false, 'restaurant_order_id', p_order),
+    p_items)
+    from (select coalesce(sum((x ->> 'quantity')::numeric
+                              * coalesce((x ->> 'custom_price')::numeric, (x ->> 'price')::numeric)), 0) as t
+            from jsonb_array_elements(p_items) x) s
+$;
+
+-- Las líneas del pedido como las arma abrirCobroDelPedido: los platos no anulados,
+-- precio del producto y el del plato como precio de la línea.
+create function pg_temp.lineas(p_order uuid) returns jsonb
+language sql as $
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'product_id', it.product_id, 'product_name', it.name, 'quantity', it.quantity,
+           'price', p.price, 'custom_price', it.unit_price, 'itbis', false, 'unit', 'und',
+           'restaurant_item_id', it.id) order by it.created_at, it.id), '[]'::jsonb)
+    from restaurant_order_items it
+    join products p on p.id = it.product_id
+   where it.order_id = p_order and it.status <> 'void'
+$;
+
+-- Una línea suelta (Refresco) sin pedido.
+create function pg_temp.refresco(p_qty numeric) returns jsonb
+language sql as $
+  select jsonb_build_array(jsonb_build_object(
+    'product_id', '00000000-0000-0000-0000-00000000f102', 'product_name', 'Refresco', 'quantity', p_qty,
+    'price', 60, 'itbis', false, 'unit', 'und'))
+$;
+
+-- C1. La venta con las líneas del pedido lo deja cobrado y enlazado, con el % del
+--     camarero congelado; en «cobrar al pedir» lo cobrado va a cocina (el retenido
+--     espera). Con cuenta abierta y sin comisión: no va a cocina ni congela %.
+do $
+declare
+  v_o restaurant_orders;
+  v_x restaurant_order_items;
+  v_y restaurant_order_items;
+  v_s sales;
+begin
+  begin
+    perform pg_temp.igual(is_module_enabled('00000000-0000-0000-0000-00000000f1a0', 'caja', false), false, 'sin caja');
+    perform pg_temp.igual(ecf_activa('00000000-0000-0000-0000-00000000f1a0'), false, 'sin e-CF');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'counter', null, 'Luis', null,
+                                    '00000000-0000-0000-0000-00000000f161');
+    v_x := restaurante_agregar_plato(v_o.id, '00000000-0000-0000-0000-00000000f101', 2,
+      array['00000000-0000-0000-0000-00000000f183', '00000000-0000-0000-0000-00000000f182']::uuid[], null, false);
+    v_y := restaurante_agregar_plato(v_o.id, '00000000-0000-0000-0000-00000000f101', 1,
+      array['00000000-0000-0000-0000-00000000f183', '00000000-0000-0000-0000-00000000f181']::uuid[], null, true);
+    v_s := pg_temp.venta(v_o.id, pg_temp.lineas(v_o.id));
+
+    perform pg_temp.igual(v_s.restaurant_order_id, v_o.id, 'la venta lleva el pedido');
+    perform pg_temp.igual(v_s.total, 950::numeric, 'total de la venta');
+    perform pg_temp.igual((select count(*)::int from sale_items where sale_id = v_s.id and restaurant_item_id is not null), 2,
+                          'dos líneas del pedido');
+    perform pg_temp.igual((select restaurant_item_id from sale_items where sale_id = v_s.id and quantity = 2), v_x.id, 'la línea del plato');
+    perform pg_temp.igual((select custom_price from sale_items where sale_id = v_s.id and restaurant_item_id = v_y.id), 350::numeric,
+                          'precio del plato');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'pedido cobrado');
+    perform pg_temp.igual((select paid_at is not null from restaurant_orders where id = v_o.id), true, 'hora de cobro');
+    perform pg_temp.igual((select commission_rate from restaurant_orders where id = v_o.id), 5::numeric, '% del camarero');
+    perform pg_temp.igual((select status from restaurant_order_items where id = v_x.id), 'in_kitchen', 'cobrado al pedir: a cocina');
+    perform pg_temp.igual((select count(*)::int from restaurant_kitchen_tickets where item_id = v_x.id), 1, 'su ticket');
+    perform pg_temp.igual((select status from restaurant_order_items where id = v_y.id), 'pending', 'el retenido espera');
+    insert into rst_ids values ('c1o', v_o.id), ('c1s', v_s.id), ('c1x', v_x.id), ('c1y', v_y.id);
+    reset role;
+
+    perform set_config('request.jwt.claims', '', true);
+    update restaurant_settings set charge_mode = 'at_end', waiter_commission = false
+     where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'counter', null, null, null,
+                                    '00000000-0000-0000-0000-00000000f161');
+    v_x := restaurante_agregar_plato(v_o.id, '00000000-0000-0000-0000-00000000f101', 1,
+      array['00000000-0000-0000-0000-00000000f183', '00000000-0000-0000-0000-00000000f182']::uuid[], null, false);
+    v_s := pg_temp.venta(v_o.id, pg_temp.lineas(v_o.id));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'cuenta abierta cobrada');
+    perform pg_temp.igual((select commission_rate from restaurant_orders where id = v_o.id), null::numeric, 'sin comisión del camarero');
+    perform pg_temp.igual((select status from restaurant_order_items where id = v_x.id), 'pending', 'cuenta abierta: no va a cocina');
+    perform pg_temp.igual((select count(*)::int from restaurant_kitchen_tickets where order_id = v_o.id), 0, 'sin tickets');
+    reset role;
+
+    perform set_config('request.jwt.claims', '', true);
+    update restaurant_settings set charge_mode = 'upfront', waiter_commission = true
+     where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+    insert into rst_resultado values ('C1 cobrar el pedido', null);
+  exception when others then
+    insert into rst_resultado values ('C1 cobrar el pedido', sqlerrm);
+  end;
+end $;
+
+-- C2. Una segunda venta del mismo pedido falla y no queda.
+do $
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.debe_fallar(format('select pg_temp.venta(%L, %L::jsonb)', pg_temp.id('c1o'), pg_temp.lineas(pg_temp.id('c1o'))),
+                                '%ya fue cobrado%');
+    perform pg_temp.debe_fallar(format('select pg_temp.venta(%L, %L::jsonb)', pg_temp.id('c1o'), pg_temp.lineas(pg_temp.id('c1o'))),
+                                format('El pedido #%s ya fue cobrado.', (select number from restaurant_orders where id = pg_temp.id('c1o'))));
+    reset role;
+    perform pg_temp.igual((select count(*)::int from sales where restaurant_order_id = pg_temp.id('c1o')), 1, 'una sola venta');
+    insert into rst_resultado values ('C2 no se cobra dos veces', null);
+  exception when others then
+    insert into rst_resultado values ('C2 no se cobra dos veces', sqlerrm);
+  end;
+end $;
+
+-- C3. Las líneas tienen que ser exactamente los platos: falta uno, otra cantidad,
+--     uno repetido, uno de otro pedido u otro producto → «cambiaron». Tampoco se
+--     cobra un pedido cancelado, uno vacío, uno de otra sucursal ni de otra empresa.
+do $
+declare
+  v_o restaurant_orders;
+  v_e restaurant_orders;
+  v_u restaurant_orders;
+  v_x restaurant_order_items;
+  v_y restaurant_order_items;
+  v_l jsonb;
+  v_sql text := 'select pg_temp.venta(%L, %L::jsonb)';
+  v_msg text := 'Las líneas del pedido cambiaron. Vuelve a abrir el cobro desde Pedidos.';
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'counter', null, null, null, null);
+    v_x := restaurante_agregar_plato(v_o.id, '00000000-0000-0000-0000-00000000f101', 2,
+      array['00000000-0000-0000-0000-00000000f183', '00000000-0000-0000-0000-00000000f182']::uuid[], null, false);
+    v_y := restaurante_agregar_plato(v_o.id, '00000000-0000-0000-0000-00000000f101', 1,
+      array['00000000-0000-0000-0000-00000000f183', '00000000-0000-0000-0000-00000000f181']::uuid[], null, false);
+    v_l := pg_temp.lineas(v_o.id);
+
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id,
+      (select jsonb_agg(e) from jsonb_array_elements(v_l) e where e ->> 'restaurant_item_id' = v_x.id::text)), v_msg);
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id,
+      (select jsonb_agg(case when e ->> 'restaurant_item_id' = v_x.id::text then jsonb_set(e, '{quantity}', '3') else e end)
+         from jsonb_array_elements(v_l) e)), '%cambiaron%');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, v_l || jsonb_build_array(v_l -> 0)), '%cambiaron%');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, v_l || jsonb_build_array(pg_temp.lineas(pg_temp.id('c1o')) -> 0)), '%cambiaron%');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id,
+      (select jsonb_agg(case when e ->> 'restaurant_item_id' = v_y.id::text
+                             then jsonb_set(e, '{product_id}', '"00000000-0000-0000-0000-00000000f102"') else e end)
+         from jsonb_array_elements(v_l) e)), '%cambiaron%');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'open', 'sigue abierto');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_o.id and status = 'pending'), 2,
+                          'los platos sin tocar');
+
+    perform pg_temp.debe_fallar(format(v_sql, pg_temp.id('o2'), pg_temp.refresco(1)),
+      format('El pedido #%s está cancelado.', (select number from restaurant_orders where id = pg_temp.id('o2'))));
+    v_e := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'counter', null, null, null, null);
+    perform pg_temp.debe_fallar(format(v_sql, v_e.id, pg_temp.refresco(1)),
+      format('El pedido #%s no tiene nada que cobrar.', v_e.number));
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    v_u := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b2', 'counter', null, null, null, null);
+    perform pg_temp.debe_fallar(format(v_sql, v_u.id, pg_temp.refresco(1)),
+      format('El pedido #%s es de otra sucursal: cóbralo desde esa sucursal.', v_u.number));
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f2f1');
+    perform pg_temp.debe_fallar(format('select pg_temp.venta(%L, %L::jsonb, %L)', v_o.id,
+      jsonb_build_array(jsonb_build_object('product_name', 'Algo', 'quantity', 1, 'price', 10, 'is_quick', true)),
+      '00000000-0000-0000-0000-00000000f2b1'), 'El pedido no existe en esta empresa.');
+    reset role;
+
+    perform pg_temp.igual((select count(*)::int from sales where restaurant_order_id in (v_o.id, v_e.id, v_u.id)), 0, 'ninguna venta quedó');
+    perform pg_temp.igual((select stock from products where id = '00000000-0000-0000-0000-00000000f102'), 24::numeric, 'el refresco sin tocar');
+    insert into rst_ids values ('c3o', v_o.id);
+    insert into rst_resultado values ('C3 líneas que cambiaron', null);
+  exception when others then
+    insert into rst_resultado values ('C3 líneas que cambiaron', sqlerrm);
+  end;
+end $;
+
+-- C4. Una línea del restaurante sin pedido en la venta no pasa.
+do $
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.debe_fallar(format('select pg_temp.venta(%L, %L::jsonb)', null, pg_temp.lineas(pg_temp.id('c3o'))),
+                                'Una línea de Restaurante necesita su pedido.');
+    reset role;
+    perform pg_temp.igual((select status from restaurant_orders where id = pg_temp.id('c3o')), 'open', 'el pedido sigue abierto');
+    insert into rst_resultado values ('C4 línea sin pedido', null);
+  exception when others then
+    insert into rst_resultado values ('C4 línea sin pedido', sqlerrm);
+  end;
+end $;
+
+-- C5. Con la venta viva no se reabre. Anularla no reabre el pedido solo; reabrirlo
+--     lo deja abierto (sin hora de cobro ni %) y la venta anulada sigue enlazada. Se
+--     vuelve a cobrar. Sin Pedidos «editar» o de otra empresa, no; con la mesa ya
+--     ocupada por otra cuenta, tampoco.
+do $
+declare
+  v_s  sales;
+  v_t  restaurant_orders;
+  v_t2 restaurant_orders;
+  v_ts sales;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform pg_temp.debe_fallar(format('select restaurante_reabrir_pedido(%L)', pg_temp.id('c1o')), 'Este pedido tiene una venta vigente.');
+    perform pg_temp.debe_fallar(format('select restaurante_reabrir_pedido(%L)', pg_temp.id('c3o')), 'Este pedido tiene una venta vigente.');
+    perform annul_sale(pg_temp.id('c1s'), 'Se acabó el chivo', 'cash');
+    perform pg_temp.igual((select status from restaurant_orders where id = pg_temp.id('c1o')), 'paid', 'anular no lo reabre solo');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f6');
+    perform pg_temp.debe_fallar(format('select restaurante_reabrir_pedido(%L)', pg_temp.id('c1o')), 'Tu rol no permite cambiar pedidos.');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f2f1');
+    perform pg_temp.debe_fallar(format('select restaurante_reabrir_pedido(%L)', pg_temp.id('c1o')), '%no encontrad%');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform restaurante_reabrir_pedido(pg_temp.id('c1o'));
+    perform pg_temp.igual((select status from restaurant_orders where id = pg_temp.id('c1o')), 'open', 'reabierto');
+    perform pg_temp.igual((select paid_at from restaurant_orders where id = pg_temp.id('c1o')), null::timestamptz, 'sin hora de cobro');
+    perform pg_temp.igual((select commission_rate from restaurant_orders where id = pg_temp.id('c1o')), null::numeric, 'sin % congelado');
+    perform pg_temp.igual((select restaurant_order_id from sales where id = pg_temp.id('c1s')), pg_temp.id('c1o'), 'la anulada sigue enlazada');
+    perform pg_temp.igual((select cancelled_at is not null from sales where id = pg_temp.id('c1s')), true, 'la venta está anulada');
+
+    v_s := pg_temp.venta(pg_temp.id('c1o'), pg_temp.lineas(pg_temp.id('c1o')));
+    perform pg_temp.igual((select status from restaurant_orders where id = pg_temp.id('c1o')), 'paid', 'cobrado otra vez');
+    perform pg_temp.igual((select commission_rate from restaurant_orders where id = pg_temp.id('c1o')), 5::numeric, '% otra vez');
+    perform pg_temp.igual((select count(*)::int from sales where restaurant_order_id = pg_temp.id('c1o')), 2, 'dos ventas, una anulada');
+    perform pg_temp.igual((select status from restaurant_order_items where id = pg_temp.id('c1x')), 'in_kitchen', 'lo enviado sigue en cocina');
+    perform pg_temp.igual((select count(*)::int from restaurant_kitchen_tickets where item_id = pg_temp.id('c1x')), 1, 'sin ticket repetido');
+    perform pg_temp.igual((select status from restaurant_order_items where id = pg_temp.id('c1y')), 'pending', 'el retenido sigue esperando');
+
+    -- La Mesa 2 ocupada por otra cuenta mientras tanto.
+    v_t := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f142',
+                                    null, null, null);
+    perform restaurante_agregar_plato(v_t.id, '00000000-0000-0000-0000-00000000f101', 1,
+      array['00000000-0000-0000-0000-00000000f183', '00000000-0000-0000-0000-00000000f182']::uuid[], null, false);
+    v_ts := pg_temp.venta(v_t.id, pg_temp.lineas(v_t.id));
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform annul_sale(v_ts.id, 'Prueba', 'cash');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_t2 := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f142',
+                                     null, null, null);
+    perform pg_temp.debe_fallar(format('select restaurante_reabrir_pedido(%L)', v_t.id), 'La mesa Mesa 2 ya tiene una cuenta abierta.');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_t.id), 'paid', 'no se reabrió');
+    reset role;
+    insert into rst_resultado values ('C5 anular y reabrir', null);
+  exception when others then
+    insert into rst_resultado values ('C5 anular y reabrir', sqlerrm);
+  end;
+end $;
+
+-- C6. Una venta normal sin pedido sale igual que antes: mismas columnas, mismo total,
+--     el stock baja, nada del restaurante. create_sale_with_items es la viva más lo
+--     del restaurante (huella), con el mismo dueño, grants y configuración.
+do $
+declare
+  v_s sales;
+  v_i sale_items;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_s := pg_temp.venta(null, pg_temp.refresco(2));
+    reset role;
+
+    perform pg_temp.igual(v_s.restaurant_order_id, null::uuid, 'sin pedido');
+    perform pg_temp.igual(v_s.company_id, '00000000-0000-0000-0000-00000000f1a0'::uuid, 'empresa');
+    perform pg_temp.igual(v_s.branch_id, '00000000-0000-0000-0000-00000000f1b1'::uuid, 'sucursal');
+    perform pg_temp.igual(v_s.subtotal, 120::numeric, 'subtotal');
+    perform pg_temp.igual(v_s.itbis_amount, 0::numeric, 'ITBIS');
+    perform pg_temp.igual(v_s.total, 120::numeric, 'total');
+    perform pg_temp.igual(v_s.amount_paid, 120::numeric, 'pagado');
+    perform pg_temp.igual(v_s.payment_method::text, 'cash', 'método');
+    perform pg_temp.igual(v_s.payment_status::text, 'paid', 'estado');
+    perform pg_temp.igual(v_s.ncf, null::text, 'sin comprobante');
+    perform pg_temp.igual(v_s.service_id, null::uuid, 'sin orden de servicio');
+    perform pg_temp.igual(v_s.cancelled_at, null::timestamptz, 'vigente');
+    perform pg_temp.igual((select count(*)::int from sale_items where sale_id = v_s.id), 1, 'una línea');
+    select * into v_i from sale_items where sale_id = v_s.id;
+    perform pg_temp.igual(v_i.product_id, '00000000-0000-0000-0000-00000000f102'::uuid, 'producto');
+    perform pg_temp.igual(v_i.product_name, 'Refresco', 'nombre');
+    perform pg_temp.igual(v_i.quantity, 2::numeric, 'cantidad');
+    perform pg_temp.igual(v_i.price, 60::numeric, 'precio');
+    perform pg_temp.igual(v_i.custom_price, null::numeric, 'sin precio manual');
+    perform pg_temp.igual(v_i.cost, 30::numeric, 'costo congelado');
+    perform pg_temp.igual(v_i.units_per, 1::numeric, 'suelta');
+    perform pg_temp.igual(v_i.unit, 'und', 'unidad');
+    perform pg_temp.igual(v_i.is_quick, false, 'no es rápida');
+    perform pg_temp.igual(v_i.service_item_id, null::uuid, 'sin línea de servicio');
+    perform pg_temp.igual(v_i.vehicle_id, null::uuid, 'sin vehículo');
+    perform pg_temp.igual(v_i.restaurant_item_id, null::uuid, 'sin plato');
+    perform pg_temp.igual((select stock from products where id = '00000000-0000-0000-0000-00000000f102'), 22::numeric, 'el stock bajó');
+
+    perform pg_temp.igual(md5(pg_get_functiondef('public.create_sale_with_items(jsonb,jsonb)'::regprocedure)),
+                          'a0c2d022d65a4c045151adf7b50655f7', 'huella de create_sale_with_items');
+    perform pg_temp.igual((select proacl::text from pg_proc where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
+                          '{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}',
+                          'grants de create_sale_with_items');
+    perform pg_temp.igual((select pg_get_userbyid(proowner)::text from pg_proc where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
+                          'postgres', 'dueño de create_sale_with_items');
+    perform pg_temp.igual((select prosecdef from pg_proc where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
+                          false, 'create_sale_with_items sigue como invoker');
+    perform pg_temp.igual((select proconfig::text from pg_proc where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
+                          '{search_path=public}', 'search_path de create_sale_with_items');
+
+    perform pg_temp.igual(has_function_privilege('anon', 'public.restaurante_vincular_venta(uuid)', 'execute'), false, 'anon y vincular');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public.restaurante_vincular_venta(uuid)', 'execute'), true, 'authenticated y vincular');
+    perform pg_temp.igual(has_function_privilege('anon', 'public.restaurante_reabrir_pedido(uuid)', 'execute'), false, 'anon y reabrir');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public.restaurante_reabrir_pedido(uuid)', 'execute'), true, 'authenticated y reabrir');
+    perform pg_temp.igual((select prosecdef from pg_proc where oid = 'public.restaurante_vincular_venta(uuid)'::regprocedure), true, 'vincular security definer');
+    perform pg_temp.igual((select prosecdef from pg_proc where oid = 'public.restaurante_reabrir_pedido(uuid)'::regprocedure), true, 'reabrir security definer');
+    insert into rst_resultado values ('C6 venta normal sin cambios', null);
+  exception when others then
+    insert into rst_resultado values ('C6 venta normal sin cambios', sqlerrm);
+  end;
+end $;
+
+do $
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from rst_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from rst_resultado) <> 15 then
-    raise exception 'corrieron % casos de 15', (select count(*) from rst_resultado);
+  if (select count(*) from rst_resultado) <> 21 then
+    raise exception 'corrieron % casos de 21', (select count(*) from rst_resultado);
   end if;
 end $$;
 
