@@ -114,3 +114,29 @@ export function estadoDeLaMesa(
   if (!o || !o.activo) return 'free';
   return o.items.some((i) => i.status === 'ready') ? 'ready' : 'busy';
 }
+
+export type PedidoCobrado = {
+  staffId: string | null;
+  commissionRate: number | null;
+  sale: { total: number; itbisAmount: number; cancelled: boolean };
+};
+
+const redondear = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/** Vendido y comisión por camarero. Base = total − ITBIS (igual que `baseComisionable` en
+ *  comisiones.ts; se repite aquí para que Node cargue este archivo sin dependencias).
+ *  Las ventas anuladas no cuentan; sin % congelado la venta suma pero no comisiona;
+ *  staffId null = «Sin camarero». De mayor a menor vendido. */
+export function porCamarero(pedidos: PedidoCobrado[]): { staffId: string | null; pedidos: number; vendido: number; comision: number }[] {
+  const mapa = new Map<string | null, { staffId: string | null; pedidos: number; vendido: number; comision: number }>();
+  for (const p of pedidos) {
+    if (p.sale.cancelled) continue;
+    const base = redondear(p.sale.total - p.sale.itbisAmount);
+    const acc = mapa.get(p.staffId) ?? { staffId: p.staffId, pedidos: 0, vendido: 0, comision: 0 };
+    acc.pedidos += 1;
+    acc.vendido = redondear(acc.vendido + base);
+    if (p.commissionRate != null) acc.comision = redondear(acc.comision + (base * p.commissionRate) / 100);
+    mapa.set(p.staffId, acc);
+  }
+  return Array.from(mapa.values()).sort((a, b) => b.vendido - a.vendido);
+}

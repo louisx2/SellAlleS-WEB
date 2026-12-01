@@ -93,3 +93,22 @@ test('el módulo Restaurante nace apagado y manda sus rutas', () => {
   assert.equal(moduleForRoute('/reports/camareros'), 'restaurant');
   assert.equal(moduleForRoute('/reports/sales-summary'), 'reports');
 });
+
+// ── Reporte de camareros ─────────────────────────────────────────────────────
+import { porCamarero } from '../../src/lib/restaurante.ts';
+
+test('porCamarero: base sin ITBIS, anuladas fuera, sin camarero y orden', () => {
+  const venta = (total, itbisAmount, cancelled = false) => ({ total, itbisAmount, cancelled });
+  const r = porCamarero([
+    { staffId: 'juan', commissionRate: 5, sale: venta(1180, 180) },
+    { staffId: 'juan', commissionRate: 5, sale: venta(500, 0) },
+    { staffId: 'juan', commissionRate: 5, sale: venta(1000, 0, true) },
+    { staffId: null, commissionRate: null, sale: venta(300, 0) },
+    { staffId: 'ana', commissionRate: null, sale: venta(2000, 0) },
+  ]);
+  assert.deepEqual(r, [
+    { staffId: 'ana', pedidos: 1, vendido: 2000, comision: 0 },
+    { staffId: 'juan', pedidos: 2, vendido: 1500, comision: 75 },
+    { staffId: null, pedidos: 1, vendido: 300, comision: 0 },
+  ]);
+});
