@@ -842,7 +842,7 @@ update restaurant_settings set charge_mode = 'upfront', waiter_commission = true
 -- Una venta como la arma el POS: total = suma de las líneas, en efectivo y pagada.
 create function pg_temp.venta(p_order uuid, p_items jsonb,
                               p_branch uuid default '00000000-0000-0000-0000-00000000f1b1') returns sales
-language sql as $
+language sql as $$
   select create_sale_with_items(
     jsonb_build_object('branch_id', p_branch, 'subtotal', s.t, 'itbis_amount', 0, 'total', s.t,
                        'payment_method', 'cash', 'payment_status', 'paid', 'amount_paid', s.t,
@@ -851,12 +851,12 @@ language sql as $
     from (select coalesce(sum((x ->> 'quantity')::numeric
                               * coalesce((x ->> 'custom_price')::numeric, (x ->> 'price')::numeric)), 0) as t
             from jsonb_array_elements(p_items) x) s
-$;
+$$;
 
 -- Las líneas del pedido como las arma abrirCobroDelPedido: los platos no anulados,
 -- precio del producto y el del plato como precio de la línea.
 create function pg_temp.lineas(p_order uuid) returns jsonb
-language sql as $
+language sql as $$
   select coalesce(jsonb_agg(jsonb_build_object(
            'product_id', it.product_id, 'product_name', it.name, 'quantity', it.quantity,
            'price', p.price, 'custom_price', it.unit_price, 'itbis', false, 'unit', 'und',
@@ -864,20 +864,20 @@ language sql as $
     from restaurant_order_items it
     join products p on p.id = it.product_id
    where it.order_id = p_order and it.status <> 'void'
-$;
+$$;
 
 -- Una línea suelta (Refresco) sin pedido.
 create function pg_temp.refresco(p_qty numeric) returns jsonb
-language sql as $
+language sql as $$
   select jsonb_build_array(jsonb_build_object(
     'product_id', '00000000-0000-0000-0000-00000000f102', 'product_name', 'Refresco', 'quantity', p_qty,
     'price', 60, 'itbis', false, 'unit', 'und'))
-$;
+$$;
 
 -- C1. La venta con las líneas del pedido lo deja cobrado y enlazado, con el % del
 --     camarero congelado; en «cobrar al pedir» lo cobrado va a cocina (el retenido
 --     espera). Con cuenta abierta y sin comisión: no va a cocina ni congela %.
-do $
+do $$
 declare
   v_o restaurant_orders;
   v_x restaurant_order_items;
@@ -937,10 +937,10 @@ begin
   exception when others then
     insert into rst_resultado values ('C1 cobrar el pedido', sqlerrm);
   end;
-end $;
+end $$;
 
 -- C2. Una segunda venta del mismo pedido falla y no queda.
-do $
+do $$
 begin
   begin
     set local role authenticated;
@@ -955,12 +955,12 @@ begin
   exception when others then
     insert into rst_resultado values ('C2 no se cobra dos veces', sqlerrm);
   end;
-end $;
+end $$;
 
 -- C3. Las líneas tienen que ser exactamente los platos: falta uno, otra cantidad,
 --     uno repetido, uno de otro pedido u otro producto → «cambiaron». Tampoco se
 --     cobra un pedido cancelado, uno vacío, uno de otra sucursal ni de otra empresa.
-do $
+do $$
 declare
   v_o restaurant_orders;
   v_e restaurant_orders;
@@ -1020,10 +1020,10 @@ begin
   exception when others then
     insert into rst_resultado values ('C3 líneas que cambiaron', sqlerrm);
   end;
-end $;
+end $$;
 
 -- C4. Una línea del restaurante sin pedido en la venta no pasa.
-do $
+do $$
 begin
   begin
     set local role authenticated;
@@ -1036,13 +1036,13 @@ begin
   exception when others then
     insert into rst_resultado values ('C4 línea sin pedido', sqlerrm);
   end;
-end $;
+end $$;
 
 -- C5. Con la venta viva no se reabre. Anularla no reabre el pedido solo; reabrirlo
 --     lo deja abierto (sin hora de cobro ni %) y la venta anulada sigue enlazada. Se
 --     vuelve a cobrar. Sin Pedidos «editar» o de otra empresa, no; con la mesa ya
 --     ocupada por otra cuenta, tampoco.
-do $
+do $$
 declare
   v_s  sales;
   v_t  restaurant_orders;
@@ -1096,12 +1096,12 @@ begin
   exception when others then
     insert into rst_resultado values ('C5 anular y reabrir', sqlerrm);
   end;
-end $;
+end $$;
 
 -- C6. Una venta normal sin pedido sale igual que antes: mismas columnas, mismo total,
 --     el stock baja, nada del restaurante. create_sale_with_items es la viva más lo
 --     del restaurante (huella), con el mismo dueño, grants y configuración.
-do $
+do $$
 declare
   v_s sales;
   v_i sale_items;
@@ -1162,9 +1162,9 @@ begin
   exception when others then
     insert into rst_resultado values ('C6 venta normal sin cambios', sqlerrm);
   end;
-end $;
+end $$;
 
-do $
+do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from rst_resultado where error is not null;
