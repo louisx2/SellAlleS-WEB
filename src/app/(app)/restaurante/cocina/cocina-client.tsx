@@ -63,8 +63,9 @@ export default function CocinaClient() {
 
   // Si la estación guardada ya no existe (o se desactivó), vuelve a "todas".
   const estaciones = useMemo(() => config.stations.filter((s) => s.isActive), [config.stations]);
-  const estacionValida = estacionId && estaciones.some((s) => s.id === estacionId) ? estacionId : '';
-  const { tickets, loading, reload } = useCocina(listoEstacion ? branchId : '', estacionValida || null);
+  // Mientras la configuración carga se confía en el id guardado, para no pasar por «Todas».
+  const estacionValida = estacionId && (config.loading || estaciones.some((s) => s.id === estacionId)) ? estacionId : '';
+  const { tickets, loading, reload } = useCocina(listoEstacion && canView ? branchId : '', estacionValida || null);
 
   const elegirEstacion = (id: string) => {
     setEstacionId(id);
@@ -92,7 +93,12 @@ export default function CocinaClient() {
     return t.order.customerName || 'Sin mesa';
   }, [lugares]);
 
-  const pendientes = useMemo(() => tickets.filter((t) => t.status === 'in_kitchen'), [tickets]);
+  // Platos recién marcados: se esconden al instante, sin esperar la recarga.
+  const [ocultos, setOcultos] = useState<Set<string>>(new Set());
+  const pendientes = useMemo(
+    () => tickets.filter((t) => t.status === 'in_kitchen' && !ocultos.has(t.id)),
+    [tickets, ocultos],
+  );
   const listos = useMemo(
     () => tickets
       .filter((t) => t.status === 'ready' && t.readyAt && ahora - t.readyAt.getTime() <= VENTANA_LISTOS_MS)
@@ -120,6 +126,9 @@ export default function CocinaClient() {
     return () => {
       window.removeEventListener('pointerdown', activar);
       window.removeEventListener('keydown', activar);
+      // Los navegadores limitan los contextos vivos: se cierra al salir.
+      void audioRef.current?.close().catch(() => {});
+      audioRef.current = null;
     };
   }, []);
 
@@ -147,23 +156,44 @@ export default function CocinaClient() {
     if (pendientes.length === 0 && seleccionId) setSeleccionId(null);
   }, [pendientes, idxSel, seleccionId]);
 
+  const enVuelo = useRef<Set<string>>(new Set());
+  const listosIds = useRef<Set<string>>(new Set());
+  listosIds.current = new Set(listos.map((t) => t.id));
+
   const marcar = useCallback(async (id: string) => {
-    if (!canEdit) return;
-    const r = await marcarListo(id);
-    if (!r.ok) {
-      toast({ title: 'No se pudo marcar listo', description: r.error, variant: 'destructive' });
-    } else {
-      ultimos.current.push(id);
+    if (!canEdit || enVuelo.current.has(id)) return;
+    enVuelo.current.add(id);
+    setOcultos((o) => new Set(o).add(id));
+    try {
+      const r = await marcarListo(id);
+      if (!r.ok) {
+        toast({ title: 'No se pudo marcar listo', description: r.error, variant: 'destructive' });
+      } else {
+        ultimos.current.push(id);
+      }
+    } finally {
+      await reload();
+      enVuelo.current.delete(id);
+      setOcultos((o) => { const n = new Set(o); n.delete(id); return n; });
     }
-    void reload();
   }, [canEdit, reload, toast]);
 
   const deshacer = useCallback(async (id: string) => {
-    if (!canEdit) return;
-    const r = await deshacerListo(id);
-    if (!r.ok) toast({ title: 'No se pudo deshacer', description: r.error, variant: 'destructive' });
-    else ultimos.current = ultimos.current.filter((x) => x !== id);
-    void reload();
+    if (!canEdit || enVuelo.current.has(id)) return;
+    enVuelo.current.add(id);
+    try {
+      const r = await deshacerListo(id);
+      if (!r.ok) {
+        toast({ title: 'No se pudo deshacer', description: r.error, variant: 'destructive' });
+      } else {
+        ultimos.current = ultimos.current.filter((x) => x !== id);
+        // Volver a la cola no es un plato nuevo: que no suene.
+        vistos.current?.add(id);
+      }
+    } finally {
+      await reload();
+      enVuelo.current.delete(id);
+    }
   }, [canEdit, reload, toast]);
 
   // Teclado: flechas, Enter y Retroceso. No se captura dentro de campos.
@@ -171,10 +201,14 @@ export default function CocinaClient() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName) || el.isContentEditable)) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      // Un botón o enlace con el foco ya reacciona al Enter por su cuenta.
+      if (e.key === 'Enter' && el && (el.tagName === 'BUTTON' || el.tagName === 'A')) return;
+      if (e.repeat && (e.key === 'Enter' || e.key === 'Backspace')) return;
       if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
         if (pendientes.length === 0) return;
         e.preventDefault();
-        setSeleccionId(pendientes[Math.min(pendientes.length - 1, Math.max(0, idxSel) + 1)].id);
+        setSeleccionId(pendientes[idxSel < 0 ? 0 : Math.min(pendientes.length - 1, idxSel + 1)].id);
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
         if (pendientes.length === 0) return;
         e.preventDefault();
@@ -182,6 +216,8 @@ export default function CocinaClient() {
       } else if (e.key === 'Enter') {
         if (idxSel >= 0) { e.preventDefault(); void marcar(pendientes[idxSel].id); }
       } else if (e.key === 'Backspace') {
+        // Solo lo que sigue en «Listos recientes»: lo más viejo ya salió de la ventana.
+        ultimos.current = ultimos.current.filter((x) => listosIds.current.has(x));
         const ultimo = ultimos.current[ultimos.current.length - 1];
         if (ultimo) { e.preventDefault(); void deshacer(ultimo); }
       }
