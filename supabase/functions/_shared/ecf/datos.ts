@@ -87,6 +87,40 @@ export interface EntradaDatos {
   };
 }
 
+/**
+ * La fila de `sales` tal como la lee la Edge Function con `select('*')`: PostgREST
+ * puede mandar los numeric como texto, y `propina_legal` no viene mientras la
+ * migración 20261202120000_restaurante_propina no esté aplicada (por eso no se
+ * pide por nombre: sin la columna, la lectura fallaría y no saldría ningún e-CF).
+ */
+export interface FilaVenta {
+  created_at: string;
+  total: number | string;
+  itbis_amount: number | string;
+  itbis_included: boolean | null;
+  payment_status: string;
+  propina_legal?: unknown;
+}
+
+/** `sales.propina_legal` como número finito ≥ 0. Sin la columna, null, texto que no
+ *  es número, negativo o infinito: 0 (sin propina, el e-CF de siempre). */
+export function propinaDeLaFila(valor: unknown): number {
+  const n = typeof valor === 'number' ? valor : typeof valor === 'string' && valor.trim() !== '' ? Number(valor) : 0;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/** La venta de `EntradaDatos` a partir de su fila de `sales`. */
+export function ventaDesdeFila(f: FilaVenta): EntradaDatos['venta'] {
+  return {
+    created_at: f.created_at,
+    total: Number(f.total),
+    itbis_amount: Number(f.itbis_amount),
+    itbis_included: f.itbis_included,
+    payment_status: String(f.payment_status),
+    propina_legal: propinaDeLaFila(f.propina_legal),
+  };
+}
+
 /** Lo que se le pasa a `armarEcf`. Lanza si falta la nota de un E34. */
 export function datosEcf(e: EntradaDatos): DatosEcf {
   const fechaVenta = fechaLocal(e.venta.created_at, e.zona);
@@ -137,7 +171,7 @@ export function datosEcf(e: EntradaDatos): DatosEcf {
   // (credit_notes no tiene columna de propina, pero su total la incluye); la de una
   // venta recuperada va con sus propias líneas y sin propina. Si el 10 % venía
   // dentro del precio se deduce de la venta: sus líneas y su total.
-  const propina = Number(e.venta.propina_legal ?? 0);
+  const propina = propinaDeLaFila(e.venta.propina_legal);
   const lineasPropias = esNota && !!e.nota?.lineas && e.nota.lineas.length > 0;
   if (propina > 0 && !lineasPropias) {
     d.propinaLegal = propina;

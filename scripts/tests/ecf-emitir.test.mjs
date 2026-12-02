@@ -21,6 +21,8 @@ import {
   vencimientoDeSecuencia,
   sumarDias,
   diasEntre,
+  ventaDesdeFila,
+  propinaDeLaFila,
 } from '../../supabase/functions/_shared/ecf/datos.ts';
 import { armarEcf } from '../../supabase/functions/_shared/ecf/armar.ts';
 
@@ -1225,6 +1227,81 @@ test('datosEcf: la nota que anula la venta lleva la propina de la venta', () => 
   assert.equal(armado.ok, true, armado.ok ? '' : armado.error);
   assert.equal(armado.json.ECF.Encabezado.Totales.MontoImpuestoAdicional, 35);
   assert.equal(armado.json.ECF.Encabezado.Totales.MontoTotal, 448);
+});
+
+// Fila de `sales` como la manda PostgREST con select('*') ANTES de la migración de la
+// propina: numeric como texto, columnas que el e-CF no usa y sin `propina_legal`.
+const FILA_SIN_PROPINA = {
+  id: '00000000-0000-0000-0000-00000000a001',
+  company_id: '00000000-0000-0000-0000-00000000c001',
+  customer_id: null,
+  subtotal: '450.00',
+  total: '531.00',
+  itbis_amount: '81.00',
+  itbis_included: false,
+  payment_status: 'paid',
+  created_at: '2026-10-30T15:00:00Z',
+  financing_details: null,
+  notes: null,
+};
+const LINEAS_FILA = [
+  { nombre: 'Cable', cantidad: 1, precio: 350, itbis: true, servicio: false },
+  { nombre: 'Tubo', cantidad: 2, precio: 50, itbis: true, servicio: false },
+];
+
+test('ventaDesdeFila: una venta sin la columna propina_legal da el mismo e-CF que hoy', () => {
+  // Hoy (3cc12c6) ecf-emitir pasaba estos campos, uno por uno, con Number().
+  const deHoy = {
+    created_at: FILA_SIN_PROPINA.created_at,
+    total: Number(FILA_SIN_PROPINA.total),
+    itbis_amount: Number(FILA_SIN_PROPINA.itbis_amount),
+    itbis_included: FILA_SIN_PROPINA.itbis_included,
+    payment_status: String(FILA_SIN_PROPINA.payment_status),
+  };
+  const venta = ventaDesdeFila(FILA_SIN_PROPINA);
+  assert.deepEqual(venta, { ...deHoy, propina_legal: 0 });
+
+  for (const [tipo, extra] of [
+    [32, {}],
+    [31, { cliente: { name: 'Ferretería Ana SRL', rnc: '131234567' }, vencimientoSecuencia: '2028-12-31' }],
+    [34, { encf: 'E340000000001', nota: { created_at: '2026-11-05T16:00:00Z', total: 531, itbis_amount: 81, encfOriginal: ENCF } }],
+  ]) {
+    const hoy = datosEcf(entrada({ tipo, venta: deHoy, lineas: LINEAS_FILA, ...extra }));
+    const ahora = datosEcf(entrada({ tipo, venta, lineas: LINEAS_FILA, ...extra }));
+    assert.deepEqual(ahora, hoy, String(tipo));
+    assert.equal('propinaLegal' in ahora, false);
+    const armadoHoy = armarEcf(hoy);
+    const armadoAhora = armarEcf(ahora);
+    assert.equal(armadoAhora.ok, true, armadoAhora.ok ? '' : armadoAhora.error);
+    assert.equal(JSON.stringify(armadoAhora), JSON.stringify(armadoHoy), String(tipo));
+  }
+});
+
+test('ventaDesdeFila: con la columna, la propina pasa como número (PostgREST la manda como texto)', () => {
+  const fila = { ...FILA_SIN_PROPINA, total: '448.00', itbis_amount: '63.00', subtotal: '350.00', propina_legal: '35.00' };
+  const venta = ventaDesdeFila(fila);
+  assert.equal(venta.propina_legal, 35);
+  const d = datosEcf(entrada({ venta, lineas: PLATO }));
+  assert.equal(d.propinaLegal, 35);
+  const armado = armarEcf(d);
+  assert.equal(armado.ok, true, armado.ok ? '' : armado.error);
+  assert.equal(armado.json.ECF.Encabezado.Totales.MontoImpuestoAdicional, 35);
+  // Con la columna en 0 (la venta normal después de la migración), el e-CF de siempre.
+  const cero = ventaDesdeFila({ ...FILA_SIN_PROPINA, propina_legal: '0.00' });
+  assert.equal(cero.propina_legal, 0);
+  assert.equal(
+    JSON.stringify(armarEcf(datosEcf(entrada({ venta: cero, lineas: LINEAS_FILA })))),
+    JSON.stringify(armarEcf(datosEcf(entrada({ venta: ventaDesdeFila(FILA_SIN_PROPINA), lineas: LINEAS_FILA })))),
+  );
+});
+
+test('propinaDeLaFila: número finito ≥ 0; lo demás es 0', () => {
+  assert.equal(propinaDeLaFila(35), 35);
+  assert.equal(propinaDeLaFila('35.00'), 35);
+  assert.equal(propinaDeLaFila('0.01'), 0.01);
+  for (const raro of [undefined, null, 0, '0', '', '  ', 'abc', -5, '-5', Number.NaN, Number.POSITIVE_INFINITY, 'Infinity', true, {}, []]) {
+    assert.equal(propinaDeLaFila(raro), 0, JSON.stringify(raro) ?? String(raro));
+  }
 });
 
 test('datosEcf: la nota de una recuperación va con sus líneas y sin propina', () => {

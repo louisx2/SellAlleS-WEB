@@ -682,6 +682,77 @@ test('10 % incluido: un precio que no da exacto lleva el precio unitario con 4 d
   assert.equal(t.MontoGravadoTotal, 1171.87, 'base = total − ITBIS − propina, al centavo');
 });
 
+test('10 % incluido con el gravado en 0 (cortesía) y una exenta: ningún monto negativo y todo suma el total', () => {
+  // Revisión de la Task 3: con [0 gravado, 0.16 exento] el gravado salía -0.01 y el exento 0.15.
+  const r = armarEcf(datos(conPropina({
+    itbisIncluido: true,
+    propinaIncluida: true,
+    lineas: [gravado('Postre de cortesía', 1, 0), exento('Agua', 1, 0.16)],
+    totalGuardado: 0.16,
+    itbisGuardado: 0,
+    propinaLegal: 0.02,
+  })));
+  assert.equal(r.ok, true, r.ok ? '' : r.error);
+  assert.deepEqual(r.json.ECF.Encabezado.Totales, {
+    MontoGravadoTotal: 0,
+    MontoGravadoI1: 0,
+    MontoExento: 0.14,
+    ITBIS1: 18,
+    TotalITBIS: 0,
+    TotalITBIS1: 0,
+    MontoImpuestoAdicional: 0.02,
+    ImpuestosAdicionales: totalesPropina(0.02),
+    MontoTotal: 0.16,
+  });
+});
+
+test('Con propina, montos chicos y cortesías a precio 0: ningún monto es negativo y las piezas suman MontoTotal', () => {
+  const modos = [
+    { itbisIncluido: false, propinaIncluida: false },
+    { itbisIncluido: true, propinaIncluida: false },
+    { itbisIncluido: true, propinaIncluida: true },
+  ];
+  const c = (x) => Math.round((x ?? 0) * 100);
+  let semilla = 20261204;
+  const azar = () => {
+    semilla = (semilla * 1664525 + 1013904223) % 4294967296;
+    return semilla / 4294967296;
+  };
+  let armados = 0;
+  for (let n = 0; n < 4000; n++) {
+    const lineas = [];
+    const cuantas = 1 + Math.floor(azar() * 4);
+    for (let i = 0; i < cuantas; i++) {
+      const cantidad = Math.round((0.1 + azar() * 2.9) * 100) / 100;
+      const precio = azar() < 0.3 ? 0 : Math.round(azar() * 200) / 100;
+      lineas.push({ nombre: `P${i}`, cantidad, precio, itbis: azar() < 0.5, servicio: false });
+    }
+    for (const o of modos) {
+      const t = totalesConPropinaDeLaVenta(lineas.map((l) => ({ bruto: l.precio * l.cantidad, itbis: l.itbis })), o);
+      if (t.propinaLegal === 0) continue; // sin propina es el camino de siempre
+      const caso = JSON.stringify({ lineas, o, t });
+      const r = armarEcf(datos({
+        ...o,
+        lineas,
+        totalGuardado: t.total,
+        itbisGuardado: t.itbisAmount,
+        propinaLegal: t.propinaLegal,
+      }));
+      assert.equal(r.ok, true, `${r.ok ? '' : r.error} ${caso}`);
+      const tt = r.json.ECF.Encabezado.Totales;
+      for (const clave of ['MontoGravadoTotal', 'MontoGravadoI1', 'MontoExento', 'TotalITBIS', 'TotalITBIS1', 'MontoImpuestoAdicional', 'MontoTotal']) {
+        assert.ok(!(tt[clave] < 0), `${clave} = ${tt[clave]} ${caso}`);
+      }
+      for (const item of r.json.ECF.DetallesItems.Item) {
+        assert.ok(item.MontoItem >= 0 && item.PrecioUnitarioItem >= 0, caso);
+      }
+      assert.equal(c(tt.MontoGravadoTotal) + c(tt.MontoExento) + c(tt.TotalITBIS) + c(tt.MontoImpuestoAdicional), c(tt.MontoTotal), caso);
+      armados++;
+    }
+  }
+  assert.ok(armados > 8000, String(armados));
+});
+
 test('E34 que anula una venta con propina: la misma propina y el mismo MontoTotal que la venta', () => {
   const zona = 'America/Santo_Domingo';
   const emisor = { rnc: '130000001', razonSocial: 'Restaurante Ejemplo SRL', direccion: 'Calle El Conde #1' };

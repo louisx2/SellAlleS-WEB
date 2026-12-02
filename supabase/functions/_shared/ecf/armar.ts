@@ -360,9 +360,14 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
     // reparte entre exento y gravado: así gravado + exento + ITBIS + propina =
     // MontoTotal al centavo. Con ITBIS incluido puede quedar 1 centavo por debajo o
     // por encima de t.subtotal (centavos(bruto − ITBIS) ≠ centavos(bruto) − ITBIS).
+    // El exento se redondea solo y el gravado se queda con el resto, salvo que el
+    // gravado sea 0 (una cortesía a precio 0): entonces todo es exento. El exento
+    // nunca pasa de la base, para que el gravado no salga negativo.
     const baseCentavos = aCentavos(t.total) - aCentavos(t.itbisAmount) - aCentavos(t.propinaLegal);
     const exentoSinPropina = propinaIncluida ? sinPropina(brutoExento, false) : brutoExento;
-    const exentoCentavos = hayGravado ? aCentavos(centavosPropina(exentoSinPropina)) : baseCentavos;
+    const exentoCentavos = brutoGravado > 0
+      ? Math.min(aCentavos(centavosPropina(exentoSinPropina)), baseCentavos)
+      : baseCentavos;
     montoExento = exentoCentavos / 100;
     baseGravada = (baseCentavos - exentoCentavos) / 100;
   }
