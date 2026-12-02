@@ -24,13 +24,22 @@ export function EstacionesTab({ branchId, config, canEdit }: { branchId: string;
   const fail = (title: string, description = '') => toast({ title, description, variant: 'destructive' });
 
   const cargar = async () => {
-    // Categorías de ESTA sucursal: la RLS exige que la categoría sea de la sucursal de la estación.
-    const [c, l] = await Promise.all([
+    // Categorías de ESTA sucursal (la RLS exige que la categoría sea de la sucursal de la
+    // estación), pero solo las que tienen algún plato en el Menú de hoy: una sucursal que
+    // también vende otras cosas (o la demo, que es una tienda) no debe ver «Motores» aquí.
+    // Las que ya van a una estación se muestran igual, para poder quitarlas.
+    const [c, l, m] = await Promise.all([
       supabase.from('product_categories').select('id, name').eq('branch_id', branchId).order('name'),
       supabase.from('restaurant_station_categories').select('station_id, category_id').eq('branch_id', branchId),
+      supabase.from('restaurant_menu_items').select('products(category_id)').eq('branch_id', branchId),
     ]);
-    setCategorias((c.data ?? []).map((r: any) => ({ id: r.id, name: r.name })));
-    setEnlaces((l.data ?? []).map((r: any) => ({ stationId: r.station_id, categoryId: r.category_id })));
+    const err = c.error ?? l.error ?? m.error;
+    if (err) fail('No se pudieron cargar las categorías', err.message);
+    const enlacesLeidos: Enlace[] = (l.data ?? []).map((r: any) => ({ stationId: r.station_id, categoryId: r.category_id }));
+    const delMenu = new Set<string>((m.data ?? []).map((r: any) => r.products?.category_id).filter(Boolean));
+    for (const e of enlacesLeidos) delMenu.add(e.categoryId);
+    setCategorias((c.data ?? []).filter((r: any) => delMenu.has(r.id)).map((r: any) => ({ id: r.id, name: r.name })));
+    setEnlaces(enlacesLeidos);
   };
   useEffect(() => { void cargar(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [branchId]);
 
@@ -97,8 +106,9 @@ export function EstacionesTab({ branchId, config, canEdit }: { branchId: string;
       <CardHeader>
         <CardTitle>Estaciones de cocina</CardTitle>
         <CardDescription>
-          Cocina, Parrilla, Bar… Cada categoría va a una sola estación. Los platos cuya categoría no está en
-          ninguna estación van a la primera estación activa de la lista.
+          Cocina, Parrilla, Bar… Aquí salen las categorías de los platos del Menú de hoy; cada una va a
+          una sola estación. Los platos sin categoría, o cuya categoría no está en ninguna estación, van a
+          la primera estación activa de la lista.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -122,7 +132,11 @@ export function EstacionesTab({ branchId, config, canEdit }: { branchId: string;
               )}
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-2">
-              {categorias.length === 0 && <span className="text-sm text-muted-foreground">Esta sucursal no tiene categorías.</span>}
+              {categorias.length === 0 && (
+                <span className="text-sm text-muted-foreground">
+                  Ningún plato del Menú de hoy tiene categoría. Ponle categoría a tus platos en Inventario y salen aquí.
+                </span>
+              )}
               {categorias.map((c) => {
                 const aqui = enlaces.some((e) => e.stationId === s.id && e.categoryId === c.id);
                 const enOtra = enlaces.find((e) => e.categoryId === c.id && e.stationId !== s.id);
