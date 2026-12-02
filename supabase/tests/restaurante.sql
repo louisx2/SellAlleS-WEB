@@ -1435,9 +1435,10 @@ end $$;
 
 -- D5. Quitar el 10 %: el cajero (sin restaurant-tip) no lo quita ni lo pone, ni lo
 --     cambia por tabla; la cocina de otra sucursal y el admin de otra empresa no lo
---     encuentran. El encargado, sin motivo no; con motivo queda quitado (quién,
---     cuándo, por qué); lo pone y lo vuelve a quitar. Quitado, la venta con propina
---     no cuadra y sin propina se cobra. Cobrado, ya no se quita ni se pone.
+--     encuentran. El encargado: ponerlo sin haberlo quitado no anota nada; sin
+--     motivo no; con motivo queda quitado (quién, cuándo, por qué); lo pone y lo
+--     vuelve a quitar. Quitado, la venta con propina no cuadra y sin propina se
+--     cobra. Cobrado, ya no se quita ni se pone.
 do $$
 declare
   v_o   restaurant_orders;
@@ -1467,6 +1468,9 @@ begin
 
     set local role authenticated;
     perform pg_temp.como('00000000-0000-0000-0000-00000000f1f7');
+    perform restaurante_poner_propina(v_o.id);
+    perform pg_temp.igual((select tip_waived_by from restaurant_orders where id = v_o.id), null::uuid, 'poner sin quitar no anota quién');
+    perform pg_temp.igual((select tip_waived_at from restaurant_orders where id = v_o.id), null::timestamptz, 'ni cuándo');
     perform pg_temp.debe_fallar(format(v_q, v_o.id, '   '), 'Escribe el motivo.');
     perform pg_temp.debe_fallar(format('select restaurante_quitar_propina(%L, null)', v_o.id), 'Escribe el motivo.');
     perform restaurante_quitar_propina(v_o.id, ' El cliente no quiso ');

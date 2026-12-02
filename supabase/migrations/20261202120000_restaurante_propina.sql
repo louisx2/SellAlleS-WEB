@@ -42,7 +42,17 @@ end;
 $$;
 
 -- -----------------------------------------------------------------------------
--- 1. Ajustes de la sucursal
+-- 1. La propina en la venta
+-- -----------------------------------------------------------------------------
+
+-- Primero sales, antes que las tablas del restaurante: una venta de un pedido que
+-- esté a medias tiene sales y luego pide restaurant_orders (for update). Si la
+-- migración tomara restaurant_orders antes, los dos se esperarían (deadlock).
+alter table public.sales
+  add column propina_legal numeric(12,2) not null default 0 check (propina_legal >= 0);
+
+-- -----------------------------------------------------------------------------
+-- 2. Ajustes de la sucursal
 -- -----------------------------------------------------------------------------
 
 -- Se escriben por tabla, como el resto de restaurant_settings (RLS: Configuración
@@ -55,7 +65,7 @@ alter table public.restaurant_settings
   add column tip_included    boolean not null default false;
 
 -- -----------------------------------------------------------------------------
--- 2. Quitar el 10 % en un pedido
+-- 3. Quitar el 10 % en un pedido
 -- -----------------------------------------------------------------------------
 
 -- Solo lectura por tabla, como el resto del pedido: lo escriben las RPC de abajo.
@@ -66,12 +76,6 @@ alter table public.restaurant_orders
   add column tip_waived_by     uuid,
   add column tip_waived_at     timestamptz,
   add column tip_waived_reason text;
-
--- -----------------------------------------------------------------------------
--- 3. La propina en la venta
--- -----------------------------------------------------------------------------
-alter table public.sales
-  add column propina_legal numeric(12,2) not null default 0 check (propina_legal >= 0);
 
 -- -----------------------------------------------------------------------------
 -- 4. restaurante_vincular_venta: la definición viva + la propina
@@ -394,7 +398,8 @@ end;
 $$;
 
 -- Con el mismo permiso. tip_waived_by/at quedan con quién y cuándo lo volvió a poner
--- (el último cambio); el motivo se borra.
+-- (el último cambio); el motivo se borra. Si no estaba quitado no hace nada: no se
+-- anota un cambio que no hubo.
 create or replace function public.restaurante_poner_propina(p_order_id uuid)
 returns void
 language plpgsql
@@ -413,6 +418,9 @@ begin
   end if;
   if v_order.status <> 'open' then
     raise exception 'Este pedido ya está cerrado.';
+  end if;
+  if not v_order.tip_waived then
+    return;
   end if;
 
   update public.restaurant_orders
