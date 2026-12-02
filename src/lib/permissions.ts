@@ -41,6 +41,10 @@ export const PERMISSION_RESOURCES: { key: PermissionResource; label: string; act
   { key: 'cobranza', label: 'Motopréstamos: cobrar en la calle (su ruta)', actions: ['view', 'create'] },
   { key: 'cobranza-all', label: 'Motopréstamos: ver y asignar la cartera de todos los cobradores', actions: ['view'] },
   { key: 'cobranza-cuadre', label: 'Motopréstamos: recibir la entrega de los cobradores', actions: ['view', 'create'] },
+  { key: 'restaurant', label: 'Restaurante: pedidos', actions: ['view', 'create', 'edit'] },
+  { key: 'restaurant-void', label: 'Restaurante: anular platos ya enviados a cocina', actions: ['edit'] },
+  { key: 'restaurant-kitchen', label: 'Restaurante: pantalla de cocina', actions: ['view', 'edit'] },
+  { key: 'restaurant-config', label: 'Restaurante: configuración', actions: ['view', 'edit'] },
 ];
 
 /** Acciones que admite un recurso: las suyas (`actions`) o las cuatro. */
@@ -75,6 +79,10 @@ export const RESOURCE_MODULE: Partial<Record<PermissionResource, ModuleKey>> = {
   cobranza: 'motoprestamos',
   'cobranza-all': 'motoprestamos',
   'cobranza-cuadre': 'motoprestamos',
+  restaurant: 'restaurant',
+  'restaurant-void': 'restaurant',
+  'restaurant-kitchen': 'restaurant',
+  'restaurant-config': 'restaurant',
 };
 
 // Los reportes individuales (src/app/(app)/reports/*), controlables por
@@ -110,6 +118,8 @@ export const REPORT_ITEMS: { slug: string; label: string }[] = [
   { slug: 'ventas-607', label: 'Ventas (Formato 607)' },
   { slug: 'anulados-608', label: 'NCF Anulados (Formato 608)' },
   { slug: 'ventas-rapidas', label: 'Ventas Rápidas' },
+  { slug: 'camareros', label: 'Camareros (ventas y comisión)' },
+  { slug: 'platos-anulados', label: 'Platos anulados (restaurante)' },
 ];
 
 // Red de seguridad: si por algún motivo no aparece la fila del rol de

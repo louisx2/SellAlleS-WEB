@@ -25,6 +25,13 @@ export function comisionDeVenta(v: VentaComisionable): number {
   return round2((baseComisionable(v) * v.commissionRate) / 100);
 }
 
+/** Ventas del reporte de Comisiones por Vendedor sin las de un pedido del
+ *  restaurante con comisión de camarero congelada (`ventasConCamarero`): esa
+ *  comisión se le paga al camarero, no dos veces. */
+export function excluirComisionDeCamarero<T extends { id: string }>(ventas: T[], ventasConCamarero: Set<string>): T[] {
+  return ventas.filter((v) => !ventasConCamarero.has(v.id));
+}
+
 /** El % escrito por el admin, validado: número entre 0 y 100 con dos decimales. */
 export function parsePorcentaje(texto: string): number | null {
   const limpio = texto.trim().replace(',', '.').replace('%', '');

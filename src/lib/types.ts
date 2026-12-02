@@ -297,7 +297,8 @@ export type PermissionResource =
   | 'prestamos' | 'caja' | 'expenses' | 'payables' | 'reports' | 'products' | 'customers'
   | 'suppliers' | 'company-profile' | 'users' | 'branches' | 'roles' | 'suscripcion'
   | 'service-types' | 'quick-sales' | 'services-all' | 'motos' | 'motos-config'
-  | 'cobranza' | 'cobranza-all' | 'cobranza-cuadre';
+  | 'cobranza' | 'cobranza-all' | 'cobranza-cuadre'
+  | 'restaurant' | 'restaurant-void' | 'restaurant-kitchen' | 'restaurant-config';
 
 // reports_visible: slugs de src/lib/permissions.ts#REPORT_ITEMS que este rol
 // puede ver dentro de "Reportes"; ausente = todos visibles.
@@ -343,6 +344,9 @@ export type CartItem = {
   serviceItemId?: string;
   // Línea de un vehículo (vehicles.id): cantidad 1, no se fusiona con otras.
   vehicleId?: string;
+  // Plato de un pedido del restaurante (restaurant_order_items.id). Su cantidad
+  // viene del pedido y no cambia en el POS; la base exige todos los platos, una vez.
+  restaurantItemId?: string;
 };
 
 export type Cart = {
@@ -358,6 +362,8 @@ export type Cart = {
   /** «Cobrar y entregar»: al grabar la venta, la orden se entrega (o se termina)
    *  sola. `activa` es la casilla del POS; `recoge`, quién se la lleva. */
   entrega?: { activa: boolean; recoge?: string; terminar?: boolean };
+  // Pedido del restaurante que se está cobrando (la base lo marca cobrado).
+  restaurantOrderId?: string;
 };
 
 // Plan de financiamiento tal como queda grabado en la venta. Lo arma el
@@ -546,6 +552,7 @@ export type Sale = {
   ncfRequested?: boolean;
   quoteId?: string; // cotización de origen (se marca convertida al cobrar)
   serviceId?: string; // caso del taller que se cobra (la base lo marca cobrado)
+  restaurantOrderId?: string; // pedido del restaurante que se cobra (la base lo marca cobrado)
   couponId?: string; // cupón de fidelidad canjeado en esta venta
   coupon?: Coupon; // objeto completo, solo para mostrarlo en el recibo (no se persiste aparte de couponId)
   // Venta anulada con nota de crédito (RPC annul_sale). La venta no se borra:
@@ -1424,3 +1431,122 @@ export type CobroDeRuta = {
 
 /** Lo que devuelve recibir una entrega. */
 export type EntregaRecibida = { settlementId: string; expected: number; received: number; difference: number; payments: number };
+
+// ── Restaurante ──────────────────────────────────────────────────────────────
+export type RestaurantChargeMode = 'upfront' | 'at_end';
+export type RestaurantOrderType = 'table' | 'counter' | 'takeout' | 'delivery';
+export type RestaurantOrderStatus = 'open' | 'paid' | 'cancelled';
+export type RestaurantItemStatus = 'pending' | 'in_kitchen' | 'ready' | 'delivered' | 'void';
+
+export type ProductOption = {
+  id: string;
+  groupId: string;
+  name: string;
+  priceDelta: number;
+  isAvailable: boolean;
+  /** Fecha (AAAA-MM-DD) en que se agotó; solo vale ese día. */
+  soldOutOn: string | null;
+  stationId: string | null;
+  position: number;
+};
+
+export type OptionGroup = {
+  id: string;
+  productId: string;
+  name: string;
+  minSelect: number;
+  maxSelect: number;
+  position: number;
+  options: ProductOption[];
+};
+
+/** Lo que el mesero eligió, congelado en la línea del pedido. */
+export type ChosenOption = {
+  groupName: string;
+  optionId: string;
+  name: string;
+  priceDelta: number;
+  stationId: string | null;
+};
+
+export type RestaurantSettings = {
+  branchId: string;
+  chargeMode: RestaurantChargeMode;
+  usesTables: boolean;
+  orderTypes: RestaurantOrderType[];
+  waiterCommission: boolean;
+  warnMinutes: number;
+  lateMinutes: number;
+};
+
+export type RestaurantOrder = {
+  id: string;
+  branchId: string;
+  number: number;
+  businessDate: string;
+  placeId: string | null;
+  orderType: RestaurantOrderType;
+  customerName?: string;
+  customerPhone?: string;
+  staffId: string | null;
+  commissionRate: number | null;
+  status: RestaurantOrderStatus;
+  notes?: string;
+  createdAt: Date;
+  paidAt?: Date;
+  saleId?: string;
+  saleCancelled?: boolean;
+};
+
+export type RestaurantOrderItem = {
+  id: string;
+  orderId: string;
+  productId: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  options: ChosenOption[];
+  note?: string;
+  hold: boolean;
+  status: RestaurantItemStatus;
+  sentAt?: Date;
+  readyAt?: Date;
+  deliveredAt?: Date;
+  cancelReason?: string;
+};
+
+export type KitchenTicket = {
+  id: string;
+  itemId: string;
+  orderId: string;
+  stationId: string | null;
+  parts: string[];
+  status: 'in_kitchen' | 'ready';
+  sentAt: Date;
+  readyAt?: Date;
+};
+
+export type RestaurantZone = { id: string; branchId: string; name: string; position: number };
+
+export type RestaurantPlace = {
+  id: string;
+  branchId: string;
+  zoneId: string | null;
+  name: string;
+  kind: 'table' | 'room';
+  isActive: boolean;
+  position: number;
+};
+
+export type RestaurantStation = { id: string; branchId: string; name: string; isActive: boolean; position: number };
+
+export type RestaurantStaff = {
+  id: string;
+  branchId: string;
+  name: string;
+  phone?: string;
+  commissionRate: number | null;
+  profileId: string | null;
+  isActive: boolean;
+  position: number;
+};

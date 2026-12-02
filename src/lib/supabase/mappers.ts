@@ -1,4 +1,4 @@
-import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento } from '@/lib/types';
+import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
 import { documentoVigente } from '@/lib/ecf';
 import { normalizeUnitCode, DEFAULT_UNIT_CODE } from '@/lib/units';
@@ -584,6 +584,7 @@ export const rowToSale = (r: any): Sale => ({
   commissionRate: r.commission_rate != null ? Number(r.commission_rate) : undefined,
   ncf: r.ncf ?? undefined, ncfType: r.ncf_type, ncfRequested: !!r.ncf_requested,
   quoteId: r.quote_id ?? undefined,
+  restaurantOrderId: r.restaurant_order_id ?? undefined,
   couponId: r.coupon_id ?? undefined,
   cancelledAt: r.cancelled_at ? new Date(r.cancelled_at) : undefined,
   recoveredAt: r.recovered_at ? new Date(r.recovered_at) : undefined,
@@ -644,6 +645,8 @@ export const saleToRow = (s: Omit<Sale, 'id'>, branchUuid: string | null) => ({
   ...(isUuid(s.sellerId) ? { seller_id: s.sellerId } : {}),
   // Venta de un caso del taller: la base comprueba sus líneas y lo marca cobrado.
   ...(isUuid(s.serviceId) ? { service_id: s.serviceId } : {}),
+  // Venta de un pedido del restaurante: la base comprueba sus platos y lo marca cobrado.
+  ...(isUuid(s.restaurantOrderId) ? { restaurant_order_id: s.restaurantOrderId } : {}),
 });
 
 // ---------- Coupon (fidelidad) ----------
@@ -1261,4 +1264,125 @@ export const rowToEntrega = (r: any): EntregaDeCobrador => ({
   id: r.id, collectorId: r.collector_id, expected: num(r.expected), received: num(r.received),
   difference: num(r.difference), note: opcional(r.note), receivedByName: opcional(r.received_by_name),
   cajaMovementId: opcional(r.caja_movement_id), createdAt: r.created_at,
+});
+
+// ---------- Restaurante ----------
+export const rowToRestaurantSettings = (r: any): RestaurantSettings => ({
+  branchId: r.branch_id,
+  chargeMode: r.charge_mode,
+  usesTables: !!r.uses_tables,
+  orderTypes: r.order_types ?? ['counter', 'takeout'],
+  waiterCommission: !!r.waiter_commission,
+  warnMinutes: Number(r.warn_minutes),
+  lateMinutes: Number(r.late_minutes),
+});
+
+/** Lo que valen sin fila de restaurant_settings (los mismos de la tabla). */
+export const defaultRestaurantSettings = (branchId: string): RestaurantSettings => ({
+  branchId,
+  chargeMode: 'upfront',
+  usesTables: false,
+  orderTypes: ['counter', 'takeout'],
+  waiterCommission: false,
+  warnMinutes: 10,
+  lateMinutes: 20,
+});
+
+export const rowToRestaurantZone = (r: any): RestaurantZone => ({
+  id: r.id, branchId: r.branch_id, name: r.name, position: Number(r.position ?? 0),
+});
+
+export const rowToRestaurantPlace = (r: any): RestaurantPlace => ({
+  id: r.id, branchId: r.branch_id, zoneId: r.zone_id ?? null, name: r.name,
+  kind: r.kind, isActive: r.is_active !== false, position: Number(r.position ?? 0),
+});
+
+export const rowToRestaurantStation = (r: any): RestaurantStation => ({
+  id: r.id, branchId: r.branch_id, name: r.name, isActive: r.is_active !== false, position: Number(r.position ?? 0),
+});
+
+export const rowToRestaurantStaff = (r: any): RestaurantStaff => ({
+  id: r.id, branchId: r.branch_id, name: r.name, phone: r.phone ?? undefined,
+  commissionRate: r.commission_rate != null ? Number(r.commission_rate) : null,
+  profileId: r.profile_id ?? null, isActive: r.is_active !== false, position: Number(r.position ?? 0),
+});
+
+/** `sales` llega de un embed inverso (restaurant_orders → sales): la venta vigente
+ *  es la más reciente que no esté anulada; si todas lo están, la última (anulada). */
+export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
+  const ventas: any[] = Array.isArray(r.sales) ? r.sales : r.sales ? [r.sales] : [];
+  const orden = [...ventas].sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
+  const vigente = [...orden].reverse().find((s) => !s.cancelled_at);
+  const venta = vigente ?? orden[orden.length - 1];
+  return {
+    id: r.id,
+    branchId: r.branch_id,
+    number: Number(r.number),
+    businessDate: r.business_date,
+    placeId: r.place_id ?? null,
+    orderType: r.order_type,
+    customerName: r.customer_name ?? undefined,
+    customerPhone: r.customer_phone ?? undefined,
+    staffId: r.staff_id ?? null,
+    commissionRate: r.commission_rate != null ? Number(r.commission_rate) : null,
+    status: r.status,
+    notes: r.notes ?? undefined,
+    createdAt: new Date(r.created_at),
+    paidAt: r.paid_at ? new Date(r.paid_at) : undefined,
+    saleId: venta?.id ?? undefined,
+    saleCancelled: venta ? !!venta.cancelled_at : undefined,
+  };
+};
+
+export const rowToRestaurantOrderItem = (r: any): RestaurantOrderItem => ({
+  id: r.id,
+  orderId: r.order_id,
+  productId: r.product_id,
+  name: r.name,
+  quantity: Number(r.quantity),
+  unitPrice: Number(r.unit_price),
+  options: Array.isArray(r.options) ? r.options.map((o: any) => ({
+    groupName: o.groupName, optionId: o.optionId, name: o.name,
+    priceDelta: Number(o.priceDelta ?? 0), stationId: o.stationId ?? null,
+  })) : [],
+  note: r.note ?? undefined,
+  hold: !!r.hold,
+  status: r.status,
+  sentAt: r.sent_at ? new Date(r.sent_at) : undefined,
+  readyAt: r.ready_at ? new Date(r.ready_at) : undefined,
+  deliveredAt: r.delivered_at ? new Date(r.delivered_at) : undefined,
+  cancelReason: r.cancel_reason ?? undefined,
+});
+
+export const rowToKitchenTicket = (r: any): KitchenTicket => ({
+  id: r.id,
+  itemId: r.item_id,
+  orderId: r.order_id,
+  stationId: r.station_id ?? null,
+  parts: r.parts ?? [],
+  status: r.status,
+  sentAt: new Date(r.sent_at),
+  readyAt: r.ready_at ? new Date(r.ready_at) : undefined,
+});
+
+const byPosition = (a: { position: number }, b: { position: number }) => a.position - b.position;
+
+/** Grupo con sus opciones (`product_options` embebido), ordenados por posición. */
+export const rowToOptionGroup = (r: any): OptionGroup => ({
+  id: r.id,
+  productId: r.product_id,
+  name: r.name,
+  minSelect: Number(r.min_select),
+  maxSelect: Number(r.max_select),
+  position: Number(r.position ?? 0),
+  options: ((r.product_options ?? []) as any[]).map((o): ProductOption => ({
+    id: o.id,
+    groupId: o.group_id ?? r.id,
+    name: o.name,
+    priceDelta: Number(o.price_delta ?? 0),
+    isAvailable: o.is_available !== false,
+    soldOutOn: o.sold_out_on ?? null,
+    stationId: o.station_id ?? null,
+    position: Number(o.position ?? 0),
+  })).sort(byPosition),
 });

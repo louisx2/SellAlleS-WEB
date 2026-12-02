@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Sidebar, SidebarTrigger, SidebarContent, SidebarMenu, SidebarMenuItem, SidebarMenuButton, SidebarHeader, useSidebar, SidebarFooter, SidebarSeparator } from '@/components/ui/sidebar';
-import { ArrowRightLeft, BadgeDollarSign, Building, Building2, ChevronDown, CircleUserRound, CreditCard, History, Landmark, LayoutGrid, LineChart, LogOut, Package, PanelLeft, Settings, Shield, ShoppingCart, Store, Truck, Users, UsersRound, UserCog, Wallet, FileText, FolderOpen, MapPin, ConciergeBell, PenTool, Briefcase, Sun, Moon, HandCoins, Coins, Receipt, ReceiptText, LifeBuoy, Mail, RefreshCw, FileCheck, Lock, Bike, Settings2, Route, ListChecks, Calculator, MessageCircle } from 'lucide-react';
+import { ArrowRightLeft, BadgeDollarSign, Building, Building2, ChevronDown, CircleUserRound, CreditCard, History, Landmark, LayoutGrid, LineChart, LogOut, Package, PanelLeft, Settings, Shield, ShoppingCart, Store, Truck, Users, UsersRound, UserCog, Wallet, FileText, FolderOpen, MapPin, ConciergeBell, PenTool, Briefcase, Sun, Moon, HandCoins, Coins, Receipt, ReceiptText, LifeBuoy, Mail, RefreshCw, FileCheck, Lock, Bike, Settings2, Route, ListChecks, Calculator, MessageCircle, UtensilsCrossed, ChefHat, BookOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Separator } from '@/components/ui/separator';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -67,6 +67,9 @@ const featuresNavItems: NavItem[] = [
   { href: '/motos/cobranza/avisos', icon: MessageCircle, label: 'Avisos de cobro', module: 'motoprestamos', permission: 'cobranza' },
   { href: '/motos/cobranza/asignar', icon: ListChecks, label: 'Asignar cartera', module: 'motoprestamos', permission: 'cobranza-all' },
   { href: '/motos/cobranza/cuadre', icon: Calculator, label: 'Cuadre de cobradores', module: 'motoprestamos', permission: 'cobranza-cuadre' },
+  { href: '/restaurante', icon: UtensilsCrossed, label: 'Pedidos', module: 'restaurant', permission: 'restaurant' },
+  { href: '/restaurante/cocina', icon: ChefHat, label: 'Cocina', module: 'restaurant', permission: 'restaurant-kitchen' },
+  { href: '/restaurante/menu', icon: BookOpen, label: 'Menú de hoy', module: 'restaurant', permission: 'restaurant' },
   { href: '/caja', icon: Coins, label: 'Caja', module: 'caja', permission: 'caja' },
   { href: '/expenses', icon: Wallet, label: 'Gastos', module: 'expenses', permission: 'expenses' },
 ];
@@ -92,6 +95,8 @@ const reportsNavItems = [
     { href: '/reports/compras-606', label: 'Compras (Formato 606)' },
     { href: '/reports/ventas-607', label: 'Ventas (Formato 607)' },
     { href: '/reports/anulados-608', label: 'NCF Anulados (Formato 608)' },
+    { href: '/reports/camareros', label: 'Camareros' },
+    { href: '/reports/platos-anulados', label: 'Platos anulados' },
 ];
 
 const adminNavItems: NavItem[] = [
@@ -106,6 +111,7 @@ const adminNavItems: NavItem[] = [
     { href: '/branches', icon: Store, label: 'Sucursales', permission: 'branches' },
     { href: '/roles', icon: Shield, label: 'Roles', permission: 'roles' },
     { href: '/service-types', icon: PenTool, label: 'Configuración de Servicios', module: 'services', permission: 'service-types' },
+    { href: '/restaurante/config', icon: UtensilsCrossed, label: 'Configuración del restaurante', module: 'restaurant', permission: 'restaurant-config' },
     { href: '/motos/config', icon: Settings2, label: 'Configuración de Motopréstamos', module: 'motoprestamos', permission: 'motos-config' },
     { href: '/settings', icon: Settings, label: 'Ajustes', permission: 'company-profile' },
 ];
@@ -370,6 +376,7 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
     if (slug === 'comisiones' && !isModuleEnabled('commissions')) return false;
     // El de servicios, solo con el módulo encendido.
     if (slug === 'taller' && !isModuleEnabled('services')) return false;
+    if ((slug === 'camareros' || slug === 'platos-anulados') && !isModuleEnabled('restaurant')) return false;
     if ((slug === 'vehiculos' || slug === 'cobranza' || slug === 'cuadres' || slug === 'recuperaciones') && !isModuleEnabled('motoprestamos')) return false;
     return isReportVisible(effectivePermissions, slug);
   });
@@ -401,6 +408,8 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
   };
   
   const isPosPage = pathname === '/pos';
+  // La pantalla de cocina (tablet/TV) va a pantalla completa, sin menú lateral.
+  const sinMenuLateral = pathname.startsWith('/restaurante/cocina');
 
   const logoLink = isSuperAdmin && !isImpersonating 
     ? '/admin/companies' 
@@ -486,7 +495,7 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
         hasTopBanner ? "top-7" : "top-0"
       )}>
         <div className="flex items-center gap-4">
-          <SidebarTrigger className="md:hidden" />
+          {!sinMenuLateral && <SidebarTrigger className="md:hidden" />}
           <Link href={logoLink} className="flex items-center gap-2">
             {logoImgUrl ? (
               <img src={logoImgUrl} alt="Logo" className="h-8 w-auto object-contain max-w-[140px]" />
@@ -629,6 +638,7 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
         )}
       </header>
 
+      {!sinMenuLateral && (
       <Sidebar
         collapsible="icon"
         className={cn(
@@ -930,12 +940,13 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
           </SidebarMenuButton>
         </SidebarFooter>
       </Sidebar>
+      )}
 
       <div className={cn('transition-all duration-300 ease-in-out',
         hasTopBanner ? 'pt-[4.25rem] md:pt-[4.75rem]' : 'pt-14 md:pt-16',
-        state === 'expanded' ? 'md:ml-[var(--sidebar-width)]' : 'md:ml-[var(--sidebar-width-icon)]'
+        sinMenuLateral ? '' : state === 'expanded' ? 'md:ml-[var(--sidebar-width)]' : 'md:ml-[var(--sidebar-width-icon)]'
       )}>
-        <main className={cn(!isPosPage && "p-4 sm:p-6 lg:p-8")}>
+        <main className={cn(!isPosPage && (sinMenuLateral ? "p-2" : "p-4 sm:p-6 lg:p-8"))}>
           {bloqueoBlocked && bloqueo ? (
             <div className="flex flex-col items-center justify-center py-24 text-center gap-3">
               <Lock className="h-10 w-10 text-muted-foreground" />

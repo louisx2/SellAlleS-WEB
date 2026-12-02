@@ -314,6 +314,7 @@ export function CartDisplay() {
                                       {item.isQuick && <Badge variant="secondary">Rápida</Badge>}
                                       {item.serviceItemId && <Badge variant="secondary">{cart.serviceId ? `Orden ${caseNumber(cart.serviceId)}` : 'Orden'}</Badge>}
                                       {item.vehicleId && <Badge variant="secondary">Vehículo</Badge>}
+                                      {item.restaurantItemId && <Badge variant="secondary">Pedido</Badge>}
                                     </div>
                                     {item.product.isVehicle && !item.vehicleId && (
                                       <p className="text-xs text-destructive">Falta elegir el chasis: quítalo y vuelve a agregarlo.</p>
@@ -323,6 +324,10 @@ export function CartDisplay() {
                                     ) : item.serviceItemId ? (
                                       <p className="text-xs text-muted-foreground">
                                         Cantidad: {formatQuantity(item.quantity, item.product.unit)} · viene del caso
+                                      </p>
+                                    ) : item.restaurantItemId ? (
+                                      <p className="text-xs text-muted-foreground">
+                                        Cantidad: {formatQuantity(item.quantity, item.product.unit)} · viene del pedido
                                       </p>
                                     ) : (
                                     <div className="flex items-center gap-1.5">

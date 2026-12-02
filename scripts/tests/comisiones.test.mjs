@@ -8,6 +8,7 @@ import {
   comisionDeVenta,
   parsePorcentaje,
   formatPorcentaje,
+  excluirComisionDeCamarero,
 } from '../../src/lib/comisiones.ts';
 
 test('la base es lo vendido sin ITBIS', () => {
@@ -53,4 +54,9 @@ test('formatPorcentaje', () => {
   assert.equal(formatPorcentaje(null), '—');
   assert.equal(formatPorcentaje(undefined), '—');
   assert.equal(formatPorcentaje(5), '5%');
+});
+
+test('la venta de un pedido con comisión de camarero no comisiona al vendedor', () => {
+  assert.deepEqual(excluirComisionDeCamarero([{ id: 'a' }, { id: 'b' }], new Set(['b'])), [{ id: 'a' }]);
+  assert.deepEqual(excluirComisionDeCamarero([{ id: 'a' }], new Set()), [{ id: 'a' }]);
 });

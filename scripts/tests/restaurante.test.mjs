@@ -1,0 +1,115 @@
+// Pruebas de las reglas puras del Restaurante: plato armado, estaciones, tiempos
+// y estado de la mesa. Node quita los tipos del .ts (solo `import type`).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  fechaDeNegocio, precioDelPlato, nombreDelPlato, validarEleccion, estacionesDelPlato,
+  colorDelTiempo, pedidoActivo, estadoDeLaMesa, ORDER_TYPE_LABEL, ITEM_STATUS_LABEL,
+} from '../../src/lib/restaurante.ts';
+
+const hoy = '2026-12-01';
+const op = (id, groupId, name, extra = {}) => ({
+  id, groupId, name, priceDelta: 0, isAvailable: true, soldOutOn: null, stationId: null, position: 0, ...extra,
+});
+const grupo = (id, name, minSelect, maxSelect, position, options) => ({
+  id, productId: 'p', name, minSelect, maxSelect, position, options,
+});
+const g = [
+  grupo('g1', 'Arroz', 1, 1, 0, [op('blanco', 'g1', 'Blanco'), op('moro', 'g1', 'Moro')]),
+  grupo('g2', 'Carne', 1, 1, 1, [
+    op('pollo', 'g2', 'Pollo'), op('res', 'g2', 'Res'), op('chivo', 'g2', 'Chivo', { soldOutOn: hoy }),
+  ]),
+  grupo('g3', 'Extras', 0, 2, 2, [op('a', 'g3', 'A'), op('b', 'g3', 'B'), op('c', 'g3', 'C')]),
+];
+
+test('fecha del negocio en hora de RD', () => {
+  assert.equal(fechaDeNegocio(new Date('2026-12-02T01:30:00Z')), '2026-12-01'); // 9:30 PM RD
+  assert.equal(fechaDeNegocio(new Date('2026-12-02T04:00:00Z')), '2026-12-02'); // medianoche RD
+});
+test('precio y nombre del plato armado', () => {
+  const el = [{ name: 'Moro', priceDelta: 0 }, { name: 'Habichuela', priceDelta: 0 }, { name: 'Chivo', priceDelta: 100 }];
+  assert.equal(precioDelPlato(250, el), 350);
+  assert.equal(precioDelPlato(0.1, [{ priceDelta: 0.2 }]), 0.3, 'redondea a centavos');
+  assert.equal(nombreDelPlato('Plato del día', el), 'Plato del día (Moro, Habichuela, Chivo)');
+  assert.equal(nombreDelPlato('Jugo', []), 'Jugo');
+});
+test('validar la elección', () => {
+  assert.equal(validarEleccion(g, ['moro', 'pollo'], hoy), null);
+  assert.equal(validarEleccion(g, ['pollo'], hoy), 'Elige Arroz.');
+  assert.equal(validarEleccion(g, ['moro', 'pollo', 'res'], hoy), 'En Carne van como máximo 1.');
+  assert.equal(validarEleccion(g, ['moro', 'chivo'], hoy), '«Chivo» no hay hoy.');
+  assert.equal(validarEleccion(g, ['moro', 'pollo', 'otro'], hoy), 'Esa opción no es de este plato.');
+  assert.equal(validarEleccion(g, ['moro', 'pollo', 'a', 'b', 'c'], hoy), 'En Extras van como máximo 2.');
+  const g2 = [grupo('x', 'Salsas', 2, 3, 0, [op('s1', 'x', 'S1'), op('s2', 'x', 'S2')])];
+  assert.equal(validarEleccion(g2, ['s1'], hoy), 'Elige al menos 2 en Salsas.');
+  const g3 = [grupo('x', 'Salsas', 0, 3, 0, [op('s1', 'x', 'S1', { isAvailable: false })])];
+  assert.equal(validarEleccion(g3, ['s1'], hoy), '«S1» no hay hoy.');
+  assert.equal(validarEleccion(g, ['moro', 'pollo'], '2026-12-02'), null, 'agotado solo ese día');
+});
+test('el plato se reparte entre estaciones', () => {
+  const el = [{ name: 'Moro', stationId: null }, { name: 'Chivo', stationId: 'parrilla' }];
+  assert.deepEqual(estacionesDelPlato('cocina', el, 'Plato del día'), [
+    { stationId: 'cocina', parts: ['Plato del día', 'Moro'] },
+    { stationId: 'parrilla', parts: ['Chivo'] },
+  ]);
+  assert.deepEqual(estacionesDelPlato(null, [{ name: 'Chivo', stationId: 'parrilla' }], 'Plato'),
+    [{ stationId: 'parrilla', parts: ['Chivo'] }]);
+  assert.deepEqual(estacionesDelPlato(null, [], 'Jugo'), [{ stationId: null, parts: ['Jugo'] }]);
+  assert.deepEqual(estacionesDelPlato('cocina', [{ name: 'Chivo', stationId: 'parrilla' }], 'Plato'), [
+    { stationId: 'cocina', parts: ['Plato'] },
+    { stationId: 'parrilla', parts: ['Chivo'] },
+  ]);
+});
+test('color del tiempo', () => {
+  const s = { warnMinutes: 10, lateMinutes: 20 };
+  assert.equal(colorDelTiempo(9, s), 'normal');
+  assert.equal(colorDelTiempo(10, s), 'warn');
+  assert.equal(colorDelTiempo(20, s), 'late');
+});
+test('pedido activo y estado de la mesa', () => {
+  assert.equal(pedidoActivo({ status: 'paid' }, [{ status: 'delivered' }, { status: 'void' }]), false);
+  assert.equal(pedidoActivo({ status: 'paid' }, [{ status: 'in_kitchen' }]), true);
+  assert.equal(pedidoActivo({ status: 'open' }, []), true);
+  assert.equal(pedidoActivo({ status: 'cancelled' }, [{ status: 'pending' }]), false);
+  assert.equal(estadoDeLaMesa({ activo: true, items: [{ status: 'ready' }, { status: 'in_kitchen' }] }), 'ready');
+  assert.equal(estadoDeLaMesa({ activo: true, items: [{ status: 'in_kitchen' }] }), 'busy');
+  assert.equal(estadoDeLaMesa({ activo: false, items: [{ status: 'ready' }] }), 'free');
+  assert.equal(estadoDeLaMesa(null), 'free');
+});
+test('etiquetas', () => {
+  assert.deepEqual(Object.values(ORDER_TYPE_LABEL), ['Mesa', 'Mostrador', 'Para llevar', 'Delivery']);
+  assert.deepEqual(Object.values(ITEM_STATUS_LABEL), ['Por enviar', 'En cocina', 'Listo', 'Entregado', 'Anulado']);
+});
+
+// ── Módulo ───────────────────────────────────────────────────────────────────
+import { resolveEnabledModules, moduleForRoute } from '../../src/lib/modules.ts';
+
+test('el módulo Restaurante nace apagado y manda sus rutas', () => {
+  assert.equal(resolveEnabledModules([]).has('restaurant'), false);
+  assert.equal(resolveEnabledModules([{ module_key: 'restaurant', enabled: true }]).has('restaurant'), true);
+  assert.equal(moduleForRoute('/restaurante'), 'restaurant');
+  assert.equal(moduleForRoute('/restaurante/cocina'), 'restaurant');
+  assert.equal(moduleForRoute('/reports/camareros'), 'restaurant');
+  assert.equal(moduleForRoute('/reports/platos-anulados'), 'restaurant');
+  assert.equal(moduleForRoute('/reports/sales-summary'), 'reports');
+});
+
+// ── Reporte de camareros ─────────────────────────────────────────────────────
+import { porCamarero } from '../../src/lib/restaurante.ts';
+
+test('porCamarero: base sin ITBIS, anuladas fuera, sin camarero y orden', () => {
+  const venta = (total, itbisAmount, cancelled = false) => ({ total, itbisAmount, cancelled });
+  const r = porCamarero([
+    { staffId: 'juan', commissionRate: 5, sale: venta(1180, 180) },
+    { staffId: 'juan', commissionRate: 5, sale: venta(500, 0) },
+    { staffId: 'juan', commissionRate: 5, sale: venta(1000, 0, true) },
+    { staffId: null, commissionRate: null, sale: venta(300, 0) },
+    { staffId: 'ana', commissionRate: null, sale: venta(2000, 0) },
+  ]);
+  assert.deepEqual(r, [
+    { staffId: 'ana', pedidos: 1, vendido: 2000, comision: 0 },
+    { staffId: 'juan', pedidos: 2, vendido: 1500, comision: 75 },
+    { staffId: null, pedidos: 1, vendido: 300, comision: 0 },
+  ]);
+});

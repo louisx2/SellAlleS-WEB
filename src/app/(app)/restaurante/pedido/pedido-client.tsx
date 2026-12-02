@@ -1,0 +1,663 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { ArrowLeft, Search } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
+import { useAuth } from '@/context/auth-provider';
+import { usePermission } from '@/hooks/use-permission';
+import { useToast } from '@/hooks/use-toast';
+import { useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
+import { supabase } from '@/lib/supabase/client';
+import { rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
+import { useRealtimeReload } from '@/lib/use-realtime-reload';
+import { ORDER_TYPE_LABEL, fechaDeNegocio } from '@/lib/restaurante';
+import {
+  agregarPlato, anularPlato, cambiarCamarero, cancelarPedido, entregar, enviarACocina, moverPedido, reabrirPedido,
+} from '@/lib/restaurante-api';
+import { formatCurrency } from '@/lib/utils';
+import { abrirCobroDelPedido } from '@/components/restaurante/cobrar';
+import { ElegirOpciones } from '@/components/restaurante/elegir-opciones';
+import { PlatoFila } from '@/components/restaurante/plato-fila';
+import { SELECT_CLASS } from '@/components/restaurante/nuevo-pedido-dialog';
+import type { RestaurantOrder, RestaurantOrderItem } from '@/lib/types';
+
+const ENVIADO = new Set(['in_kitchen', 'ready', 'delivered']);
+const TODAS = '__todas__';
+
+export default function PedidoClient() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const id = params.get('id') ?? '';
+  const { appUser } = useAuth();
+  const { toast } = useToast();
+  const canView = usePermission('restaurant', 'view');
+  const canEdit = usePermission('restaurant', 'edit');
+  const canVoidSent = usePermission('restaurant-void', 'edit');
+
+  const [order, setOrder] = useState<RestaurantOrder | null>(null);
+  const [items, setItems] = useState<RestaurantOrderItem[]>([]);
+  const [estado, setEstado] = useState<'cargando' | 'listo' | 'no-existe' | 'error'>('cargando');
+  const cargado = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  const load = useCallback(async () => {
+    if (!id) { setEstado('no-existe'); return; }
+    const [o, it] = await Promise.all([
+      supabase.from('restaurant_orders').select('*, sales(id, created_at, cancelled_at)').eq('id', id).maybeSingle(),
+      supabase.from('restaurant_order_items').select('*').eq('order_id', id).order('created_at').order('id'),
+    ]);
+    if (o.error || it.error) {
+      // Con el pedido ya en pantalla se queda lo que había (la próxima recarga lo
+      // intenta de nuevo); sin nada cargado, se dice en vez de dejar el esqueleto
+      // o una cuenta vacía que no es real.
+      if (!cargado.current) setEstado('error');
+      return;
+    }
+    if (!o.data) { setOrder(null); setEstado('no-existe'); return; }
+    setOrder(rowToRestaurantOrder(o.data));
+    setItems((it.data ?? []).map(rowToRestaurantOrderItem));
+    cargado.current = true;
+    setEstado('listo');
+  }, [id]);
+
+  useEffect(() => { cargado.current = false; setEstado('cargando'); void load(); }, [load]);
+  useRealtimeReload('restaurant_orders', load);
+  useRealtimeReload('restaurant_order_items', load);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const branchId = order?.branchId ?? '';
+  const config = useRestauranteConfig(branchId);
+  const menu = useMenuDeHoy(branchId);
+  const [categorias, setCategorias] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (!branchId) return;
+    void supabase.from('product_categories').select('id, name').eq('branch_id', branchId).then(({ data }) => {
+      setCategorias(new Map((data ?? []).map((r: any) => [r.id as string, r.name as string])));
+    });
+  }, [branchId]);
+
+  // ── Menú ─────────────────────────────────────────────────────────────────────
+  const hoy = fechaDeNegocio(new Date(now));
+  const [busqueda, setBusqueda] = useState('');
+  const [categoria, setCategoria] = useState(TODAS);
+  const [vista, setVista] = useState<'cuenta' | 'menu'>('cuenta');
+  const [elegir, setElegir] = useState<PlatoDelMenu | null>(null);
+  const [vez, setVez] = useState(0);
+  const enCurso = useRef(false);
+  // Un pedido recién abierto (sin platos) arranca en el menú; en el celular se ve uno a la vez.
+  const vistaElegida = useRef(false);
+  useEffect(() => {
+    if (estado !== 'listo' || vistaElegida.current) return;
+    vistaElegida.current = true;
+    if (items.length === 0) setVista('menu');
+  }, [estado, items.length]);
+
+  const ofrecidos = useMemo(() => menu.items.filter((p) => p.menu.isAvailable), [menu.items]);
+  const catDe = useCallback(
+    (p: PlatoDelMenu) => (p.product.categoryId && categorias.get(p.product.categoryId)) || 'Sin categoría',
+    [categorias],
+  );
+  const nombresCat = useMemo(
+    () => [...new Set(ofrecidos.map(catDe))].sort((a, b) => a.localeCompare(b)),
+    [ofrecidos, catDe],
+  );
+  const visibles = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    return ofrecidos.filter((p) =>
+      (categoria === TODAS || catDe(p) === categoria) &&
+      (!q || p.product.name.toLowerCase().includes(q) || (p.product.code ?? '').toLowerCase().includes(q)));
+  }, [ofrecidos, busqueda, categoria, catDe]);
+
+  // ── Datos del pedido ─────────────────────────────────────────────────────────
+  const fail = (title: string, description = '') => toast({ title, description, variant: 'destructive' });
+  const mismaSucursal = !!order && order.branchId === appUser?.activeBranchId;
+  const abierto = order?.status === 'open';
+  const cobrado = order?.status === 'paid';
+  const cancelado = order?.status === 'cancelled';
+  const modo = config.settings.chargeMode;
+  const puedeOperar = canEdit && mismaSucursal;
+  const puedeAgregar = puedeOperar && abierto;
+
+  const vivos = items.filter((i) => i.status !== 'void');
+  const total = Math.round(vivos.reduce((s, i) => s + i.quantity * i.unitPrice, 0) * 100) / 100;
+  const porEnviar = items.filter((i) => i.status === 'pending' && !i.hold);
+  const retenidos = items.filter((i) => i.status === 'pending' && i.hold);
+  const listos = items.filter((i) => i.status === 'ready');
+  const hayEnviados = items.some((i) => ENVIADO.has(i.status));
+  // En «cobrar al final» se envía con la cuenta abierta; ya cobrado, en los dos modos
+  // (lo retenido, o lo que quedó sin enviar).
+  const puedeEnviar = puedeOperar && ((modo === 'at_end' && abierto) || cobrado);
+
+  const lugar = order
+    ? (order.placeId && config.places.find((p) => p.id === order.placeId)?.name) || null
+    : null;
+  const camarero = order?.staffId ? config.staff.find((s) => s.id === order.staffId)?.name : undefined;
+  const minutos = order ? Math.max(0, Math.floor((now - order.createdAt.getTime()) / 60_000)) : 0;
+
+  // ── Acciones ─────────────────────────────────────────────────────────────────
+  const correr = async <T,>(fn: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>, titulo: string) => {
+    // Un toque doble no debe mandar dos veces lo mismo (el estado `busy` llega tarde).
+    if (enCurso.current) return null;
+    enCurso.current = true;
+    setBusy(true);
+    let r: Awaited<ReturnType<typeof fn>>;
+    try {
+      r = await fn();
+    } catch (e) {
+      fail(titulo, e instanceof Error ? e.message : String(e));
+      return null;
+    } finally {
+      enCurso.current = false;
+      setBusy(false);
+    }
+    if (!r.ok) { fail(titulo, r.error); return null; }
+    void load();
+    return r;
+  };
+
+  const agregar = async (p: PlatoDelMenu, ids: string[], note: string, quantity: number, hold: boolean) => {
+    if (!order) return;
+    const r = await correr(() => agregarPlato({
+      orderId: order.id, productId: p.product.id, quantity, optionIds: ids, note: note || null, hold,
+    }), 'No se pudo agregar');
+    if (!r) return;
+    setElegir(null);
+    toast({ title: `Agregado: ${r.data.name}` });
+  };
+
+  const tocarPlato = (p: PlatoDelMenu) => {
+    if (p.menu.soldOutOn === hoy) return;
+    if (p.groups.length > 0) { setVez((v) => v + 1); setElegir(p); return; }
+    void agregar(p, [], '', 1, false);
+  };
+
+  const enviar = async (incluirRetenidos: boolean) => {
+    if (!order) return;
+    const r = await correr(() => enviarACocina(order.id, incluirRetenidos), 'No se pudo enviar');
+    if (!r) return;
+    toast({ title: r.data === 0 ? 'No había platos por enviar' : `${r.data} ${r.data === 1 ? 'plato enviado' : 'platos enviados'} a cocina` });
+  };
+
+  const cobrar = async () => {
+    if (!order || enCurso.current) return;
+    enCurso.current = true;
+    setBusy(true);
+    let r: Awaited<ReturnType<typeof abrirCobroDelPedido>>;
+    try {
+      r = await abrirCobroDelPedido(order.id);
+    } catch (e) {
+      fail('No se pudo abrir el cobro', e instanceof Error ? e.message : String(e));
+      return;
+    } finally {
+      enCurso.current = false;
+      setBusy(false);
+    }
+    if (!r.ok) { fail('No se pudo abrir el cobro', r.error); return; }
+    router.push('/pos');
+  };
+
+  const entregarPlatos = async (ids: string[]) => {
+    const r = await correr(() => entregar(ids), 'No se pudo entregar');
+    if (r) toast({ title: ids.length === 1 ? 'Plato entregado' : `${ids.length} platos entregados` });
+  };
+
+  const reabrir = async () => {
+    if (!order) return;
+    const r = await correr(() => reabrirPedido(order.id), 'No se pudo abrir de nuevo');
+    if (r) toast({ title: 'El pedido quedó abierto', description: 'Corrige lo que haga falta y vuelve a cobrarlo.' });
+  };
+
+  // Anular (con motivo) o quitar (lo que no se ha enviado sale sin más).
+  const [anulando, setAnulando] = useState<RestaurantOrderItem | null>(null);
+  const [motivo, setMotivo] = useState('');
+  const pedirAnular = async (item: RestaurantOrderItem) => {
+    if (item.status === 'pending') {
+      if (!window.confirm(`¿Quitar «${item.name}» del pedido?`)) return;
+      const r = await correr(() => anularPlato(item.id, ''), 'No se pudo quitar');
+      if (r) toast({ title: 'Plato quitado' });
+      return;
+    }
+    setMotivo('');
+    setAnulando(item);
+  };
+  const confirmarAnular = async () => {
+    if (!anulando || !motivo.trim()) return;
+    const r = await correr(() => anularPlato(anulando.id, motivo.trim()), 'No se pudo anular');
+    if (!r) return;
+    setAnulando(null);
+    toast({ title: 'Plato anulado' });
+  };
+
+  // Mover de mesa (las mesas con otra cuenta abierta no se pueden elegir).
+  const [moviendo, setMoviendo] = useState(false);
+  const [nuevaMesa, setNuevaMesa] = useState('');
+  const [ocupadas, setOcupadas] = useState<Set<string>>(new Set());
+  const abrirMover = async () => {
+    if (!order) return;
+    setNuevaMesa(order.placeId ?? '');
+    setOcupadas(new Set());
+    setMoviendo(true);
+    const { data } = await supabase
+      .from('restaurant_orders').select('id, place_id')
+      .eq('branch_id', order.branchId).eq('status', 'open').not('place_id', 'is', null);
+    setOcupadas(new Set((data ?? []).filter((r: any) => r.id !== order.id).map((r: any) => r.place_id as string)));
+  };
+  const confirmarMover = async () => {
+    if (!order) return;
+    const r = await correr(() => moverPedido(order.id, nuevaMesa || null), 'No se pudo mover');
+    if (!r) return;
+    setMoviendo(false);
+    toast({ title: nuevaMesa ? 'Pedido movido' : 'Pedido sin mesa' });
+  };
+
+  // Cambiar camarero.
+  const [cambiandoCamarero, setCambiandoCamarero] = useState(false);
+  const [nuevoCamarero, setNuevoCamarero] = useState('');
+  const confirmarCamarero = async () => {
+    if (!order) return;
+    const r = await correr(() => cambiarCamarero(order.id, nuevoCamarero || null), 'No se pudo cambiar el camarero');
+    if (!r) return;
+    setCambiandoCamarero(false);
+    toast({ title: 'Camarero cambiado' });
+  };
+
+  // Cancelar el pedido entero.
+  const [cancelando, setCancelando] = useState(false);
+  const [motivoCancelar, setMotivoCancelar] = useState('');
+  const confirmarCancelar = async () => {
+    if (!order) return;
+    if (hayEnviados && !motivoCancelar.trim()) return;
+    const r = await correr(() => cancelarPedido(order.id, motivoCancelar.trim()), 'No se pudo cancelar');
+    if (!r) return;
+    setCancelando(false);
+    toast({ title: `Pedido #${order.number} cancelado` });
+    router.push('/restaurante');
+  };
+
+  // ── Pantalla ─────────────────────────────────────────────────────────────────
+  if (!canView) {
+    return <p className="text-sm text-muted-foreground">No tienes permiso para ver los pedidos.</p>;
+  }
+  if (estado === 'cargando') {
+    return (
+      <div className="space-y-3">
+        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
+  }
+  if (estado === 'error') {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-destructive">No se pudo cargar el pedido. Revisa la conexión e inténtalo de nuevo.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => { setEstado('cargando'); void load(); }}>Reintentar</Button>
+          <Button variant="outline" asChild><Link href="/restaurante">Volver a Pedidos</Link></Button>
+        </div>
+      </div>
+    );
+  }
+  if (estado === 'no-existe' || !order) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-muted-foreground">Pedido no encontrado.</p>
+        <Button variant="outline" asChild><Link href="/restaurante">Volver a Pedidos</Link></Button>
+      </div>
+    );
+  }
+
+  const etiquetaEstado = cancelado
+    ? { t: 'Cancelado', c: 'bg-red-100 text-red-700' }
+    : cobrado && order.saleCancelled
+      ? { t: 'Venta anulada', c: 'bg-red-100 text-red-700' }
+      : cobrado
+        ? { t: 'Cobrado', c: 'bg-blue-100 text-blue-800' }
+        : { t: 'Por cobrar', c: 'bg-amber-100 text-amber-800' };
+
+  const accionesSecundarias = puedeOperar && !cancelado && (
+    <div className="flex flex-wrap gap-2">
+      {((config.settings.usesTables && config.places.length > 0) || order.placeId) && (
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => void abrirMover()}>
+          {order.placeId ? 'Mover de mesa' : 'Poner en mesa'}
+        </Button>
+      )}
+      {abierto && (
+        <Button
+          variant="outline" size="sm" disabled={busy}
+          onClick={() => { setNuevoCamarero(order.staffId ?? ''); setCambiandoCamarero(true); }}
+        >
+          Cambiar camarero
+        </Button>
+      )}
+      {abierto && (!hayEnviados || canVoidSent) && (
+        <Button
+          variant="outline" size="sm" className="text-destructive hover:text-destructive" disabled={busy}
+          onClick={() => { setMotivoCancelar(''); setCancelando(true); }}
+        >
+          Cancelar pedido
+        </Button>
+      )}
+    </div>
+  );
+
+  const cuenta = (
+    <Card>
+      <CardContent className="p-0">
+        {items.length === 0 ? (
+          <p className="p-4 text-sm text-muted-foreground">
+            Todavía no hay platos.{puedeAgregar ? ' Agrégalos desde el menú.' : ''}
+          </p>
+        ) : (
+          <div className="divide-y">
+            {items.map((it) => (
+              <PlatoFila
+                key={it.id}
+                item={it}
+                canDeliver={puedeOperar}
+                canVoid={puedeOperar && abierto && (it.status === 'pending' || canVoidSent)}
+                busy={busy}
+                onEntregar={(i) => void entregarPlatos([i.id])}
+                onAnular={(i) => void pedirAnular(i)}
+              />
+            ))}
+          </div>
+        )}
+
+        <div className="sticky bottom-0 space-y-3 rounded-b-lg border-t bg-background p-3">
+          <div className="flex items-baseline justify-between">
+            <span className="text-sm text-muted-foreground">Total</span>
+            <span className="text-xl font-bold tabular-nums">{formatCurrency(total)}</span>
+          </div>
+
+          {cobrado && puedeOperar && !order.saleCancelled && hayEnviados && (
+            <p className="text-xs text-muted-foreground">
+              Para anular platos de un pedido cobrado, anula la venta en Movimientos y vuelve a abrirlo.
+            </p>
+          )}
+
+          {puedeOperar && !cancelado && !config.loading && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {listos.length > 1 && (
+                <Button variant="secondary" disabled={busy} onClick={() => void entregarPlatos(listos.map((i) => i.id))}>
+                  Entregar los {listos.length} listos
+                </Button>
+              )}
+              {puedeEnviar && porEnviar.length > 0 && (
+                <Button variant="secondary" disabled={busy} onClick={() => void enviar(false)}>
+                  Enviar a cocina ({porEnviar.reduce((s, i) => s + i.quantity, 0)})
+                </Button>
+              )}
+              {puedeEnviar && retenidos.length > 0 && (
+                <Button variant="outline" disabled={busy} onClick={() => void enviar(true)}>
+                  {porEnviar.length > 0 ? 'Enviar también lo retenido' : 'Enviar lo retenido'}
+                </Button>
+              )}
+              {abierto && (
+                <Button className="sm:col-span-2" disabled={busy || vivos.length === 0} onClick={() => void cobrar()}>
+                  {modo === 'upfront' ? 'Cobrar y enviar' : 'Cobrar'}
+                </Button>
+              )}
+              {cobrado && order.saleCancelled && (
+                <Button className="sm:col-span-2" disabled={busy} onClick={() => void reabrir()}>
+                  Abrir de nuevo para cobrar
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+
+  const panelMenu = (
+    <div className="space-y-3">
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          className="pl-9"
+          placeholder="Buscar plato"
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+          aria-label="Buscar plato"
+        />
+      </div>
+      {nombresCat.length > 1 && (
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+          {[TODAS, ...nombresCat].map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setCategoria(c)}
+              className={`shrink-0 rounded-full border px-3 py-1.5 text-sm ${categoria === c ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted'}`}
+            >
+              {c === TODAS ? 'Todos' : c}
+            </button>
+          ))}
+        </div>
+      )}
+      {menu.loading && menu.items.length === 0 ? (
+        <Skeleton className="h-40 w-full" />
+      ) : ofrecidos.length === 0 ? (
+        <p className="text-sm text-muted-foreground">El menú de hoy está vacío.</p>
+      ) : visibles.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Nada coincide con la búsqueda.</p>
+      ) : (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {visibles.map((p) => {
+            const agotado = p.menu.soldOutOn === hoy;
+            return (
+              <button
+                key={p.product.id}
+                type="button"
+                disabled={agotado || busy}
+                onClick={() => tocarPlato(p)}
+                className="flex min-h-[4.5rem] flex-col justify-between rounded-lg border bg-card p-2.5 text-left transition hover:border-primary active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100"
+              >
+                <span className={`line-clamp-2 text-sm font-medium leading-tight ${agotado ? 'line-through' : ''}`}>{p.product.name}</span>
+                <span className="mt-1 flex items-center justify-between gap-1 text-xs text-muted-foreground">
+                  <span>{formatCurrency(p.product.price)}</span>
+                  {agotado ? <span>Agotado</span> : p.groups.length > 0 ? <span>Opciones…</span> : null}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start gap-2">
+        <Button variant="ghost" size="icon" asChild className="shrink-0">
+          <Link href="/restaurante" aria-label="Volver a Pedidos"><ArrowLeft className="h-5 w-5" /></Link>
+        </Button>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight">Pedido #{order.number}</h1>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${etiquetaEstado.c}`}>{etiquetaEstado.t}</span>
+          </div>
+          <div className="text-sm text-muted-foreground">
+            {ORDER_TYPE_LABEL[order.orderType]}
+            {lugar && ` · ${lugar}`}
+            {order.customerName && ` · ${order.customerName}`}
+            {order.customerPhone && ` · ${order.customerPhone}`}
+            {` · ${camarero ?? 'Sin camarero'}`}
+            {!cancelado && ` · ${minutos} min`}
+          </div>
+        </div>
+      </div>
+
+      {!mismaSucursal && (
+        <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">
+          Este pedido es de otra sucursal. Cambia a esa sucursal para trabajarlo.
+        </p>
+      )}
+      {cancelado && (
+        <p className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">Este pedido está cancelado.</p>
+      )}
+
+      {accionesSecundarias}
+
+      {puedeAgregar && (
+        <div className="grid grid-cols-2 gap-2 lg:hidden">
+          <Button variant={vista === 'cuenta' ? 'default' : 'outline'} onClick={() => setVista('cuenta')}>
+            Cuenta ({vivos.length})
+          </Button>
+          <Button variant={vista === 'menu' ? 'default' : 'outline'} onClick={() => setVista('menu')}>
+            Agregar platos
+          </Button>
+        </div>
+      )}
+
+      {puedeAgregar ? (
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+          <div className={vista === 'menu' ? '' : 'hidden lg:block'}>{panelMenu}</div>
+          <div className={vista === 'cuenta' ? '' : 'hidden lg:block'}>{cuenta}</div>
+        </div>
+      ) : (
+        <div className="max-w-2xl">{cuenta}</div>
+      )}
+
+      {/* Plato con opciones */}
+      <Dialog open={!!elegir} onOpenChange={(o) => !o && !busy && setElegir(null)}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{elegir?.product.name}</DialogTitle>
+            <DialogDescription>{elegir ? formatCurrency(elegir.product.price) : ''}</DialogDescription>
+          </DialogHeader>
+          {elegir && (
+            <ElegirOpciones
+              key={`${elegir.product.id}-${vez}`}
+              groups={elegir.groups}
+              hoy={hoy}
+              basePrice={elegir.product.price}
+              onConfirm={(ids, note, quantity, hold) => void agregar(elegir, ids, note, quantity, hold)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Anular plato enviado */}
+      <Dialog open={!!anulando} onOpenChange={(o) => !o && !busy && setAnulando(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Anular plato</DialogTitle>
+            <DialogDescription>
+              {anulando ? `${anulando.quantity}× ${anulando.name}. ` : ''}Ya se envió a cocina: escribe el motivo.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="anular-motivo">Motivo</Label>
+            <Textarea id="anular-motivo" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="El cliente lo cambió, salió mal…" />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setAnulando(null)}>Cerrar</Button>
+            <Button variant="destructive" disabled={busy || !motivo.trim()} onClick={() => void confirmarAnular()}>Anular plato</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Mover de mesa */}
+      <Dialog open={moviendo} onOpenChange={(o) => !o && !busy && setMoviendo(false)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{order.placeId ? 'Mover de mesa' : 'Poner en mesa'}</DialogTitle>
+            <DialogDescription>Pedido #{order.number}{lugar ? `, ahora en ${lugar}` : ''}.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="mover-mesa">Mesa</Label>
+            <select id="mover-mesa" className={SELECT_CLASS} value={nuevaMesa} onChange={(e) => setNuevaMesa(e.target.value)}>
+              <option value="" disabled={order.orderType === 'table'}>
+                {order.orderType === 'table' ? 'Elige la mesa…' : 'Sin mesa'}
+              </option>
+              {config.places.filter((p) => p.isActive || p.id === order.placeId).map((p) => {
+                // Solo la cuenta abierta ocupa la mesa: un pedido ya cobrado puede ir a una mesa con cuenta.
+                const ocupada = abierto && ocupadas.has(p.id);
+                return (
+                  <option key={p.id} value={p.id} disabled={ocupada}>
+                    {p.name}{ocupada ? ' (ocupada)' : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setMoviendo(false)}>Cerrar</Button>
+            <Button
+              disabled={busy || (nuevaMesa || null) === order.placeId || (order.orderType === 'table' && !nuevaMesa)}
+              onClick={() => void confirmarMover()}
+            >
+              Mover
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Cambiar camarero */}
+      <Dialog open={cambiandoCamarero} onOpenChange={(o) => !o && !busy && setCambiandoCamarero(false)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Cambiar camarero</DialogTitle>
+            <DialogDescription>Pedido #{order.number}. Ahora lo atiende {camarero ?? 'nadie'}.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="cambiar-camarero">Camarero</Label>
+            <select id="cambiar-camarero" className={SELECT_CLASS} value={nuevoCamarero} onChange={(e) => setNuevoCamarero(e.target.value)}>
+              <option value="">Sin camarero</option>
+              {config.staff.filter((s) => s.isActive || s.id === order.staffId).map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setCambiandoCamarero(false)}>Cerrar</Button>
+            <Button disabled={busy || (nuevoCamarero || null) === order.staffId} onClick={() => void confirmarCamarero()}>Guardar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Cancelar pedido */}
+      <Dialog open={cancelando} onOpenChange={(o) => !o && !busy && setCancelando(false)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Cancelar pedido #{order.number}</DialogTitle>
+            <DialogDescription>
+              {hayEnviados
+                ? 'Hay platos que ya salieron a cocina: se anulan y hay que escribir el motivo.'
+                : 'Se quitan todos los platos y el pedido se cierra sin cobrar.'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="cancelar-motivo">Motivo{hayEnviados ? '' : ' (opcional)'}</Label>
+            <Textarea id="cancelar-motivo" value={motivoCancelar} onChange={(e) => setMotivoCancelar(e.target.value)} placeholder="El cliente se fue, se abrió por error…" />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setCancelando(false)}>Cerrar</Button>
+            <Button
+              variant="destructive"
+              disabled={busy || (hayEnviados && !motivoCancelar.trim())}
+              onClick={() => void confirmarCancelar()}
+            >
+              Cancelar pedido
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
