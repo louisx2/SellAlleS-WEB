@@ -8,7 +8,7 @@
 // enum, namespace ni parameter properties), sin APIs de Node ni de Deno y con
 // imports `.ts`.
 
-import { fechaLocal } from './armar.ts';
+import { fechaLocal, propinaIncluidaEnLineas } from './armar.ts';
 import type { DatosEcf, LineaEcf, TipoEcf } from './armar.ts';
 
 export const DIAS_LIMITE_PAGO_FIADO = 30;
@@ -67,6 +67,8 @@ export interface EntradaDatos {
     itbis_amount: number;
     itbis_included: boolean | null;
     payment_status: string;
+    /** sales.propina_legal (10 % de ley de un pedido del restaurante). Sin ella o en 0, nada cambia. */
+    propina_legal?: number | null;
   };
   lineas: LineaEcf[];
   cliente: { name: string | null; rnc: string | null } | null;
@@ -129,6 +131,21 @@ export function datosEcf(e: EntradaDatos): DatosEcf {
     if (e.nota.codigoModificacion) d.referencia.codigoModificacion = e.nota.codigoModificacion;
     // La nota de una venta recuperada no acredita la venta entera: va con sus líneas.
     if (e.nota.lineas && e.nota.lineas.length > 0) d.lineas = e.nota.lineas;
+  }
+
+  // La propina legal de la venta. La nota que anula la venta entera la lleva igual
+  // (credit_notes no tiene columna de propina, pero su total la incluye); la de una
+  // venta recuperada va con sus propias líneas y sin propina. Si el 10 % venía
+  // dentro del precio se deduce de la venta: sus líneas y su total.
+  const propina = Number(e.venta.propina_legal ?? 0);
+  const lineasPropias = esNota && !!e.nota?.lineas && e.nota.lineas.length > 0;
+  if (propina > 0 && !lineasPropias) {
+    d.propinaLegal = propina;
+    d.propinaIncluida = propinaIncluidaEnLineas(e.lineas, {
+      itbisIncluido: d.itbisIncluido,
+      propinaLegal: propina,
+      total: e.venta.total,
+    });
   }
 
   return d;

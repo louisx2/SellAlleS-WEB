@@ -1174,6 +1174,80 @@ test('datosEcf: pasa el vencimiento de la secuencia cuando lo hay', () => {
   assert.equal(datosEcf(entrada({ tipo: 31, vencimientoSecuencia: '2028-12-31' })).vencimientoSecuencia, '2028-12-31');
 });
 
+// La propina legal (10 % de ley) de un pedido del restaurante: un plato de 350.
+const PLATO = [{ nombre: 'Chivo guisado', cantidad: 1, precio: 350, itbis: true, servicio: false }];
+const ventaConPropina = (over = {}) => ({
+  ...entrada().venta,
+  total: 448,
+  itbis_amount: 63,
+  propina_legal: 35,
+  ...over,
+});
+
+test('datosEcf: sin propina (sin la clave o en 0) no agrega nada a los datos', () => {
+  for (const venta of [entrada().venta, { ...entrada().venta, propina_legal: 0 }]) {
+    const d = datosEcf(entrada({ venta }));
+    assert.equal('propinaLegal' in d, false);
+    assert.equal('propinaIncluida' in d, false);
+  }
+});
+
+test('datosEcf: la propina de la venta pasa al e-CF, encima o incluida según sumen las líneas', () => {
+  const encima = datosEcf(entrada({ venta: ventaConPropina(), lineas: PLATO }));
+  assert.equal(encima.propinaLegal, 35);
+  assert.equal(encima.propinaIncluida, false);
+  assert.equal(armarEcf(encima).ok, true);
+
+  // ITBIS y 10 % incluidos: la línea de 448 ya trae los dos.
+  const plato448 = [{ ...PLATO[0], precio: 448 }];
+  const incluida = datosEcf(entrada({ venta: ventaConPropina({ itbis_included: true }), lineas: plato448 }));
+  assert.equal(incluida.propinaLegal, 35);
+  assert.equal(incluida.propinaIncluida, true);
+  const armado = armarEcf(incluida);
+  assert.equal(armado.ok, true, armado.ok ? '' : armado.error);
+  assert.equal(armado.json.ECF.DetallesItems.Item[0].PrecioUnitarioItem, 413);
+});
+
+test('datosEcf: la nota que anula la venta lleva la propina de la venta', () => {
+  const d = datosEcf(
+    entrada({
+      tipo: 34,
+      encf: 'E340000000001',
+      venta: ventaConPropina(),
+      lineas: PLATO,
+      nota: { created_at: '2026-11-05T16:00:00Z', total: 448, itbis_amount: 63, encfOriginal: ENCF },
+    }),
+  );
+  assert.equal(d.propinaLegal, 35);
+  assert.equal(d.propinaIncluida, false);
+  assert.equal(d.totalGuardado, 448);
+  const armado = armarEcf(d);
+  assert.equal(armado.ok, true, armado.ok ? '' : armado.error);
+  assert.equal(armado.json.ECF.Encabezado.Totales.MontoImpuestoAdicional, 35);
+  assert.equal(armado.json.ECF.Encabezado.Totales.MontoTotal, 448);
+});
+
+test('datosEcf: la nota de una recuperación va con sus líneas y sin propina', () => {
+  const lineasNota = [{ nombre: 'Chivo guisado', cantidad: 1, precio: 200, itbis: true, servicio: false }];
+  const d = datosEcf(
+    entrada({
+      tipo: 34,
+      encf: 'E340000000002',
+      venta: ventaConPropina(),
+      lineas: PLATO,
+      nota: {
+        created_at: '2026-11-05T16:00:00Z', total: 236, itbis_amount: 36, encfOriginal: ENCF,
+        lineas: lineasNota, codigoModificacion: 3,
+      },
+    }),
+  );
+  assert.equal('propinaLegal' in d, false);
+  assert.equal('propinaIncluida' in d, false);
+  const armado = armarEcf(d);
+  assert.equal(armado.ok, true, armado.ok ? '' : armado.error);
+  assert.equal('MontoImpuestoAdicional' in armado.json.ECF.Encabezado.Totales, false);
+});
+
 test('vencimientoDeSecuencia busca el prefijo y el rango que contienen el número', () => {
   const secuencias = [
     { prefix: 'E31', range_from: 1, range_to: 1000, expires_at: '2027-12-31' },

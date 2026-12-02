@@ -186,10 +186,13 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
     itbis_included: boolean | null;
     payment_status: string;
     created_at: string;
+    propina_legal: number | string | null;
   }>(
     admin
       .from('sales')
-      .select('customer_id, total, itbis_amount, itbis_included, payment_status, created_at')
+      // propina_legal llegó con la migración 20261202120000_restaurante_propina: esta
+      // versión se despliega después de aplicarla (sin la columna, la lectura falla).
+      .select('customer_id, total, itbis_amount, itbis_included, payment_status, created_at, propina_legal')
       .eq('id', ventaId)
       .limit(1),
     'la venta',
@@ -284,6 +287,7 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
       itbis_amount: numero(venta.itbis_amount),
       itbis_included: venta.itbis_included,
       payment_status: String(venta.payment_status),
+      propina_legal: numero(venta.propina_legal ?? 0),
     },
     lineas,
     cliente,

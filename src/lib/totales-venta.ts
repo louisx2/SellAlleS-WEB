@@ -58,7 +58,8 @@ const propinaDeLaBase = (base: number) => Math.floor((Math.round(centavos(base) 
  * Totales de un pedido de restaurante con la propina legal. `bruto` es el precio
  * cobrado por la cantidad de cada línea, tal como lo suma el carrito.
  *
- * REGLA (Task 3 la copia tal cual a Deno). `centavos` = redondeo a 2 decimales.
+ * REGLA, copiada tal cual para el e-CF en supabase/functions/_shared/ecf/armar.ts (Deno no
+ * importa `src/`): si cambias una, cambia la otra. `centavos` = redondeo a 2 decimales.
  * brutoTotal = suma de todos los `bruto`; brutoGravado = suma de los de líneas con ITBIS.
  * La propina = 10 % de su base, calculada en centavos enteros: base a centavos,
  * propinaCentavos = floor((baseCentavos + 5) / 10) (medio centavo hacia arriba).
