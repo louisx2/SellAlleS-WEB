@@ -67,3 +67,30 @@ test('Exenta con cantidades decimales también se redondea', () => {
   const t = totalesDeLaVenta({ subtotal: 112.8125, itbisAmount: 20.31, total: 133.1225, itbisIncluded: false }, true);
   assert.deepEqual(t, { subtotal: 112.81, itbisAmount: 0, total: 112.81 });
 });
+
+test('propina: medio centavo hacia arriba en centavos enteros (40.15 y 41.05)', () => {
+  const o = { itbisIncluido: false, propinaIncluida: false };
+  assert.equal(totalesConPropina([{ bruto: 40.15, itbis: false }], o).propinaLegal, 4.02);
+  assert.equal(totalesConPropina([{ bruto: 41.05, itbis: false }], o).propinaLegal, 4.11);
+  assert.equal(totalesConPropina([{ bruto: 40.15, itbis: false }], o).total, 44.17);
+});
+
+test('propina: todos los subtotales de 0.01 a 1999.99 dan el medio centavo hacia arriba', () => {
+  for (let c = 1; c <= 199999; c++) {
+    const esperado = Math.floor((c + 5) / 10);
+    const t = totalesConPropina([{ bruto: c / 100, itbis: false }], { itbisIncluido: false, propinaIncluida: false });
+    assert.equal(Math.round(t.propinaLegal * 100), esperado, String(c));
+  }
+});
+
+test('propina con cantidades decimales: subtotal e ITBIS iguales a totalesDeLaVenta, total = el suyo + propina', () => {
+  // 2.375 lb x 47.50 con ITBIS: el carrito da subtotal 112.8125, ITBIS 20.31, total 133.1225.
+  const bruto = 2.375 * 47.5;
+  const hoy = totalesDeLaVenta({ subtotal: bruto, itbisAmount: 20.31, total: bruto + 20.31, itbisIncluded: false }, false);
+  const t = totalesConPropina([{ bruto, itbis: true }], { itbisIncluido: false, propinaIncluida: false });
+  assert.equal(t.subtotal, hoy.subtotal);
+  assert.equal(t.itbisAmount, hoy.itbisAmount);
+  assert.equal(t.propinaLegal, 11.28);
+  assert.equal(t.total, Math.round((hoy.total + t.propinaLegal) * 100) / 100);
+  assert.equal(t.total, 144.4);
+});

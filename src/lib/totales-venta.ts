@@ -50,13 +50,31 @@ export interface TotalesConPropina extends TotalesVenta {
   propinaLegal: number;
 }
 
+/** Propina en centavos enteros: 10 % de la base (en centavos), medio centavo hacia arriba.
+ *  Entero puro: floor((c + 5) / 10), sin multiplicar decimales (0.1 no es exacto). */
+const propinaDeLaBase = (base: number) => Math.floor((Math.round(centavos(base) * 100) + 5) / 10) / 100;
+
 /**
  * Totales de un pedido de restaurante con la propina legal. `bruto` es el precio
  * cobrado por la cantidad de cada línea, tal como lo suma el carrito.
- * - Propina aparte: igual que el carrito (ITBIS sobre la suma gravada sin
- *   redondear, incluido o no según `itbisIncluido`) más el 10 % del subtotal.
- * - Propina incluida (exige ITBIS incluido): la línea gravada trae ITBIS y 10 %
- *   (base = bruto / 1.28); la exenta solo el 10 % (base = bruto / 1.10).
+ *
+ * REGLA (Task 3 la copia tal cual a Deno). `centavos` = redondeo a 2 decimales.
+ * brutoTotal = suma de todos los `bruto`; brutoGravado = suma de los de líneas con ITBIS.
+ * La propina = 10 % de su base, calculada en centavos enteros: base a centavos,
+ * propinaCentavos = floor((baseCentavos + 5) / 10) (medio centavo hacia arriba).
+ *
+ * 1. Propina aparte, ITBIS aparte (`itbisIncluido` false): lo mismo que el carrito y
+ *    totalesDeLaVenta hoy. itbisAmount = centavos(brutoGravado × 0.18);
+ *    subtotal = centavos(brutoTotal); base de la propina = subtotal;
+ *    total = centavos(brutoTotal + itbisAmount) + propina.
+ * 2. Propina aparte, ITBIS incluido: itbisAmount = centavos(brutoGravado × 0.18 / 1.18);
+ *    subtotal = centavos(brutoTotal − itbisAmount); base de la propina = subtotal;
+ *    total = centavos(brutoTotal) + propina.
+ * 3. Propina incluida (exige ITBIS incluido; si no, lanza Error): baseGravada =
+ *    brutoGravado / 1.28; baseExenta = (brutoTotal − brutoGravado) / 1.10;
+ *    itbisAmount = centavos(baseGravada × 0.18); base de la propina = baseGravada +
+ *    baseExenta (a centavos); total = centavos(brutoTotal);
+ *    subtotal = total − itbisAmount − propina (en centavos enteros).
  */
 export function totalesConPropina(
   lineas: { bruto: number; itbis: boolean }[],
@@ -72,16 +90,18 @@ export function totalesConPropina(
     const baseGravada = brutoGravado / (1 + ITBIS_TASA + PROPINA_TASA);
     const baseExenta = (brutoTotal - brutoGravado) / (1 + PROPINA_TASA);
     const itbisAmount = centavos(baseGravada * ITBIS_TASA);
-    const propinaLegal = centavos((baseGravada + baseExenta) * PROPINA_TASA);
+    const propinaLegal = propinaDeLaBase(baseGravada + baseExenta);
     const total = centavos(brutoTotal);
-    return { subtotal: centavos(total - itbisAmount - propinaLegal), itbisAmount, propinaLegal, total };
+    const subtotal = (Math.round(total * 100) - Math.round(itbisAmount * 100) - Math.round(propinaLegal * 100)) / 100;
+    return { subtotal, itbisAmount, propinaLegal, total };
   }
 
   const itbisAmount = centavos(o.itbisIncluido
     ? (brutoGravado * ITBIS_TASA) / (1 + ITBIS_TASA)
     : brutoGravado * ITBIS_TASA);
   const subtotal = centavos(o.itbisIncluido ? brutoTotal - itbisAmount : brutoTotal);
-  const propinaLegal = centavos(subtotal * PROPINA_TASA);
-  const total = centavos(o.itbisIncluido ? brutoTotal + propinaLegal : subtotal + itbisAmount + propinaLegal);
+  const propinaLegal = propinaDeLaBase(subtotal);
+  const antesDePropina = o.itbisIncluido ? centavos(brutoTotal) : centavos(brutoTotal + itbisAmount);
+  const total = (Math.round(antesDePropina * 100) + Math.round(propinaLegal * 100)) / 100;
   return { subtotal, itbisAmount, propinaLegal, total };
 }
