@@ -7,7 +7,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
-import { useAuth } from '@/context/auth-provider';
 import { supabase } from '@/lib/supabase/client';
 import { ORDER_TYPE_LABEL } from '@/lib/restaurante';
 import type { useRestauranteConfig } from '@/hooks/use-restaurante';
@@ -17,15 +16,10 @@ type Config = ReturnType<typeof useRestauranteConfig>;
 
 const TIPOS = Object.keys(ORDER_TYPE_LABEL) as RestaurantOrderType[];
 
-// Roles base del restaurante (permisos exactos).
-const ROLES_BASE = [
-  { name: 'Cocina', description: 'Pantalla de cocina del restaurante', permissions: { 'restaurant-kitchen': ['view', 'edit'] } },
-  { name: 'Camarero', description: 'Pedidos del restaurante', permissions: { restaurant: ['view', 'create', 'edit'] } },
-];
-
+// Los roles «Cocina» y «Camarero» los crea la base al encender el módulo
+// (migración 20261202100000_restaurante_roles_con_el_modulo): aquí no hay botón.
 export function FormasTab({ branchId, config, canEdit }: { branchId: string; config: Config; canEdit: boolean }) {
   const { toast } = useToast();
-  const { appUser } = useAuth();
   const s = config.settings;
   const [chargeMode, setChargeMode] = useState<RestaurantChargeMode>(s.chargeMode);
   const [usesTables, setUsesTables] = useState(s.usesTables);
@@ -34,7 +28,6 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
   const [warn, setWarn] = useState(String(s.warnMinutes));
   const [late, setLate] = useState(String(s.lateMinutes));
   const [saving, setSaving] = useState(false);
-  const [creatingRoles, setCreatingRoles] = useState(false);
 
   useEffect(() => {
     setChargeMode(s.chargeMode); setUsesTables(s.usesTables); setOrderTypes(s.orderTypes);
@@ -63,25 +56,6 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
     if (error) { toast({ title: 'No se pudo guardar', description: error.message, variant: 'destructive' }); return; }
     toast({ title: 'Forma de trabajo guardada' });
     config.reload();
-  };
-
-  const crearRoles = async () => {
-    const companyId = appUser?.impersonatedCompanyId || appUser?.companyId;
-    if (!companyId) { toast({ title: 'No hay una empresa activa', variant: 'destructive' }); return; }
-    setCreatingRoles(true);
-    const { data: existentes, error: e1 } = await supabase.from('roles').select('name').eq('company_id', companyId);
-    if (e1) { setCreatingRoles(false); toast({ title: 'No se pudo revisar los roles', description: e1.message, variant: 'destructive' }); return; }
-    const tiene = new Set((existentes ?? []).map((r: any) => String(r.name).trim().toLowerCase()));
-    const nuevos = ROLES_BASE.filter((r) => !tiene.has(r.name.toLowerCase()));
-    if (nuevos.length === 0) {
-      setCreatingRoles(false);
-      toast({ title: 'Los roles Cocina y Camarero ya existen' });
-      return;
-    }
-    const { error } = await supabase.from('roles').insert(nuevos.map((r) => ({ ...r, company_id: companyId })));
-    setCreatingRoles(false);
-    if (error) { toast({ title: 'No se pudieron crear los roles', description: error.message, variant: 'destructive' }); return; }
-    toast({ title: 'Roles creados', description: nuevos.map((r) => r.name).join(' y ') });
   };
 
   return (
@@ -142,11 +116,6 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
         {canEdit && (
           <div className="flex flex-wrap gap-2">
             <Button onClick={save} disabled={saving}>{saving ? 'Guardando…' : 'Guardar'}</Button>
-            {appUser?.isCompanyAdmin && (
-              <Button variant="outline" onClick={crearRoles} disabled={creatingRoles}>
-                {creatingRoles ? 'Creando…' : 'Crear roles Cocina y Camarero'}
-              </Button>
-            )}
           </div>
         )}
       </CardContent>
