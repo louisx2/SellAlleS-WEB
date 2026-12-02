@@ -3,7 +3,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ventaExentaDeItbis, totalesDeLaVenta } from '../../src/lib/totales-venta.ts';
+import { ventaExentaDeItbis, totalesDeLaVenta, totalesConPropina } from '../../src/lib/totales-venta.ts';
+
+test('propina encima de los precios', () => {
+  assert.deepEqual(totalesConPropina([{ bruto: 350, itbis: true }], { itbisIncluido: false, propinaIncluida: false }),
+    { subtotal: 350, itbisAmount: 63, propinaLegal: 35, total: 448 });
+  assert.deepEqual(totalesConPropina([{ bruto: 350, itbis: true }, { bruto: 100, itbis: false }], { itbisIncluido: false, propinaIncluida: false }),
+    { subtotal: 450, itbisAmount: 63, propinaLegal: 45, total: 558 });
+  assert.deepEqual(totalesConPropina([{ bruto: 333.33, itbis: true }], { itbisIncluido: false, propinaIncluida: false }),
+    { subtotal: 333.33, itbisAmount: 60, propinaLegal: 33.33, total: 426.66 });
+});
+
+test('ITBIS y 10 % incluidos en el precio', () => {
+  assert.deepEqual(totalesConPropina([{ bruto: 448, itbis: true }], { itbisIncluido: true, propinaIncluida: true }),
+    { subtotal: 350, itbisAmount: 63, propinaLegal: 35, total: 448 });
+  assert.deepEqual(totalesConPropina([{ bruto: 448, itbis: true }, { bruto: 110, itbis: false }], { itbisIncluido: true, propinaIncluida: true }),
+    { subtotal: 450, itbisAmount: 63, propinaLegal: 45, total: 558 });
+  assert.throws(() => totalesConPropina([{ bruto: 100, itbis: true }], { itbisIncluido: false, propinaIncluida: true }), /ITBIS incluido/);
+});
+
+test('ITBIS incluido y propina encima: el precio de góndola lleva ITBIS, la propina se suma', () => {
+  assert.deepEqual(totalesConPropina([{ bruto: 413, itbis: true }], { itbisIncluido: true, propinaIncluida: false }),
+    { subtotal: 350, itbisAmount: 63, propinaLegal: 35, total: 448 });
+});
 
 test('Régimen especial con comprobante: la venta va exenta de ITBIS', () => {
   assert.equal(ventaExentaDeItbis(true, 'regimen_especial'), true);

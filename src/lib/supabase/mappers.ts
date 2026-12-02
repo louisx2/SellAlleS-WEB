@@ -1275,6 +1275,9 @@ export const rowToRestaurantSettings = (r: any): RestaurantSettings => ({
   waiterCommission: !!r.waiter_commission,
   warnMinutes: Number(r.warn_minutes),
   lateMinutes: Number(r.late_minutes),
+  tipEnabled: !!(r.tip_enabled ?? false),
+  tipOrderTypes: r.tip_order_types ?? ['table'],
+  tipIncluded: !!(r.tip_included ?? false),
 });
 
 /** Lo que valen sin fila de restaurant_settings (los mismos de la tabla). */
@@ -1286,6 +1289,9 @@ export const defaultRestaurantSettings = (branchId: string): RestaurantSettings 
   waiterCommission: false,
   warnMinutes: 10,
   lateMinutes: 20,
+  tipEnabled: false,
+  tipOrderTypes: ['table'],
+  tipIncluded: false,
 });
 
 export const rowToRestaurantZone = (r: any): RestaurantZone => ({
@@ -1331,6 +1337,8 @@ export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
     paidAt: r.paid_at ? new Date(r.paid_at) : undefined,
     saleId: venta?.id ?? undefined,
     saleCancelled: venta ? !!venta.cancelled_at : undefined,
+    tipWaived: !!(r.tip_waived ?? false),
+    tipWaivedReason: r.tip_waived_reason ?? undefined,
   };
 };
 

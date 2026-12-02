@@ -364,6 +364,8 @@ export type Cart = {
   entrega?: { activa: boolean; recoge?: string; terminar?: boolean };
   // Pedido del restaurante que se está cobrando (la base lo marca cobrado).
   restaurantOrderId?: string;
+  // Propina legal del 10 % del pedido que se cobra; `incluida` = va dentro del precio.
+  propinaLegal?: { incluida: boolean };
 };
 
 // Plan de financiamiento tal como queda grabado en la venta. Lo arma el
@@ -521,6 +523,8 @@ export type Sale = {
   // Congelado al vender desde la config de la sucursal: true = los precios ya
   // traían el ITBIS (el recibo desglosa hacia adentro), false = se sumó encima.
   itbisIncluded?: boolean;
+  /** Propina legal del 10 % (restaurante), ya sumada al total. */
+  propinaLegal?: number;
   paymentMethod: 'cash' | 'card' | 'transfer' | 'credit' | 'financing';
   paymentStatus: 'paid' | 'credit' | 'in_financing';
   amountPaid: number;
@@ -1477,6 +1481,10 @@ export type RestaurantSettings = {
   waiterCommission: boolean;
   warnMinutes: number;
   lateMinutes: number;
+  /** Propina legal del 10 %: activada, para qué tipos de pedido, e incluida o no en el precio. */
+  tipEnabled: boolean;
+  tipOrderTypes: RestaurantOrderType[];
+  tipIncluded: boolean;
 };
 
 export type RestaurantOrder = {
@@ -1496,6 +1504,9 @@ export type RestaurantOrder = {
   paidAt?: Date;
   saleId?: string;
   saleCancelled?: boolean;
+  /** El gerente quitó la propina de este pedido (con motivo). */
+  tipWaived: boolean;
+  tipWaivedReason?: string;
 };
 
 export type RestaurantOrderItem = {

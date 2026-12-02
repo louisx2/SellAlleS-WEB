@@ -6,7 +6,16 @@ import assert from 'node:assert/strict';
 import {
   fechaDeNegocio, precioDelPlato, nombreDelPlato, validarEleccion, estacionesDelPlato,
   colorDelTiempo, pedidoActivo, estadoDeLaMesa, ORDER_TYPE_LABEL, ITEM_STATUS_LABEL,
+  propinaAplica,
 } from '../../src/lib/restaurante.ts';
+
+test('propinaAplica', () => {
+  const s = { tipEnabled: true, tipOrderTypes: ['table'] };
+  assert.equal(propinaAplica(s, { orderType: 'table', tipWaived: false }), true);
+  assert.equal(propinaAplica(s, { orderType: 'counter', tipWaived: false }), false);
+  assert.equal(propinaAplica(s, { orderType: 'table', tipWaived: true }), false);
+  assert.equal(propinaAplica({ ...s, tipEnabled: false }, { orderType: 'table', tipWaived: false }), false);
+});
 
 const hoy = '2026-12-01';
 const op = (id, groupId, name, extra = {}) => ({

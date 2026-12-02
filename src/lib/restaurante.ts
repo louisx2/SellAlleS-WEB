@@ -140,3 +140,12 @@ export function porCamarero(pedidos: PedidoCobrado[]): { staffId: string | null;
   }
   return Array.from(mapa.values()).sort((a, b) => b.vendido - a.vendido);
 }
+
+/** ¿Este pedido lleva la propina legal? Activada en la sucursal, para su tipo de
+ *  pedido y sin que el gerente la haya quitado. */
+export function propinaAplica(
+  s: Pick<RestaurantSettings, 'tipEnabled' | 'tipOrderTypes'>,
+  o: Pick<RestaurantOrder, 'orderType' | 'tipWaived'>,
+): boolean {
+  return s.tipEnabled && !o.tipWaived && s.tipOrderTypes.includes(o.orderType);
+}
