@@ -29,6 +29,7 @@ import {
 import { propinaSinDesglosar } from '@/lib/totales-venta';
 import { formatCurrency } from '@/lib/utils';
 import { abrirCobroDelPedido, totalesDelPedido } from '@/components/restaurante/cobrar';
+import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
 import { ElegirOpciones } from '@/components/restaurante/elegir-opciones';
 import { PlatoFila } from '@/components/restaurante/plato-fila';
 import { SELECT_CLASS } from '@/components/restaurante/nuevo-pedido-dialog';
@@ -440,7 +441,7 @@ export default function PedidoClient() {
               </div>
             </div>
           ) : (
-            <Skeleton className="h-16 w-full" />
+            <AjustesPendientes config={config} />
           )}
           {order.tipWaived && (
             <p className="text-xs text-muted-foreground">

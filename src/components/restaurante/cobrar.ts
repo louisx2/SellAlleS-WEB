@@ -4,8 +4,8 @@ import { supabase } from '@/lib/supabase/client';
 import {
   defaultRestaurantSettings, rowToProduct, rowToRestaurantOrder, rowToRestaurantSettings,
 } from '@/lib/supabase/mappers';
-import { propinaAplica } from '@/lib/restaurante';
-import { totalesConPropina, totalesDeCobro, type AjustesDelCarrito, type TotalesConPropina } from '@/lib/totales-venta';
+import { ajustesDeLaCuenta } from '@/lib/restaurante';
+import { propinaSinDesglosar, totalesDeCobro, type AjustesDelCarrito, type TotalesConPropina } from '@/lib/totales-venta';
 import { lineaDeTotales, openRestaurantCart } from '@/context/cart-provider';
 import type { Cart, CartItem, PrecioDeLista, RestaurantOrderItem } from '@/lib/types';
 
@@ -15,12 +15,15 @@ const precioDelPedido = (unitPrice: number, producto: PrecioDeLista) =>
 
 /** Lo que se va a cobrar por un pedido, al centavo: las líneas con las que
  *  `abrirCobroDelPedido` abre el carrito, pasadas por la cuenta del carrito. Los platos
- *  se leen con `PLATO_CON_PRECIO`; `ajustes` sale de `ajustesDeLaCuenta`. */
-export function totalesDelPedido(items: RestaurantOrderItem[], ajustes: AjustesDelCarrito): TotalesConPropina {
-  const lineas = items.filter((i) => i.status !== 'void').map((i) => {
-    const producto = i.product ?? { price: i.unitPrice, itbis: false };
-    return lineaDeTotales({ product: producto, quantity: i.quantity, ...precioDelPedido(i.unitPrice, producto) });
-  });
+ *  se leen con `PLATO_CON_PRECIO` (sin él no se sabe si llevan ITBIS y no hay total);
+ *  `ajustes` sale de `ajustesDeLaCuenta`. */
+export function totalesDelPedido(items: RestaurantOrderItem[], ajustes: AjustesDelCarrito): TotalesConPropina | null {
+  const lineas = [];
+  for (const { status, product, quantity, unitPrice } of items) {
+    if (status === 'void') continue;
+    if (!product) return null;
+    lineas.push(lineaDeTotales({ product, quantity, ...precioDelPedido(unitPrice, product) }));
+  }
   return totalesDeCobro(lineas, ajustes, false);
 }
 
@@ -43,16 +46,12 @@ async function propinaDelPedido(orderId: string): Promise<PropinaResult> {
   const fallo = ajustes.error ?? sucursal.error;
   if (fallo) return { ok: false, error: fallo.message };
   const settings = ajustes.data ? rowToRestaurantSettings(ajustes.data) : defaultRestaurantSettings(pedido.branchId);
-  if (!propinaAplica(settings, pedido)) return { ok: true };
-
-  // El 10 % incluido exige precios con ITBIS incluido: totalesConPropina lo rechaza,
-  // y se dice aquí, antes de abrir el carrito.
-  try {
-    totalesConPropina([], { itbisIncluido: !!sucursal.data?.itbis_included, propinaIncluida: settings.tipIncluded });
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  const cuenta = ajustesDeLaCuenta(settings, pedido, !!sucursal.data?.itbis_included);
+  // Se dice aquí, antes de abrir el carrito: así no se puede cobrar.
+  if (propinaSinDesglosar(cuenta)) {
+    return { ok: false, error: 'El 10 % incluido exige precios con ITBIS incluido.' };
   }
-  return { ok: true, propina: { incluida: settings.tipIncluded } };
+  return { ok: true, propina: cuenta.propina };
 }
 
 /** Abre en el POS un carrito con los platos del pedido para cobrarlo como venta

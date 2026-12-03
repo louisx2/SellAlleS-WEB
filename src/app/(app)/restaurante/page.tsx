@@ -30,7 +30,10 @@ export default function RestaurantePedidosPage() {
   const config = useRestauranteConfig(branchId);
   const { orders, itemsByOrder, loading, error } = usePedidos(branchId);
   const { branches } = useBranches();
-  const itbisIncluido = branches.find((b) => b.id === branchId)?.itbisIncluded;
+  // undefined hasta tener los ajustes y la sucursal: sin los dos no se enseña un total.
+  const itbisIncluido = config.settings.branchId === branchId
+    ? branches.find((b) => b.id === branchId)?.itbisIncluded
+    : undefined;
   const [nuevo, setNuevo] = useState<{ placeId: string | null } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   // El esqueleto solo en la primera carga: las recargas en vivo no deben parpadear.
@@ -126,7 +129,7 @@ export default function RestaurantePedidosPage() {
                     const porEnviar = items.filter((i) => i.status === 'pending').length;
                     // El mismo total de la cuenta del pedido (con ITBIS y el 10 % si lo lleva).
                     const total = itbisIncluido !== undefined
-                      ? totalesDelPedido(items, ajustesDeLaCuenta(config.settings, o, itbisIncluido)).total
+                      ? totalesDelPedido(items, ajustesDeLaCuenta(config.settings, o, itbisIncluido))?.total
                       : null;
                     const minutos = Math.max(0, Math.floor((now - o.createdAt.getTime()) / 60_000));
                     const camarero = o.staffId ? camareros.get(o.staffId) : undefined;

@@ -1361,7 +1361,12 @@ export const rowToRestaurantOrderItem = (r: any): RestaurantOrderItem => ({
   name: r.name,
   quantity: Number(r.quantity),
   unitPrice: Number(r.unit_price),
-  product: r.products ? rowToProduct(r.products) : undefined,
+  product: r.products ? {
+    price: Number(r.products.price),
+    itbis: !!r.products.itbis,
+    wholesalePrice: r.products.wholesale_price != null ? Number(r.products.wholesale_price) : undefined,
+    wholesaleMinQuantity: r.products.wholesale_min_quantity != null ? Number(r.products.wholesale_min_quantity) : undefined,
+  } : undefined,
   options: Array.isArray(r.options) ? r.options.map((o: any) => ({
     groupName: o.groupName, optionId: o.optionId, name: o.name,
     priceDelta: Number(o.priceDelta ?? 0), stationId: o.stationId ?? null,

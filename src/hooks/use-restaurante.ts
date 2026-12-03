@@ -21,9 +21,12 @@ const AYER_MS = 86_400_000;
 /** Cuánto sigue un plato listo en la columna «Listos» de la cocina. */
 export const VENTANA_LISTOS_MS = 10 * 60_000;
 
-/** Configuración de la sucursal. Sin fila de settings valen los valores por defecto. */
+/** Configuración de la sucursal. Sin fila de settings valen los valores por defecto.
+ *  `settings.branchId === branchId` solo cuando ya se leyeron: si la lectura falla no se
+ *  ponen los de fábrica (la cuenta saldría sin el 10 % y el POS lo cobraría). */
 export function useRestauranteConfig(branchId: string) {
-  const [settings, setSettings] = useState<RestaurantSettings>(() => defaultRestaurantSettings(branchId));
+  const [settings, setSettings] = useState<RestaurantSettings>(() => defaultRestaurantSettings(''));
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [zones, setZones] = useState<RestaurantZone[]>([]);
   const [places, setPlaces] = useState<RestaurantPlace[]>([]);
   const [stations, setStations] = useState<RestaurantStation[]>([]);
@@ -32,7 +35,7 @@ export function useRestauranteConfig(branchId: string) {
 
   const reload = useCallback(async () => {
     if (!branchId) {
-      setSettings(defaultRestaurantSettings(''));
+      setSettings(defaultRestaurantSettings('')); setSettingsError(null);
       setZones([]); setPlaces([]); setStations([]); setStaff([]);
       setLoading(false);
       return;
@@ -44,7 +47,11 @@ export function useRestauranteConfig(branchId: string) {
       supabase.from('restaurant_stations').select('*').eq('branch_id', branchId).order('position').order('id'),
       supabase.from('restaurant_staff').select('*').eq('branch_id', branchId).order('position').order('id'),
     ]);
-    setSettings(s.data ? rowToRestaurantSettings(s.data) : defaultRestaurantSettings(branchId));
+    setSettingsError(s.error?.message ?? null);
+    setSettings((antes) => {
+      if (s.error) return antes.branchId === branchId ? antes : defaultRestaurantSettings('');
+      return s.data ? rowToRestaurantSettings(s.data) : defaultRestaurantSettings(branchId);
+    });
     setZones((z.data ?? []).map(rowToRestaurantZone));
     setPlaces((p.data ?? []).map(rowToRestaurantPlace));
     setStations((st.data ?? []).map(rowToRestaurantStation));
@@ -54,7 +61,7 @@ export function useRestauranteConfig(branchId: string) {
 
   useEffect(() => { setLoading(true); void reload(); }, [reload]);
 
-  return { settings, zones, places, stations, staff, loading, reload };
+  return { settings, settingsError, zones, places, stations, staff, loading, reload };
 }
 
 /**

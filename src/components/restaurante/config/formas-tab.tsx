@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase/client';
 import { useBranches } from '@/context/branch-provider';
+import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
 import { ORDER_TYPE_LABEL, propinaAGuardar } from '@/lib/restaurante';
 import type { useRestauranteConfig } from '@/hooks/use-restaurante';
 import type { RestaurantChargeMode, RestaurantOrderType } from '@/lib/types';
@@ -94,6 +95,11 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
     toast({ title: 'Forma de trabajo guardada' });
     config.reload();
   };
+
+  // Guardar sin haber leído los ajustes pondría los de fábrica encima.
+  if (s.branchId !== branchId) {
+    return <Card><CardContent className="p-6"><AjustesPendientes config={config} /></CardContent></Card>;
+  }
 
   return (
     <Card>
