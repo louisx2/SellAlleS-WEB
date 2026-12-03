@@ -612,6 +612,23 @@ function EcfConfigContenido({ companyId }: { companyId: string }) {
         onCambio={recargarEstado}
       />
 
+      {/* Postulación: el cliente no ve estos datos, se los da SellAlleS */}
+      <section className="space-y-2 rounded-lg border p-4">
+        <h3 className="text-sm font-semibold">Datos para la postulación en la DGII</h3>
+        <p className="text-xs text-muted-foreground">
+          Dáselos a la empresa cuando se postule en la Oficina Virtual.
+        </p>
+        <ul className="list-disc space-y-0.5 pl-5 text-sm">
+          <li>Software externo: &quot;MSeller&quot;, versión 1.0.</li>
+          <li>
+            URL de recepción y de aprobación comercial:{' '}
+            <code className="rounded bg-muted px-1 py-0.5 text-xs break-all">https://ecf.api.mseller.app/CerteCF</code>
+            {' '}(en producción, <code className="rounded bg-muted px-1 py-0.5 text-xs break-all">https://ecf.api.mseller.app/eCF</code>).
+          </li>
+          <li>URL de autenticación: en blanco.</li>
+        </ul>
+      </section>
+
       {/* Secuencias e-NCF */}
       <EcfSecuenciasSection
         companyId={companyId}
