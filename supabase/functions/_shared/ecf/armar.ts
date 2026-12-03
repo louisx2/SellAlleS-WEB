@@ -209,8 +209,22 @@ const propinaEnTotales = (propina: number) => ({
 const sinPropina = (monto: number, gravado: boolean) =>
   gravado ? (monto * (1 + ITBIS_TASA)) / (1 + ITBIS_TASA + PROPINA_TASA) : monto / (1 + PROPINA_TASA);
 
-// PrecioUnitarioItem admite 4 decimales: 500 con ITBIS y 10 % dentro da 460.9375,
-// y así precio × cantidad da el MontoItem. Se confirma en TesteCF (Task 4).
+/**
+ * Con propina, lo que va en el precio y el monto de una línea: el gravado SIEMPRE con
+ * su ITBIS y nunca con la propina (IndicadorMontoGravado 1); el exento, sin la propina.
+ * En TesteCF (2-dic-2026) la DGII aceptó así E320000000013 (10 % incluido) y su nota
+ * E340000000008, y respondió 500 a E320000000012/14 (propina encima con
+ * IndicadorMontoGravado 0 y montos sin ITBIS); la misma venta sin propina e
+ * IndicadorMontoGravado 0 sí se aceptó (E320000000010).
+ */
+const enLineaConPropina = (monto: number, gravado: boolean, itbisIncluido: boolean, propinaIncluida: boolean) => {
+  if (propinaIncluida) return sinPropina(monto, gravado);
+  if (gravado && !itbisIncluido) return monto * (1 + ITBIS_TASA);
+  return monto;
+};
+
+// PrecioUnitarioItem admite 4 decimales (TesteCF aceptó 322.6563 en E320000000013):
+// 500 con ITBIS y 10 % dentro da 460.9375, 99.99 + ITBIS da 117.9882.
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
 
 /**
@@ -313,7 +327,11 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
     // Cada renglón sí va redondeado a 2 decimales (MontoItem). Por eso la suma
     // de los MontoItem puede diferir unos centavos de Totales; la DGII lo
     // tolera, pero se confirma en TesteCF.
-    const monto = round2(propinaIncluida ? sinPropina(bruto, l.itbis) : bruto);
+    // Con propina: el gravado con su ITBIS y sin la propina, el exento sin la propina
+    // (enLineaConPropina). Sin propina, el precio y el monto tal cual, como siempre.
+    const enLinea = (x: number) =>
+      conPropina ? enLineaConPropina(x, l.itbis, d.itbisIncluido, propinaIncluida) : x;
+    const monto = round2(enLinea(bruto));
     const item: Record<string, unknown> = {
       NumeroLinea: i + 1,
       IndicadorFacturacion: l.itbis ? 1 : 4,
@@ -321,8 +339,7 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
       IndicadorBienoServicio: l.servicio ? 2 : 1,
       CantidadItem: l.cantidad,
       // Con ITBIS incluido el precio y el monto de la línea ya traen el impuesto.
-      // Con el 10 % incluido se les quita la propina: va aparte, como impuesto adicional.
-      PrecioUnitarioItem: propinaIncluida ? round4(sinPropina(l.precio, l.itbis)) : l.precio,
+      PrecioUnitarioItem: conPropina ? round4(enLinea(l.precio)) : l.precio,
     };
     if (conPropina) Object.assign(item, propinaEnLinea());
     item.MontoItem = monto;
@@ -408,7 +425,9 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
   // Sin líneas gravadas no hay precio al que "incluirle" el ITBIS. El E44 no
   // lleva el campo: su esquema no lo admite y la DGII lo rechaza (código 3,
   // "invalid child element 'IndicadorMontoGravado'", E440000000002 de la demo).
-  if (d.tipo !== 44) idDoc.IndicadorMontoGravado = d.itbisIncluido && hayGravado ? 1 : 0;
+  // Con propina va SIEMPRE en 1 (las líneas gravadas llevan su ITBIS): con 0 la
+  // DGII respondió 500 en TesteCF (ver enLineaConPropina).
+  if (d.tipo !== 44) idDoc.IndicadorMontoGravado = conPropina || (d.itbisIncluido && hayGravado) ? 1 : 0;
   idDoc.TipoIngresos = '01';
   idDoc.TipoPago = d.aCredito ? 2 : 1;
   if (llevaLimitePago && limitePago) idDoc.FechaLimitePago = aFechaDgii(limitePago);

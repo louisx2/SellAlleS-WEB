@@ -570,8 +570,9 @@ test('E32 con propina encima: impuesto adicional 001 en la línea y en los total
     'NumeroLinea', 'IndicadorFacturacion', 'NombreItem', 'IndicadorBienoServicio', 'CantidadItem',
     'PrecioUnitarioItem', 'TablaImpuestoAdicional', 'MontoItem',
   ]);
-  assert.equal(item.PrecioUnitarioItem, 350);
-  assert.equal(item.MontoItem, 350);
+  // Con propina la línea gravada va con su ITBIS (IndicadorMontoGravado 1): 350 + 18 % = 413.
+  assert.equal(item.PrecioUnitarioItem, 413);
+  assert.equal(item.MontoItem, 413);
 
   const t = ecf.Encabezado.Totales;
   assert.equal(t.MontoImpuestoAdicional, 35);
@@ -585,7 +586,94 @@ test('E32 con propina encima: impuesto adicional 001 en la línea y en los total
     'MontoGravadoTotal', 'MontoGravadoI1', 'ITBIS1', 'TotalITBIS', 'TotalITBIS1',
     'MontoImpuestoAdicional', 'ImpuestosAdicionales', 'MontoTotal',
   ]);
-  assert.equal(ecf.Encabezado.IdDoc.IndicadorMontoGravado, 0);
+  assert.equal(ecf.Encabezado.IdDoc.IndicadorMontoGravado, 1);
+});
+
+// Compuerta T4 (TesteCF, 2-dic-2026): con IndicadorMontoGravado 0 y la propina la DGII
+// respondió 500 (E320000000012 y 14); con 1 aceptó (E320000000013 y la nota E340000000008).
+test('Propina encima con ITBIS aparte: 1 x 250 va a 295 con IndicadorMontoGravado 1 y los Totales no cambian', () => {
+  const ecf = armar(conPropina({
+    lineas: [gravado('Mofongo', 1, 250)],
+    totalGuardado: 320,
+    itbisGuardado: 45,
+    propinaLegal: 25,
+  }));
+  assert.equal(ecf.Encabezado.IdDoc.IndicadorMontoGravado, 1);
+  const item = ecf.DetallesItems.Item[0];
+  assert.equal(item.PrecioUnitarioItem, 295);
+  assert.equal(item.MontoItem, 295);
+  assert.deepEqual(item.TablaImpuestoAdicional, PROPINA_001);
+  assert.deepEqual(ecf.Encabezado.Totales, {
+    MontoGravadoTotal: 250,
+    MontoGravadoI1: 250,
+    ITBIS1: 18,
+    TotalITBIS: 45,
+    TotalITBIS1: 45,
+    MontoImpuestoAdicional: 25,
+    ImpuestosAdicionales: totalesPropina(25),
+    MontoTotal: 320,
+  });
+});
+
+test('Propina encima con ITBIS aparte y una exenta: la gravada lleva su ITBIS, la exenta queda igual', () => {
+  const ecf = armar(conPropina({
+    lineas: [gravado('Mofongo', 1, 250), exento('Agua', 1, 100)],
+    totalGuardado: 430,
+    itbisGuardado: 45,
+    propinaLegal: 35,
+  }));
+  assert.equal(ecf.Encabezado.IdDoc.IndicadorMontoGravado, 1);
+  const items = ecf.DetallesItems.Item;
+  assert.deepEqual(items.map((i) => i.PrecioUnitarioItem), [295, 100]);
+  assert.deepEqual(items.map((i) => i.MontoItem), [295, 100]);
+  assert.deepEqual(items.map((i) => i.IndicadorFacturacion), [1, 4]);
+  assert.deepEqual(ecf.Encabezado.Totales, {
+    MontoGravadoTotal: 250,
+    MontoGravadoI1: 250,
+    MontoExento: 100,
+    ITBIS1: 18,
+    TotalITBIS: 45,
+    TotalITBIS1: 45,
+    MontoImpuestoAdicional: 35,
+    ImpuestosAdicionales: totalesPropina(35),
+    MontoTotal: 430,
+  });
+});
+
+test('Propina encima con ITBIS aparte, cantidad 3: el precio unitario con ITBIS lleva 4 decimales', () => {
+  // 3 x 99.99 = 299.97; ITBIS 53.99; propina 30; total 383.96.
+  const ecf = armar(conPropina({
+    lineas: [gravado('Picalonga', 3, 99.99)],
+    totalGuardado: 383.96,
+    itbisGuardado: 53.99,
+    propinaLegal: 30,
+  }));
+  assert.equal(ecf.Encabezado.IdDoc.IndicadorMontoGravado, 1);
+  const item = ecf.DetallesItems.Item[0];
+  assert.equal(item.CantidadItem, 3);
+  assert.equal(item.PrecioUnitarioItem, 117.9882);
+  assert.equal(item.MontoItem, 353.96);
+  const t = ecf.Encabezado.Totales;
+  assert.equal(t.MontoGravadoTotal, 299.97);
+  assert.equal(t.TotalITBIS, 53.99);
+  assert.equal(t.MontoImpuestoAdicional, 30);
+  assert.equal(t.MontoTotal, 383.96);
+});
+
+test('Con propina siempre IndicadorMontoGravado 1, en los tres modos y con solo exentas; el E44 no lo lleva', () => {
+  const casos = [
+    conPropina(),
+    conPropina({ itbisIncluido: true, lineas: [gravado('Chivo guisado', 1, 413)] }),
+    conPropina({ itbisIncluido: true, propinaIncluida: true, lineas: [gravado('Chivo guisado', 1, 448)] }),
+    conPropina({ lineas: [exento('Agua', 1, 350)], totalGuardado: 385, itbisGuardado: 0 }),
+  ];
+  for (const c of casos) {
+    assert.equal(armar(c).Encabezado.IdDoc.IndicadorMontoGravado, 1, JSON.stringify(c.lineas));
+  }
+  const e44 = armar(datosE44(conPropina({ lineas: [exento('Cover', 1, 300)], totalGuardado: 330, itbisGuardado: 0, propinaLegal: 30 })));
+  assert.equal('IndicadorMontoGravado' in e44.Encabezado.IdDoc, false);
+  assert.equal(e44.DetallesItems.Item[0].MontoItem, 300);
+  assert.equal(e44.Encabezado.Totales.MontoImpuestoAdicional, 30);
 });
 
 test('Propina encima con una línea exenta: las dos líneas llevan el 001 y la propina sale de toda la base', () => {
