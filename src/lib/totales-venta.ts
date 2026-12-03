@@ -1,7 +1,7 @@
 // Los totales que se cobran y se guardan en una venta, a partir de los que
 // calcula el carrito. Lógica pura con solo `import type`: las pruebas
 // (`scripts/tests/totales-venta.test.mjs`) cargan este archivo con Node.
-import type { NcfType, Sale } from './types';
+import type { CartItem, NcfType, Sale } from './types';
 
 const centavos = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -123,6 +123,18 @@ export function propinaDentroDelPrecio(
   if (!venta.itbisIncluded || !venta.propinaLegal) return false;
   const bruto = venta.items.reduce((s, i) => s + (i.customPrice ?? i.product.price) * i.quantity, 0);
   return Math.abs(Math.round(bruto * 100) - Math.round(venta.total * 100)) <= 1;
+}
+
+/** Las líneas de una venta para calcular la ganancia: si el 10 % de ley venía dentro del
+ *  precio, con el precio sin él (la propina no es del negocio). Si no, tal cual. */
+export function lineasSinPropina(venta: Sale): CartItem[] {
+  const items = venta.items ?? [];
+  if (!propinaDentroDelPrecio({ ...venta, items })) return items;
+  const conItbis = (1 + ITBIS_TASA) / (1 + ITBIS_TASA + PROPINA_TASA);
+  const exenta = 1 / (1 + PROPINA_TASA);
+  return items.map((i) => ({
+    ...i, customPrice: (i.customPrice ?? i.product.price) * (i.product.itbis ? conItbis : exenta),
+  }));
 }
 
 /** Una línea del carrito: el precio cobrado por la cantidad, y si lleva ITBIS. */

@@ -96,7 +96,7 @@ export default function RestaurantePedidosPage() {
         </div>
       ) : (
         <div className="space-y-6">
-          {config.settingsError && config.settings.branchId !== branchId && <AjustesPendientes config={config} />}
+          {!config.loading && config.settingsError && config.settings.branchId !== branchId && <AjustesPendientes config={config} />}
           {config.settings.usesTables && (
             <Card>
               <CardContent className="p-3 sm:p-4">

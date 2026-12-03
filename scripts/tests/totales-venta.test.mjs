@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  ventaExentaDeItbis, totalesDeLaVenta, totalesConPropina, propinaDentroDelPrecio, itbisDentroDelPrecio,
+  ventaExentaDeItbis, totalesDeLaVenta, totalesConPropina, propinaDentroDelPrecio, itbisDentroDelPrecio, lineasSinPropina,
 } from '../../src/lib/totales-venta.ts';
 
 test('propina encima de los precios', () => {
@@ -111,4 +111,15 @@ test('en el recibo: cuándo el 10 % venía dentro del precio', () => {
 test('en el recibo: el ITBIS que lleva dentro cada línea', () => {
   assert.equal(itbisDentroDelPrecio(118, false), 118 * 0.18 / 1.18);
   assert.equal(Math.round(itbisDentroDelPrecio(448, true) * 100) / 100, 63);
+});
+
+test('para la ganancia: el precio de la línea sin el 10 % que llevaba dentro', () => {
+  const linea = (price, itbis, extra = {}) => ({ quantity: 1, product: { price, itbis }, ...extra });
+  const items = [linea(448, true), linea(200, false, { customPrice: 110 })];
+  const venta = { itbisIncluded: true, propinaLegal: 45, total: 558, items };
+  // 448 = 350 + 63 de ITBIS + 35 de propina; 110 = 100 + 10 de propina.
+  assert.deepEqual(lineasSinPropina(venta).map((i) => Math.round(i.customPrice * 100) / 100), [413, 100]);
+  // Sumada encima, o sin propina: las mismas líneas.
+  assert.equal(lineasSinPropina({ ...venta, total: 603 }), items);
+  assert.equal(lineasSinPropina({ ...venta, propinaLegal: 0 }), items);
 });
