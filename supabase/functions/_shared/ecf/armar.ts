@@ -191,25 +191,18 @@ const propinaEnLinea = () => ({
 });
 
 /**
- * Los montos de la propina van como TEXTO con 2 decimales exactos ("25.00",
- * "12.50"), no como número. En TesteCF (2-dic-2026) la DGII respondió 500 cada vez
- * que MontoImpuestoAdicional/OtrosImpuestosAdicionales salían enteros en el JSON
- * (25, 65: E320000000012, 14, 15 y 16) y aceptó los que traían centavos (12.5, 82.03:
- * E320000000013, E320000000017 y la nota E340000000008). Los demás montos enteros
- * (MontoTotal 320, TotalITBIS 45) pasan bien como número. Se parte de centavos
- * enteros para que el ruido de coma flotante no deje 3 decimales; -0 sale "0.00".
+ * Lo que suman los Totales, entre TotalITBIS1 y MontoTotal. Los montos de la
+ * propina van como número, igual que los demás: así los aceptó TesteCF
+ * (E320000000013, E320000000017 y la nota E340000000008).
  */
-export const montoTexto = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
-
-/** Lo que suman los Totales, entre TotalITBIS1 y MontoTotal. */
 const propinaEnTotales = (propina: number) => ({
-  MontoImpuestoAdicional: montoTexto(propina),
+  MontoImpuestoAdicional: propina,
   ImpuestosAdicionales: {
     ImpuestoAdicional: [
       {
         TipoImpuesto: PROPINA_TIPO_IMPUESTO,
         TasaImpuestoAdicional: Math.round(PROPINA_TASA * 100),
-        OtrosImpuestosAdicionales: montoTexto(propina),
+        OtrosImpuestosAdicionales: propina,
       },
     ],
   },
@@ -223,10 +216,7 @@ const sinPropina = (monto: number, gravado: boolean) =>
 /**
  * Con propina, lo que va en el precio y el monto de una línea: el gravado SIEMPRE con
  * su ITBIS y nunca con la propina (IndicadorMontoGravado 1); el exento, sin la propina.
- * En TesteCF (2-dic-2026) la DGII aceptó así E320000000013 (10 % incluido) y su nota
- * E340000000008, y respondió 500 a E320000000012/14 (propina encima con
- * IndicadorMontoGravado 0 y montos sin ITBIS); la misma venta sin propina e
- * IndicadorMontoGravado 0 sí se aceptó (E320000000010).
+ * Es la forma que aceptó TesteCF (E320000000013, E320000000017 y la nota E340000000008).
  */
 const enLineaConPropina = (monto: number, gravado: boolean, itbisIncluido: boolean, propinaIncluida: boolean) => {
   if (propinaIncluida) return sinPropina(monto, gravado);
@@ -438,8 +428,8 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
   // (va en 0; con propina va en 1 aunque sean todas exentas, ver abajo). El E44 no
   // lleva el campo: su esquema no lo admite y la DGII lo rechaza (código 3,
   // "invalid child element 'IndicadorMontoGravado'", E440000000002 de la demo).
-  // Con propina va SIEMPRE en 1 (las líneas gravadas llevan su ITBIS): con 0 la
-  // DGII respondió 500 en TesteCF (ver enLineaConPropina).
+  // Con propina va SIEMPRE en 1 (las líneas gravadas llevan su ITBIS): es la forma
+  // que aceptó TesteCF (ver enLineaConPropina).
   if (d.tipo !== 44) idDoc.IndicadorMontoGravado = conPropina || (d.itbisIncluido && hayGravado) ? 1 : 0;
   idDoc.TipoIngresos = '01';
   idDoc.TipoPago = d.aCredito ? 2 : 1;
