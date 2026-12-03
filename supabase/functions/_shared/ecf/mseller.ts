@@ -350,10 +350,28 @@ export function proximoIntento(intentos: number, ahora: Date): Date {
   return new Date(ahora.getTime() + minutos * 60_000);
 }
 
+/** Texto para un estado de MSeller que no se reconoce: el estado y lo que traiga de detalle. */
+export function detalleDeEstadoDesconocido(status: string, d: Json, dgii: string[] | undefined): string {
+  const partes = [`MSeller contestó el estado «${status.trim() || '(vacío)'}»`];
+  for (const k of ['message', 'mensaje', 'error', 'errors', 'detail', 'details']) {
+    const v = (d as Record<string, unknown>)[k];
+    if (v === undefined || v === null || v === '') continue;
+    partes.push(`${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
+  }
+  if (dgii && dgii.length > 0) partes.push(`dgiiResponse: ${dgii.join(' | ')}`);
+  return partes.join('; ').slice(0, 500);
+}
+
 /** Arma el estado a partir de la respuesta de consulta (o de `data` en el lote). */
 function estadoDesde(ecf: string, status: string, d: Json): EstadoRemoto {
   const dgii = Array.isArray(d.dgiiResponse) ? d.dgiiResponse.filter((x): x is string => typeof x === 'string') : undefined;
   const r: EstadoRemoto = { ecf, estado: mapearEstado(status), mensajes: extraerMensajes(dgii) };
+  // Un estado que no se reconoce sin mensajes de la DGII no dejaba rastro de qué
+  // contestó MSeller. Se guarda su texto (y el detalle que traiga) para poder ver
+  // el porqué en ultimo_error.
+  if (r.estado === 'error_datos' && r.mensajes.length === 0) {
+    r.mensajes = [{ codigo: 0, valor: detalleDeEstadoDesconocido(status, d, dgii) }];
+  }
   const securityCode = texto(d.securityCode);
   const qrUrl = texto(d.qr_url);
   const internalTrackId = texto(d.internalTrackId);
