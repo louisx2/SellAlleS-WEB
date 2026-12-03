@@ -566,6 +566,7 @@ export const rowToSale = (r: any): Sale => ({
   items: (r.sale_items ?? []).map(rowToCartItem),
   subtotal: Number(r.subtotal), itbisAmount: Number(r.itbis_amount), total: Number(r.total),
   itbisIncluded: !!r.itbis_included,
+  propinaLegal: Number(r.propina_legal ?? 0),
   paymentMethod: r.payment_method, paymentStatus: r.payment_status, amountPaid: Number(r.amount_paid),
   paymentReference: r.payment_reference ?? undefined,
   customer: r.customers ? rowToCustomer(r.customers) : undefined,
@@ -647,6 +648,8 @@ export const saleToRow = (s: Omit<Sale, 'id'>, branchUuid: string | null) => ({
   ...(isUuid(s.serviceId) ? { service_id: s.serviceId } : {}),
   // Venta de un pedido del restaurante: la base comprueba sus platos y lo marca cobrado.
   ...(isUuid(s.restaurantOrderId) ? { restaurant_order_id: s.restaurantOrderId } : {}),
+  // Propina legal (10 %): solo la lleva un pedido del restaurante; la base la comprueba.
+  ...(s.propinaLegal ? { propina_legal: s.propinaLegal } : {}),
 });
 
 // ---------- Coupon (fidelidad) ----------

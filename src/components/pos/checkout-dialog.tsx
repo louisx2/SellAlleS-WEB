@@ -38,7 +38,7 @@ import { clienteVigente } from '@/lib/datos-cliente';
 import { useNcfAvailability } from '@/hooks/use-ncf-availability';
 import { supabase } from '@/lib/supabase/client';
 import { esEcf, ecfFaltaRncCliente, cantidadExcedeDecimalesEcf, redondearCantidadEcf } from '@/lib/ecf';
-import { ventaExentaDeItbis, totalesDeLaVenta } from '@/lib/totales-venta';
+import { ventaExentaDeItbis } from '@/lib/totales-venta';
 import { RncDelComprador } from './rnc-del-comprador';
 import { reinicioAlCambiarCliente } from '@/lib/checkout-reinicio';
 import { Loader2 } from 'lucide-react';
@@ -55,7 +55,7 @@ interface CheckoutDialogProps {
 
 export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: CheckoutDialogProps) {
   const {
-    activeCart, total: totalCarrito, subtotal: subtotalCarrito, itbisAmount: itbisCarrito, itbisIncluded,
+    activeCart, calcularCobro, itbisIncluded,
     totalDiscount, createSale, completeSale, setSelectedCustomer, updateQuantity,
   } = useCart();
   const { reload: reloadProducts } = useProducts();
@@ -152,12 +152,10 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   // ¿La venta sale con comprobante? Con e-CF siempre; con la serie B solo si se pidió.
   const conComprobante = ecfActiva || (ncfEmitible && hayComprobantes && ncfRequested);
   // Régimen especial (E44/B14) va exento de ITBIS: lo que se cobra y se muestra
-  // aquí es lo mismo que guarda createSale (misma regla, ventaExentaDeItbis).
+  // aquí es lo mismo que guarda createSale (misma regla, ventaExentaDeItbis). El total
+  // ya incluye la propina legal si el carrito es un pedido que la lleva.
   const ventaExenta = ventaExentaDeItbis(conComprobante, ncfType);
-  const { total, subtotal, itbisAmount } = totalesDeLaVenta(
-    { total: totalCarrito, subtotal: subtotalCarrito, itbisAmount: itbisCarrito, itbisIncluded },
-    ventaExenta,
-  );
+  const { total, subtotal, itbisAmount, propinaLegal } = calcularCobro(ventaExenta);
   // Con e-CF la DGII acepta 2 decimales en la cantidad: con 2.375 lb el
   // documento no sale y el e-NCF se pierde. Se frena el cobro y se ofrece redondear.
   const lineasConDecimalesDeMas = ecfActiva
@@ -833,6 +831,12 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
                         </span>
                         <span>{formatCurrency(itbisAmount)}</span>
                     </div>
+                    {propinaLegal > 0 && (
+                        <div className="flex justify-between">
+                            <span className="text-muted-foreground">Propina legal (10 %)</span>
+                            <span>{formatCurrency(propinaLegal)}</span>
+                        </div>
+                    )}
                     <Separator className="my-2" />
                     <div className="flex justify-between font-bold text-lg">
                         <span>Total</span>

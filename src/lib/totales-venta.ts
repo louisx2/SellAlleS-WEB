@@ -106,3 +106,55 @@ export function totalesConPropina(
   const total = (Math.round(antesDePropina * 100) + Math.round(propinaLegal * 100)) / 100;
   return { subtotal, itbisAmount, propinaLegal, total };
 }
+
+/** Una línea del carrito: el precio cobrado por la cantidad, y si lleva ITBIS. */
+export interface LineaDelCarrito {
+  bruto: number;
+  itbis: boolean;
+}
+
+export interface AjustesDelCarrito {
+  itbisIncluido: boolean;
+  /** Propina legal del pedido que se cobra (`Cart.propinaLegal`); sin ella, una venta normal. */
+  propina?: { incluida: boolean };
+}
+
+// El 10 % incluido no se puede desglosar sin ITBIS incluido. Pasa con un carrito
+// guardado mientras carga la sucursal, o si se abre en otra: se calcula sin propina
+// en vez de romper la pantalla, y la base rechaza la venta del pedido
+// (restaurante_vincular_venta).
+const llevaPropina = (a: AjustesDelCarrito) => !!a.propina && (a.itbisIncluido || !a.propina.incluida);
+
+/** Los totales que muestra el carrito del POS. Sin propina van sin redondear a
+ *  centavos (los redondea `totalesDeCobro`), como siempre. */
+export function totalesDelCarrito(lineas: LineaDelCarrito[], a: AjustesDelCarrito): TotalesConPropina {
+  if (llevaPropina(a)) {
+    return totalesConPropina(lineas, { itbisIncluido: a.itbisIncluido, propinaIncluida: a.propina!.incluida });
+  }
+  // Mismo redondeo que `round2` de utils.ts: es el de las ventas ya guardadas y el
+  // que repite el e-CF (armar.ts).
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const brutoTotal = lineas.reduce((s, l) => s + l.bruto, 0);
+  const brutoGravado = lineas.reduce((s, l) => (l.itbis ? s + l.bruto : s), 0);
+  // ITBIS incluido: el impuesto vive dentro del precio (base = precio / 1.18) y el
+  // total no cambia. Excluido: el impuesto se suma encima del precio.
+  const itbisAmount = a.itbisIncluido
+    ? round2((brutoGravado * ITBIS_TASA) / (1 + ITBIS_TASA))
+    : round2(brutoGravado * ITBIS_TASA);
+  return {
+    subtotal: a.itbisIncluido ? round2(brutoTotal - itbisAmount) : brutoTotal,
+    itbisAmount,
+    propinaLegal: 0,
+    total: a.itbisIncluido ? brutoTotal : brutoTotal + itbisAmount,
+  };
+}
+
+/** Lo que se cobra y se guarda en la venta, a centavos. Exenta de ITBIS (E44/B14), la
+ *  propina se calcula igual sobre la base: el 10 % es del consumo, no del impuesto. */
+export function totalesDeCobro(lineas: LineaDelCarrito[], a: AjustesDelCarrito, exenta: boolean): TotalesConPropina {
+  if (llevaPropina(a)) {
+    return totalesDelCarrito(exenta ? lineas.map((l) => ({ ...l, itbis: false })) : lineas, a);
+  }
+  const carrito = totalesDelCarrito(lineas, a);
+  return { ...totalesDeLaVenta({ ...carrito, itbisIncluded: a.itbisIncluido }, exenta), propinaLegal: 0 };
+}

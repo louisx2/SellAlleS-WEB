@@ -88,6 +88,7 @@ export function CartDisplay() {
     subtotal,
     itbisAmount,
     itbisIncluded,
+    propinaLegal,
     total,
     totalDiscount,
     updateQuantity,
@@ -400,6 +401,12 @@ export function CartDisplay() {
                 <span>{itbisIncluded ? 'ITBIS incluido (18%)' : 'ITBIS (18%)'}</span>
                 <span>{formatCurrency(itbisAmount)}</span>
               </div>
+              {propinaLegal > 0 && (
+                <div className="flex justify-between">
+                  <span>Propina legal (10 %)</span>
+                  <span>{formatCurrency(propinaLegal)}</span>
+                </div>
+              )}
               <div className="flex justify-between font-bold text-lg mt-1">
                 <span>Total</span>
                 <span>{formatCurrency(total)}</span>

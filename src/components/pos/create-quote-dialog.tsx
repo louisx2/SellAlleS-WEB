@@ -23,7 +23,8 @@ interface CreateQuoteDialogProps {
 // Guarda el carrito activo como cotización (estado pendiente) y lo limpia.
 export function CreateQuoteDialog({ isOpen, onOpenChange }: CreateQuoteDialogProps) {
   const { toast } = useToast();
-  const { activeCart, subtotal, itbisAmount, total, clearCart } = useCart();
+  const { activeCart, totalesSinPropina, clearCart } = useCart();
+  const { subtotal, itbisAmount, total } = totalesSinPropina;
   const { addQuote } = useQuotes();
   const { appUser } = useAuth();
 
