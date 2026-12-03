@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { reinicioAlCambiarCliente, cuponAlCambiarCliente } from '../../src/lib/checkout-reinicio.ts';
+import { reinicioAlCambiarCliente, cuponAlCambiarCliente, montoAlCambiarTotal } from '../../src/lib/checkout-reinicio.ts';
 
 test('cerrado no reinicia nada (y la marca se descarta)', () => {
   assert.equal(reinicioAlCambiarCliente(false, 'c1', 'c1'), 'ninguno');
@@ -20,6 +20,26 @@ test('al abrir, o con otro cliente que no puso "Usar", reinicia todo como siempr
   assert.equal(reinicioAlCambiarCliente(true, null, 'c1'), 'completo');
   assert.equal(reinicioAlCambiarCliente(true, 'c1', 'c2'), 'completo');
   assert.equal(reinicioAlCambiarCliente(true, 'c1', undefined), 'completo');
+});
+
+// Pedido con propina: elegir régimen especial a mano cambia el total (448 → 385) sin
+// reiniciar el diálogo; solo se ajusta el monto.
+test('montoAlCambiarTotal: en efectivo el monto sin tocar sigue al total; el tecleado se respeta', () => {
+  assert.equal(montoAlCambiarTotal('cash', 448, 448, 385), 385);
+  assert.equal(montoAlCambiarTotal('cash', '448', 448, 385), 385);
+  assert.equal(montoAlCambiarTotal('cash', '500', 448, 385), '500');
+  assert.equal(montoAlCambiarTotal('cash', '', 448, 385), '');
+});
+
+test('montoAlCambiarTotal: tarjeta, transferencia y financiado pagan el total nuevo', () => {
+  for (const metodo of ['card', 'transfer', 'financing']) {
+    assert.equal(montoAlCambiarTotal(metodo, 448, 448, 385), 385, metodo);
+  }
+});
+
+test('montoAlCambiarTotal: a crédito el abono inicial no se toca', () => {
+  assert.equal(montoAlCambiarTotal('credit', '100', 448, 385), '100');
+  assert.equal(montoAlCambiarTotal('credit', 0, 448, 385), 0);
 });
 
 test('cuponAlCambiarCliente: el mismo cliente (se le acaba de guardar el RNC) conserva el cupón', () => {

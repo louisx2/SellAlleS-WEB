@@ -9,7 +9,7 @@ import {
 } from '@/lib/presentations';
 import { buildQuickCartItem, quickUnitPrice, type QuickItemInput } from '@/lib/quick-sales';
 import { cuponAlCambiarCliente } from '@/lib/checkout-reinicio';
-import { ventaExentaDeItbis, totalesDelCarrito, totalesDeCobro } from '@/lib/totales-venta';
+import { ventaExentaDeItbis, totalesDelCarrito, totalesDeCobro, propinaSinDesglosar } from '@/lib/totales-venta';
 import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
 import { create, useStore } from 'zustand';
@@ -605,6 +605,10 @@ export const useCart = () => {
   // Lo que se cobra y se guarda. El cobro (checkout-dialog) lo muestra y createSale lo
   // graba con esta misma función.
   const calcularCobro = (exenta: boolean) => totalesDeCobro(lineas, ajustes, exenta);
+  // Con esto no se cobra: el total en pantalla no es el del pedido.
+  const bloqueoDelCobro = propinaSinDesglosar(ajustes)
+    ? 'No se pudo leer la configuración de la sucursal. Recarga la página.'
+    : undefined;
   // Una cotización no lleva propina: al cobrarla es una venta sin pedido.
   const totalesSinPropina = totalesDelCarrito(lineas, { itbisIncluido: itbisIncluded });
 
@@ -642,6 +646,7 @@ export const useCart = () => {
     sellerId?: string;
   }): Omit<Sale, 'id'> & { id: string } => {
     if (!activeCart) throw new Error("No active cart to create sale from");
+    if (bloqueoDelCobro) throw new Error(bloqueoDelCobro);
 
     const { paymentMethod, branchId, amountPaid, paymentReference, downPaymentMethod, downPaymentReference, financingDetails, notes } = options;
 
@@ -722,6 +727,7 @@ export const useCart = () => {
     propinaLegal,
     total,
     calcularCobro,
+    bloqueoDelCobro,
     totalesSinPropina,
     totalItems,
     totalLines,

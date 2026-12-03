@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { totalesDelCarrito, totalesDeCobro, totalesDeLaVenta } from '../../src/lib/totales-venta.ts';
+import { totalesDelCarrito, totalesDeCobro, totalesDeLaVenta, propinaSinDesglosar } from '../../src/lib/totales-venta.ts';
 
 // El cálculo del carrito tal como estaba en cart-provider.tsx antes de la propina.
 function carritoDeAntes(lineas, itbisIncluded) {
@@ -27,6 +27,7 @@ const CARRITOS = {
   'cantidades decimales': [{ bruto: 2.375 * 47.5, itbis: true }, { bruto: 1.7 * 33.33, itbis: false }],
   'medio centavo': [{ bruto: 1.005, itbis: false }, { bruto: 8.325, itbis: true }],
   'precio cero': [{ bruto: 0, itbis: true }],
+  'precio dañado': [{ bruto: NaN, itbis: true }, { bruto: 100, itbis: false }],
 };
 
 test('sin propina el carrito muestra exactamente los totales de siempre', () => {
@@ -85,8 +86,15 @@ test('exenta de ITBIS (E44) con propina: el 10 % va sobre la base', () => {
 });
 
 // Un carrito guardado con el 10 % incluido se abre antes de que cargue la sucursal (o
-// en otra sucursal): la pantalla no puede romperse. Va sin propina, y la base rechaza
-// la venta del pedido («vuelve a abrir el cobro desde Pedidos»).
+// en otra sucursal): la pantalla no puede romperse. Se calcula sin propina y el cobro
+// se bloquea, porque ese total no es el del pedido.
+test('propinaSinDesglosar: solo el 10 % incluido sin ITBIS incluido bloquea el cobro', () => {
+  assert.equal(propinaSinDesglosar({ itbisIncluido: false, propina: { incluida: true } }), true);
+  assert.equal(propinaSinDesglosar({ itbisIncluido: true, propina: { incluida: true } }), false);
+  assert.equal(propinaSinDesglosar({ itbisIncluido: false, propina: { incluida: false } }), false);
+  assert.equal(propinaSinDesglosar({ itbisIncluido: false }), false);
+});
+
 test('10 % incluido sin ITBIS incluido en la sucursal: no lanza, se calcula sin propina', () => {
   const lineas = [{ bruto: 448, itbis: true }];
   const ajustes = { itbisIncluido: false, propina: { incluida: true } };

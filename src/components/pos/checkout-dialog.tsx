@@ -40,7 +40,7 @@ import { supabase } from '@/lib/supabase/client';
 import { esEcf, ecfFaltaRncCliente, cantidadExcedeDecimalesEcf, redondearCantidadEcf } from '@/lib/ecf';
 import { ventaExentaDeItbis } from '@/lib/totales-venta';
 import { RncDelComprador } from './rnc-del-comprador';
-import { reinicioAlCambiarCliente } from '@/lib/checkout-reinicio';
+import { reinicioAlCambiarCliente, montoAlCambiarTotal } from '@/lib/checkout-reinicio';
 import { Loader2 } from 'lucide-react';
 import { useVendedores } from '@/hooks/use-vendedores';
 import { SelectorVendedor } from './selector-vendedor';
@@ -55,7 +55,7 @@ interface CheckoutDialogProps {
 
 export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: CheckoutDialogProps) {
   const {
-    activeCart, calcularCobro, itbisIncluded,
+    activeCart, calcularCobro, bloqueoDelCobro, itbisIncluded,
     totalDiscount, createSale, completeSale, setSelectedCustomer, updateQuantity,
   } = useCart();
   const { reload: reloadProducts } = useProducts();
@@ -156,6 +156,11 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   // ya incluye la propina legal si el carrito es un pedido que la lleva.
   const ventaExenta = ventaExentaDeItbis(conComprobante, ncfType);
   const { total, subtotal, itbisAmount, propinaLegal } = calcularCobro(ventaExenta);
+  // El total que reinicia el diálogo al cambiar. En un pedido con propina es el de la
+  // venta sin exención: elegir régimen especial a mano cambia lo que se cobra, pero no
+  // puede borrar lo que el cajero ya eligió (el tipo, el pago). Sin propina es `total`.
+  const conPropina = !!activeCart?.propinaLegal;
+  const totalDelReinicio = conPropina ? calcularCobro(false).total : total;
   // Con e-CF la DGII acepta 2 decimales en la cantidad: con 2.375 lb el
   // documento no sale y el e-NCF se pierde. Se frena el cobro y se ofrece redondear.
   const lineasConDecimalesDeMas = ecfActiva
@@ -206,7 +211,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
       setNcfRequested(false);
       setNcfType(activeCart?.selectedCustomer?.ncfType ?? 'consumer');
     }
-  }, [isOpen, total, cashBlocked, activeCart?.selectedCustomer?.ncfType, activeCart?.selectedCustomer?.id]);
+  }, [isOpen, totalDelReinicio, cashBlocked, activeCart?.selectedCustomer?.ncfType, activeCart?.selectedCustomer?.id]);
 
   // El tipo por defecto es el del cliente, pero solo si hay secuencia para él;
   // si no, el primero que sí se pueda emitir.
@@ -236,8 +241,18 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
       setAmountPaid(total);
       setChange(0);
     }
-  }, [total, paymentMethod]);
-  
+  }, [totalDelReinicio, paymentMethod]);
+
+  // Pedido con propina: el monto sigue al total cuando solo cambió la exención. Va
+  // después de los dos efectos de arriba y parte del valor que ellos dejaron (por eso
+  // la función), así que un reinicio completo en el mismo cambio manda.
+  const totalAnterior = useRef(total);
+  useEffect(() => {
+    const anterior = totalAnterior.current;
+    totalAnterior.current = total;
+    if (conPropina) setAmountPaid((monto) => montoAlCambiarTotal(paymentMethod, monto, anterior, total));
+  }, [total]);
+
   useEffect(() => {
     if (paymentMethod === 'cash') {
        const paid = Number(amountPaid);
@@ -296,25 +311,27 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
       ? `${selectedDownPaymentBank} - Ref: ${rawDownPaymentRef.trim()}`
       : rawDownPaymentRef.trim();
 
-    const sale = createSale({
-      paymentMethod: finalPaymentMethod,
-      branchId: appUser.branch,
-      amountPaid: downPaymentOverride !== undefined ? downPaymentOverride : Number(amountPaid),
-      paymentReference: finalPaymentReference || undefined,
-      downPaymentMethod: effectiveDownPaymentMethod,
-      downPaymentReference: finalDownPaymentReference || undefined,
-      financingDetails,
-      notes: saleNotes,
-      userName: appUser.name,
-      userEmail: appUser.email,
-      // Con e-CF siempre va el tipo, aunque la lista de secuencias no haya cargado
-      // o venga vacía: si no hay con qué emitirlo, el servidor lo dice con claridad.
-      ncfRequested: conComprobante,
-      ncfType: conComprobante ? ncfType : undefined,
-      sellerId: comisionesActivas && sellerId && sellerId !== appUser.id ? sellerId : undefined,
-    });
-
     try {
+      // Dentro del try: createSale rechaza un cobro bloqueado (bloqueoDelCobro) y el
+      // candado de arriba tiene que soltarse.
+      const sale = createSale({
+        paymentMethod: finalPaymentMethod,
+        branchId: appUser.branch,
+        amountPaid: downPaymentOverride !== undefined ? downPaymentOverride : Number(amountPaid),
+        paymentReference: finalPaymentReference || undefined,
+        downPaymentMethod: effectiveDownPaymentMethod,
+        downPaymentReference: finalDownPaymentReference || undefined,
+        financingDetails,
+        notes: saleNotes,
+        userName: appUser.name,
+        userEmail: appUser.email,
+        // Con e-CF siempre va el tipo, aunque la lista de secuencias no haya cargado
+        // o venga vacía: si no hay con qué emitirlo, el servidor lo dice con claridad.
+        ncfRequested: conComprobante,
+        ncfType: conComprobante ? ncfType : undefined,
+        sellerId: comisionesActivas && sellerId && sellerId !== appUser.id ? sellerId : undefined,
+      });
+
       // Guardar primero en la base; si falla, el carrito queda intacto.
       // Los triggers de la base validan el límite de crédito, generan las
       // cuotas y actualizan el balance del cliente en la misma transacción.
@@ -842,6 +859,9 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
                         <span>Total</span>
                         <span>{formatCurrency(total)}</span>
                     </div>
+                    {bloqueoDelCobro && (
+                        <p className="text-xs text-destructive">{bloqueoDelCobro}</p>
+                    )}
                 </div>
             </div>
         </div>
@@ -850,7 +870,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
           <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={guardandoVenta}>
             Cancelar
           </Button>
-          <Button type="button" onClick={confirmButtonAction} disabled={guardandoVenta || isCashPaymentInvalid || isCashBlocked || isRefPaymentInvalid || isCreditPaymentInvalid || isCreditAmountInvalid || isOverCreditLimit || isDownPaymentCashBlocked || isDownPaymentRefInvalid || ecfSinRncCliente || lineasConDecimalesDeMas.length > 0}>
+          <Button type="button" onClick={confirmButtonAction} disabled={guardandoVenta || !!bloqueoDelCobro || isCashPaymentInvalid || isCashBlocked || isRefPaymentInvalid || isCreditPaymentInvalid || isCreditAmountInvalid || isOverCreditLimit || isDownPaymentCashBlocked || isDownPaymentRefInvalid || ecfSinRncCliente || lineasConDecimalesDeMas.length > 0}>
             {guardandoVenta ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
