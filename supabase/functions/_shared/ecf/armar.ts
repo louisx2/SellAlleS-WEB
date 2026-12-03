@@ -190,15 +190,26 @@ const propinaEnLinea = () => ({
   TablaImpuestoAdicional: { ImpuestoAdicional: [{ TipoImpuesto: PROPINA_TIPO_IMPUESTO }] },
 });
 
+/**
+ * Los montos de la propina van como TEXTO con 2 decimales exactos ("25.00",
+ * "12.50"), no como número. En TesteCF (2-dic-2026) la DGII respondió 500 cada vez
+ * que MontoImpuestoAdicional/OtrosImpuestosAdicionales salían enteros en el JSON
+ * (25, 65: E320000000012, 14, 15 y 16) y aceptó los que traían centavos (12.5, 82.03:
+ * E320000000013, E320000000017 y la nota E340000000008). Los demás montos enteros
+ * (MontoTotal 320, TotalITBIS 45) pasan bien como número. Se parte de centavos
+ * enteros para que el ruido de coma flotante no deje 3 decimales; -0 sale "0.00".
+ */
+export const montoTexto = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
+
 /** Lo que suman los Totales, entre TotalITBIS1 y MontoTotal. */
 const propinaEnTotales = (propina: number) => ({
-  MontoImpuestoAdicional: propina,
+  MontoImpuestoAdicional: montoTexto(propina),
   ImpuestosAdicionales: {
     ImpuestoAdicional: [
       {
         TipoImpuesto: PROPINA_TIPO_IMPUESTO,
         TasaImpuestoAdicional: Math.round(PROPINA_TASA * 100),
-        OtrosImpuestosAdicionales: propina,
+        OtrosImpuestosAdicionales: montoTexto(propina),
       },
     ],
   },
@@ -338,7 +349,8 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
       NombreItem: (l.nombre.trim() || 'Artículo').slice(0, MAX_NOMBRE_ITEM),
       IndicadorBienoServicio: l.servicio ? 2 : 1,
       CantidadItem: l.cantidad,
-      // Con ITBIS incluido el precio y el monto de la línea ya traen el impuesto.
+      // Con ITBIS incluido, o con propina, el precio y el monto de la línea gravada
+      // traen el impuesto (IndicadorMontoGravado 1); la propina nunca va en la línea.
       PrecioUnitarioItem: conPropina ? round4(enLinea(l.precio)) : l.precio,
     };
     if (conPropina) Object.assign(item, propinaEnLinea());
@@ -422,7 +434,8 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
   const idDoc: Record<string, unknown> = { TipoeCF: d.tipo, eNCF: d.encf };
   if (llevaVencimiento && vencimiento) idDoc.FechaVencimientoSecuencia = aFechaDgii(vencimiento);
   if (d.tipo === 34 && referencia) idDoc.IndicadorNotaCredito = referencia.masDe30Dias ? 1 : 0;
-  // Sin líneas gravadas no hay precio al que "incluirle" el ITBIS. El E44 no
+  // Sin propina y sin líneas gravadas no hay precio al que "incluirle" el ITBIS
+  // (va en 0; con propina va en 1 aunque sean todas exentas, ver abajo). El E44 no
   // lleva el campo: su esquema no lo admite y la DGII lo rechaza (código 3,
   // "invalid child element 'IndicadorMontoGravado'", E440000000002 de la demo).
   // Con propina va SIEMPRE en 1 (las líneas gravadas llevan su ITBIS): con 0 la

@@ -1225,7 +1225,7 @@ test('datosEcf: la nota que anula la venta lleva la propina de la venta', () => 
   assert.equal(d.totalGuardado, 448);
   const armado = armarEcf(d);
   assert.equal(armado.ok, true, armado.ok ? '' : armado.error);
-  assert.equal(armado.json.ECF.Encabezado.Totales.MontoImpuestoAdicional, 35);
+  assert.equal(armado.json.ECF.Encabezado.Totales.MontoImpuestoAdicional, '35.00');
   assert.equal(armado.json.ECF.Encabezado.Totales.MontoTotal, 448);
 });
 
@@ -1285,7 +1285,7 @@ test('ventaDesdeFila: con la columna, la propina pasa como número (PostgREST la
   assert.equal(d.propinaLegal, 35);
   const armado = armarEcf(d);
   assert.equal(armado.ok, true, armado.ok ? '' : armado.error);
-  assert.equal(armado.json.ECF.Encabezado.Totales.MontoImpuestoAdicional, 35);
+  assert.equal(armado.json.ECF.Encabezado.Totales.MontoImpuestoAdicional, '35.00');
   // Con la columna en 0 (la venta normal después de la migración), el e-CF de siempre.
   const cero = ventaDesdeFila({ ...FILA_SIN_PROPINA, propina_legal: '0.00' });
   assert.equal(cero.propina_legal, 0);
