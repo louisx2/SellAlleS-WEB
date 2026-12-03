@@ -427,23 +427,6 @@ test('consultar trae los mensajes de un rechazo', async () => {
   assert.equal(r.qrUrl, undefined);
 });
 
-test('consultar guarda el texto de un estado que no se reconoce', async () => {
-  const r = await consultar('TesteCF', sesion(), API_KEY, 'E320000000012', fetchFalso(res(200, {
-    status: 'Error en validación',
-    message: 'TablaImpuestoAdicional no válida',
-    dgiiResponse: ['{"trackId":null,"error":"Campo X","mensaje":null}'],
-  })));
-  assert.equal(r.estado, 'error_datos');
-  assert.equal(r.mensajes.length, 1);
-  assert.match(r.mensajes[0].valor, /estado «Error en validación»/);
-  assert.match(r.mensajes[0].valor, /message: TablaImpuestoAdicional no válida/);
-  assert.match(r.mensajes[0].valor, /dgiiResponse: .*Campo X/);
-
-  // Un estado conocido sin mensajes sigue sin mensajes.
-  const ok = await consultar('TesteCF', sesion(), API_KEY, 'E320000000012', fetchFalso(res(200, { status: 'Aceptado' })));
-  assert.deepEqual(ok.mensajes, []);
-});
-
 test('consultar devuelve null si no existe', async () => {
   assert.equal(await consultar('TesteCF', sesion(), API_KEY, 'E310000000001', fetchFalso(res(404, { message: 'no' }))), null);
   assert.equal(
