@@ -5,9 +5,24 @@ import {
   defaultRestaurantSettings, rowToProduct, rowToRestaurantOrder, rowToRestaurantSettings,
 } from '@/lib/supabase/mappers';
 import { propinaAplica } from '@/lib/restaurante';
-import { totalesConPropina } from '@/lib/totales-venta';
-import { openRestaurantCart } from '@/context/cart-provider';
-import type { Cart, CartItem } from '@/lib/types';
+import { totalesConPropina, totalesDeCobro, type AjustesDelCarrito, type TotalesConPropina } from '@/lib/totales-venta';
+import { lineaDeTotales, openRestaurantCart } from '@/context/cart-provider';
+import type { Cart, CartItem, PrecioDeLista, RestaurantOrderItem } from '@/lib/types';
+
+/** El precio del plato (con lo que suman las opciones) manda sobre el de lista. */
+const precioDelPedido = (unitPrice: number, producto: PrecioDeLista) =>
+  (unitPrice !== producto.price ? { customPrice: unitPrice } : {});
+
+/** Lo que se va a cobrar por un pedido, al centavo: las líneas con las que
+ *  `abrirCobroDelPedido` abre el carrito, pasadas por la cuenta del carrito. Los platos
+ *  se leen con `PLATO_CON_PRECIO`; `ajustes` sale de `ajustesDeLaCuenta`. */
+export function totalesDelPedido(items: RestaurantOrderItem[], ajustes: AjustesDelCarrito): TotalesConPropina {
+  const lineas = items.filter((i) => i.status !== 'void').map((i) => {
+    const producto = i.product ?? { price: i.unitPrice, itbis: false };
+    return lineaDeTotales({ product: producto, quantity: i.quantity, ...precioDelPedido(i.unitPrice, producto) });
+  });
+  return totalesDeCobro(lineas, ajustes, false);
+}
 
 export type CobroResult = { ok: true } | { ok: false; error: string };
 
@@ -69,8 +84,7 @@ export async function abrirCobroDelPedido(orderId: string): Promise<CobroResult>
       // El nombre del plato lleva las opciones elegidas: «Plato del día (Moro, Chivo)».
       product: { ...producto, name: plato.name },
       quantity: Number(plato.quantity),
-      // El precio del plato (con lo que suman las opciones) manda sobre el de lista.
-      ...(unitPrice !== producto.price ? { customPrice: unitPrice } : {}),
+      ...precioDelPedido(unitPrice, producto),
       restaurantItemId: plato.id,
     };
   });

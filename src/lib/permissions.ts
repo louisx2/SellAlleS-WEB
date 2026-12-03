@@ -43,6 +43,7 @@ export const PERMISSION_RESOURCES: { key: PermissionResource; label: string; act
   { key: 'cobranza-cuadre', label: 'Motopréstamos: recibir la entrega de los cobradores', actions: ['view', 'create'] },
   { key: 'restaurant', label: 'Restaurante: pedidos', actions: ['view', 'create', 'edit'] },
   { key: 'restaurant-void', label: 'Restaurante: anular platos ya enviados a cocina', actions: ['edit'] },
+  { key: 'restaurant-tip', label: 'Restaurante: quitar el 10 % de ley', actions: ['edit'] },
   { key: 'restaurant-kitchen', label: 'Restaurante: pantalla de cocina', actions: ['view', 'edit'] },
   { key: 'restaurant-config', label: 'Restaurante: configuración', actions: ['view', 'edit'] },
 ];
@@ -81,6 +82,7 @@ export const RESOURCE_MODULE: Partial<Record<PermissionResource, ModuleKey>> = {
   'cobranza-cuadre': 'motoprestamos',
   restaurant: 'restaurant',
   'restaurant-void': 'restaurant',
+  'restaurant-tip': 'restaurant',
   'restaurant-kitchen': 'restaurant',
   'restaurant-config': 'restaurant',
 };

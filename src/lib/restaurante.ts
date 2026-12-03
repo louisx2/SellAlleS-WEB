@@ -5,6 +5,7 @@ import type {
   ChosenOption, OptionGroup, RestaurantItemStatus, RestaurantOrder, RestaurantOrderItem,
   RestaurantOrderType, RestaurantSettings,
 } from './types';
+import type { AjustesDelCarrito } from './totales-venta';
 
 export const ORDER_TYPE_LABEL: Record<RestaurantOrderType, string> = {
   table: 'Mesa',
@@ -148,4 +149,47 @@ export function propinaAplica(
   o: Pick<RestaurantOrder, 'orderType' | 'tipWaived'>,
 ): boolean {
   return s.tipEnabled && !o.tipWaived && s.tipOrderTypes.includes(o.orderType);
+}
+
+/** Cómo se calcula la cuenta del pedido: para `totalesDeCobro` y `propinaSinDesglosar`,
+ *  los mismos ajustes con los que el carrito del POS lo va a cobrar. */
+export function ajustesDeLaCuenta(
+  s: Pick<RestaurantSettings, 'tipEnabled' | 'tipOrderTypes' | 'tipIncluded'>,
+  o: Pick<RestaurantOrder, 'orderType' | 'tipWaived'>,
+  itbisIncluido: boolean,
+): AjustesDelCarrito {
+  return { itbisIncluido, ...(propinaAplica(s, o) ? { propina: { incluida: s.tipIncluded } } : {}) };
+}
+
+/** Qué se puede hacer con el 10 % de este pedido (aparte del permiso): quitarlo, volver
+ *  a ponerlo, o nada si el pedido no lo lleva o ya está cerrado. */
+export function accionDePropina(
+  s: Pick<RestaurantSettings, 'tipEnabled' | 'tipOrderTypes'>,
+  o: Pick<RestaurantOrder, 'status' | 'orderType' | 'tipWaived'>,
+): 'quitar' | 'poner' | null {
+  if (o.status !== 'open' || !propinaAplica(s, { orderType: o.orderType, tipWaived: false })) return null;
+  return o.tipWaived ? 'poner' : 'quitar';
+}
+
+type AjustesDePropina = Pick<RestaurantSettings, 'tipEnabled' | 'tipOrderTypes' | 'tipIncluded'>;
+
+/** Los ajustes del 10 % tal como se guardan, o lo que falta para guardarlos.
+ *  `itbisIncluido` undefined = todavía no se sabe cómo trabaja la sucursal. */
+export function propinaAGuardar(
+  p: AjustesDePropina,
+  tiposPermitidos: RestaurantOrderType[],
+  itbisIncluido: boolean | undefined,
+): { ok: true; data: AjustesDePropina } | { ok: false; error: string } {
+  if (p.tipEnabled && !p.tipOrderTypes.some((t) => tiposPermitidos.includes(t))) {
+    return { ok: false, error: 'Elige en qué tipos de pedido se cobra el 10 % de ley.' };
+  }
+  return {
+    ok: true,
+    data: {
+      tipEnabled: p.tipEnabled,
+      // La base no acepta la lista vacía, tampoco con el 10 % apagado.
+      tipOrderTypes: p.tipOrderTypes.length > 0 ? p.tipOrderTypes : ['table'],
+      tipIncluded: p.tipIncluded && itbisIncluido !== false,
+    },
+  };
 }

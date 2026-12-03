@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import {
   fechaDeNegocio, precioDelPlato, nombreDelPlato, validarEleccion, estacionesDelPlato,
   colorDelTiempo, pedidoActivo, estadoDeLaMesa, ORDER_TYPE_LABEL, ITEM_STATUS_LABEL,
-  propinaAplica,
+  propinaAplica, ajustesDeLaCuenta, accionDePropina, propinaAGuardar,
 } from '../../src/lib/restaurante.ts';
+import { propinaSinDesglosar, totalesDeCobro } from '../../src/lib/totales-venta.ts';
 
 test('propinaAplica', () => {
   const s = { tipEnabled: true, tipOrderTypes: ['table'] };
@@ -15,6 +16,64 @@ test('propinaAplica', () => {
   assert.equal(propinaAplica(s, { orderType: 'counter', tipWaived: false }), false);
   assert.equal(propinaAplica(s, { orderType: 'table', tipWaived: true }), false);
   assert.equal(propinaAplica({ ...s, tipEnabled: false }, { orderType: 'table', tipWaived: false }), false);
+});
+
+test('la cuenta del pedido: ITBIS siempre, y el 10 % solo si aplica', () => {
+  const lineas = [{ bruto: 350, itbis: true }, { bruto: 100, itbis: false }];
+  const mesa = { orderType: 'table', tipWaived: false };
+  const cuenta = (s, o, itbisIncluido) => totalesDeCobro(lineas, ajustesDeLaCuenta(s, o, itbisIncluido), false);
+  const apagada = { tipEnabled: false, tipOrderTypes: ['table'], tipIncluded: false };
+  const aparte = { ...apagada, tipEnabled: true };
+
+  assert.deepEqual(cuenta(apagada, mesa, false), { subtotal: 450, itbisAmount: 63, propinaLegal: 0, total: 513 });
+  assert.deepEqual(cuenta(apagada, mesa, true), { subtotal: 396.61, itbisAmount: 53.39, propinaLegal: 0, total: 450 });
+  assert.deepEqual(cuenta(aparte, mesa, false), { subtotal: 450, itbisAmount: 63, propinaLegal: 45, total: 558 });
+  assert.deepEqual(cuenta(aparte, { ...mesa, tipWaived: true }, false), cuenta(apagada, mesa, false));
+  assert.deepEqual(cuenta(aparte, { ...mesa, orderType: 'counter' }, false), cuenta(apagada, mesa, false));
+});
+
+test('10 % incluido sin precios con ITBIS incluido: la cuenta sale sin propina y se avisa', () => {
+  const s = { tipEnabled: true, tipOrderTypes: ['table'], tipIncluded: true };
+  const mesa = { orderType: 'table', tipWaived: false };
+  const lineas = [{ bruto: 448, itbis: true }];
+  const mala = ajustesDeLaCuenta(s, mesa, false);
+  assert.equal(propinaSinDesglosar(mala), true);
+  assert.deepEqual(totalesDeCobro(lineas, mala, false), { subtotal: 448, itbisAmount: 80.64, propinaLegal: 0, total: 528.64 });
+  const buena = ajustesDeLaCuenta(s, mesa, true);
+  assert.equal(propinaSinDesglosar(buena), false);
+  assert.deepEqual(totalesDeCobro(lineas, buena, false), { subtotal: 350, itbisAmount: 63, propinaLegal: 35, total: 448 });
+  // Sin el 10 % en este pedido no hay nada que arreglar para cobrarlo.
+  assert.equal(propinaSinDesglosar(ajustesDeLaCuenta(s, { ...mesa, tipWaived: true }, false)), false);
+});
+
+test('quitar o poner el 10 %: solo en pedidos abiertos que lo llevan', () => {
+  const s = { tipEnabled: true, tipOrderTypes: ['table'] };
+  const o = { status: 'open', orderType: 'table', tipWaived: false };
+  assert.equal(accionDePropina(s, o), 'quitar');
+  assert.equal(accionDePropina(s, { ...o, tipWaived: true }), 'poner');
+  assert.equal(accionDePropina(s, { ...o, orderType: 'takeout' }), null);
+  assert.equal(accionDePropina({ ...s, tipEnabled: false }, { ...o, tipWaived: true }), null);
+  for (const status of ['paid', 'cancelled']) assert.equal(accionDePropina(s, { ...o, status }), null);
+});
+
+test('guardar el 10 %: exige un tipo de pedido de los que usa la sucursal', () => {
+  const p = { tipEnabled: true, tipOrderTypes: ['table'], tipIncluded: false };
+  const falta = { ok: false, error: 'Elige en qué tipos de pedido se cobra el 10 % de ley.' };
+  assert.deepEqual(propinaAGuardar(p, ['table', 'counter'], false), { ok: true, data: p });
+  assert.deepEqual(propinaAGuardar({ ...p, tipOrderTypes: [] }, ['table'], false), falta);
+  // «Mesa» viene marcada de fábrica: en una sucursal sin mesas no se cobraría nunca.
+  assert.deepEqual(propinaAGuardar(p, ['counter', 'takeout'], false), falta);
+  // Apagado no se exige nada, pero la base no acepta la lista vacía.
+  assert.deepEqual(propinaAGuardar({ ...p, tipEnabled: false, tipOrderTypes: [] }, ['counter'], false),
+    { ok: true, data: { ...p, tipEnabled: false, tipOrderTypes: ['table'] } });
+});
+
+test('guardar el 10 % incluido: solo con precios que ya traen el ITBIS', () => {
+  const p = { tipEnabled: true, tipOrderTypes: ['table'], tipIncluded: true };
+  assert.equal(propinaAGuardar(p, ['table'], true).data.tipIncluded, true);
+  assert.equal(propinaAGuardar(p, ['table'], false).data.tipIncluded, false);
+  // Sin saber aún cómo trabaja la sucursal, se queda como estaba.
+  assert.equal(propinaAGuardar(p, ['table'], undefined).data.tipIncluded, true);
 });
 
 const hoy = '2026-12-01';
@@ -102,6 +161,15 @@ test('el módulo Restaurante nace apagado y manda sus rutas', () => {
   assert.equal(moduleForRoute('/reports/camareros'), 'restaurant');
   assert.equal(moduleForRoute('/reports/platos-anulados'), 'restaurant');
   assert.equal(moduleForRoute('/reports/sales-summary'), 'reports');
+});
+
+// ── Permisos ─────────────────────────────────────────────────────────────────
+import { PERMISSION_RESOURCES, RESOURCE_MODULE, actionsFor } from '../../src/lib/permissions.ts';
+
+test('quitar el 10 % tiene su permiso, del módulo, con la acción que pide la base', () => {
+  assert.equal(PERMISSION_RESOURCES.find((r) => r.key === 'restaurant-tip')?.label, 'Restaurante: quitar el 10 % de ley');
+  assert.equal(RESOURCE_MODULE['restaurant-tip'], 'restaurant');
+  assert.deepEqual(actionsFor('restaurant-tip'), ['edit']);
 });
 
 // ── Reporte de camareros ─────────────────────────────────────────────────────

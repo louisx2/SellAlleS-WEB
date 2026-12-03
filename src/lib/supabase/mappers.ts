@@ -1340,10 +1340,17 @@ export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
     paidAt: r.paid_at ? new Date(r.paid_at) : undefined,
     saleId: venta?.id ?? undefined,
     saleCancelled: venta ? !!venta.cancelled_at : undefined,
+    saleTotals: venta?.total != null ? {
+      subtotal: Number(venta.subtotal), itbisAmount: Number(venta.itbis_amount),
+      propinaLegal: Number(venta.propina_legal ?? 0), total: Number(venta.total),
+    } : undefined,
     tipWaived: !!(r.tip_waived ?? false),
     tipWaivedReason: r.tip_waived_reason ?? undefined,
   };
 };
+
+/** El plato con lo de su producto que hace falta para calcular la cuenta (`PrecioDeLista`). */
+export const PLATO_CON_PRECIO = '*, products(price, itbis, wholesale_price, wholesale_min_quantity)';
 
 export const rowToRestaurantOrderItem = (r: any): RestaurantOrderItem => ({
   id: r.id,
@@ -1352,6 +1359,7 @@ export const rowToRestaurantOrderItem = (r: any): RestaurantOrderItem => ({
   name: r.name,
   quantity: Number(r.quantity),
   unitPrice: Number(r.unit_price),
+  product: r.products ? rowToProduct(r.products) : undefined,
   options: Array.isArray(r.options) ? r.options.map((o: any) => ({
     groupName: o.groupName, optionId: o.optionId, name: o.name,
     priceDelta: Number(o.priceDelta ?? 0), stationId: o.stationId ?? null,

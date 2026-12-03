@@ -298,7 +298,7 @@ export type PermissionResource =
   | 'suppliers' | 'company-profile' | 'users' | 'branches' | 'roles' | 'suscripcion'
   | 'service-types' | 'quick-sales' | 'services-all' | 'motos' | 'motos-config'
   | 'cobranza' | 'cobranza-all' | 'cobranza-cuadre'
-  | 'restaurant' | 'restaurant-void' | 'restaurant-kitchen' | 'restaurant-config';
+  | 'restaurant' | 'restaurant-void' | 'restaurant-tip' | 'restaurant-kitchen' | 'restaurant-config';
 
 // reports_visible: slugs de src/lib/permissions.ts#REPORT_ITEMS que este rol
 // puede ver dentro de "Reportes"; ausente = todos visibles.
@@ -322,6 +322,13 @@ export type ConsolidatedDashboardConfig = {
     companyIds: string[];
     branchesByCompany: Record<string, string[]>;
 };
+
+/** Lo del producto que hace falta para saber a cómo se cobra una línea. */
+export type PrecioDeLista = Pick<Product, 'price' | 'itbis' | 'wholesalePrice' | 'wholesaleMinQuantity'>;
+
+/** Una línea del carrito, o un plato de un pedido, con lo que hace falta para cobrarla. */
+export type LineaACobrar =
+  Pick<CartItem, 'quantity' | 'customPrice' | 'isQuick' | 'presentation'> & { product: PrecioDeLista };
 
 export type CartItem = {
   cartItemId: string; // Unique identifier for the item in the cart
@@ -1504,6 +1511,8 @@ export type RestaurantOrder = {
   paidAt?: Date;
   saleId?: string;
   saleCancelled?: boolean;
+  /** Lo que se cobró; solo si la consulta trae los montos de la venta. */
+  saleTotals?: { subtotal: number; itbisAmount: number; propinaLegal: number; total: number };
   /** El gerente quitó la propina de este pedido (con motivo). */
   tipWaived: boolean;
   tipWaivedReason?: string;
@@ -1516,6 +1525,8 @@ export type RestaurantOrderItem = {
   name: string;
   quantity: number;
   unitPrice: number;
+  /** Lo del producto que decide cómo se cobra el plato; solo si la consulta trae `products(...)`. */
+  product?: PrecioDeLista;
   options: ChosenOption[];
   note?: string;
   hold: boolean;

@@ -14,18 +14,21 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { useAuth } from '@/context/auth-provider';
+import { useBranches } from '@/context/branch-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
 import { useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
 import { supabase } from '@/lib/supabase/client';
-import { rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
+import { PLATO_CON_PRECIO, rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
-import { ORDER_TYPE_LABEL, fechaDeNegocio } from '@/lib/restaurante';
+import { ORDER_TYPE_LABEL, accionDePropina, ajustesDeLaCuenta, fechaDeNegocio } from '@/lib/restaurante';
 import {
-  agregarPlato, anularPlato, cambiarCamarero, cancelarPedido, entregar, enviarACocina, moverPedido, reabrirPedido,
+  agregarPlato, anularPlato, cambiarCamarero, cancelarPedido, entregar, enviarACocina, moverPedido, ponerPropina,
+  quitarPropina, reabrirPedido,
 } from '@/lib/restaurante-api';
+import { propinaSinDesglosar } from '@/lib/totales-venta';
 import { formatCurrency } from '@/lib/utils';
-import { abrirCobroDelPedido } from '@/components/restaurante/cobrar';
+import { abrirCobroDelPedido, totalesDelPedido } from '@/components/restaurante/cobrar';
 import { ElegirOpciones } from '@/components/restaurante/elegir-opciones';
 import { PlatoFila } from '@/components/restaurante/plato-fila';
 import { SELECT_CLASS } from '@/components/restaurante/nuevo-pedido-dialog';
@@ -43,6 +46,8 @@ export default function PedidoClient() {
   const canView = usePermission('restaurant', 'view');
   const canEdit = usePermission('restaurant', 'edit');
   const canVoidSent = usePermission('restaurant-void', 'edit');
+  const canTip = usePermission('restaurant-tip', 'edit');
+  const { branches } = useBranches();
 
   const [order, setOrder] = useState<RestaurantOrder | null>(null);
   const [items, setItems] = useState<RestaurantOrderItem[]>([]);
@@ -54,8 +59,10 @@ export default function PedidoClient() {
   const load = useCallback(async () => {
     if (!id) { setEstado('no-existe'); return; }
     const [o, it] = await Promise.all([
-      supabase.from('restaurant_orders').select('*, sales(id, created_at, cancelled_at)').eq('id', id).maybeSingle(),
-      supabase.from('restaurant_order_items').select('*').eq('order_id', id).order('created_at').order('id'),
+      supabase.from('restaurant_orders')
+        .select('*, sales(id, created_at, cancelled_at, subtotal, itbis_amount, propina_legal, total)')
+        .eq('id', id).maybeSingle(),
+      supabase.from('restaurant_order_items').select(PLATO_CON_PRECIO).eq('order_id', id).order('created_at').order('id'),
     ]);
     if (o.error || it.error) {
       // Con el pedido ya en pantalla se queda lo que había (la próxima recarga lo
@@ -133,7 +140,14 @@ export default function PedidoClient() {
   const puedeAgregar = puedeOperar && abierto;
 
   const vivos = items.filter((i) => i.status !== 'void');
-  const total = Math.round(vivos.reduce((s, i) => s + i.quantity * i.unitPrice, 0) * 100) / 100;
+  // La cuenta: ya cobrado, lo que dice la venta; si no, lo que va a cobrar el POS. Sale
+  // de la sucursal y de los ajustes: hasta tener los dos no se enseña un total a medias.
+  const itbisIncluido = branches.find((b) => b.id === branchId)?.itbisIncluded;
+  const ajustes = order && itbisIncluido !== undefined && config.settings.branchId === branchId
+    ? ajustesDeLaCuenta(config.settings, order, itbisIncluido)
+    : null;
+  const totales = (cobrado && order?.saleTotals) || (ajustes && totalesDelPedido(items, ajustes));
+  const accionPropina = order && canTip && mismaSucursal ? accionDePropina(config.settings, order) : null;
   const porEnviar = items.filter((i) => i.status === 'pending' && !i.hold);
   const retenidos = items.filter((i) => i.status === 'pending' && i.hold);
   const listos = items.filter((i) => i.status === 'ready');
@@ -275,6 +289,22 @@ export default function PedidoClient() {
     toast({ title: 'Camarero cambiado' });
   };
 
+  // Quitar el 10 % de ley (con motivo) o volver a ponerlo.
+  const [quitandoPropina, setQuitandoPropina] = useState(false);
+  const [motivoPropina, setMotivoPropina] = useState('');
+  const confirmarQuitarPropina = async () => {
+    if (!order || !motivoPropina.trim()) return;
+    const r = await correr(() => quitarPropina(order.id, motivoPropina.trim()), 'No se pudo quitar el 10 %');
+    if (!r) return;
+    setQuitandoPropina(false);
+    toast({ title: 'Este pedido ya no lleva el 10 %' });
+  };
+  const volverAPonerPropina = async () => {
+    if (!order) return;
+    const r = await correr(() => ponerPropina(order.id), 'No se pudo poner el 10 %');
+    if (r) toast({ title: 'Este pedido vuelve a llevar el 10 %' });
+  };
+
   // Cancelar el pedido entero.
   const [cancelando, setCancelando] = useState(false);
   const [motivoCancelar, setMotivoCancelar] = useState('');
@@ -328,14 +358,14 @@ export default function PedidoClient() {
         ? { t: 'Cobrado', c: 'bg-blue-100 text-blue-800' }
         : { t: 'Por cobrar', c: 'bg-amber-100 text-amber-800' };
 
-  const accionesSecundarias = puedeOperar && !cancelado && (
+  const accionesSecundarias = (puedeOperar || accionPropina) && !cancelado && (
     <div className="flex flex-wrap gap-2">
-      {((config.settings.usesTables && config.places.length > 0) || order.placeId) && (
+      {puedeOperar && ((config.settings.usesTables && config.places.length > 0) || order.placeId) && (
         <Button variant="outline" size="sm" disabled={busy} onClick={() => void abrirMover()}>
           {order.placeId ? 'Mover de mesa' : 'Poner en mesa'}
         </Button>
       )}
-      {abierto && (
+      {puedeOperar && abierto && (
         <Button
           variant="outline" size="sm" disabled={busy}
           onClick={() => { setNuevoCamarero(order.staffId ?? ''); setCambiandoCamarero(true); }}
@@ -343,7 +373,17 @@ export default function PedidoClient() {
           Cambiar camarero
         </Button>
       )}
-      {abierto && (!hayEnviados || canVoidSent) && (
+      {accionPropina === 'quitar' && (
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => { setMotivoPropina(''); setQuitandoPropina(true); }}>
+          Quitar el 10 %
+        </Button>
+      )}
+      {accionPropina === 'poner' && (
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => void volverAPonerPropina()}>
+          Poner el 10 %
+        </Button>
+      )}
+      {puedeOperar && abierto && (!hayEnviados || canVoidSent) && (
         <Button
           variant="outline" size="sm" className="text-destructive hover:text-destructive" disabled={busy}
           onClick={() => { setMotivoCancelar(''); setCancelando(true); }}
@@ -378,10 +418,41 @@ export default function PedidoClient() {
         )}
 
         <div className="sticky bottom-0 space-y-3 rounded-b-lg border-t bg-background p-3">
-          <div className="flex items-baseline justify-between">
-            <span className="text-sm text-muted-foreground">Total</span>
-            <span className="text-xl font-bold tabular-nums">{formatCurrency(total)}</span>
-          </div>
+          {totales ? (
+            <div className="space-y-0.5 text-sm text-muted-foreground">
+              <div className="flex justify-between">
+                <span>Subtotal</span>
+                <span className="tabular-nums">{formatCurrency(totales.subtotal)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>ITBIS</span>
+                <span className="tabular-nums">{formatCurrency(totales.itbisAmount)}</span>
+              </div>
+              {totales.propinaLegal > 0 && (
+                <div className="flex justify-between">
+                  <span>Propina legal (10 %)</span>
+                  <span className="tabular-nums">{formatCurrency(totales.propinaLegal)}</span>
+                </div>
+              )}
+              <div className="flex items-baseline justify-between">
+                <span>Total</span>
+                <span className="text-xl font-bold tabular-nums text-foreground">{formatCurrency(totales.total)}</span>
+              </div>
+            </div>
+          ) : (
+            <Skeleton className="h-16 w-full" />
+          )}
+          {order.tipWaived && (
+            <p className="text-xs text-muted-foreground">
+              Sin el 10 % de ley{order.tipWaivedReason && `: ${order.tipWaivedReason}`}
+            </p>
+          )}
+          {abierto && ajustes && propinaSinDesglosar(ajustes) && (
+            <p role="alert" className="text-xs text-destructive">
+              El 10 % está incluido en el precio, pero los precios de esta sucursal no traen el ITBIS. Para cobrar este
+              pedido, corrígelo en Configuración del restaurante.
+            </p>
+          )}
 
           {cobrado && puedeOperar && !order.saleCancelled && hayEnviados && (
             <p className="text-xs text-muted-foreground">
@@ -627,6 +698,26 @@ export default function PedidoClient() {
           <DialogFooter className="gap-2">
             <Button variant="outline" disabled={busy} onClick={() => setCambiandoCamarero(false)}>Cerrar</Button>
             <Button disabled={busy || (nuevoCamarero || null) === order.staffId} onClick={() => void confirmarCamarero()}>Guardar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Quitar el 10 % de ley */}
+      <Dialog open={quitandoPropina} onOpenChange={(o) => !o && !busy && setQuitandoPropina(false)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Quitar el 10 %</DialogTitle>
+            <DialogDescription>
+              El pedido #{order.number} se cobra sin la propina legal. Queda guardado quién la quitó y por qué.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="propina-motivo">Motivo</Label>
+            <Textarea id="propina-motivo" value={motivoPropina} onChange={(e) => setMotivoPropina(e.target.value)} placeholder="El cliente no quedó conforme, es de la casa…" />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setQuitandoPropina(false)}>Cerrar</Button>
+            <Button disabled={busy || !motivoPropina.trim()} onClick={() => void confirmarQuitarPropina()}>Quitar el 10 %</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

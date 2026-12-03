@@ -9,10 +9,12 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/context/auth-provider';
+import { useBranches } from '@/context/branch-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { usePedidos, useRestauranteConfig } from '@/hooks/use-restaurante';
-import { ORDER_TYPE_LABEL } from '@/lib/restaurante';
+import { ORDER_TYPE_LABEL, ajustesDeLaCuenta } from '@/lib/restaurante';
 import { formatCurrency } from '@/lib/utils';
+import { totalesDelPedido } from '@/components/restaurante/cobrar';
 import { MapaMesas } from '@/components/restaurante/mapa-mesas';
 import { NuevoPedidoDialog } from '@/components/restaurante/nuevo-pedido-dialog';
 import type { RestaurantOrder, RestaurantPlace } from '@/lib/types';
@@ -27,6 +29,8 @@ export default function RestaurantePedidosPage() {
   const canCreate = usePermission('restaurant', 'create');
   const config = useRestauranteConfig(branchId);
   const { orders, itemsByOrder, loading, error } = usePedidos(branchId);
+  const { branches } = useBranches();
+  const itbisIncluido = branches.find((b) => b.id === branchId)?.itbisIncluded;
   const [nuevo, setNuevo] = useState<{ placeId: string | null } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   // El esqueleto solo en la primera carga: las recargas en vivo no deben parpadear.
@@ -120,7 +124,10 @@ export default function RestaurantePedidosPage() {
                     const items = (itemsByOrder.get(o.id) ?? []).filter((i) => i.status !== 'void');
                     const listos = items.filter((i) => i.status === 'ready').length;
                     const porEnviar = items.filter((i) => i.status === 'pending').length;
-                    const total = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
+                    // El mismo total de la cuenta del pedido (con ITBIS y el 10 % si lo lleva).
+                    const total = itbisIncluido !== undefined
+                      ? totalesDelPedido(items, ajustesDeLaCuenta(config.settings, o, itbisIncluido)).total
+                      : null;
                     const minutos = Math.max(0, Math.floor((now - o.createdAt.getTime()) / 60_000));
                     const camarero = o.staffId ? camareros.get(o.staffId) : undefined;
                     return (
@@ -149,7 +156,7 @@ export default function RestaurantePedidosPage() {
                             </span>
                           )}
                           {o.status === 'open' ? (
-                            <span className="text-xs text-muted-foreground">{formatCurrency(total)}</span>
+                            <span className="text-xs text-muted-foreground">{total != null && formatCurrency(total)}</span>
                           ) : o.saleCancelled ? (
                             <span className="text-xs font-medium text-red-700">Venta anulada</span>
                           ) : (

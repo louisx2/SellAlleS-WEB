@@ -83,6 +83,13 @@ export const cambiarCamarero = (orderId: string, staffId: string | null): Promis
 export const cancelarPedido = (orderId: string, reason: string): Promise<RpcResult<void>> =>
   llamar('restaurante_cancelar_pedido', { p_order_id: orderId, p_reason: reason }, nada);
 
+/** Quita el 10 % de ley de un pedido abierto. El motivo es obligatorio. */
+export const quitarPropina = (orderId: string, reason: string): Promise<RpcResult<void>> =>
+  llamar('restaurante_quitar_propina', { p_order_id: orderId, p_reason: reason }, nada);
+
+export const ponerPropina = (orderId: string): Promise<RpcResult<void>> =>
+  llamar('restaurante_poner_propina', { p_order_id: orderId }, nada);
+
 /** Agota (o vuelve a poner) un plato o una opción por hoy. Con `optionId` null es el plato. */
 export const marcarAgotado = (
   branchId: string, productId: string, optionId: string | null, agotado: boolean,

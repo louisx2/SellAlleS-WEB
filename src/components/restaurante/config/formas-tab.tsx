@@ -8,13 +8,41 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase/client';
-import { ORDER_TYPE_LABEL } from '@/lib/restaurante';
+import { useBranches } from '@/context/branch-provider';
+import { ORDER_TYPE_LABEL, propinaAGuardar } from '@/lib/restaurante';
 import type { useRestauranteConfig } from '@/hooks/use-restaurante';
 import type { RestaurantChargeMode, RestaurantOrderType } from '@/lib/types';
 
 type Config = ReturnType<typeof useRestauranteConfig>;
 
 const TIPOS = Object.keys(ORDER_TYPE_LABEL) as RestaurantOrderType[];
+
+/** Casillas para elegir tipos de pedido. */
+function CasillasDeTipos({ id, titulo, tipos, elegidos, onChange, disabled }: {
+  id: string;
+  titulo: string;
+  tipos: RestaurantOrderType[];
+  elegidos: RestaurantOrderType[];
+  onChange: (elegidos: RestaurantOrderType[]) => void;
+  disabled: boolean;
+}) {
+  return (
+    <div role="group" aria-labelledby={id} className="space-y-2">
+      <span id={id} className="text-sm font-medium leading-none">{titulo}</span>
+      <div className="flex flex-wrap gap-4">
+        {tipos.map((t) => (
+          <label key={t} className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox" className="h-4 w-4" disabled={disabled} checked={elegidos.includes(t)}
+              onChange={(e) => onChange(e.target.checked ? [...elegidos, t] : elegidos.filter((x) => x !== t))}
+            />
+            {ORDER_TYPE_LABEL[t]}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 // Los roles «Cocina» y «Camarero» los crea la base al encender el módulo
 // (migración 20261202100000_restaurante_roles_con_el_modulo): aquí no hay botón.
@@ -27,19 +55,25 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
   const [commission, setCommission] = useState(s.waiterCommission);
   const [warn, setWarn] = useState(String(s.warnMinutes));
   const [late, setLate] = useState(String(s.lateMinutes));
+  const [tipEnabled, setTipEnabled] = useState(s.tipEnabled);
+  const [tipOrderTypes, setTipOrderTypes] = useState<RestaurantOrderType[]>(s.tipOrderTypes);
+  const [tipIncluded, setTipIncluded] = useState(s.tipIncluded);
   const [saving, setSaving] = useState(false);
+  // El 10 % incluido en el precio exige que el precio ya traiga el ITBIS. undefined = cargando.
+  const { branches } = useBranches();
+  const itbisIncluido = branches.find((b) => b.id === branchId)?.itbisIncluded;
 
   useEffect(() => {
     setChargeMode(s.chargeMode); setUsesTables(s.usesTables); setOrderTypes(s.orderTypes);
     setCommission(s.waiterCommission); setWarn(String(s.warnMinutes)); setLate(String(s.lateMinutes));
+    setTipEnabled(s.tipEnabled); setTipOrderTypes(s.tipOrderTypes); setTipIncluded(s.tipIncluded);
   }, [s]);
-
-  const toggleTipo = (t: RestaurantOrderType, on: boolean) =>
-    setOrderTypes((prev) => (on ? [...prev.filter((x) => x !== t), t] : prev.filter((x) => x !== t)));
 
   const save = async () => {
     const w = Number(warn); const l = Number(late);
     if (orderTypes.length === 0) { toast({ title: 'Elige al menos un tipo de pedido', variant: 'destructive' }); return; }
+    const propina = propinaAGuardar({ tipEnabled, tipOrderTypes, tipIncluded }, orderTypes, itbisIncluido);
+    if (!propina.ok) { toast({ title: propina.error, variant: 'destructive' }); return; }
     if (!Number.isInteger(w) || w <= 0) { toast({ title: 'Los minutos de amarillo deben ser un entero mayor que 0', variant: 'destructive' }); return; }
     if (!Number.isInteger(l) || l <= w) { toast({ title: 'Los minutos de rojo deben ser mayores que los de amarillo', variant: 'destructive' }); return; }
     setSaving(true);
@@ -51,6 +85,9 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
       waiter_commission: commission,
       warn_minutes: w,
       late_minutes: l,
+      tip_enabled: propina.data.tipEnabled,
+      tip_order_types: TIPOS.filter((t) => propina.data.tipOrderTypes.includes(t)),
+      tip_included: propina.data.tipIncluded,
     }, { onConflict: 'branch_id' });
     setSaving(false);
     if (error) { toast({ title: 'No se pudo guardar', description: error.message, variant: 'destructive' }); return; }
@@ -82,24 +119,52 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
           <Switch id="rs-tables" disabled={!canEdit} checked={usesTables} onCheckedChange={setUsesTables} />
         </div>
 
-        <div className="space-y-2">
-          <Label>Tipos de pedido permitidos</Label>
-          <div className="flex flex-wrap gap-4">
-            {TIPOS.map((t) => (
-              <label key={t} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox" className="h-4 w-4" disabled={!canEdit}
-                  checked={orderTypes.includes(t)} onChange={(e) => toggleTipo(t, e.target.checked)}
-                />
-                {ORDER_TYPE_LABEL[t]}
-              </label>
-            ))}
-          </div>
-        </div>
+        <CasillasDeTipos
+          id="rs-tipos" titulo="Tipos de pedido permitidos" tipos={TIPOS}
+          elegidos={orderTypes} onChange={setOrderTypes} disabled={!canEdit}
+        />
 
         <div className="flex items-center justify-between rounded-md border p-3 max-w-sm">
           <Label htmlFor="rs-comm">Comisión del camarero</Label>
           <Switch id="rs-comm" disabled={!canEdit} checked={commission} onCheckedChange={setCommission} />
+        </div>
+
+        <div className="space-y-4 rounded-md border p-3 max-w-sm">
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="rs-tip">Cobrar el 10 % de ley</Label>
+            <Switch id="rs-tip" disabled={!canEdit} checked={tipEnabled} onCheckedChange={setTipEnabled} />
+          </div>
+          {tipEnabled && (
+            <>
+              <CasillasDeTipos
+                id="rs-tip-tipos" titulo="En qué pedidos se cobra" tipos={TIPOS.filter((t) => orderTypes.includes(t))}
+                elegidos={tipOrderTypes} onChange={setTipOrderTypes} disabled={!canEdit}
+              />
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox" className="h-4 w-4" aria-describedby="rs-tip-incluido"
+                    disabled={!canEdit || !itbisIncluido} checked={tipIncluded && itbisIncluido !== false}
+                    onChange={(e) => setTipIncluded(e.target.checked)}
+                  />
+                  10 % incluido en el precio
+                </label>
+                <p id="rs-tip-incluido" className="text-xs text-muted-foreground">
+                  {itbisIncluido === false
+                    ? 'Para usarlo, los precios de esta sucursal tienen que traer el ITBIS incluido. Se activa en Ajustes, en «Impuestos de la sucursal actual».'
+                    : tipIncluded
+                      ? 'El cliente paga el precio del menú: ahí ya van el ITBIS y el 10 %.'
+                      : 'El 10 % se suma aparte, sobre el precio sin ITBIS.'}
+                </p>
+                {s.tipEnabled && s.tipIncluded && itbisIncluido === false && (
+                  <p role="alert" className="text-xs text-destructive">
+                    Estaba marcado, pero los precios ya no traen el ITBIS y los pedidos con 10 % no se pueden cobrar.
+                    Vuelve a activar el ITBIS incluido, o guarda para que el 10 % se sume aparte.
+                  </p>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 max-w-sm">

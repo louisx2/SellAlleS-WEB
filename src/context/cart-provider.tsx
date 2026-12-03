@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useEffect, ReactNode, useContext } from 'react';
-import type { CartItem, Product, ProductPresentation, LinePresentation, Sale, Customer, FinancingDetails, Cart, Coupon, NcfType } from '@/lib/types';
+import type { CartItem, LineaACobrar, Product, ProductPresentation, LinePresentation, Sale, Customer, FinancingDetails, Cart, Coupon, NcfType } from '@/lib/types';
 import { GENERIC_CUSTOMER, round2 } from '@/lib/utils';
 import { roundQty, normalizeQty, formatQuantity, unitAllowsDecimals, getUnit } from '@/lib/units';
 import {
@@ -9,7 +9,9 @@ import {
 } from '@/lib/presentations';
 import { buildQuickCartItem, quickUnitPrice, type QuickItemInput } from '@/lib/quick-sales';
 import { cuponAlCambiarCliente } from '@/lib/checkout-reinicio';
-import { ventaExentaDeItbis, totalesDelCarrito, totalesDeCobro, propinaSinDesglosar } from '@/lib/totales-venta';
+import {
+  ventaExentaDeItbis, totalesDelCarrito, totalesDeCobro, propinaSinDesglosar, type LineaDelCarrito,
+} from '@/lib/totales-venta';
 import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
 import { create, useStore } from 'zustand';
@@ -70,7 +72,7 @@ export const getGenericCustomer = (): Customer => GENERIC_CUSTOMER;
 
 // Precio unitario efectivo: el override manual del cajero siempre gana; si no
 // hay override, se aplica el % de descuento del cliente seleccionado.
-export const getEffectiveUnitPrice = (item: CartItem, customer?: Customer): number => {
+export const getEffectiveUnitPrice = (item: LineaACobrar, customer?: Customer): number => {
   // Artículo rápido: el precio tecleado es el final, sin precio por mayor ni
   // descuento del cliente (no hay producto del catálogo del que partir).
   if (item.isQuick) return quickUnitPrice(item);
@@ -98,6 +100,13 @@ export const getEffectiveUnitPrice = (item: CartItem, customer?: Customer): numb
   if (discount > 0) return round2(basePrice * (1 - discount / 100));
   return basePrice;
 };
+
+/** La línea como entra en los totales (totales-venta.ts): de aquí salen los del carrito
+ *  y los de la cuenta de un pedido del restaurante. */
+export const lineaDeTotales = (item: LineaACobrar, customer?: Customer): LineaDelCarrito => ({
+  bruto: getEffectiveUnitPrice(item, customer) * item.quantity,
+  itbis: item.product.itbis,
+});
 
 const createNewCart = (): Cart => {
   return {
@@ -596,10 +605,7 @@ export const useCart = () => {
 
   // Los totales salen de las líneas tal cual se cobran. Con un pedido del restaurante
   // que lleva el 10 % de ley, la propina ya va dentro de `total`.
-  const lineas = (activeCart?.items ?? []).map((item) => ({
-    bruto: getEffectiveUnitPrice(item, selectedCustomer) * item.quantity,
-    itbis: item.product.itbis,
-  }));
+  const lineas = (activeCart?.items ?? []).map((item) => lineaDeTotales(item, selectedCustomer));
   const ajustes = { itbisIncluido: itbisIncluded, propina: activeCart?.propinaLegal };
   const { subtotal, itbisAmount, propinaLegal, total } = totalesDelCarrito(lineas, ajustes);
   // Lo que se cobra y se guarda. El cobro (checkout-dialog) lo muestra y createSale lo

@@ -8,7 +8,7 @@ import { fetchAllByIds, fetchAllRows } from '@/lib/supabase/paginate';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { fechaDeNegocio, pedidoActivo } from '@/lib/restaurante';
 import {
-  defaultRestaurantSettings, rowToKitchenTicket, rowToOptionGroup, rowToProduct,
+  PLATO_CON_PRECIO, defaultRestaurantSettings, rowToKitchenTicket, rowToOptionGroup, rowToProduct,
   rowToRestaurantOrder, rowToRestaurantOrderItem, rowToRestaurantPlace, rowToRestaurantSettings,
   rowToRestaurantStaff, rowToRestaurantStation, rowToRestaurantZone,
 } from '@/lib/supabase/mappers';
@@ -88,7 +88,7 @@ export function usePedidos(branchId: string) {
       // Los platos por lotes de ids: un `in` con cientos de uuids no cabe en la URL (414).
       const platos = await fetchAllByIds(todos.map((o) => o.id), (lote, d, h) => supabase
         .from('restaurant_order_items')
-        .select('*')
+        .select(PLATO_CON_PRECIO)
         .in('order_id', lote)
         .order('created_at')
         .order('id')
