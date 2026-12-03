@@ -362,10 +362,23 @@ export function detalleDeEstadoDesconocido(status: string, d: Json, dgii: string
   return partes.join('; ').slice(0, 500);
 }
 
+/**
+ * ¿El «Error» de MSeller es solo que el servidor de la DGII falló (5xx)? No dice nada
+ * del comprobante: MSeller lo reenvía por su cuenta y la DGII termina contestando
+ * (TesteCF, 2-dic-2026: seis e-CF con 500 amanecieron aceptados). Cuenta la última
+ * respuesta; un 500 viejo no tapa una falla de datos posterior.
+ */
+function fallaPasajeraDeLaDgii(status: string, dgii: string[] | undefined): boolean {
+  return status.trim() === 'Error' && /DGII request failed with status code 5\d\d\b/i.test(dgii?.at(-1) ?? '');
+}
+
 /** Arma el estado a partir de la respuesta de consulta (o de `data` en el lote). */
 function estadoDesde(ecf: string, status: string, d: Json): EstadoRemoto {
   const dgii = Array.isArray(d.dgiiResponse) ? d.dgiiResponse.filter((x): x is string => typeof x === 'string') : undefined;
-  const r: EstadoRemoto = { ecf, estado: mapearEstado(status), mensajes: extraerMensajes(dgii) };
+  // Con una falla pasajera el documento sigue `recibido` y se vuelve a consultar; si a
+  // las 48 horas no hay respuesta, sale en el resumen diario (_ecf_avisos_lineas).
+  const estado = fallaPasajeraDeLaDgii(status, dgii) ? 'recibido' : mapearEstado(status);
+  const r: EstadoRemoto = { ecf, estado, mensajes: extraerMensajes(dgii) };
   // Un estado que no se reconoce sin mensajes de la DGII no dejaba rastro de qué
   // contestó MSeller. Se guarda su texto (y el detalle que traiga) para poder ver
   // el porqué en ultimo_error.
