@@ -1,7 +1,7 @@
 // Los totales que se cobran y se guardan en una venta, a partir de los que
 // calcula el carrito. Lógica pura con solo `import type`: las pruebas
 // (`scripts/tests/totales-venta.test.mjs`) cargan este archivo con Node.
-import type { NcfType } from './types';
+import type { NcfType, Sale } from './types';
 
 const centavos = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -105,6 +105,24 @@ export function totalesConPropina(
   const antesDePropina = o.itbisIncluido ? centavos(brutoTotal) : centavos(brutoTotal + itbisAmount);
   const total = (Math.round(antesDePropina * 100) + Math.round(propinaLegal * 100)) / 100;
   return { subtotal, itbisAmount, propinaLegal, total };
+}
+
+/** ITBIS que lleva dentro un precio: con ITBIS incluido, y también con el 10 % de ley. */
+export const itbisDentroDelPrecio = (monto: number, conPropina: boolean) =>
+  (monto * ITBIS_TASA) / (1 + ITBIS_TASA + (conPropina ? PROPINA_TASA : 0));
+
+/**
+ * En una venta ya hecha, ¿el 10 % venía dentro del precio de las líneas? La venta no lo
+ * guarda: con ITBIS incluido, lo estaba si las líneas ya suman el total. Misma regla que
+ * `propinaIncluidaEnLineas` del e-CF (supabase/functions/_shared/ecf/armar.ts).
+ */
+export function propinaDentroDelPrecio(
+  venta: Pick<Sale, 'itbisIncluded' | 'propinaLegal' | 'total'>
+    & { items: { quantity: number; customPrice?: number; product: { price: number } }[] },
+): boolean {
+  if (!venta.itbisIncluded || !venta.propinaLegal) return false;
+  const bruto = venta.items.reduce((s, i) => s + (i.customPrice ?? i.product.price) * i.quantity, 0);
+  return Math.abs(Math.round(bruto * 100) - Math.round(venta.total * 100)) <= 1;
 }
 
 /** Una línea del carrito: el precio cobrado por la cantidad, y si lleva ITBIS. */

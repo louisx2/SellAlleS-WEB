@@ -613,6 +613,8 @@ export type CreditNote = {
   kind: 'anulacion' | 'recuperacion';
   // Fecha de la venta que modifica, cuando se lee con ella (reporte de impuestos).
   saleCreatedAt?: Date;
+  // Propina legal de la venta que anula, cuando se lee con ella (607): ya va en `total`.
+  propinaLegal?: number;
 };
 
 export type QuoteStatus = 'pending' | 'sent' | 'accepted' | 'rejected' | 'converted';

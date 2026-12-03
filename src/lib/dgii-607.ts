@@ -63,7 +63,7 @@ const idFields = (rnc: string): [string, string] => {
 };
 
 // Desglose de cómo se cobró la venta (casillas 17-23). La suma de las 7
-// casillas debe dar el total con ITBIS: en ventas a crédito/financiadas el
+// casillas debe dar el total con ITBIS y propina: en ventas a crédito/financiadas el
 // inicial va a su método de cobro y el balance a "Venta a Crédito".
 const paymentBreakdown = (sale: Sale): { cash: number; transfer: number; card: number; credit: number } => {
   const out = { cash: 0, transfer: 0, card: 0, credit: 0 };
@@ -105,7 +105,7 @@ const buildSaleFields = (sale: Sale): string[] => {
     '0.00',                                         // 13 ISR percibido (régimen no vigente)
     '0.00',                                         // 14 Impuesto selectivo al consumo
     '0.00',                                         // 15 Otros impuestos/tasas
-    '0.00',                                         // 16 Monto propina legal
+    fmtAmount(sale.propinaLegal ?? 0),              // 16 Monto propina legal
     fmtAmount(pay.cash),                            // 17 Efectivo
     fmtAmount(pay.transfer),                        // 18 Cheque / Transferencia / Depósito
     fmtAmount(pay.card),                            // 19 Tarjeta débito/crédito
@@ -136,7 +136,8 @@ const buildCreditNoteFields = (note: CreditNote): string[] => {
     '',                                             // 7  Fecha retención
     fmtAmount(note.subtotal),                       // 8  Monto facturado (sin ITBIS)
     fmtAmount(note.itbisAmount),                    // 9  ITBIS facturado
-    '0.00', '0.00', '0.00', '0.00', '0.00', '0.00', '0.00', // 10-16
+    '0.00', '0.00', '0.00', '0.00', '0.00', '0.00', // 10-15
+    fmtAmount(note.propinaLegal ?? 0),              // 16 Monto propina legal
     fmtAmount(cash),                                // 17 Efectivo
     fmtAmount(transfer),                            // 18 Cheque / Transferencia / Depósito
     fmtAmount(card),                                // 19 Tarjeta débito/crédito

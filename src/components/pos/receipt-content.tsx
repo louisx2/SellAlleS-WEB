@@ -4,6 +4,7 @@ import type { Sale } from '@/lib/types';
 import { useTicketProfile } from '@/hooks/use-ticket-profile';
 import { formatCurrency, ITBIS_RATE } from '@/lib/utils';
 import { formatLineQty } from '@/lib/line-format';
+import { itbisDentroDelPrecio, propinaDentroDelPrecio } from '@/lib/totales-venta';
 import { ECF_QR_ATRIBUTO, ecfConProblema, esEcf, nombreDeEncf } from '@/lib/ecf';
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '../ui/badge';
@@ -108,6 +109,7 @@ export function ReceiptItems({ sale }: ReceiptProps) {
     // Venta con precios ITBIS incluido: el impuesto se desglosa hacia adentro
     // (parte del precio), no se suma encima.
     const included = !!sale.itbisIncluded;
+    const conPropina = propinaDentroDelPrecio(sale);
     return (
         <div className="space-y-3 font-mono text-xs py-3 border-t border-b border-dashed border-foreground/50">
             {sale.items.map(item => {
@@ -124,7 +126,7 @@ export function ReceiptItems({ sale }: ReceiptProps) {
               // El ITBIS es el que se cobró de verdad: sobre el precio rebajado.
               const itemCharged = price * item.quantity;
               const itemItbis = item.product.itbis
-                ? (included ? itemCharged * ITBIS_RATE / (1 + ITBIS_RATE) : itemCharged * ITBIS_RATE)
+                ? (included ? itbisDentroDelPrecio(itemCharged, conPropina) : itemCharged * ITBIS_RATE)
                 : 0;
               const itemDiscountAmount = hasDiscount ? (originalPrice - (item.customPrice ?? 0)) * item.quantity : 0;
 
@@ -200,6 +202,12 @@ export function ReceiptTotals({ sale }: ReceiptProps) {
               <span className="uppercase">{sale.itbisIncluded ? 'ITBIS Incluido:' : 'ITBIS Total:'}</span>
               <span>{formatCurrency(sale.itbisAmount)}</span>
           </div>
+          {!!sale.propinaLegal && (
+              <div className="flex justify-between">
+                  <span className="uppercase">Propina legal (10 %):</span>
+                  <span>{formatCurrency(sale.propinaLegal)}</span>
+              </div>
+          )}
       </div>
       
       <Separator className="my-2 border-dashed" />
