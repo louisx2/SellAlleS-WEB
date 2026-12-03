@@ -166,6 +166,8 @@ export function totalesConPropina(
  * y la suma bruta de sus líneas (precio × cantidad) es su total (±1 centavo): las
  * líneas ya traen ITBIS y propina. Si no, la propina va encima de las líneas
  * (total = líneas + propina, o líneas + ITBIS + propina).
+ * El recibo repite la regla en src/lib/totales-venta.ts (propinaDentroDelPrecio): si
+ * cambias una, cambia la otra.
  */
 export function propinaIncluidaEnLineas(
   lineas: Array<{ precio: number; cantidad: number }>,

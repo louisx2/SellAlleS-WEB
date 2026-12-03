@@ -36,6 +36,14 @@ test('con propina: en su casilla, y lo cobrado cuadra con lo facturado', () => {
   assert.equal(suma(fila, 7, 16), suma(fila, 16, 23));
 });
 
+test('con propina a crédito o financiada: el inicial a su método y el resto a crédito', () => {
+  const [fila] = campos([venta({
+    propinaLegal: 35, total: 448, amountPaid: 100, paymentMethod: 'financing', paymentStatus: 'in_financing', downPaymentMethod: 'card',
+  })]);
+  assert.deepEqual(fila.slice(16, 20), ['0.00', '0.00', '100.00', '348.00']);
+  assert.equal(suma(fila, 7, 16), suma(fila, 16, 23));
+});
+
 test('la nota de crédito de una venta con propina la lleva igual', () => {
   assert.deepEqual(campos([], [nota()]), [[
     '', '', 'B0400000003', 'B0200000012', '01', '20261203', '', '350.00', '63.00',

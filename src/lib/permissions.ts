@@ -122,6 +122,7 @@ export const REPORT_ITEMS: { slug: string; label: string }[] = [
   { slug: 'ventas-rapidas', label: 'Ventas Rápidas' },
   { slug: 'camareros', label: 'Camareros (ventas y comisión)' },
   { slug: 'platos-anulados', label: 'Platos anulados (restaurante)' },
+  { slug: 'propina-legal', label: 'Propina legal (10 %)' },
 ];
 
 // Red de seguridad: si por algún motivo no aparece la fila del rol de

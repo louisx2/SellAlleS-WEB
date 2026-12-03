@@ -625,7 +625,7 @@ export const rowToCreditNote = (r: any): CreditNote => ({
   kind: r.kind === 'recuperacion' ? 'recuperacion' : 'anulacion',
   saleCreatedAt: r.sales?.created_at ? new Date(r.sales.created_at) : undefined,
   // La nota de una venta recuperada es parcial y no lleva propina.
-  propinaLegal: r.kind === 'recuperacion' ? 0 : Number(r.sales?.propina_legal ?? 0),
+  propinaLegal: r.sales?.propina_legal == null ? undefined : r.kind === 'recuperacion' ? 0 : Number(r.sales.propina_legal),
 });
 
 // branchUuid ya resuelto por el provider (nombre → uuid).

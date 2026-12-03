@@ -15,6 +15,7 @@ import { usePedidos, useRestauranteConfig } from '@/hooks/use-restaurante';
 import { ORDER_TYPE_LABEL, ajustesDeLaCuenta } from '@/lib/restaurante';
 import { formatCurrency } from '@/lib/utils';
 import { totalesDelPedido } from '@/components/restaurante/cobrar';
+import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
 import { MapaMesas } from '@/components/restaurante/mapa-mesas';
 import { NuevoPedidoDialog } from '@/components/restaurante/nuevo-pedido-dialog';
 import type { RestaurantOrder, RestaurantPlace } from '@/lib/types';
@@ -95,6 +96,7 @@ export default function RestaurantePedidosPage() {
         </div>
       ) : (
         <div className="space-y-6">
+          {config.settingsError && config.settings.branchId !== branchId && <AjustesPendientes config={config} />}
           {config.settings.usesTables && (
             <Card>
               <CardContent className="p-3 sm:p-4">

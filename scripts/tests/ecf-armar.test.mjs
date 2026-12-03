@@ -16,7 +16,7 @@ import {
   propinaIncluidaEnLineas,
 } from '../../supabase/functions/_shared/ecf/armar.ts';
 import { datosEcf } from '../../supabase/functions/_shared/ecf/datos.ts';
-import { totalesConPropina as totalesConPropinaDeLaVenta } from '../../src/lib/totales-venta.ts';
+import { propinaDentroDelPrecio, totalesConPropina as totalesConPropinaDeLaVenta } from '../../src/lib/totales-venta.ts';
 
 // Datos mínimos de una factura de consumo; cada prueba pisa lo que necesita.
 const datos = (over = {}) => ({
@@ -855,24 +855,31 @@ test('totalesConPropina del e-CF es la misma regla que la de la venta (src/lib/t
 test('propinaIncluidaEnLineas: con ITBIS incluido y propina, las líneas suman el total cobrado', () => {
   const plato = (precio) => [gravado('Chivo guisado', 1, precio)];
   const venta = (over = {}) => ({ itbisIncluido: true, propinaLegal: 35, total: 448, ...over });
-  assert.equal(propinaIncluidaEnLineas(plato(448), venta()), true);
+  // El recibo usa la misma regla (propinaDentroDelPrecio, en src/lib/totales-venta.ts).
+  const incluida = (lineas, v) => {
+    const r = propinaIncluidaEnLineas(lineas, v);
+    const items = lineas.map((l) => ({ quantity: l.cantidad, product: { price: l.precio } }));
+    assert.equal(propinaDentroDelPrecio({ itbisIncluded: v.itbisIncluido, propinaLegal: v.propinaLegal, total: v.total, items }), r);
+    return r;
+  };
+  assert.equal(incluida(plato(448), venta()), true);
   // ITBIS incluido y la propina encima: las líneas suman 413, se cobraron 448.
-  assert.equal(propinaIncluidaEnLineas(plato(413), venta()), false);
+  assert.equal(incluida(plato(413), venta()), false);
   // ITBIS aparte: la propina siempre va encima.
-  assert.equal(propinaIncluidaEnLineas(plato(448), venta({ itbisIncluido: false })), false);
+  assert.equal(incluida(plato(448), venta({ itbisIncluido: false })), false);
   // Sin propina no hay nada incluido.
-  assert.equal(propinaIncluidaEnLineas(plato(448), venta({ propinaLegal: 0 })), false);
+  assert.equal(incluida(plato(448), venta({ propinaLegal: 0 })), false);
   // Un centavo de holgura (redondeo del total), dos no.
-  assert.equal(propinaIncluidaEnLineas(plato(448), venta({ total: 448.01 })), true);
-  assert.equal(propinaIncluidaEnLineas(plato(448), venta({ total: 447.99 })), true);
-  assert.equal(propinaIncluidaEnLineas(plato(448), venta({ total: 448.02 })), false);
+  assert.equal(incluida(plato(448), venta({ total: 448.01 })), true);
+  assert.equal(incluida(plato(448), venta({ total: 447.99 })), true);
+  assert.equal(incluida(plato(448), venta({ total: 448.02 })), false);
   // Mixta: 448 gravada + 110 exenta = 558.
   assert.equal(
-    propinaIncluidaEnLineas([gravado('Chivo guisado', 1, 448), exento('Agua', 1, 110)], venta({ total: 558, propinaLegal: 45 })),
+    incluida([gravado('Chivo guisado', 1, 448), exento('Agua', 1, 110)], venta({ total: 558, propinaLegal: 45 })),
     true,
   );
   // Cantidades: 2 x 224 = 448.
-  assert.equal(propinaIncluidaEnLineas([gravado('Chivo guisado', 2, 224)], venta()), true);
+  assert.equal(incluida([gravado('Chivo guisado', 2, 224)], venta()), true);
 });
 
 test('Carritos con propina (los tres modos) cuadran con lo que guarda la venta, y su nota E34 también', () => {

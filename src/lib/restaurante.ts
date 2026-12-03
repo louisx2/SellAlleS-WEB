@@ -119,12 +119,12 @@ export function estadoDeLaMesa(
 export type PedidoCobrado = {
   staffId: string | null;
   commissionRate: number | null;
-  sale: { total: number; itbisAmount: number; cancelled: boolean };
+  sale: { total: number; itbisAmount: number; propinaLegal?: number; cancelled: boolean };
 };
 
 const redondear = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-/** Vendido y comisión por camarero. Base = total − ITBIS (igual que `baseComisionable` en
+/** Vendido y comisión por camarero. Base = total − ITBIS − propina legal (igual que `baseComisionable` en
  *  comisiones.ts; se repite aquí para que Node cargue este archivo sin dependencias).
  *  Las ventas anuladas no cuentan; sin % congelado la venta suma pero no comisiona;
  *  staffId null = «Sin camarero». De mayor a menor vendido. */
@@ -132,7 +132,7 @@ export function porCamarero(pedidos: PedidoCobrado[]): { staffId: string | null;
   const mapa = new Map<string | null, { staffId: string | null; pedidos: number; vendido: number; comision: number }>();
   for (const p of pedidos) {
     if (p.sale.cancelled) continue;
-    const base = redondear(p.sale.total - p.sale.itbisAmount);
+    const base = redondear(p.sale.total - p.sale.itbisAmount - (p.sale.propinaLegal ?? 0));
     const acc = mapa.get(p.staffId) ?? { staffId: p.staffId, pedidos: 0, vendido: 0, comision: 0 };
     acc.pedidos += 1;
     acc.vendido = redondear(acc.vendido + base);
@@ -140,6 +140,22 @@ export function porCamarero(pedidos: PedidoCobrado[]): { staffId: string | null;
     mapa.set(p.staffId, acc);
   }
   return Array.from(mapa.values()).sort((a, b) => b.vendido - a.vendido);
+}
+
+/** La propina legal que dejaron los pedidos de cada camarero, para repartirla. Las ventas
+ *  anuladas y las que no la llevan no cuentan; staffId null = «Sin camarero». */
+export function repartoDePropina(
+  pedidos: { staffId: string | null; propina: number; cancelled: boolean }[],
+): { staffId: string | null; pedidos: number; propina: number }[] {
+  const mapa = new Map<string | null, { staffId: string | null; pedidos: number; propina: number }>();
+  for (const p of pedidos) {
+    if (p.cancelled || !(p.propina > 0)) continue;
+    const acc = mapa.get(p.staffId) ?? { staffId: p.staffId, pedidos: 0, propina: 0 };
+    acc.pedidos += 1;
+    acc.propina = redondear(acc.propina + p.propina);
+    mapa.set(p.staffId, acc);
+  }
+  return Array.from(mapa.values()).sort((a, b) => b.propina - a.propina);
 }
 
 /** ¿Este pedido lleva la propina legal? Activada en la sucursal, para su tipo de

@@ -2,7 +2,7 @@
 
 // Datos del Restaurante por sucursal. Los cuatro hooks leen por tabla (la RLS
 // decide qué se ve); lo que escribe va por restaurante-api.ts (RPC).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { fetchAllByIds, fetchAllRows } from '@/lib/supabase/paginate';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
@@ -32,6 +32,8 @@ export function useRestauranteConfig(branchId: string) {
   const [stations, setStations] = useState<RestaurantStation[]>([]);
   const [staff, setStaff] = useState<RestaurantStaff[]>([]);
   const [loading, setLoading] = useState(true);
+  const sucursal = useRef(branchId);
+  sucursal.current = branchId;
 
   const reload = useCallback(async () => {
     if (!branchId) {
@@ -47,6 +49,8 @@ export function useRestauranteConfig(branchId: string) {
       supabase.from('restaurant_stations').select('*').eq('branch_id', branchId).order('position').order('id'),
       supabase.from('restaurant_staff').select('*').eq('branch_id', branchId).order('position').order('id'),
     ]);
+    // Respuesta tardía de la sucursal anterior.
+    if (sucursal.current !== branchId) return;
     setSettingsError(s.error?.message ?? null);
     setSettings((antes) => {
       if (s.error) return antes.branchId === branchId ? antes : defaultRestaurantSettings('');

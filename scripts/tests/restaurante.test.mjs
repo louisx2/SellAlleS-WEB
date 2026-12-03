@@ -160,6 +160,7 @@ test('el módulo Restaurante nace apagado y manda sus rutas', () => {
   assert.equal(moduleForRoute('/restaurante/cocina'), 'restaurant');
   assert.equal(moduleForRoute('/reports/camareros'), 'restaurant');
   assert.equal(moduleForRoute('/reports/platos-anulados'), 'restaurant');
+  assert.equal(moduleForRoute('/reports/propina-legal'), 'restaurant');
   assert.equal(moduleForRoute('/reports/sales-summary'), 'reports');
 });
 
@@ -173,7 +174,7 @@ test('quitar el 10 % tiene su permiso, del módulo, con la acción que pide la b
 });
 
 // ── Reporte de camareros ─────────────────────────────────────────────────────
-import { porCamarero } from '../../src/lib/restaurante.ts';
+import { porCamarero, repartoDePropina } from '../../src/lib/restaurante.ts';
 
 test('porCamarero: base sin ITBIS, anuladas fuera, sin camarero y orden', () => {
   const venta = (total, itbisAmount, cancelled = false) => ({ total, itbisAmount, cancelled });
@@ -189,4 +190,28 @@ test('porCamarero: base sin ITBIS, anuladas fuera, sin camarero y orden', () => 
     { staffId: 'juan', pedidos: 2, vendido: 1500, comision: 75 },
     { staffId: null, pedidos: 1, vendido: 300, comision: 0 },
   ]);
+});
+
+test('porCamarero: la propina legal no comisiona', () => {
+  assert.deepEqual(
+    porCamarero([{ staffId: 'juan', commissionRate: 5, sale: { total: 448, itbisAmount: 63, propinaLegal: 35, cancelled: false } }]),
+    [{ staffId: 'juan', pedidos: 1, vendido: 350, comision: 17.5 }],
+  );
+});
+
+test('repartoDePropina: lo que generó cada camarero, sin anuladas ni pedidos sin el 10 %', () => {
+  assert.deepEqual(repartoDePropina([
+    { staffId: 'juan', propina: 35, cancelled: false },
+    { staffId: null, propina: 12.5, cancelled: false },
+    { staffId: 'juan', propina: 30, cancelled: false },
+    { staffId: 'juan', propina: 40, cancelled: true },
+    { staffId: 'ana', propina: 0, cancelled: false },
+    { staffId: 'ana', propina: 80.1, cancelled: false },
+    { staffId: 'ana', propina: 0.2, cancelled: false },
+  ]), [
+    { staffId: 'ana', pedidos: 2, propina: 80.3 },
+    { staffId: 'juan', pedidos: 2, propina: 65 },
+    { staffId: null, pedidos: 1, propina: 12.5 },
+  ]);
+  assert.deepEqual(repartoDePropina([]), []);
 });
