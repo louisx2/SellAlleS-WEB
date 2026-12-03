@@ -61,6 +61,9 @@ export interface EstadoRemoto {
   ecf: string;
   estado: EstadoLocal;
   mensajes: Array<{ codigo: number; valor: string }>;
+  // Qué contestó MSeller cuando no trae mensajes de la DGII. Solo para soporte
+  // (`ultimo_error`): `mensajes` lo ve el cliente en la venta.
+  detalle?: string;
   securityCode?: string;
   qrUrl?: string;
   internalTrackId?: string;
@@ -352,7 +355,7 @@ export function proximoIntento(intentos: number, ahora: Date): Date {
 
 /** Texto para un estado de MSeller que no se reconoce: el estado y lo que traiga de detalle. */
 export function detalleDeEstadoDesconocido(status: string, d: Json, dgii: string[] | undefined): string {
-  const partes = [`MSeller contestó el estado «${status.trim() || '(vacío)'}»`];
+  const partes = [`El proveedor de firmas contestó el estado «${status.trim() || '(vacío)'}»`];
   for (const k of ['message', 'mensaje', 'error', 'errors', 'detail', 'details']) {
     const v = (d as Record<string, unknown>)[k];
     if (v === undefined || v === null || v === '') continue;
@@ -383,7 +386,7 @@ function estadoDesde(ecf: string, status: string, d: Json): EstadoRemoto {
   // contestó MSeller. Se guarda su texto (y el detalle que traiga) para poder ver
   // el porqué en ultimo_error.
   if (r.estado === 'error_datos' && r.mensajes.length === 0) {
-    r.mensajes = [{ codigo: 0, valor: detalleDeEstadoDesconocido(status, d, dgii) }];
+    r.detalle = detalleDeEstadoDesconocido(status, d, dgii);
   }
   const securityCode = texto(d.securityCode);
   const qrUrl = texto(d.qr_url);

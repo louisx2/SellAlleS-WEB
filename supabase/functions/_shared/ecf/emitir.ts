@@ -304,7 +304,7 @@ export async function emitirDocumento(id: string, deps: DepsEmision): Promise<Re
           remoto.estado === 'rechazado'
             ? textoDeMensajes(remoto.mensajes, 'La DGII rechazó el comprobante.')
             : remoto.estado === 'error_datos'
-              ? textoDeMensajes(remoto.mensajes, 'MSeller respondió con un error o con un estado que no se reconoce.')
+              ? textoDeMensajes(remoto.mensajes, remoto.detalle ?? 'El proveedor de firmas respondió con un error.')
               : null;
         const resultado = await cerrar(
           {

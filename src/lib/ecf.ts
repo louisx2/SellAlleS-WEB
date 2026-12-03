@@ -76,6 +76,14 @@ export function ecfEstadoEtiqueta(e: EcfEstado): { texto: string; tono: 'ok' | '
   return ETIQUETAS[e];
 }
 
+/** El cliente no ve el nombre de quien firma y envía los e-CF (los mensajes guardados pueden traerlo). */
+export function sinNombreDelProveedor(texto: string): string {
+  return texto
+    .replace(/\b(de|a) mseller\b/gi, '$1l proveedor de firmas')
+    .replace(/^mseller\b/i, 'El proveedor de firmas')
+    .replace(/mseller/gi, 'el proveedor de firmas');
+}
+
 /** Estados que el servidor no reintenta solo: los resuelve una persona (el aviso, el filtro de Movimientos y el ticket los comparten). */
 export const ECF_ESTADOS_CON_PROBLEMA: EcfEstado[] = ['rechazado', 'error_datos', 'sin_cupo'];
 

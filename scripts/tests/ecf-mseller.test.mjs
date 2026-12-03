@@ -434,10 +434,11 @@ test('consultar guarda el texto de un estado que no se reconoce', async () => {
     dgiiResponse: ['{"trackId":null,"error":"Campo X","mensaje":null}'],
   })));
   assert.equal(r.estado, 'error_datos');
-  assert.equal(r.mensajes.length, 1);
-  assert.match(r.mensajes[0].valor, /estado «Error en validación»/);
-  assert.match(r.mensajes[0].valor, /message: TablaImpuestoAdicional no válida/);
-  assert.match(r.mensajes[0].valor, /dgiiResponse: .*Campo X/);
+  // Va aparte: `mensajes` lo ve el cliente en la venta, como «Mensajes de la DGII».
+  assert.deepEqual(r.mensajes, []);
+  assert.match(r.detalle, /estado «Error en validación»/);
+  assert.match(r.detalle, /message: TablaImpuestoAdicional no válida/);
+  assert.match(r.detalle, /dgiiResponse: .*Campo X/);
 
   // Un estado conocido sin mensajes sigue sin mensajes.
   const ok = await consultar('TesteCF', sesion(), API_KEY, 'E320000000012', fetchFalso(res(200, { status: 'Aceptado' })));
