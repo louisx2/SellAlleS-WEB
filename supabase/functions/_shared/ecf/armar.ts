@@ -190,11 +190,7 @@ const propinaEnLinea = () => ({
   TablaImpuestoAdicional: { ImpuestoAdicional: [{ TipoImpuesto: PROPINA_TIPO_IMPUESTO }] },
 });
 
-/**
- * Lo que suman los Totales, entre TotalITBIS1 y MontoTotal. Los montos de la
- * propina van como número, igual que los demás: así los aceptó TesteCF
- * (E320000000013, E320000000017 y la nota E340000000008).
- */
+/** Lo que suman los Totales, entre TotalITBIS1 y MontoTotal. */
 const propinaEnTotales = (propina: number) => ({
   MontoImpuestoAdicional: propina,
   ImpuestosAdicionales: {
@@ -213,19 +209,9 @@ const propinaEnTotales = (propina: number) => ({
 const sinPropina = (monto: number, gravado: boolean) =>
   gravado ? (monto * (1 + ITBIS_TASA)) / (1 + ITBIS_TASA + PROPINA_TASA) : monto / (1 + PROPINA_TASA);
 
-/**
- * Con propina, lo que va en el precio y el monto de una línea: el gravado SIEMPRE con
- * su ITBIS y nunca con la propina (IndicadorMontoGravado 1); el exento, sin la propina.
- * Es la forma que aceptó TesteCF (E320000000013, E320000000017 y la nota E340000000008).
- */
-const enLineaConPropina = (monto: number, gravado: boolean, itbisIncluido: boolean, propinaIncluida: boolean) => {
-  if (propinaIncluida) return sinPropina(monto, gravado);
-  if (gravado && !itbisIncluido) return monto * (1 + ITBIS_TASA);
-  return monto;
-};
-
-// PrecioUnitarioItem admite 4 decimales (TesteCF aceptó 322.6563 en E320000000013):
-// 500 con ITBIS y 10 % dentro da 460.9375, 99.99 + ITBIS da 117.9882.
+// PrecioUnitarioItem admite 4 decimales: 500 con ITBIS y 10 % dentro da 460.9375,
+// y así precio × cantidad da el MontoItem. TesteCF aceptó
+// 322.6563 (E320000000013) y la propina encima del precio (E320000000012 y 14).
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
 
 /**
@@ -328,20 +314,16 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
     // Cada renglón sí va redondeado a 2 decimales (MontoItem). Por eso la suma
     // de los MontoItem puede diferir unos centavos de Totales; la DGII lo
     // tolera, pero se confirma en TesteCF.
-    // Con propina: el gravado con su ITBIS y sin la propina, el exento sin la propina
-    // (enLineaConPropina). Sin propina, el precio y el monto tal cual, como siempre.
-    const enLinea = (x: number) =>
-      conPropina ? enLineaConPropina(x, l.itbis, d.itbisIncluido, propinaIncluida) : x;
-    const monto = round2(enLinea(bruto));
+    const monto = round2(propinaIncluida ? sinPropina(bruto, l.itbis) : bruto);
     const item: Record<string, unknown> = {
       NumeroLinea: i + 1,
       IndicadorFacturacion: l.itbis ? 1 : 4,
       NombreItem: (l.nombre.trim() || 'Artículo').slice(0, MAX_NOMBRE_ITEM),
       IndicadorBienoServicio: l.servicio ? 2 : 1,
       CantidadItem: l.cantidad,
-      // Con ITBIS incluido, o con propina, el precio y el monto de la línea gravada
-      // traen el impuesto (IndicadorMontoGravado 1); la propina nunca va en la línea.
-      PrecioUnitarioItem: conPropina ? round4(enLinea(l.precio)) : l.precio,
+      // Con ITBIS incluido el precio y el monto de la línea ya traen el impuesto.
+      // Con el 10 % incluido se les quita la propina: va aparte, como impuesto adicional.
+      PrecioUnitarioItem: propinaIncluida ? round4(sinPropina(l.precio, l.itbis)) : l.precio,
     };
     if (conPropina) Object.assign(item, propinaEnLinea());
     item.MontoItem = monto;
@@ -424,13 +406,10 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
   const idDoc: Record<string, unknown> = { TipoeCF: d.tipo, eNCF: d.encf };
   if (llevaVencimiento && vencimiento) idDoc.FechaVencimientoSecuencia = aFechaDgii(vencimiento);
   if (d.tipo === 34 && referencia) idDoc.IndicadorNotaCredito = referencia.masDe30Dias ? 1 : 0;
-  // Sin propina y sin líneas gravadas no hay precio al que "incluirle" el ITBIS
-  // (va en 0; con propina va en 1 aunque sean todas exentas, ver abajo). El E44 no
+  // Sin líneas gravadas no hay precio al que "incluirle" el ITBIS. El E44 no
   // lleva el campo: su esquema no lo admite y la DGII lo rechaza (código 3,
   // "invalid child element 'IndicadorMontoGravado'", E440000000002 de la demo).
-  // Con propina va SIEMPRE en 1 (las líneas gravadas llevan su ITBIS): es la forma
-  // que aceptó TesteCF (ver enLineaConPropina).
-  if (d.tipo !== 44) idDoc.IndicadorMontoGravado = conPropina || (d.itbisIncluido && hayGravado) ? 1 : 0;
+  if (d.tipo !== 44) idDoc.IndicadorMontoGravado = d.itbisIncluido && hayGravado ? 1 : 0;
   idDoc.TipoIngresos = '01';
   idDoc.TipoPago = d.aCredito ? 2 : 1;
   if (llevaLimitePago && limitePago) idDoc.FechaLimitePago = aFechaDgii(limitePago);
