@@ -1494,6 +1494,7 @@ export type RestaurantSettings = {
   tipEnabled: boolean;
   tipOrderTypes: RestaurantOrderType[];
   tipIncluded: boolean;
+  qrEnabled: boolean;
 };
 
 export type RestaurantOrder = {
@@ -1560,6 +1561,7 @@ export type RestaurantPlace = {
   kind: 'table' | 'room';
   isActive: boolean;
   position: number;
+  qrCode: string;
 };
 
 export type RestaurantStation = { id: string; branchId: string; name: string; isActive: boolean; position: number };

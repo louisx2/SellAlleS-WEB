@@ -1283,6 +1283,7 @@ export const rowToRestaurantSettings = (r: any): RestaurantSettings => ({
   tipEnabled: !!(r.tip_enabled ?? false),
   tipOrderTypes: r.tip_order_types ?? ['table'],
   tipIncluded: !!(r.tip_included ?? false),
+  qrEnabled: !!(r.qr_enabled ?? false),
 });
 
 /** Lo que valen sin fila de restaurant_settings (los mismos de la tabla). */
@@ -1297,6 +1298,7 @@ export const defaultRestaurantSettings = (branchId: string): RestaurantSettings 
   tipEnabled: false,
   tipOrderTypes: ['table'],
   tipIncluded: false,
+  qrEnabled: false,
 });
 
 export const rowToRestaurantZone = (r: any): RestaurantZone => ({
@@ -1306,6 +1308,7 @@ export const rowToRestaurantZone = (r: any): RestaurantZone => ({
 export const rowToRestaurantPlace = (r: any): RestaurantPlace => ({
   id: r.id, branchId: r.branch_id, zoneId: r.zone_id ?? null, name: r.name,
   kind: r.kind, isActive: r.is_active !== false, position: Number(r.position ?? 0),
+  qrCode: r.qr_code ?? '',
 });
 
 export const rowToRestaurantStation = (r: any): RestaurantStation => ({
