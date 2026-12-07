@@ -344,16 +344,8 @@ export function NcfSettingsCard() {
                       Santo Domingo, Avansi o Novosit.
                     </li>
                     <li>
-                      Postulación en la Oficina Virtual de la DGII, como software externo &quot;MSeller&quot;
-                      versión 1.0:
-                      <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
-                        <li>
-                          URL de recepción y de aprobación comercial:{' '}
-                          <code className="rounded bg-muted px-1 py-0.5 break-all">https://ecf.api.mseller.app/CerteCF</code>
-                          {' '}(en producción, <code className="rounded bg-muted px-1 py-0.5 break-all">https://ecf.api.mseller.app/eCF</code>).
-                        </li>
-                        <li>URL de autenticación: en blanco.</li>
-                      </ul>
+                      Postulación en la Oficina Virtual de la DGII. SellAlleS te da el nombre del software y las
+                      direcciones que pide el formulario.
                     </li>
                     <li>Declaración jurada y solicitud de secuencias E en la Oficina Virtual.</li>
                     <li>

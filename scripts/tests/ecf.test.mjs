@@ -41,6 +41,7 @@ import {
   avisoDeCupoEcf,
   CUPO_AVISO_ADMIN_PCT,
   CUPO_AVISO_RITMO_PCT,
+  sinNombreDelProveedor,
 } from '../../src/lib/ecf.ts';
 import { PLANES_MSELLER } from '../../src/lib/ecf-planes.ts';
 
@@ -536,4 +537,13 @@ test('avisoDeCupoEcf: uso_pct puede llegar como texto (numeric de Postgres)', ()
 test('avisoDeCupoEcf: diciembre renueva el 1 de enero', () => {
   const a = avisoDeCupoEcf(cupo({ comprobantes: 240, uso_pct: 96, periodo: '2026-12-01' }), new Date(Date.UTC(2026, 11, 20)));
   assert.equal(a.renueva.toISOString(), '2027-01-01T00:00:00.000Z');
+});
+
+test('los mensajes del comprobante no nombran al proveedor de firmas', () => {
+  assert.equal(
+    sinNombreDelProveedor('MSeller contestó el estado «Error»; falta la respuesta de MSeller'),
+    'El proveedor de firmas contestó el estado «Error»; falta la respuesta del proveedor de firmas',
+  );
+  assert.equal(sinNombreDelProveedor('Se envió a mseller'), 'Se envió al proveedor de firmas');
+  assert.equal(sinNombreDelProveedor('Falta el RNC del comprador'), 'Falta el RNC del comprador');
 });

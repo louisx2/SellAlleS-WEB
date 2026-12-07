@@ -107,7 +107,7 @@ function cambioDeEstado(remoto: EstadoRemoto, ahora: string): CambioConsulta {
   } else if (remoto.estado === 'error_datos') {
     cambio.ultimo_error = textoDeMensajes(
       remoto.mensajes,
-      'MSeller respondió con un error o con un estado que no se reconoce.',
+      remoto.detalle ?? 'El proveedor de firmas respondió con un error.',
     );
   }
   return cambio;

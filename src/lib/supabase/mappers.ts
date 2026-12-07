@@ -1,6 +1,6 @@
 import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
-import { documentoVigente } from '@/lib/ecf';
+import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
 import { normalizeUnitCode, DEFAULT_UNIT_CODE } from '@/lib/units';
 import { normalizarCamposCliente } from '@/lib/datos-cliente';
 import { AVISO_BASE, RECIBO_BASE, plantillaParaGuardar } from '@/lib/cobranza-mensajes';
@@ -555,7 +555,7 @@ export const rowToEcfDocumento = (r: any): EcfDocumento => ({
   qrUrl: r.qr_url ?? undefined,
   signedAt: r.signed_at ?? undefined,
   mensajesDgii: Array.isArray(r.mensajes_dgii)
-    ? r.mensajes_dgii.map((m: any) => ({ codigo: Number(m.codigo), valor: String(m.valor ?? '') }))
+    ? r.mensajes_dgii.map((m: any) => ({ codigo: Number(m.codigo), valor: sinNombreDelProveedor(String(m.valor ?? '')) }))
     : [],
   reemplazadoPor: r.reemplazado_por ?? undefined,
   createdAt: new Date(r.created_at),

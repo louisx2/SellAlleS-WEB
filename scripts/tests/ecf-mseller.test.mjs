@@ -427,6 +427,65 @@ test('consultar trae los mensajes de un rechazo', async () => {
   assert.equal(r.qrUrl, undefined);
 });
 
+test('consultar guarda el texto de un estado que no se reconoce', async () => {
+  const r = await consultar('TesteCF', sesion(), API_KEY, 'E320000000012', fetchFalso(res(200, {
+    status: 'Error en validación',
+    message: 'TablaImpuestoAdicional no válida',
+    dgiiResponse: ['{"trackId":null,"error":"Campo X","mensaje":null}'],
+  })));
+  assert.equal(r.estado, 'error_datos');
+  // Va aparte: `mensajes` lo ve el cliente en la venta, como «Mensajes de la DGII».
+  assert.deepEqual(r.mensajes, []);
+  assert.match(r.detalle, /estado «Error en validación»/);
+  assert.match(r.detalle, /message: TablaImpuestoAdicional no válida/);
+  assert.match(r.detalle, /dgiiResponse: .*Campo X/);
+
+  // Un estado conocido sin mensajes sigue sin mensajes.
+  const ok = await consultar('TesteCF', sesion(), API_KEY, 'E320000000012', fetchFalso(res(200, { status: 'Aceptado' })));
+  assert.deepEqual(ok.mensajes, []);
+});
+
+// Tal como lo mandó MSeller en TesteCF el 2-dic-2026 (E320000000012): cada intento
+// fallido contra la DGII agrega uno. Horas después el mismo e-NCF salió «Aceptado».
+const DGII_500 = '"DGII request failed with status code 500 (Internal Server Error)"';
+const estadoCon = async (status, dgiiResponse) =>
+  consultar('TesteCF', sesion(), API_KEY, 'E320000000012', fetchFalso(res(200, { status, dgiiResponse })));
+
+test('un 5xx de la DGII sigue en espera: MSeller lo reenvía solo', async () => {
+  for (const dgii of [[DGII_500], [DGII_500, DGII_500], ['"DGII request failed with status code 503 (Service Unavailable)"']]) {
+    const r = await estadoCon('Error', dgii);
+    assert.equal(r.estado, 'recibido', dgii.join(' | '));
+    assert.deepEqual(r.mensajes, []);
+  }
+});
+
+test('un «Error» que no es un 5xx de la DGII sigue siendo error', async () => {
+  const validacion = JSON.stringify({ mensajes: [{ codigo: 1920, valor: 'Falta el campo Y' }] });
+  // Sin respuesta de la DGII, con un 4xx, o con una falla de datos después de un 500.
+  assert.equal((await estadoCon('Error', undefined)).estado, 'error_datos');
+  assert.equal((await estadoCon('Error', [])).estado, 'error_datos');
+  assert.equal((await estadoCon('Error', ['"DGII request failed with status code 400 (Bad Request)"'])).estado, 'error_datos');
+  const datos = await estadoCon('Error', [DGII_500, validacion]);
+  assert.equal(datos.estado, 'error_datos');
+  assert.deepEqual(datos.mensajes, [{ codigo: 1920, valor: 'Falta el campo Y' }]);
+});
+
+test('el 5xx de un intento viejo no tapa la respuesta final de la DGII', async () => {
+  assert.equal((await estadoCon('Aceptado', [DGII_500])).estado, 'aceptado');
+  assert.equal((await estadoCon('Rechazado', [DGII_500])).estado, 'rechazado');
+});
+
+test('en la consulta en lote un 5xx de la DGII también sigue en espera', async () => {
+  const f = fetchFalso(
+    res(200, {
+      total: 1,
+      results: [{ ecf: 'E320000000012', status: 'Error', found: true, data: { dgiiResponse: [DGII_500] } }],
+    }),
+  );
+  const r = await consultarLote('TesteCF', sesion(), API_KEY, ['E320000000012'], f);
+  assert.deepEqual(r, [{ ecf: 'E320000000012', estado: 'recibido', mensajes: [] }]);
+});
+
 test('consultar devuelve null si no existe', async () => {
   assert.equal(await consultar('TesteCF', sesion(), API_KEY, 'E310000000001', fetchFalso(res(404, { message: 'no' }))), null);
   assert.equal(
