@@ -59,6 +59,8 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
   const [tipEnabled, setTipEnabled] = useState(s.tipEnabled);
   const [tipOrderTypes, setTipOrderTypes] = useState<RestaurantOrderType[]>(s.tipOrderTypes);
   const [tipIncluded, setTipIncluded] = useState(s.tipIncluded);
+  const [qrEnabled, setQrEnabled] = useState(s.qrEnabled);
+  const qrPosible = usesTables && orderTypes.includes('table');
   const [saving, setSaving] = useState(false);
   // El 10 % incluido en el precio exige que el precio ya traiga el ITBIS. undefined = cargando.
   const { branches } = useBranches();
@@ -68,6 +70,7 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
     setChargeMode(s.chargeMode); setUsesTables(s.usesTables); setOrderTypes(s.orderTypes);
     setCommission(s.waiterCommission); setWarn(String(s.warnMinutes)); setLate(String(s.lateMinutes));
     setTipEnabled(s.tipEnabled); setTipOrderTypes(s.tipOrderTypes); setTipIncluded(s.tipIncluded);
+    setQrEnabled(s.qrEnabled);
   }, [s]);
 
   const save = async () => {
@@ -89,6 +92,7 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
       tip_enabled: propina.data.tipEnabled,
       tip_order_types: TIPOS.filter((t) => propina.data.tipOrderTypes.includes(t)),
       tip_included: propina.data.tipIncluded,
+      qr_enabled: qrEnabled,
     }, { onConflict: 'branch_id' });
     setSaving(false);
     if (error) { toast({ title: 'No se pudo guardar', description: error.message, variant: 'destructive' }); return; }
@@ -176,6 +180,26 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
                 )}
               </div>
             </>
+          )}
+        </div>
+
+        <div className="space-y-2 rounded-md border p-3 max-w-sm">
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="rs-qr">Pedidos por QR en las mesas</Label>
+            <Switch
+              id="rs-qr" aria-describedby="rs-qr-nota" checked={qrEnabled && qrPosible}
+              disabled={!canEdit || !qrPosible} onCheckedChange={setQrEnabled}
+            />
+          </div>
+          <p id="rs-qr-nota" className="text-xs text-muted-foreground">
+            {!qrPosible
+              ? 'Para usarlo, enciende «Usa mesas» y el tipo de pedido «Mesa».'
+              : 'Cada mesa tiene su QR: el cliente ve el menú, pide y llama al camarero desde su celular.'}
+          </p>
+          {qrEnabled && !s.qrEnabled && qrPosible && (
+            <p className="text-xs text-muted-foreground">
+              Al guardar, los QR de las mesas empiezan a funcionar. Los imprimes en la pestaña Mesas.
+            </p>
           )}
         </div>
 

@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { Trash } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase/client';
+import { ImprimirTodosQr, QrMesaDialog } from './qr-mesas';
 import type { useRestauranteConfig } from '@/hooks/use-restaurante';
 
 type Config = ReturnType<typeof useRestauranteConfig>;
@@ -21,6 +22,10 @@ export function MesasTab({ branchId, config, canEdit }: { branchId: string; conf
   const [mesaNueva, setMesaNueva] = useState<Record<string, string>>({});
   const [cuantas, setCuantas] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [qrDe, setQrDe] = useState<string | null>(null);
+  // El QR solo sirve para mesas activas (la función pública rechaza salones y mesas apagadas).
+  const qrOn = config.settings.branchId === branchId && config.settings.qrEnabled;
+  const mesasConQr = config.places.filter((p) => p.kind === 'table' && p.isActive);
 
   const fail = (title: string, message = '') => toast({ title, description: message, variant: 'destructive' });
 
@@ -118,6 +123,9 @@ export function MesasTab({ branchId, config, canEdit }: { branchId: string; conf
             aria-label={`Nombre de ${p.name}`}
             onBlur={(e) => renameMesa(p.id, e.target.value, p.name)}
           />
+          {qrOn && p.kind === 'table' && p.isActive && (
+            <Button variant="outline" size="sm" onClick={() => setQrDe(p.id)} aria-label={`QR de ${p.name}`}>QR</Button>
+          )}
           {canEdit && (
             <>
               <Switch checked={p.isActive} onCheckedChange={(v) => toggleMesa(p.id, v)} aria-label={`${p.name} activa`} />
@@ -152,6 +160,13 @@ export function MesasTab({ branchId, config, canEdit }: { branchId: string; conf
         <CardDescription>Zonas del salón y las mesas de cada una. «Agregar varias» crea Mesa 1, Mesa 2… seguidas.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
+        {qrOn && mesasConQr.length > 0 && (
+          <div className="flex justify-end"><ImprimirTodosQr mesas={mesasConQr} branchId={branchId} /></div>
+        )}
+        <QrMesaDialog
+          place={config.places.find((p) => p.id === qrDe) ?? null} branchId={branchId} canEdit={canEdit}
+          onClose={() => setQrDe(null)} onChanged={() => config.reload()}
+        />
         {config.zones.map((z) => (
           <div key={z.id} className="space-y-3 rounded-md border p-3">
             <div className="flex items-center gap-2">

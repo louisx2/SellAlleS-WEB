@@ -108,6 +108,10 @@ export const aceptarSolicitudQr = (requestId: string): Promise<RpcResult<string>
 export const rechazarSolicitudQr = (requestId: string, reason: string | null): Promise<RpcResult<void>> =>
   llamar('restaurante_qr_rechazar', { p_request_id: requestId, p_reason: reason }, nada);
 
+/** Cambia el código del QR de una mesa (el QR impreso anterior deja de funcionar). */
+export const nuevoCodigoQrDeMesa = (placeId: string): Promise<RpcResult<string>> =>
+  llamar('restaurante_qr_nuevo_codigo', { p_place_id: placeId }, (d) => String(d));
+
 /** Marca como atendida una llamada al camarero o un pedido de cuenta. */
 export const atenderSolicitudQr = (requestId: string): Promise<RpcResult<void>> =>
   llamar('restaurante_qr_atender', { p_request_id: requestId }, nada);
