@@ -1,6 +1,9 @@
 // Resuelve el enlace corto de un comprobante y redirige a la descarga. También
 // resuelve el enlace de seguimiento de un caso del taller (código de 10
-// caracteres) y redirige a su página pública en la app.
+// caracteres) y el QR de una mesa del Restaurante (código de 12 caracteres), y
+// redirige a su página pública en la app. Un código de mesa que ya no existe (el
+// QR impreso viejo después de «Cambiar código») va igual a la página de la mesa,
+// que dice «Este QR no está activo.», y no a la de comprobantes.
 //
 // Es la unica funcion del proyecto SIN verificacion de JWT, y tiene que serlo:
 // la abre el cliente final desde WhatsApp, sin sesion ni cuenta. Lo que la
@@ -89,18 +92,14 @@ Deno.serve(async (req) => {
         }
       }
       // ¿Es el QR de una mesa del Restaurante? La página del menú vive en la app.
+      // Va siempre, exista o no: si el código ya no sirve, esa página dice «Este QR no
+      // está activo.», que el cliente sentado en la mesa entiende mejor que lo de
+      // comprobantes. (Los comprobantes tienen 8 caracteres y el taller 10: nunca 12.)
       if (CODIGO_MESA.test(code)) {
-        const { data: mesa } = await admin
-          .from('restaurant_places')
-          .select('id')
-          .eq('qr_code', code)
-          .maybeSingle();
-        if (mesa) {
-          return new Response(null, {
-            status: 302,
-            headers: { Location: `${APP_BASE}/mesa?c=${encodeURIComponent(code)}` },
-          });
-        }
+        return new Response(null, {
+          status: 302,
+          headers: { Location: `${APP_BASE}/mesa?c=${encodeURIComponent(code)}` },
+        });
       }
       return pagina(404, 'Enlace no encontrado', 'Verifica que copiaste el enlace completo, o pídele el comprobante de nuevo al negocio.');
     }
