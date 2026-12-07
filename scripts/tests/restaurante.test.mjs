@@ -215,3 +215,41 @@ test('repartoDePropina: lo que generó cada camarero, sin anuladas ni pedidos si
   ]);
   assert.deepEqual(repartoDePropina([]), []);
 });
+
+// ── Pantalla de turnos ───────────────────────────────────────────────────────
+import { turnosDePedidos } from '../../src/lib/restaurante.ts';
+
+test('turnosDePedidos: preparando, listos y lo que no sale', () => {
+  const ped = (id, number, orderType = 'counter', extra = {}) => ({ id, number, orderType, status: 'open', ...extra });
+  const it = (status, sentAt, readyAt) => ({ status, sentAt: sentAt && new Date(sentAt), readyAt: readyAt && new Date(readyAt) });
+  const orders = [
+    ped('a', 1, 'counter', { customerName: 'Ana' }),
+    ped('b', 2, 'takeout'),
+    ped('c', 3),
+    ped('d', 4),
+    ped('e', 5, 'table'),
+    ped('f', 6),
+    ped('g', 7),
+    ped('h', 8, 'counter', { status: 'cancelled' }),
+    ped('i', 9, 'counter', { status: 'paid' }),
+  ];
+  const items = new Map([
+    ['a', [it('in_kitchen', '2026-12-07T10:05:00Z'), it('in_kitchen', '2026-12-07T10:00:00Z'), it('ready', '2026-12-07T10:00:00Z', '2026-12-07T10:09:00Z')]],
+    ['b', [it('ready', '2026-12-07T10:00:00Z', '2026-12-07T10:10:00Z'), it('ready', '2026-12-07T10:00:00Z', '2026-12-07T10:12:00Z')]],
+    ['c', [it('ready', '2026-12-07T10:00:00Z', '2026-12-07T10:20:00Z'), it('delivered', '2026-12-07T10:00:00Z', '2026-12-07T10:15:00Z')]],
+    ['d', [it('delivered', '2026-12-07T10:00:00Z', '2026-12-07T10:15:00Z')]],
+    ['e', [it('in_kitchen', '2026-12-07T10:00:00Z')]],
+    ['f', [it('pending')]],
+    ['g', [it('void', '2026-12-07T10:00:00Z'), it('ready', '2026-12-07T10:00:00Z', '2026-12-07T10:30:00Z')]],
+    ['h', [it('in_kitchen', '2026-12-07T10:00:00Z')]],
+    ['i', [it('in_kitchen', '2026-12-07T10:30:00Z')]],
+  ]);
+  const r = turnosDePedidos(orders, items);
+  assert.deepEqual(r.preparando.map((t) => t.numero), [1, 9]);
+  assert.equal(r.preparando[0].nombre, 'Ana');
+  assert.equal(r.preparando[1].nombre, null);
+  assert.equal(r.preparando[0].desde.toISOString(), '2026-12-07T10:00:00.000Z');
+  assert.deepEqual(r.listos.map((t) => t.numero), [7, 3, 2]);
+  assert.equal(r.listos[2].desde.toISOString(), '2026-12-07T10:12:00.000Z');
+  assert.equal(r.listos[0].orderId, 'g');
+});

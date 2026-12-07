@@ -209,3 +209,35 @@ export function propinaAGuardar(
     },
   };
 }
+
+export type Turno = { orderId: string; numero: number; nombre: string | null; desde: Date };
+
+/**
+ * Pantalla de turnos: pedidos de mostrador y para llevar (también los ya cobrados)
+ * que están en cocina o listos para recoger. Los anulados no cuentan.
+ */
+export function turnosDePedidos(
+  orders: RestaurantOrder[],
+  itemsByOrder: Map<string, RestaurantOrderItem[]>,
+): { preparando: Turno[]; listos: Turno[] } {
+  const preparando: Turno[] = [];
+  const listos: Turno[] = [];
+  for (const o of orders) {
+    if (o.status === 'cancelled') continue;
+    if (o.orderType !== 'counter' && o.orderType !== 'takeout') continue;
+    const items = itemsByOrder.get(o.id) ?? [];
+    const enCocina = items.filter((i) => i.status === 'in_kitchen');
+    const hechos = items.filter((i) => i.status === 'ready');
+    const base = { orderId: o.id, numero: o.number, nombre: o.customerName || null };
+    if (enCocina.length > 0) {
+      const t = Math.min(...enCocina.map((i) => i.sentAt?.getTime() ?? Infinity));
+      preparando.push({ ...base, desde: new Date(Number.isFinite(t) ? t : o.createdAt?.getTime() ?? 0) });
+    } else if (hechos.length > 0) {
+      const t = Math.max(...hechos.map((i) => i.readyAt?.getTime() ?? 0));
+      listos.push({ ...base, desde: new Date(t) });
+    }
+  }
+  preparando.sort((a, b) => a.numero - b.numero);
+  listos.sort((a, b) => b.desde.getTime() - a.desde.getTime());
+  return { preparando, listos };
+}
