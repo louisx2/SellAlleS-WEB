@@ -45,7 +45,8 @@ export default function TurnosClient() {
   const { appUser } = useAuth();
   const branchId = appUser?.activeBranchId ?? '';
   const canView = usePermission('restaurant-kitchen', 'view');
-  const { orders, itemsByOrder, loading, error } = usePedidos(canView ? branchId : '');
+  const efectiva = canView ? branchId : '';
+  const { orders, itemsByOrder, loading, error } = usePedidos(efectiva);
   const { activo: sonido, pitar } = useSonido();
 
   const { preparando, listos } = useMemo(() => turnosDePedidos(orders, itemsByOrder), [orders, itemsByOrder]);
@@ -61,13 +62,14 @@ export default function TurnosClient() {
     previos.current = null;
     cargando.current = false;
     setParpadeando(new Set());
-  }, [branchId]);
+  }, [efectiva]);
 
   useEffect(() => () => { timers.current.forEach(clearTimeout); }, []);
 
   useEffect(() => {
     // Al cambiar de sucursal el hook trae lo viejo un instante: hasta ver pasar
     // la carga nueva no se toma la foto de partida.
+    if (!efectiva) return;
     if (loading) { cargando.current = true; return; }
     if (!cargando.current) return;
     const ids = new Set(listos.map((t) => t.orderId));
@@ -82,7 +84,7 @@ export default function TurnosClient() {
       }
     }
     previos.current = ids;
-  }, [listos, loading, pitar]);
+  }, [listos, loading, pitar, efectiva]);
 
   // Pantalla completa.
   const raiz = useRef<HTMLDivElement>(null);
@@ -95,8 +97,8 @@ export default function TurnosClient() {
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
   const alternarCompleta = () => {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void (raiz.current ?? document.documentElement).requestFullscreen?.();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else (raiz.current ?? document.documentElement).requestFullscreen?.()?.catch(() => {});
   };
 
   if (!canView) {
