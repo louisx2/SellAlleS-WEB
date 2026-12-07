@@ -8,7 +8,7 @@
 --      le pierde a las 12:02. Sigue siendo un rango de created_at (usa el índice
 --      (place_id, created_at)).
 --   2. restaurante_qr_aceptar:
---      - ya no rechaza «lo de otro día», sino lo que tiene más de 12 horas
+--      - ya no rechaza lo de un día de negocio anterior, sino lo que tiene más de 12 horas
 --        («Esta solicitud tiene más de 12 horas. Recházala.»). Rechazar y atender siguen
 --        sirviendo para cualquier solicitud, sea de cuando sea.
 --      - recibe p_staff_id (opcional): el camarero de la cuenta nueva cuando aceptar
