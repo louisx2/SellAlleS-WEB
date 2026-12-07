@@ -13,6 +13,9 @@ import type { RestaurantQrRequest } from '@/lib/types';
 type Props = {
   solicitudes: RestaurantQrRequest[];
   loading: boolean;
+  /** Sucursal: al cambiarla no suena por lo que ya esperaba en la nueva. */
+  branchId: string;
+  error: string | null;
   /** Nombre de cada mesa por id. */
   mesas: Map<string, string>;
   now: number;
@@ -27,7 +30,7 @@ const hace = (desde: string, now: number) => {
 };
 
 /** La tarjeta «Del QR» de Pedidos: lo que los clientes piden desde la mesa. Suena al llegar una nueva. */
-export function SolicitudesQr({ solicitudes, loading, mesas, now, canEdit, reload }: Props) {
+export function SolicitudesQr({ solicitudes, loading, branchId, error, mesas, now, canEdit, reload }: Props) {
   const { toast } = useToast();
   const { activo, pitar } = useSonido();
   const [enCurso, setEnCurso] = useState<Set<string>>(new Set());
@@ -35,13 +38,27 @@ export function SolicitudesQr({ solicitudes, loading, mesas, now, canEdit, reloa
   const [motivo, setMotivo] = useState('');
 
   // Suena solo por solicitudes que no estaban en la carga anterior (la primera no cuenta).
+  // Al cambiar de sucursal el hook aún trae lo viejo un instante: hasta ver pasar
+  // la carga nueva no se toma la foto de partida.
   const vistos = useRef<Set<string> | null>(null);
+  const vistoCargando = useRef(false);
+  useEffect(() => { vistos.current = null; vistoCargando.current = false; }, [branchId]);
   useEffect(() => {
-    if (loading) return;
+    if (loading) { vistoCargando.current = true; return; }
+    if (!vistoCargando.current) return;
     const ids = new Set(solicitudes.map((s) => s.id));
     if (vistos.current && solicitudes.some((s) => !vistos.current!.has(s.id))) pitar();
     vistos.current = ids;
   }, [solicitudes, loading, pitar]);
+
+  if (error) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+        <span>No se pudieron cargar los pedidos del QR. {error}</span>
+        <Button size="sm" variant="outline" className="ml-auto" onClick={() => void reload()}>Reintentar</Button>
+      </div>
+    );
+  }
 
   if (solicitudes.length === 0) return null;
 

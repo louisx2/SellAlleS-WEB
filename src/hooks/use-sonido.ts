@@ -31,6 +31,7 @@ export function useSonido(): { activo: boolean; pitar: () => void } {
       // Los navegadores limitan los contextos vivos: se cierra al salir.
       void audioRef.current?.close().catch(() => {});
       audioRef.current = null;
+      setActivo(false);
     };
   }, []);
 
