@@ -214,16 +214,20 @@ export type Turno = { orderId: string; numero: number; nombre: string | null; de
 
 /**
  * Pantalla de turnos: pedidos de mostrador y para llevar (también los ya cobrados)
- * que están en cocina o listos para recoger. Los anulados no cuentan.
+ * que están en cocina o listos para recoger. Los anulados no cuentan, y solo los del
+ * día de negocio `hoy` (AAAA-MM-DD, como fechaDeNegocio): el número se repite cada día,
+ * y un #2 de ayer que nadie entregó no debe salir junto al #2 de hoy.
  */
 export function turnosDePedidos(
   orders: RestaurantOrder[],
   itemsByOrder: Map<string, RestaurantOrderItem[]>,
+  hoy: string,
 ): { preparando: Turno[]; listos: Turno[] } {
   const preparando: Turno[] = [];
   const listos: Turno[] = [];
   for (const o of orders) {
     if (o.status === 'cancelled') continue;
+    if (o.businessDate !== hoy) continue;
     if (o.orderType !== 'counter' && o.orderType !== 'takeout') continue;
     const items = itemsByOrder.get(o.id) ?? [];
     const enCocina = items.filter((i) => i.status === 'in_kitchen');

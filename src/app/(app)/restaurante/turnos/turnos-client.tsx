@@ -7,9 +7,11 @@ import { useAuth } from '@/context/auth-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { useSonido } from '@/hooks/use-sonido';
 import { usePedidos } from '@/hooks/use-restaurante';
-import { turnosDePedidos, type Turno } from '@/lib/restaurante';
+import { fechaDeNegocio, turnosDePedidos, type Turno } from '@/lib/restaurante';
 
 const PARPADEO_MS = 10_000;
+/** Cada cuánto se mira la hora, para pasar al día nuevo a la medianoche. */
+const RELOJ_MS = 30_000;
 
 function Tarjeta({ turno, parpadea, listo }: { turno: Turno; parpadea: boolean; listo: boolean }) {
   return (
@@ -49,7 +51,15 @@ export default function TurnosClient() {
   const { orders, itemsByOrder, loading, error } = usePedidos(efectiva);
   const { activo: sonido, pitar } = useSonido();
 
-  const { preparando, listos } = useMemo(() => turnosDePedidos(orders, itemsByOrder), [orders, itemsByOrder]);
+  // Solo los turnos de hoy: la pantalla queda prendida toda la noche y el número se repite cada día.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), RELOJ_MS);
+    return () => clearInterval(t);
+  }, []);
+  const hoy = fechaDeNegocio(new Date(now));
+
+  const { preparando, listos } = useMemo(() => turnosDePedidos(orders, itemsByOrder, hoy), [orders, itemsByOrder, hoy]);
 
   // «Pasó a listo»: estaba fuera de «listos» en la carga anterior de esta misma
   // sucursal. La primera carga de una sucursal solo toma la foto de partida.

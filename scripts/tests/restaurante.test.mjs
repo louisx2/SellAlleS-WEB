@@ -220,7 +220,7 @@ test('repartoDePropina: lo que generó cada camarero, sin anuladas ni pedidos si
 import { turnosDePedidos } from '../../src/lib/restaurante.ts';
 
 test('turnosDePedidos: preparando, listos y lo que no sale', () => {
-  const ped = (id, number, orderType = 'counter', extra = {}) => ({ id, number, orderType, status: 'open', ...extra });
+  const ped = (id, number, orderType = 'counter', extra = {}) => ({ id, number, orderType, status: 'open', businessDate: '2026-12-07', ...extra });
   const it = (status, sentAt, readyAt) => ({ status, sentAt: sentAt && new Date(sentAt), readyAt: readyAt && new Date(readyAt) });
   const orders = [
     ped('a', 1, 'counter', { customerName: 'Ana' }),
@@ -244,7 +244,7 @@ test('turnosDePedidos: preparando, listos y lo que no sale', () => {
     ['h', [it('in_kitchen', '2026-12-07T10:00:00Z')]],
     ['i', [it('in_kitchen', '2026-12-07T10:30:00Z')]],
   ]);
-  const r = turnosDePedidos(orders, items);
+  const r = turnosDePedidos(orders, items, '2026-12-07');
   assert.deepEqual(r.preparando.map((t) => t.numero), [1, 9]);
   assert.equal(r.preparando[0].nombre, 'Ana');
   assert.equal(r.preparando[1].nombre, null);
@@ -252,4 +252,28 @@ test('turnosDePedidos: preparando, listos y lo que no sale', () => {
   assert.deepEqual(r.listos.map((t) => t.numero), [7, 3, 2]);
   assert.equal(r.listos[2].desde.toISOString(), '2026-12-07T10:12:00.000Z');
   assert.equal(r.listos[0].orderId, 'g');
+});
+
+test('turnosDePedidos: solo los del día de negocio de hoy (el #2 de ayer no sale junto al #2 de hoy)', () => {
+  const ped = (id, number, businessDate, status = 'paid') => ({ id, number, orderType: 'counter', status, businessDate });
+  const it = (status, readyAt) => ({ status, sentAt: new Date('2026-12-07T10:00:00Z'), readyAt: readyAt && new Date(readyAt) });
+  const orders = [
+    ped('ayer-listo', 2, '2026-12-06'),
+    ped('ayer-cocina', 5, '2026-12-06', 'open'),
+    ped('hoy-listo', 2, '2026-12-07'),
+    ped('hoy-cocina', 3, '2026-12-07', 'open'),
+  ];
+  const items = new Map([
+    ['ayer-listo', [it('ready', '2026-12-07T01:00:00Z')]],
+    ['ayer-cocina', [it('in_kitchen')]],
+    ['hoy-listo', [it('ready', '2026-12-07T10:20:00Z')]],
+    ['hoy-cocina', [it('in_kitchen')]],
+  ]);
+  const r = turnosDePedidos(orders, items, '2026-12-07');
+  assert.deepEqual(r.listos.map((t) => t.orderId), ['hoy-listo']);
+  assert.deepEqual(r.preparando.map((t) => t.orderId), ['hoy-cocina']);
+  // Visto todavía el día anterior, salen los de ese día.
+  const antes = turnosDePedidos(orders, items, '2026-12-06');
+  assert.deepEqual(antes.listos.map((t) => t.orderId), ['ayer-listo']);
+  assert.deepEqual(antes.preparando.map((t) => t.orderId), ['ayer-cocina']);
 });

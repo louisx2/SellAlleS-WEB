@@ -19,9 +19,11 @@ type Props = {
   permitirRetener?: boolean;
   /** Tope de la cantidad (undefined = sin tope: las pantallas del personal). */
   cantidadMaxima?: number;
+  /** Tope de caracteres de la nota (undefined = sin tope: las pantallas del personal). */
+  notaMaxima?: number;
 };
 
-export function ElegirOpciones({ groups, hoy, basePrice, onConfirm, permitirRetener = true, cantidadMaxima }: Props) {
+export function ElegirOpciones({ groups, hoy, basePrice, onConfirm, permitirRetener = true, cantidadMaxima, notaMaxima }: Props) {
   const [ids, setIds] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const [quantity, setQuantity] = useState(1);
@@ -87,7 +89,7 @@ export function ElegirOpciones({ groups, hoy, basePrice, onConfirm, permitirRete
         );
       })}
 
-      <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Nota para cocina (sin cebolla, bien cocido…)" aria-label="Nota" />
+      <Input value={note} maxLength={notaMaxima} onChange={(e) => setNote(e.target.value)} placeholder="Nota para cocina (sin cebolla, bien cocido…)" aria-label="Nota" />
 
       {permitirRetener && (
         <label className="flex items-center gap-2 text-sm">

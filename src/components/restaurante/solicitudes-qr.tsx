@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { useSonido } from '@/hooks/use-sonido';
 import { useToast } from '@/hooks/use-toast';
 import { aceptarSolicitudQr, atenderSolicitudQr, rechazarSolicitudQr, type RpcResult } from '@/lib/restaurante-api';
+import { tiempoDeSolicitud } from '@/lib/restaurante-qr';
 import type { RestaurantQrRequest } from '@/lib/types';
 
 type Props = {
@@ -22,11 +23,6 @@ type Props = {
   /** Puede aceptar, rechazar y atender. Sin esto solo se ven. */
   canEdit: boolean;
   reload: () => Promise<void>;
-};
-
-const hace = (desde: string, now: number) => {
-  const min = Math.max(0, Math.floor((now - new Date(desde).getTime()) / 60_000));
-  return min < 1 ? 'ahora' : `hace ${min} min`;
 };
 
 /** La tarjeta «Del QR» de Pedidos: lo que los clientes piden desde la mesa. Suena al llegar una nueva. */
@@ -94,13 +90,18 @@ export function SolicitudesQr({ solicitudes, cargadaPara, branchId, error, mesas
         <ul className="divide-y">
           {solicitudes.map((s) => {
             const ocupada = enCurso.has(s.id);
+            // De un día anterior ya no se acepta (el servidor lo rechaza): solo rechazar o atender.
+            const cuando = tiempoDeSolicitud(s.createdAt, now);
             return (
               <li key={s.id} className="space-y-2 py-2">
                 <div className="flex items-start gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2">
                       <span className="font-medium">{mesas.get(s.placeId) ?? 'Mesa'}</span>
-                      <span className="text-xs text-muted-foreground">{hace(s.createdAt, now)}</span>
+                      <span className="text-xs text-muted-foreground">{cuando.texto}</span>
+                      {cuando.deOtroDia && (
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">De otro día</span>
+                      )}
                     </div>
                     {s.kind === 'order' ? (
                       <div className="text-sm">
@@ -126,10 +127,12 @@ export function SolicitudesQr({ solicitudes, cargadaPara, branchId, error, mesas
                     <div className="flex shrink-0 gap-2">
                       {s.kind === 'order' ? (
                         <>
-                          <Button size="sm" disabled={ocupada}
-                            onClick={() => void correr(s.id, () => aceptarSolicitudQr(s.id), 'No se pudo aceptar')}>
-                            <Check className="mr-1 h-4 w-4" /> Aceptar
-                          </Button>
+                          {!cuando.deOtroDia && (
+                            <Button size="sm" disabled={ocupada}
+                              onClick={() => void correr(s.id, () => aceptarSolicitudQr(s.id), 'No se pudo aceptar')}>
+                              <Check className="mr-1 h-4 w-4" /> Aceptar
+                            </Button>
+                          )}
                           <Button size="sm" variant="outline" disabled={ocupada}
                             onClick={() => { setRechazando(rechazando === s.id ? null : s.id); setMotivo(''); }}>
                             <X className="mr-1 h-4 w-4" /> Rechazar

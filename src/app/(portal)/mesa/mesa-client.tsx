@@ -11,8 +11,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ElegirOpciones } from '@/components/restaurante/elegir-opciones';
 import { nombreDelPlato, precioDelPlato } from '@/lib/restaurante';
 import {
-  agregarAlCarrito, errorDelCarrito, excedeElMaximo, MAX_CANTIDAD_QR, ESTADO_PLATO_CLIENTE, estadoDeSolicitud, gruposDelPlato,
-  paraEnviar, subtotalDelCarrito,
+  agregarAlCarrito, errorDelCarrito, excedeElMaximo, MAX_CANTIDAD_QR, MAX_NOTA_PLATO_QR, ESTADO_PLATO_CLIENTE, estadoDeSolicitud,
+  gruposDelPlato, paraEnviar, subtotalDelCarrito, DISPOSITIVO_VALIDO, nuevoIdDeDispositivo, mensajeParaCliente,
+  quitarLosQueYaNoHay, ERROR_DEL_NEGOCIO,
   type EstadoQr, type LineaCarritoQr, type MenuQr,
 } from '@/lib/restaurante-qr';
 
@@ -22,17 +23,24 @@ const INACTIVO = 'Este QR no está activo.';
 
 const TIPO_SOLICITUD = { order: 'Pedido', waiter: 'Llamada al camarero', bill: 'Cuenta' } as const;
 
+/** El id de este teléfono: el guardado o uno nuevo. Nunca lanza error; '' si no se pudo
+ *  generar (los botones de enviar quedan desactivados). */
 function dispositivoDeEsteTelefono(): string {
   try {
     const guardado = localStorage.getItem(CLAVE_DISPOSITIVO);
-    if (guardado && /^[A-Za-z0-9-]{16,64}$/.test(guardado)) return guardado;
-    const nuevo = crypto.randomUUID();
-    localStorage.setItem(CLAVE_DISPOSITIVO, nuevo);
-    return nuevo;
+    if (guardado && DISPOSITIVO_VALIDO.test(guardado)) return guardado;
   } catch {
-    // Sin almacenamiento (modo privado): vale para esta visita.
-    return crypto.randomUUID();
+    // Sin almacenamiento (modo privado): el id nuevo vale para esta visita.
   }
+  const nuevo = nuevoIdDeDispositivo(typeof crypto === 'undefined' ? undefined : crypto);
+  if (nuevo) {
+    try {
+      localStorage.setItem(CLAVE_DISPOSITIVO, nuevo);
+    } catch {
+      // Vale para esta visita.
+    }
+  }
+  return nuevo;
 }
 
 export default function MesaClient() {
@@ -51,6 +59,8 @@ export default function MesaClient() {
   const [elegir, setElegir] = useState<MenuQr['platos'][number] | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
+  /** Sube con «Reintentar»: vuelve a pedir el menú sin recargar la página. */
+  const [intento, setIntento] = useState(0);
 
   useEffect(() => { setDispositivo(dispositivoDeEsteTelefono()); }, []);
 
@@ -59,11 +69,29 @@ export default function MesaClient() {
     let vivo = true;
     supabase.rpc('restaurante_qr_menu', { p_codigo: code }).then(({ data, error }) => {
       if (!vivo) return;
-      if (error || !data) setFallo(error?.message || INACTIVO);
+      if (error) setFallo(mensajeParaCliente(error));
+      else if (!data) setFallo(INACTIVO);
       else setMenu(data as MenuQr);
       setCargando(false);
     });
     return () => { vivo = false; };
+  }, [code, intento]);
+
+  const reintentar = () => { setFallo(null); setCargando(true); setIntento((n) => n + 1); };
+
+  // Tras un error del negocio al enviar (p. ej. «“X” no hay hoy.»): el menú otra vez y
+  // fuera del carrito los platos que ya no salen. El aviso del servidor se queda.
+  const recargarMenu = useCallback(async () => {
+    if (!code) return;
+    const { data, error } = await supabase.rpc('restaurante_qr_menu', { p_codigo: code });
+    if (error) {
+      if (error.message === INACTIVO) { setMenu(null); setFallo(INACTIVO); }
+      return;
+    }
+    if (!data) return;
+    const nuevo = data as MenuQr;
+    setMenu(nuevo);
+    setCarrito((c) => quitarLosQueYaNoHay(c, nuevo));
   }, [code]);
 
   const refrescar = useCallback(async () => {
@@ -95,8 +123,6 @@ export default function MesaClient() {
     }
     return Array.from(grupos.entries());
   }, [menu]);
-
-  const mensajeDe = (e: { message?: string } | null) => e?.message || 'No se pudo enviar. Intenta de nuevo.';
 
   const agregar = (p: MenuQr['platos'][number], ids: string[], notaPlato: string, cantidad: number) => {
     const elegidas = gruposDelPlato(p).flatMap((g) => g.options).filter((o) => ids.includes(o.id));
@@ -131,7 +157,11 @@ export default function MesaClient() {
       p_platos: paraEnviar(carrito), p_nombre: nombre.trim() || null, p_nota: nota.trim() || null,
     });
     setEnviando(false);
-    if (error) { setAviso({ tipo: 'error', texto: mensajeDe(error) }); return; }
+    if (error) {
+      setAviso({ tipo: 'error', texto: mensajeParaCliente(error) });
+      if (error.code === ERROR_DEL_NEGOCIO) void recargarMenu();
+      return;
+    }
     setCarrito([]);
     setNota('');
     setAviso({ tipo: 'ok', texto: 'Listo, tu pedido se envió.' });
@@ -145,7 +175,7 @@ export default function MesaClient() {
       p_platos: null, p_nombre: nombre.trim() || null, p_nota: null,
     });
     setEnviando(false);
-    if (error) { setAviso({ tipo: 'error', texto: mensajeDe(error) }); return; }
+    if (error) { setAviso({ tipo: 'error', texto: mensajeParaCliente(error) }); return; }
     setAviso({ tipo: 'ok', texto: 'Listo, ya le avisamos.' });
     void refrescar();
   };
@@ -155,7 +185,12 @@ export default function MesaClient() {
       <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6 text-slate-900">
         <div className="max-w-sm text-center">
           <h1 className="text-xl font-semibold">{cargando ? 'Cargando el menú…' : fallo === INACTIVO ? INACTIVO : 'No se pudo cargar'}</h1>
-          {!cargando && fallo !== INACTIVO && <p className="mt-2 text-slate-600">{fallo || 'Vuelve a intentarlo en un momento.'}</p>}
+          {!cargando && fallo !== INACTIVO && (
+            <>
+              <p className="mt-2 text-slate-600">{fallo || 'Vuelve a intentarlo en un momento.'}</p>
+              <Button type="button" className="mt-4 h-12 px-6" onClick={reintentar}>Reintentar</Button>
+            </>
+          )}
         </div>
       </main>
     );
@@ -288,6 +323,7 @@ export default function MesaClient() {
               basePrice={elegir.precio}
               permitirRetener={false}
               cantidadMaxima={MAX_CANTIDAD_QR}
+              notaMaxima={MAX_NOTA_PLATO_QR}
               onConfirm={(ids, notaPlato, cantidad) => agregar(elegir, ids, notaPlato, cantidad)}
             />
           )}
