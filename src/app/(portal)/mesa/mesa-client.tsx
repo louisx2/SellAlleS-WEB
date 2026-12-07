@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ElegirOpciones } from '@/components/restaurante/elegir-opciones';
 import { nombreDelPlato, precioDelPlato } from '@/lib/restaurante';
 import {
-  agregarAlCarrito, errorDelCarrito, excedeElMaximo, MAX_CANTIDAD_QR, ESTADO_PLATO_CLIENTE, ESTADO_SOLICITUD_CLIENTE, gruposDelPlato,
+  agregarAlCarrito, errorDelCarrito, excedeElMaximo, MAX_CANTIDAD_QR, ESTADO_PLATO_CLIENTE, estadoDeSolicitud, gruposDelPlato,
   paraEnviar, subtotalDelCarrito,
   type EstadoQr, type LineaCarritoQr, type MenuQr,
 } from '@/lib/restaurante-qr';
@@ -134,7 +134,7 @@ export default function MesaClient() {
     if (error) { setAviso({ tipo: 'error', texto: mensajeDe(error) }); return; }
     setCarrito([]);
     setNota('');
-    setAviso({ tipo: 'ok', texto: 'Listo, tu pedido se envió. Esperando que lo confirmen.' });
+    setAviso({ tipo: 'ok', texto: 'Listo, tu pedido se envió.' });
     void refrescar();
   };
 
@@ -172,7 +172,7 @@ export default function MesaClient() {
         <header className="text-center">
           {menu.logo && <img src={menu.logo} alt="" className="mx-auto mb-2 max-h-16 max-w-[60%] object-contain" />}
           <h1 className="text-lg font-semibold">{menu.negocio}</h1>
-          <p className="text-sm text-slate-500">Mesa {menu.mesa}</p>
+          <p className="text-sm text-slate-500">{menu.mesa}</p>
         </header>
 
         <div className="grid grid-cols-2 gap-2">
@@ -201,7 +201,7 @@ export default function MesaClient() {
                     <span className="font-medium">{TIPO_SOLICITUD[s.tipo]}</span>
                     {' · '}
                     <span className={s.estado === 'rejected' ? 'text-red-700' : s.estado === 'pending' ? 'text-amber-700' : 'text-emerald-700'}>
-                      {ESTADO_SOLICITUD_CLIENTE[s.estado]}
+                      {estadoDeSolicitud(s.tipo, s.estado)}
                     </span>
                     {s.estado === 'rejected' && s.motivo && <p className="text-slate-600">{s.motivo}</p>}
                   </li>

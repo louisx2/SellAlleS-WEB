@@ -63,6 +63,15 @@ export const ESTADO_SOLICITUD_CLIENTE: Record<'pending' | 'accepted' | 'rejected
   done: 'Atendido',
 };
 
+/** Texto del estado para el cliente: la llamada y la cuenta no se confirman, solo se atienden. */
+export function estadoDeSolicitud(
+  tipo: 'order' | 'waiter' | 'bill',
+  estado: keyof typeof ESTADO_SOLICITUD_CLIENTE,
+): string {
+  if (estado === 'pending' && tipo !== 'order') return 'Ya le avisamos';
+  return ESTADO_SOLICITUD_CLIENTE[estado];
+}
+
 export const ESTADO_PLATO_CLIENTE: Record<RestaurantItemStatus, string> = {
   pending: 'Confirmado',
   in_kitchen: 'En cocina',

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 import {
   agregarAlCarrito, excedeElMaximo, subtotalDelCarrito, errorDelCarrito, paraEnviar, enlaceDeMesa, gruposDelPlato,
-  ESTADO_SOLICITUD_CLIENTE, ESTADO_PLATO_CLIENTE, avisosPorMesa,
+  ESTADO_SOLICITUD_CLIENTE, ESTADO_PLATO_CLIENTE, avisosPorMesa, estadoDeSolicitud,
 } from '../../src/lib/restaurante-qr.ts';
 import { validarEleccion } from '../../src/lib/restaurante.ts';
 
@@ -57,6 +57,14 @@ test('textos de estado', () => {
   assert.equal(ESTADO_PLATO_CLIENTE.pending, 'Confirmado');
   assert.equal(ESTADO_PLATO_CLIENTE.in_kitchen, 'En cocina');
   assert.equal(ESTADO_PLATO_CLIENTE.void, 'Anulado');
+});
+
+test('estadoDeSolicitud: la llamada y la cuenta no esperan confirmación', () => {
+  assert.equal(estadoDeSolicitud('order', 'pending'), 'Esperando que lo confirmen');
+  assert.equal(estadoDeSolicitud('waiter', 'pending'), 'Ya le avisamos');
+  assert.equal(estadoDeSolicitud('bill', 'pending'), 'Ya le avisamos');
+  assert.equal(estadoDeSolicitud('bill', 'done'), 'Atendido');
+  assert.equal(estadoDeSolicitud('order', 'rejected'), 'No se aceptó');
 });
 
 test('gruposDelPlato arma grupos que validarEleccion entiende', () => {
