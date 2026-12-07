@@ -130,3 +130,21 @@ export function paraEnviar(lineas: LineaCarritoQr[]): { productId: string; canti
 export function enlaceDeMesa(code: string, empresaSlug: string): string {
   return `${ENLACE_BASE}/${empresaSlug || 'menu'}/c/${code}`;
 }
+
+export type AvisosMesa = { pedidos: number; camarero: boolean; cuenta: boolean };
+
+/** Lo que espera cada mesa del personal: solo cuentan las solicitudes pendientes. */
+export function avisosPorMesa(
+  solicitudes: { placeId: string; kind: 'order' | 'waiter' | 'bill'; status: string }[],
+): Map<string, AvisosMesa> {
+  const m = new Map<string, AvisosMesa>();
+  for (const s of solicitudes) {
+    if (s.status !== 'pending') continue;
+    let a = m.get(s.placeId);
+    if (!a) { a = { pedidos: 0, camarero: false, cuenta: false }; m.set(s.placeId, a); }
+    if (s.kind === 'order') a.pedidos += 1;
+    else if (s.kind === 'waiter') a.camarero = true;
+    else a.cuenta = true;
+  }
+  return m;
+}

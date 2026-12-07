@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/context/auth-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
+import { useSonido } from '@/hooks/use-sonido';
 import { VENTANA_LISTOS_MS, useCocina, useRestauranteConfig, type TicketDeCocina } from '@/hooks/use-restaurante';
 import { colorDelTiempo } from '@/lib/restaurante';
 import { deshacerListo, marcarListo } from '@/lib/restaurante-api';
@@ -20,24 +21,6 @@ function leer(key: string): string | null {
 }
 function guardar(key: string, v: string) {
   try { localStorage.setItem(key, v); } catch { /* sin almacenamiento: no pasa nada */ }
-}
-
-/** Dos pitidos cortos con Web Audio, sin archivo. */
-function pitar(ctx: AudioContext) {
-  const t0 = ctx.currentTime;
-  [880, 1175].forEach((f, i) => {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = f;
-    const ini = t0 + i * 0.18;
-    gain.gain.setValueAtTime(0.0001, ini);
-    gain.gain.exponentialRampToValueAtTime(0.3, ini + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ini + 0.15);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(ini);
-    osc.stop(ini + 0.16);
-  });
 }
 
 export default function CocinaClient() {
@@ -107,29 +90,7 @@ export default function CocinaClient() {
 
   // Sonido: solo para tickets que no estaban en la carga anterior, y solo tras
   // la primera interacción (los navegadores no dejan sonar antes).
-  const audioRef = useRef<AudioContext | null>(null);
-  const [sonido, setSonido] = useState(false);
-  useEffect(() => {
-    const activar = () => {
-      if (audioRef.current) return;
-      try {
-        const Ctx = window.AudioContext || (window as any).webkitAudioContext;
-        const ctx = new Ctx();
-        void ctx.resume();
-        audioRef.current = ctx;
-        setSonido(true);
-      } catch { /* sin audio */ }
-    };
-    window.addEventListener('pointerdown', activar);
-    window.addEventListener('keydown', activar);
-    return () => {
-      window.removeEventListener('pointerdown', activar);
-      window.removeEventListener('keydown', activar);
-      // Los navegadores limitan los contextos vivos: se cierra al salir.
-      void audioRef.current?.close().catch(() => {});
-      audioRef.current = null;
-    };
-  }, []);
+  const { activo: sonido, pitar } = useSonido();
 
   const vistos = useRef<Set<string> | null>(null);
   const vistoCargando = useRef(false);
@@ -140,11 +101,9 @@ export default function CocinaClient() {
     if (loading) { vistoCargando.current = true; return; }
     if (!vistoCargando.current) return;
     const ids = new Set(pendientes.map((t) => t.id));
-    if (vistos.current && pendientes.some((t) => !vistos.current!.has(t.id)) && audioRef.current) {
-      try { pitar(audioRef.current); } catch { /* ignorar */ }
-    }
+    if (vistos.current && pendientes.some((t) => !vistos.current!.has(t.id))) pitar();
     vistos.current = ids;
-  }, [pendientes, loading]);
+  }, [pendientes, loading, pitar]);
 
   // Selección y último marcado (para Retroceso).
   const [seleccionId, setSeleccionId] = useState<string | null>(null);

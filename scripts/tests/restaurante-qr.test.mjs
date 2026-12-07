@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 import {
   agregarAlCarrito, excedeElMaximo, subtotalDelCarrito, errorDelCarrito, paraEnviar, enlaceDeMesa, gruposDelPlato,
-  ESTADO_SOLICITUD_CLIENTE, ESTADO_PLATO_CLIENTE,
+  ESTADO_SOLICITUD_CLIENTE, ESTADO_PLATO_CLIENTE, avisosPorMesa,
 } from '../../src/lib/restaurante-qr.ts';
 import { validarEleccion } from '../../src/lib/restaurante.ts';
 
@@ -80,4 +80,15 @@ test('excedeElMaximo avisa cuando la suma pasa de 20', () => {
   assert.equal(excedeElMaximo([linea({ cantidad: 15 })], linea({ cantidad: 5 })), false);
   assert.equal(excedeElMaximo([linea({ cantidad: 20 })], linea({ productId: 'p2', cantidad: 1 })), false);
   assert.equal(excedeElMaximo([], linea({ cantidad: 21 })), true);
+});
+
+test('avisosPorMesa cuenta solo las pendientes, por mesa', () => {
+  const s = (placeId, kind, status = 'pending') => ({ placeId, kind, status });
+  const r = avisosPorMesa([
+    s('A', 'order'), s('A', 'order'), s('A', 'bill'), s('B', 'waiter'),
+    s('B', 'order', 'accepted'), s('C', 'bill', 'done'), s('C', 'waiter', 'rejected'),
+  ]);
+  assert.deepEqual(r.get('A'), { pedidos: 2, camarero: false, cuenta: true });
+  assert.deepEqual(r.get('B'), { pedidos: 0, camarero: true, cuenta: false });
+  assert.equal(r.has('C'), false);
 });

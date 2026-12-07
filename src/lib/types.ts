@@ -1576,3 +1576,17 @@ export type RestaurantStaff = {
   isActive: boolean;
   position: number;
 };
+
+/** Solicitud hecha desde el QR de una mesa, por confirmar por el personal. */
+export type RestaurantQrRequest = {
+  id: string;
+  branchId: string;
+  placeId: string;
+  kind: 'order' | 'waiter' | 'bill';
+  lines: { productId: string; cantidad: number; opciones: string[]; nota: string | null; nombre: string }[];
+  customerName: string | null;
+  note: string | null;
+  status: 'pending' | 'accepted' | 'rejected' | 'done';
+  orderId: string | null;
+  createdAt: string;
+};
