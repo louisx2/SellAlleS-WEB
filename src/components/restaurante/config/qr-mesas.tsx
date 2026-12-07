@@ -23,31 +23,34 @@ export function useEnlaceDeMesa(): (code: string) => string {
   return (code) => enlaceDeMesa(code, empresa);
 }
 
-/** Imágenes QR (data URL) de varios enlaces, por clave. */
-function useImagenesQr(enlaces: Record<string, string>): Record<string, string> {
+/** Imágenes QR (data URL) por enlace: una imagen vieja nunca se usa para un enlace nuevo. */
+function useImagenesQr(enlaces: string[]): { imgs: Record<string, string>; error: boolean } {
   const [imgs, setImgs] = useState<Record<string, string>>({});
+  const [error, setError] = useState(false);
   const clave = JSON.stringify(enlaces);
   useEffect(() => {
     let vivo = true;
+    setError(false);
     (async () => {
       const QRCode = (await import('qrcode')).default;
       const out: Record<string, string> = {};
-      for (const [k, url] of Object.entries(JSON.parse(clave) as Record<string, string>)) {
-        out[k] = await QRCode.toDataURL(url, { margin: 1, width: 300 });
+      for (const url of JSON.parse(clave) as string[]) {
+        out[url] = await QRCode.toDataURL(url, { margin: 1, width: 300 });
       }
       if (vivo) setImgs(out);
-    })().catch(() => {});
+    })().catch(() => { if (vivo) setError(true); });
     return () => { vivo = false; };
   }, [clave]);
-  return imgs;
+  return { imgs, error };
 }
 
-function TarjetaQr({ nombre, negocio, logo, imagen }: { nombre: string; negocio: string; logo?: string | null; imagen?: string }) {
+function TarjetaQr({ nombre, negocio, logo, imagen, error }: { nombre: string; negocio: string; logo?: string | null; imagen?: string; error?: boolean }) {
   return (
     <div className="qr-tarjeta flex flex-col items-center gap-2 rounded-md border border-black bg-white p-4 text-center text-black" style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
       {logo && <img src={logo} alt="" style={{ maxHeight: 60, maxWidth: '70%', objectFit: 'contain' }} />}
       <p className="text-base font-semibold">{negocio}</p>
       <p className="text-2xl font-bold">{nombre}</p>
+      {error && !imagen && <p className="text-sm text-destructive">No se pudo generar el QR.</p>}
       {imagen && <img src={imagen} alt={`QR de ${nombre}`} style={{ width: 200, height: 200 }} />}
       <p className="text-sm">Escanea para ver el menú y pedir</p>
     </div>
@@ -66,7 +69,8 @@ export function QrMesaDialog({ place, branchId, canEdit, onClose, onChanged }: {
   const profile = useTicketProfile(branchId);
   const enlaceDe = useEnlaceDeMesa();
   const enlace = place ? enlaceDe(place.qrCode) : '';
-  const imgs = useImagenesQr(place ? { [place.id]: enlace } : {});
+  const { imgs, error: errorQr } = useImagenesQr(place ? [enlace] : []);
+  const imagen = place ? imgs[enlace] : undefined;
   const printRef = useRef<HTMLDivElement>(null);
   const print = useReactToPrint({ content: () => printRef.current });
   const [confirmando, setConfirmando] = useState(false);
@@ -104,7 +108,7 @@ export function QrMesaDialog({ place, branchId, canEdit, onClose, onChanged }: {
         {place && (
           <div className="space-y-3">
             <div ref={printRef} className="qr-hoja p-4">
-              <TarjetaQr nombre={place.name} negocio={profile.name} logo={profile.ticketLogoUrl} imagen={imgs[place.id]} />
+              <TarjetaQr nombre={place.name} negocio={profile.name} logo={profile.ticketLogoUrl} imagen={imagen} error={errorQr} />
             </div>
             <div className="flex gap-2">
               <Input readOnly value={enlace} aria-label="Enlace del QR" onFocus={(e) => e.currentTarget.select()} />
@@ -127,7 +131,7 @@ export function QrMesaDialog({ place, branchId, canEdit, onClose, onChanged }: {
           {canEdit && !confirmando && (
             <Button variant="outline" onClick={() => setConfirmando(true)}>Cambiar código</Button>
           )}
-          <Button onClick={() => print()} disabled={!place || !imgs[place.id]}><Printer className="mr-2 h-4 w-4" />Imprimir</Button>
+          <Button onClick={() => print()} disabled={!place || !imagen}><Printer className="mr-2 h-4 w-4" />Imprimir</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -138,12 +142,10 @@ export function QrMesaDialog({ place, branchId, canEdit, onClose, onChanged }: {
 export function ImprimirTodosQr({ mesas, branchId }: { mesas: RestaurantPlace[]; branchId: string }) {
   const profile = useTicketProfile(branchId);
   const enlaceDe = useEnlaceDeMesa();
-  const enlaces: Record<string, string> = {};
-  for (const m of mesas) enlaces[m.id] = enlaceDe(m.qrCode);
-  const imgs = useImagenesQr(enlaces);
+  const { imgs, error: errorQr } = useImagenesQr(mesas.map((m) => enlaceDe(m.qrCode)));
   const printRef = useRef<HTMLDivElement>(null);
   const print = useReactToPrint({ content: () => printRef.current });
-  const listo = mesas.length > 0 && mesas.every((m) => imgs[m.id]);
+  const listo = mesas.length > 0 && mesas.every((m) => imgs[enlaceDe(m.qrCode)]);
 
   return (
     <>
@@ -154,7 +156,7 @@ export function ImprimirTodosQr({ mesas, branchId }: { mesas: RestaurantPlace[];
       <div aria-hidden="true" style={{ position: 'absolute', left: '-9999px', top: '-9999px' }}>
         <div ref={printRef} className="qr-hoja grid grid-cols-2 gap-4 bg-white p-8" style={{ width: '190mm' }}>
           {mesas.map((m) => (
-            <TarjetaQr key={m.id} nombre={m.name} negocio={profile.name} logo={profile.ticketLogoUrl} imagen={imgs[m.id]} />
+            <TarjetaQr key={m.id} nombre={m.name} negocio={profile.name} logo={profile.ticketLogoUrl} imagen={imgs[enlaceDe(m.qrCode)]} error={errorQr} />
           ))}
         </div>
       </div>
