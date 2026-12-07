@@ -104,6 +104,13 @@ export function agregarAlCarrito(lineas: LineaCarritoQr[], nueva: LineaCarritoQr
   return lineas.map((l, j) => (j === i ? { ...l, cantidad: Math.min(l.cantidad + nueva.cantidad, MAX_CANTIDAD_QR) } : l));
 }
 
+/** ¿Sumar esta línea pasaría de 20 en una línea ya existente (o en la nueva)? */
+export function excedeElMaximo(lineas: LineaCarritoQr[], nueva: LineaCarritoQr): boolean {
+  const i = lineas.findIndex((l) =>
+    l.productId === nueva.productId && claveOpciones(l.opciones) === claveOpciones(nueva.opciones) && (l.nota ?? null) === (nueva.nota ?? null));
+  return (i < 0 ? 0 : lineas[i].cantidad) + nueva.cantidad > MAX_CANTIDAD_QR;
+}
+
 export function subtotalDelCarrito(lineas: Pick<LineaCarritoQr, 'precio' | 'cantidad'>[]): number {
   return Math.round(lineas.reduce((s, l) => s + l.precio * l.cantidad, 0) * 100) / 100;
 }

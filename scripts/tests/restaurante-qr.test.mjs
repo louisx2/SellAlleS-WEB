@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  agregarAlCarrito, subtotalDelCarrito, errorDelCarrito, paraEnviar, enlaceDeMesa, gruposDelPlato,
+  agregarAlCarrito, excedeElMaximo, subtotalDelCarrito, errorDelCarrito, paraEnviar, enlaceDeMesa, gruposDelPlato,
   ESTADO_SOLICITUD_CLIENTE, ESTADO_PLATO_CLIENTE,
 } from '../../src/lib/restaurante-qr.ts';
 import { validarEleccion } from '../../src/lib/restaurante.ts';
@@ -73,4 +73,11 @@ test('gruposDelPlato arma grupos que validarEleccion entiende', () => {
   assert.equal(grupos[0].options[1].priceDelta, 25);
   assert.equal(validarEleccion(grupos, [], '2026-12-07'), 'Elige Acompañante.');
   assert.equal(validarEleccion(grupos, ['o1'], '2026-12-07'), null);
+});
+
+test('excedeElMaximo avisa cuando la suma pasa de 20', () => {
+  assert.equal(excedeElMaximo([linea({ cantidad: 15 })], linea({ cantidad: 10 })), true);
+  assert.equal(excedeElMaximo([linea({ cantidad: 15 })], linea({ cantidad: 5 })), false);
+  assert.equal(excedeElMaximo([linea({ cantidad: 20 })], linea({ productId: 'p2', cantidad: 1 })), false);
+  assert.equal(excedeElMaximo([], linea({ cantidad: 21 })), true);
 });

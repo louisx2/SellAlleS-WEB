@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ElegirOpciones } from '@/components/restaurante/elegir-opciones';
 import { nombreDelPlato, precioDelPlato } from '@/lib/restaurante';
 import {
-  agregarAlCarrito, errorDelCarrito, ESTADO_PLATO_CLIENTE, ESTADO_SOLICITUD_CLIENTE, gruposDelPlato,
+  agregarAlCarrito, errorDelCarrito, excedeElMaximo, MAX_CANTIDAD_QR, ESTADO_PLATO_CLIENTE, ESTADO_SOLICITUD_CLIENTE, gruposDelPlato,
   paraEnviar, subtotalDelCarrito,
   type EstadoQr, type LineaCarritoQr, type MenuQr,
 } from '@/lib/restaurante-qr';
@@ -69,7 +69,12 @@ export default function MesaClient() {
   const refrescar = useCallback(async () => {
     if (!code || !dispositivo) return;
     const { data, error } = await supabase.rpc('restaurante_qr_estado', { p_codigo: code, p_dispositivo: dispositivo });
-    if (!error && data) setEstado(data as EstadoQr);
+    if (error) {
+      // Si apagaron el QR mientras la página estaba abierta; otros errores se callan.
+      if (error.message === INACTIVO) { setMenu(null); setFallo(INACTIVO); }
+      return;
+    }
+    if (data) setEstado(data as EstadoQr);
   }, [code, dispositivo]);
 
   // Sin tiempo real para anon: se pregunta cada 15 s, solo con la página a la vista.
@@ -95,6 +100,11 @@ export default function MesaClient() {
 
   const agregar = (p: MenuQr['platos'][number], ids: string[], notaPlato: string, cantidad: number) => {
     const elegidas = gruposDelPlato(p).flatMap((g) => g.options).filter((o) => ids.includes(o.id));
+    const nueva: LineaCarritoQr = {
+      productId: p.productId, cantidad, opciones: ids, nota: notaPlato || null,
+      nombre: nombreDelPlato(p.nombre, elegidas), precio: precioDelPlato(p.precio, elegidas),
+    };
+    const pasa = excedeElMaximo(carrito, nueva);
     setCarrito((c) => agregarAlCarrito(c, {
       productId: p.productId,
       cantidad,
@@ -104,7 +114,7 @@ export default function MesaClient() {
       precio: precioDelPlato(p.precio, elegidas),
     }));
     setElegir(null);
-    setAviso(null);
+    setAviso(pasa ? { tipo: 'error', texto: `Máximo ${MAX_CANTIDAD_QR} de cada plato.` } : null);
   };
 
   const tocar = (p: MenuQr['platos'][number]) => {
@@ -166,10 +176,10 @@ export default function MesaClient() {
         </header>
 
         <div className="grid grid-cols-2 gap-2">
-          <Button type="button" variant="outline" className="h-12 bg-white" disabled={enviando} onClick={() => void avisar('waiter')}>
+          <Button type="button" variant="outline" className="h-12 bg-white" disabled={enviando || !dispositivo} onClick={() => void avisar('waiter')}>
             <BellRing className="mr-2 h-4 w-4" aria-hidden />Llamar al camarero
           </Button>
-          <Button type="button" variant="outline" className="h-12 bg-white" disabled={enviando} onClick={() => void avisar('bill')}>
+          <Button type="button" variant="outline" className="h-12 bg-white" disabled={enviando || !dispositivo} onClick={() => void avisar('bill')}>
             <Receipt className="mr-2 h-4 w-4" aria-hidden />Pedir la cuenta
           </Button>
         </div>
@@ -258,7 +268,7 @@ export default function MesaClient() {
             <Input value={nombre} maxLength={40} onChange={(e) => setNombre(e.target.value)} placeholder="Tu nombre (opcional)" aria-label="Tu nombre" />
             <Input value={nota} maxLength={200} onChange={(e) => setNota(e.target.value)} placeholder="Nota (opcional)" aria-label="Nota del pedido" />
           </div>
-          <Button type="button" className="h-12 w-full" disabled={enviando || carrito.length === 0} onClick={() => void enviarPedido()}>
+          <Button type="button" className="h-12 w-full" disabled={enviando || !dispositivo || carrito.length === 0} onClick={() => void enviarPedido()}>
             Enviar pedido{unidades > 0 ? ` · ${formatCurrency(subtotal)}` : ''}
           </Button>
         </div>
@@ -277,6 +287,7 @@ export default function MesaClient() {
               hoy={menu.hoy}
               basePrice={elegir.precio}
               permitirRetener={false}
+              cantidadMaxima={MAX_CANTIDAD_QR}
               onConfirm={(ids, notaPlato, cantidad) => agregar(elegir, ids, notaPlato, cantidad)}
             />
           )}

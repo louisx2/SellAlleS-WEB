@@ -17,9 +17,11 @@ type Props = {
   onConfirm: (ids: string[], note: string, quantity: number, hold: boolean) => void;
   /** Con false no sale «Retener» (la pantalla del cliente por QR) y `hold` va siempre en false. */
   permitirRetener?: boolean;
+  /** Tope de la cantidad (undefined = sin tope: las pantallas del personal). */
+  cantidadMaxima?: number;
 };
 
-export function ElegirOpciones({ groups, hoy, basePrice, onConfirm, permitirRetener = true }: Props) {
+export function ElegirOpciones({ groups, hoy, basePrice, onConfirm, permitirRetener = true, cantidadMaxima }: Props) {
   const [ids, setIds] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const [quantity, setQuantity] = useState(1);
@@ -100,7 +102,7 @@ export function ElegirOpciones({ groups, hoy, basePrice, onConfirm, permitirRete
             <Minus className="h-4 w-4" />
           </Button>
           <span className="w-8 text-center font-medium">{quantity}</span>
-          <Button type="button" variant="outline" size="icon" aria-label="Más" onClick={() => setQuantity((q) => q + 1)}>
+          <Button type="button" variant="outline" size="icon" aria-label="Más" disabled={cantidadMaxima !== undefined && quantity >= cantidadMaxima} onClick={() => setQuantity((q) => q + 1)}>
             <Plus className="h-4 w-4" />
           </Button>
         </div>
