@@ -10,6 +10,8 @@
 -- C* = cobro por el POS con create_sale_with_items (Task 4). Las ventas de los C* son de
 -- la empresa de prueba (sin comprobante, en efectivo, sin caja ni e-CF encendidos).
 -- D* = el 10 % de ley (entrega 2, migración 20261202120000), con ventas como las de los C*.
+-- A* = permisos del administrador al encender el módulo; Q* = QR por mesa (entrega 3,
+-- migración 20261207120000; esa migración va también en el begin, antes de este archivo).
 --
 -- Usa dos empresas de prueba propias (…f1XX y …f2XX) y usuarios de prueba que nacen
 -- aquí mismo (auth.users → profiles), no la demo ni usuarios reales:
@@ -1555,13 +1557,116 @@ begin
   end;
 end $$;
 
+-- =============================================================================
+-- A*, Q*. QR por mesa y permisos del administrador (migración 20261207120000).
+-- =============================================================================
+
+-- A1. Al encender el módulo, el rol admin recibe las cinco claves que le falten;
+--     una clave que ya tenía se queda como estaba.
+do $$
+declare
+  v_perm jsonb;
+begin
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    insert into companies (id, name, max_users) values
+      ('00000000-0000-0000-0000-00000000f3a0', 'Prueba admin sin restaurante', null),
+      ('00000000-0000-0000-0000-00000000f4a0', 'Prueba admin con restaurante ver', null);
+    insert into roles (company_id, name, key, is_system, permissions) values
+      ('00000000-0000-0000-0000-00000000f3a0', 'Admin', 'admin', true, '{"pos":["view","create"]}')
+    on conflict (company_id, key) where key is not null do update set permissions = excluded.permissions;
+    insert into roles (company_id, name, key, is_system, permissions) values
+      ('00000000-0000-0000-0000-00000000f4a0', 'Admin', 'admin', true, '{"pos":["view"],"restaurant":["view"]}')
+    on conflict (company_id, key) where key is not null do update set permissions = excluded.permissions;
+
+    insert into company_modules (company_id, module_key, enabled) values
+      ('00000000-0000-0000-0000-00000000f3a0', 'restaurant', true),
+      ('00000000-0000-0000-0000-00000000f4a0', 'restaurant', true);
+
+    select permissions into v_perm from roles where company_id = '00000000-0000-0000-0000-00000000f3a0' and key = 'admin';
+    perform pg_temp.igual(v_perm -> 'restaurant', '["view","create","edit"]'::jsonb, 'restaurant del admin');
+    perform pg_temp.igual(v_perm -> 'restaurant-void', '["edit"]'::jsonb, 'restaurant-void del admin');
+    perform pg_temp.igual(v_perm -> 'restaurant-tip', '["edit"]'::jsonb, 'restaurant-tip del admin');
+    perform pg_temp.igual(v_perm -> 'restaurant-kitchen', '["view","edit"]'::jsonb, 'restaurant-kitchen del admin');
+    perform pg_temp.igual(v_perm -> 'restaurant-config', '["view","edit"]'::jsonb, 'restaurant-config del admin');
+    perform pg_temp.igual(v_perm -> 'pos', '["view","create"]'::jsonb, 'lo que tenía no se toca');
+
+    select permissions into v_perm from roles where company_id = '00000000-0000-0000-0000-00000000f4a0' and key = 'admin';
+    perform pg_temp.igual(v_perm -> 'restaurant', '["view"]'::jsonb, 'restaurant que ya tenía no se pisa');
+    perform pg_temp.igual(v_perm -> 'restaurant-config', '["view","edit"]'::jsonb, 'le faltaba restaurant-config');
+    insert into rst_resultado values ('A1 admin recibe las claves del restaurante', null);
+  exception when others then
+    insert into rst_resultado values ('A1 admin recibe las claves del restaurante', sqlerrm);
+  end;
+end $$;
+
+-- Q1. Cada mesa nace con su código de 12 caracteres (distinto en cada una); el QR
+--     nace apagado; las solicitudes las ve quien ve pedidos de esa sucursal y no se
+--     escriben por tabla (ni el administrador).
+do $$
+declare
+  v_a text;
+  v_b text;
+begin
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    insert into restaurant_places (id, company_id, branch_id, name) values
+      ('00000000-0000-0000-0000-00000000f1a1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1', 'Mesa QR A'),
+      ('00000000-0000-0000-0000-00000000f1a2', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b2', 'Mesa QR B');
+    select qr_code into v_a from restaurant_places where id = '00000000-0000-0000-0000-00000000f1a1';
+    select qr_code into v_b from restaurant_places where id = '00000000-0000-0000-0000-00000000f1a2';
+    perform pg_temp.igual(v_a ~ '^[23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ]{12}$', true, 'formato del código A');
+    perform pg_temp.igual(v_b ~ '^[23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ]{12}$', true, 'formato del código B');
+    perform pg_temp.igual(v_a <> v_b, true, 'códigos distintos');
+    perform pg_temp.igual((select count(*)::int from restaurant_places where qr_code is null or length(qr_code) <> 12), 0, 'todas con código');
+    perform pg_temp.igual((select qr_enabled from restaurant_settings where branch_id = '00000000-0000-0000-0000-00000000f1b1'),
+                          false, 'el QR nace apagado');
+
+    insert into restaurant_qr_requests (id, company_id, branch_id, place_id, kind, device) values
+      ('00000000-0000-0000-0000-00000000f1a3', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1',
+       '00000000-0000-0000-0000-00000000f1a1', 'waiter', 'dispositivo-1'),
+      ('00000000-0000-0000-0000-00000000f1a4', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b2',
+       '00000000-0000-0000-0000-00000000f1a2', 'bill', 'dispositivo-2');
+    perform pg_temp.igual((select status from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f1a3'), 'pending', 'nace pendiente');
+    perform pg_temp.debe_fallar($q$insert into restaurant_qr_requests (company_id, branch_id, place_id, kind, device) values
+      ('00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f1a1', 'pay', 'x')$q$,
+      '%restaurant_qr_requests_kind_check%');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.igual((select count(*)::int from restaurant_qr_requests where branch_id = '00000000-0000-0000-0000-00000000f1b1'), 1, 'el cajero ve las de su sucursal');
+    perform pg_temp.igual((select count(*)::int from restaurant_qr_requests where branch_id = '00000000-0000-0000-0000-00000000f1b2'), 0, 'no ve las de la otra sucursal');
+    perform pg_temp.debe_fallar($q$insert into restaurant_qr_requests (company_id, branch_id, place_id, kind, device) values
+      ('00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f1a1', 'waiter', 'x')$q$,
+      '%permission denied%');
+    perform pg_temp.debe_fallar($q$update restaurant_qr_requests set status = 'done'$q$, '%permission denied%');
+    perform pg_temp.debe_fallar($q$delete from restaurant_qr_requests$q$, '%permission denied%');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform pg_temp.igual((select count(*)::int from restaurant_qr_requests where company_id = '00000000-0000-0000-0000-00000000f1a0'), 2, 'el admin ve las dos');
+    perform pg_temp.debe_fallar($q$insert into restaurant_qr_requests (company_id, branch_id, place_id, kind, device) values
+      ('00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f1a1', 'waiter', 'x')$q$,
+      '%permission denied%');
+    perform pg_temp.debe_fallar($q$update restaurant_qr_requests set status = 'done'$q$, '%permission denied%');
+    perform pg_temp.debe_fallar($q$delete from restaurant_qr_requests$q$, '%permission denied%');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f2f1');
+    perform pg_temp.igual((select count(*)::int from restaurant_qr_requests), 0, 'otra empresa no ve nada');
+    reset role;
+    perform pg_temp.igual(has_table_privilege('anon', 'public.restaurant_qr_requests', 'select'), false, 'anon no lee solicitudes');
+    insert into rst_resultado values ('Q1 código por mesa y solicitudes', null);
+  exception when others then
+    insert into rst_resultado values ('Q1 código por mesa y solicitudes', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from rst_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from rst_resultado) <> 28 then
-    raise exception 'corrieron % casos de 28', (select count(*) from rst_resultado);
+  if (select count(*) from rst_resultado) <> 30 then
+    raise exception 'corrieron % casos de 30', (select count(*) from rst_resultado);
   end if;
 end $$;
 
