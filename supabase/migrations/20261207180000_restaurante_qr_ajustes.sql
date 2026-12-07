@@ -159,6 +159,11 @@ grant execute on function public.restaurante_qr_aceptar(uuid) to authenticated, 
 create index restaurant_qr_requests_pending_idx
   on public.restaurant_qr_requests (place_id) where status = 'pending';
 
+-- Las cuentas cobradas de una mesa por fecha (restaurante_qr_estado las busca cada
+-- 15 s por teléfono); la abierta ya tiene restaurant_orders_open_place_uq.
+create index restaurant_orders_paid_place_idx
+  on public.restaurant_orders (place_id, business_date) where status = 'paid';
+
 -- -----------------------------------------------------------------------------
 -- 4. Formato del código: lo único que protege la mesa es que no se adivine.
 --    (En producción, las 5 mesas que había al escribir esto lo cumplían.)
