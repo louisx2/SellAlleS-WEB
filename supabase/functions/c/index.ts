@@ -25,6 +25,9 @@ const APP_BASE = Deno.env.get('APP_BASE_URL') ?? 'https://app.sellalles.com';
  *  comprobantes, 8. Mismo alfabeto, sin caracteres que se confunden. */
 const CODIGO_TALLER = /^[23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ]{10}$/;
 
+/** Los códigos del QR de una mesa del Restaurante tienen 12 caracteres, mismo alfabeto. */
+const CODIGO_MESA = /^[23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ]{12}$/;
+
 /** Respuesta legible para el cliente final, que no es tecnico y no espera un
  *  JSON. Se ve en el navegador del telefono. */
 function pagina(status: number, titulo: string, detalle: string) {
@@ -82,6 +85,20 @@ Deno.serve(async (req) => {
           return new Response(null, {
             status: 302,
             headers: { Location: `${APP_BASE}/seguimiento?c=${encodeURIComponent(code)}` },
+          });
+        }
+      }
+      // ¿Es el QR de una mesa del Restaurante? La página del menú vive en la app.
+      if (CODIGO_MESA.test(code)) {
+        const { data: mesa } = await admin
+          .from('restaurant_places')
+          .select('id')
+          .eq('qr_code', code)
+          .maybeSingle();
+        if (mesa) {
+          return new Response(null, {
+            status: 302,
+            headers: { Location: `${APP_BASE}/mesa?c=${encodeURIComponent(code)}` },
           });
         }
       }
