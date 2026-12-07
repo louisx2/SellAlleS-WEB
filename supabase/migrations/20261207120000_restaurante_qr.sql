@@ -456,3 +456,169 @@ end;
 $$;
 revoke all on function public.restaurante_qr_estado(text, text) from public, anon, authenticated;
 grant execute on function public.restaurante_qr_estado(text, text) to anon, authenticated, service_role;
+
+-- =============================================================================
+-- Parte 3: atender las solicitudes (las llama el personal con sesión).
+--   restaurante_qr_aceptar     : pasa un pedido del QR a la cuenta de la mesa.
+--   restaurante_qr_rechazar    : rechaza una solicitud, con motivo opcional.
+--   restaurante_qr_atender     : marca como hecho «Llamar al camarero» o «Pedir la cuenta».
+--   restaurante_qr_nuevo_codigo: cambia el código del QR de una mesa.
+-- Los permisos de aceptar son los de las RPC de pedidos que llama (corren con la
+-- sesión de quien acepta); si una falla, la transacción entera se deshace.
+-- =============================================================================
+
+create or replace function public.restaurante_qr_aceptar(p_request_id uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_req   public.restaurant_qr_requests%rowtype;
+  v_mode  text;
+  v_order public.restaurant_orders%rowtype;
+  v_el    jsonb;
+  v_ops   uuid[];
+begin
+  select * into v_req from public.restaurant_qr_requests where id = p_request_id for update;
+  if not found or not public.restaurante_ve_pedidos(v_req.branch_id, v_req.company_id) then
+    raise exception 'Solicitud no encontrada.';
+  end if;
+  if v_req.status <> 'pending' then
+    raise exception 'Esa solicitud ya se atendió.';
+  end if;
+  if v_req.kind <> 'order' then
+    raise exception 'Esa solicitud no es un pedido.';
+  end if;
+  if not public.restaurante_tiene_permiso(v_req.branch_id, 'restaurant', 'edit') then
+    raise exception 'Tu rol no permite cambiar pedidos.';
+  end if;
+  if jsonb_array_length(v_req.lines) = 0 then
+    raise exception 'Esa solicitud no tiene platos.';
+  end if;
+
+  -- La cuenta abierta de la mesa, o una nueva (un pedido abierto por mesa).
+  select * into v_order from public.restaurant_orders
+   where place_id = v_req.place_id and status = 'open'
+   order by created_at desc limit 1;
+  if not found then
+    v_order := public.restaurante_abrir_pedido(
+      v_req.branch_id, 'table', v_req.place_id, v_req.customer_name, null, null);
+  end if;
+
+  for v_el in select * from jsonb_array_elements(v_req.lines) loop
+    v_ops := array(select x::uuid from jsonb_array_elements_text(coalesce(v_el -> 'opciones', '[]'::jsonb)) x);
+    perform public.restaurante_agregar_plato(
+      v_order.id, (v_el ->> 'productId')::uuid, (v_el ->> 'cantidad')::numeric, v_ops, v_el ->> 'nota', false);
+  end loop;
+
+  select charge_mode into v_mode from public.restaurant_settings where branch_id = v_req.branch_id;
+  if coalesce(v_mode, 'upfront') = 'at_end' then
+    perform public.restaurante_enviar_a_cocina(v_order.id, false);
+  end if;
+
+  update public.restaurant_qr_requests
+     set status = 'accepted', order_id = v_order.id, handled_by = auth.uid(), handled_at = now()
+   where id = v_req.id;
+  return v_order.id;
+end;
+$$;
+revoke all on function public.restaurante_qr_aceptar(uuid) from public, anon, authenticated;
+grant execute on function public.restaurante_qr_aceptar(uuid) to authenticated, service_role;
+
+create or replace function public.restaurante_qr_rechazar(p_request_id uuid, p_reason text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_req    public.restaurant_qr_requests%rowtype;
+  v_motivo text := nullif(btrim(p_reason), '');
+begin
+  select * into v_req from public.restaurant_qr_requests where id = p_request_id for update;
+  if not found or not public.restaurante_ve_pedidos(v_req.branch_id, v_req.company_id) then
+    raise exception 'Solicitud no encontrada.';
+  end if;
+  if v_req.status <> 'pending' then
+    raise exception 'Esa solicitud ya se atendió.';
+  end if;
+  if not public.restaurante_tiene_permiso(v_req.branch_id, 'restaurant', 'edit') then
+    raise exception 'Tu rol no permite cambiar pedidos.';
+  end if;
+  if length(coalesce(v_motivo, '')) > 200 then
+    raise exception 'El motivo es muy largo.';
+  end if;
+
+  update public.restaurant_qr_requests
+     set status = 'rejected', reject_reason = v_motivo, handled_by = auth.uid(), handled_at = now()
+   where id = v_req.id;
+end;
+$$;
+revoke all on function public.restaurante_qr_rechazar(uuid, text) from public, anon, authenticated;
+grant execute on function public.restaurante_qr_rechazar(uuid, text) to authenticated, service_role;
+
+create or replace function public.restaurante_qr_atender(p_request_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_req public.restaurant_qr_requests%rowtype;
+begin
+  select * into v_req from public.restaurant_qr_requests where id = p_request_id for update;
+  if not found or not public.restaurante_ve_pedidos(v_req.branch_id, v_req.company_id) then
+    raise exception 'Solicitud no encontrada.';
+  end if;
+  if v_req.status <> 'pending' then
+    raise exception 'Esa solicitud ya se atendió.';
+  end if;
+  if v_req.kind not in ('waiter', 'bill') then
+    raise exception 'Los pedidos se aceptan o se rechazan.';
+  end if;
+  if not public.restaurante_tiene_permiso(v_req.branch_id, 'restaurant', 'edit') then
+    raise exception 'Tu rol no permite cambiar pedidos.';
+  end if;
+
+  update public.restaurant_qr_requests
+     set status = 'done', handled_by = auth.uid(), handled_at = now()
+   where id = v_req.id;
+end;
+$$;
+revoke all on function public.restaurante_qr_atender(uuid) from public, anon, authenticated;
+grant execute on function public.restaurante_qr_atender(uuid) to authenticated, service_role;
+
+-- Un código nuevo para la mesa (el viejo deja de servir). Las solicitudes viejas se quedan.
+create or replace function public.restaurante_qr_nuevo_codigo(p_place_id uuid)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_place  public.restaurant_places%rowtype;
+  v_codigo text;
+begin
+  select * into v_place from public.restaurant_places where id = p_place_id;
+  if not found then
+    raise exception 'Mesa no encontrada.';
+  end if;
+  if not public.restaurante_puede_configurar(v_place.branch_id, v_place.company_id) then
+    raise exception 'Tu rol no permite configurar el restaurante.';
+  end if;
+
+  loop
+    v_codigo := public.restaurante_codigo_qr();
+    begin
+      update public.restaurant_places set qr_code = v_codigo where id = p_place_id;
+      exit;
+    exception when unique_violation then
+      null;
+    end;
+  end loop;
+  return v_codigo;
+end;
+$$;
+revoke all on function public.restaurante_qr_nuevo_codigo(uuid) from public, anon, authenticated;
+grant execute on function public.restaurante_qr_nuevo_codigo(uuid) to authenticated, service_role;

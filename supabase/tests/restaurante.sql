@@ -11,7 +11,9 @@
 -- la empresa de prueba (sin comprobante, en efectivo, sin caja ni e-CF encendidos).
 -- D* = el 10 % de ley (entrega 2, migración 20261202120000), con ventas como las de los C*.
 -- A* = permisos del administrador al encender el módulo; Q* = QR por mesa (entrega 3,
--- migración 20261207120000; esa migración va también en el begin, antes de este archivo).
+-- migración 20261207120000; esa migración va también en el begin, antes de este archivo):
+-- Q1 a Q5 el QR público (código, menú, envío, límites, estado); Q6 a Q9 atenderlo
+-- (aceptar, rechazar, atender, código nuevo).
 --
 -- Usa dos empresas de prueba propias (…f1XX y …f2XX) y usuarios de prueba que nacen
 -- aquí mismo (auth.users → profiles), no la demo ni usuarios reales:
@@ -1966,13 +1968,269 @@ begin
   end;
 end $$;
 
+-- Datos propios de los Q6 a Q9 (en la empresa …f1a0, con sus usuarios): sucursal …f6b1
+-- (cobrar al final, QR prendido) y …f6b2 (cobrar al pedir). …f1f2 es camarero en las
+-- dos (restaurant ver/crear/editar, sin restaurant-config) y …f1f6 solo tiene pos en …f6b1.
+select set_config('request.jwt.claims', '', true);
+insert into branches (id, company_id, name) values
+  ('00000000-0000-0000-0000-00000000f6b1', '00000000-0000-0000-0000-00000000f1a0', 'QR al final'),
+  ('00000000-0000-0000-0000-00000000f6b2', '00000000-0000-0000-0000-00000000f1a0', 'QR al pedir');
+insert into company_modules (company_id, module_key, enabled)
+  select '00000000-0000-0000-0000-00000000f1a0', 'restaurant', true
+   where not exists (select 1 from company_modules
+                      where company_id = '00000000-0000-0000-0000-00000000f1a0' and module_key = 'restaurant');
+update company_modules set enabled = true
+ where company_id = '00000000-0000-0000-0000-00000000f1a0' and module_key = 'restaurant';
+insert into restaurant_settings (branch_id, company_id, charge_mode, uses_tables, order_types, qr_enabled) values
+  ('00000000-0000-0000-0000-00000000f6b1', '00000000-0000-0000-0000-00000000f1a0', 'at_end', true, '{table,counter}', true),
+  ('00000000-0000-0000-0000-00000000f6b2', '00000000-0000-0000-0000-00000000f1a0', 'upfront', true, '{table,counter}', false);
+insert into profile_branches (profile_id, branch_id, company_id, role_id) values
+  ('00000000-0000-0000-0000-00000000f1f2', '00000000-0000-0000-0000-00000000f6b1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1d1'),
+  ('00000000-0000-0000-0000-00000000f1f2', '00000000-0000-0000-0000-00000000f6b2', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1d1'),
+  ('00000000-0000-0000-0000-00000000f1f6', '00000000-0000-0000-0000-00000000f6b1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1d3');
+insert into restaurant_places (id, company_id, branch_id, name) values
+  ('00000000-0000-0000-0000-00000000f6a1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1', 'Mesa Q6 1'),
+  ('00000000-0000-0000-0000-00000000f6a2', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b2', 'Mesa Q6 2'),
+  ('00000000-0000-0000-0000-00000000f6a3', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1', 'Mesa Q7'),
+  ('00000000-0000-0000-0000-00000000f6a4', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1', 'Mesa Q8 a'),
+  ('00000000-0000-0000-0000-00000000f6a5', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1', 'Mesa Q8 b');
+insert into products (id, company_id, branch_id, name, price, cost, stock, tracks_stock) values
+  ('00000000-0000-0000-0000-00000000f6d1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1', 'Plato A', 100, 0, 0, false),
+  ('00000000-0000-0000-0000-00000000f6d2', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1', 'Plato B', 200, 0, 0, false),
+  ('00000000-0000-0000-0000-00000000f6d3', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1', 'Plato C', 50, 0, 0, false);
+insert into restaurant_menu_items (branch_id, company_id, product_id, position) values
+  ('00000000-0000-0000-0000-00000000f6b1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6d1', 1),
+  ('00000000-0000-0000-0000-00000000f6b1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6d2', 2),
+  ('00000000-0000-0000-0000-00000000f6b1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6d3', 3),
+  ('00000000-0000-0000-0000-00000000f6b2', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6d1', 1),
+  ('00000000-0000-0000-0000-00000000f6b2', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6d2', 2);
+insert into product_option_groups (id, company_id, product_id, name, min_select, max_select, position) values
+  ('00000000-0000-0000-0000-00000000f6e1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6d1', 'Salsa', 0, 1, 1);
+insert into product_options (id, company_id, group_id, name, price_delta, position) values
+  ('00000000-0000-0000-0000-00000000f6f1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6e1', 'Ajo', 20, 1);
+
+-- Q6. El camarero acepta un pedido del QR: en una mesa libre (cobrar al final) se abre
+--     la cuenta y los platos salen a cocina con su precio y opciones; cobrando al pedir
+--     quedan por enviar; con la mesa ya abierta se suman a esa cuenta.
+do $$
+declare
+  v_o uuid;
+  v_o2 uuid;
+  v_o3 uuid;
+  v_it restaurant_order_items;
+begin
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    insert into restaurant_qr_requests (id, company_id, branch_id, place_id, kind, lines, customer_name, device) values
+      ('00000000-0000-0000-0000-00000000f6c1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1',
+       '00000000-0000-0000-0000-00000000f6a1', 'order',
+       '[{"productId":"00000000-0000-0000-0000-00000000f6d1","cantidad":2,"opciones":["00000000-0000-0000-0000-00000000f6f1"],"nota":"sin sal","nombre":"Plato A (Ajo)"},
+         {"productId":"00000000-0000-0000-0000-00000000f6d2","cantidad":1,"opciones":[],"nota":null,"nombre":"Plato B"}]'::jsonb,
+       'Ana', 'dispositivo-aaaaaaaa'),
+      ('00000000-0000-0000-0000-00000000f6c2', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b2',
+       '00000000-0000-0000-0000-00000000f6a2', 'order',
+       '[{"productId":"00000000-0000-0000-0000-00000000f6d2","cantidad":1,"opciones":[],"nota":null,"nombre":"Plato B"}]'::jsonb,
+       null, 'dispositivo-aaaaaaaa'),
+      ('00000000-0000-0000-0000-00000000f6c3', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1',
+       '00000000-0000-0000-0000-00000000f6a1', 'order',
+       '[{"productId":"00000000-0000-0000-0000-00000000f6d2","cantidad":3,"opciones":[],"nota":null,"nombre":"Plato B"}]'::jsonb,
+       null, 'dispositivo-bbbbbbbb');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f6c1');
+    v_o2 := restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f6c2');
+    reset role;
+
+    perform pg_temp.igual((select place_id from restaurant_orders where id = v_o), '00000000-0000-0000-0000-00000000f6a1'::uuid, 'cuenta de la mesa');
+    perform pg_temp.igual((select order_type from restaurant_orders where id = v_o), 'table', 'cuenta de mesa');
+    perform pg_temp.igual((select customer_name from restaurant_orders where id = v_o), 'Ana', 'nombre en la cuenta');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_o), 2, 'dos platos');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_o and status = 'in_kitchen'), 2, 'los dos en cocina');
+    select * into v_it from restaurant_order_items where order_id = v_o and product_id = '00000000-0000-0000-0000-00000000f6d1';
+    perform pg_temp.igual(v_it.unit_price, 120::numeric, 'precio con la opción');
+    perform pg_temp.igual(v_it.quantity, 2::numeric, 'cantidad');
+    perform pg_temp.igual(v_it.note, 'sin sal', 'nota del plato');
+    perform pg_temp.igual(v_it.name, 'Plato A (Ajo)', 'nombre del plato');
+    perform pg_temp.igual(jsonb_array_length(v_it.options), 1, 'la opción quedó');
+    perform pg_temp.igual((select status from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c1'), 'accepted', 'aceptada');
+    perform pg_temp.igual((select order_id from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c1'), v_o, 'su cuenta');
+    perform pg_temp.igual((select handled_by from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c1'),
+                          '00000000-0000-0000-0000-00000000f1f2'::uuid, 'quién la atendió');
+    perform pg_temp.igual((select handled_at is not null from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c1'), true, 'cuándo');
+
+    -- Cobrar al pedir: los platos esperan.
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_o2 and status = 'pending'), 1, 'por enviar');
+    perform pg_temp.igual((select status from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c2'), 'accepted', 'aceptada al pedir');
+
+    -- Con la mesa ya abierta se suma a la misma cuenta.
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o3 := restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f6c3');
+    reset role;
+    perform pg_temp.igual(v_o3, v_o, 'la misma cuenta');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_o), 3, 'tres platos en la cuenta');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_o and status = 'in_kitchen'), 3, 'todos en cocina');
+    perform pg_temp.igual((select count(*)::int from restaurant_orders where place_id = '00000000-0000-0000-0000-00000000f6a1'), 1, 'una sola cuenta');
+    insert into rst_resultado values ('Q6 aceptar un pedido', null);
+  exception when others then
+    insert into rst_resultado values ('Q6 aceptar un pedido', sqlerrm);
+  end;
+end $$;
+
+-- Q7. Un plato que se agotó entre el pedido y el camarero: aceptar falla entero, no
+--     queda cuenta ni platos, la solicitud sigue pendiente y se puede rechazar.
+do $$
+begin
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    insert into restaurant_qr_requests (id, company_id, branch_id, place_id, kind, lines, device) values
+      ('00000000-0000-0000-0000-00000000f6c4', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1',
+       '00000000-0000-0000-0000-00000000f6a3', 'order',
+       '[{"productId":"00000000-0000-0000-0000-00000000f6d2","cantidad":1,"opciones":[],"nota":null,"nombre":"Plato B"},
+         {"productId":"00000000-0000-0000-0000-00000000f6d3","cantidad":1,"opciones":[],"nota":null,"nombre":"Plato C"}]'::jsonb,
+       'dispositivo-aaaaaaaa');
+    update restaurant_menu_items set sold_out_on = (now() at time zone 'America/Santo_Domingo')::date
+     where branch_id = '00000000-0000-0000-0000-00000000f6b1' and product_id = '00000000-0000-0000-0000-00000000f6d3';
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f6c4')$q$, '«Plato C» no hay hoy.');
+    reset role;
+    perform pg_temp.igual((select count(*)::int from restaurant_orders where place_id = '00000000-0000-0000-0000-00000000f6a3'), 0, 'no quedó cuenta');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items
+                            where branch_id = '00000000-0000-0000-0000-00000000f6b1' and name = 'Plato C'), 0, 'no quedó el plato agotado');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items i join restaurant_orders o on o.id = i.order_id
+                            where o.place_id = '00000000-0000-0000-0000-00000000f6a3'), 0, 'no quedó ningún plato');
+    perform pg_temp.igual((select status from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c4'), 'pending', 'sigue pendiente');
+    perform pg_temp.igual((select order_id from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c4'), null::uuid, 'sin cuenta');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform restaurante_qr_rechazar('00000000-0000-0000-0000-00000000f6c4', '  Se acabó  ');
+    reset role;
+    perform pg_temp.igual((select status from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c4'), 'rejected', 'rechazada');
+    perform pg_temp.igual((select reject_reason from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c4'), 'Se acabó', 'motivo recortado');
+    perform pg_temp.igual((select handled_by from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c4'),
+                          '00000000-0000-0000-0000-00000000f1f2'::uuid, 'quién la rechazó');
+    insert into rst_resultado values ('Q7 plato agotado al aceptar', null);
+  exception when others then
+    insert into rst_resultado values ('Q7 plato agotado al aceptar', sqlerrm);
+  end;
+end $$;
+
+-- Q8. Atender dos veces la misma no duplica; quien solo tiene pos y otra empresa no
+--     pueden; cada tipo de solicitud tiene su acción; el motivo tiene tope.
+do $$
+declare
+  v uuid;
+begin
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    insert into restaurant_qr_requests (id, company_id, branch_id, place_id, kind, lines, device) values
+      ('00000000-0000-0000-0000-00000000f6c5', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1',
+       '00000000-0000-0000-0000-00000000f6a4', 'order',
+       '[{"productId":"00000000-0000-0000-0000-00000000f6d2","cantidad":1,"opciones":[],"nota":null,"nombre":"Plato B"}]'::jsonb,
+       'dispositivo-aaaaaaaa'),
+      ('00000000-0000-0000-0000-00000000f6c6', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1',
+       '00000000-0000-0000-0000-00000000f6a5', 'order',
+       '[{"productId":"00000000-0000-0000-0000-00000000f6d2","cantidad":1,"opciones":[],"nota":null,"nombre":"Plato B"}]'::jsonb,
+       'dispositivo-aaaaaaaa'),
+      ('00000000-0000-0000-0000-00000000f6c7', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1',
+       '00000000-0000-0000-0000-00000000f6a5', 'waiter', '[]'::jsonb, 'dispositivo-aaaaaaaa'),
+      ('00000000-0000-0000-0000-00000000f6c8', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f6b1',
+       '00000000-0000-0000-0000-00000000f6a5', 'bill', '[]'::jsonb, 'dispositivo-aaaaaaaa');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v := restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f6c5');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f6c5')$q$, 'Esa solicitud ya se atendió.');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v), 1, 'los platos una sola vez');
+
+    -- Solo pos, y otra empresa: no la ven.
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f6');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f6c6')$q$, 'Solicitud no encontrada.');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_rechazar('00000000-0000-0000-0000-00000000f6c6', 'no')$q$, 'Solicitud no encontrada.');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_atender('00000000-0000-0000-0000-00000000f6c7')$q$, 'Solicitud no encontrada.');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f2f1');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f6c6')$q$, 'Solicitud no encontrada.');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_rechazar('00000000-0000-0000-0000-00000000f6c6', 'no')$q$, 'Solicitud no encontrada.');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_atender('00000000-0000-0000-0000-00000000f6c7')$q$, 'Solicitud no encontrada.');
+
+    -- Cada tipo con su acción.
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f6c7')$q$, 'Esa solicitud no es un pedido.');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_atender('00000000-0000-0000-0000-00000000f6c6')$q$, 'Los pedidos se aceptan o se rechazan.');
+    perform pg_temp.debe_fallar(format('select restaurante_qr_rechazar(%L, %L)', '00000000-0000-0000-0000-00000000f6c6', repeat('x', 201)),
+                                'El motivo es muy largo.');
+    perform restaurante_qr_atender('00000000-0000-0000-0000-00000000f6c7');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_atender('00000000-0000-0000-0000-00000000f6c7')$q$, 'Esa solicitud ya se atendió.');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_rechazar('00000000-0000-0000-0000-00000000f6c7', null)$q$, 'Esa solicitud ya se atendió.');
+    perform restaurante_qr_rechazar('00000000-0000-0000-0000-00000000f6c8', '   ');
+    reset role;
+
+    perform pg_temp.igual((select status from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c6'), 'pending', 'la de pos y la ajena no se tocaron');
+    perform pg_temp.igual((select status from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c7'), 'done', 'atendida');
+    perform pg_temp.igual((select handled_by from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c7'),
+                          '00000000-0000-0000-0000-00000000f1f2'::uuid, 'quién la atendió');
+    perform pg_temp.igual((select status from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c8'), 'rejected', 'rechazada');
+    perform pg_temp.igual((select reject_reason from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f6c8'), null::text, 'sin motivo');
+    insert into rst_resultado values ('Q8 atender una vez y con permiso', null);
+  exception when others then
+    insert into rst_resultado values ('Q8 atender una vez y con permiso', sqlerrm);
+  end;
+end $$;
+
+-- Q9. Un código nuevo para la mesa: el viejo deja de servir y el nuevo sí; las
+--     solicitudes viejas se quedan; sin restaurant-config, otra empresa o anon, no.
+do $$
+declare
+  v_viejo text;
+  v_nuevo text;
+  v_antes int;
+begin
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    select qr_code into v_viejo from restaurant_places where id = '00000000-0000-0000-0000-00000000f6a1';
+    select count(*)::int into v_antes from restaurant_qr_requests where place_id = '00000000-0000-0000-0000-00000000f6a1';
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_nuevo_codigo('00000000-0000-0000-0000-00000000f6a1')$q$,
+                                'Tu rol no permite configurar el restaurante.');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f2f1');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_nuevo_codigo('00000000-0000-0000-0000-00000000f6a1')$q$,
+                                'Tu rol no permite configurar el restaurante.');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_nuevo_codigo('00000000-0000-0000-0000-0000000000ff')$q$, 'Mesa no encontrada.');
+    v_nuevo := restaurante_qr_nuevo_codigo('00000000-0000-0000-0000-00000000f6a1');
+    reset role;
+
+    perform pg_temp.igual(v_nuevo <> v_viejo, true, 'otro código');
+    perform pg_temp.igual(v_nuevo ~ '^[23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ]{12}$', true, 'formato');
+    perform pg_temp.igual((select qr_code from restaurant_places where id = '00000000-0000-0000-0000-00000000f6a1'), v_nuevo, 'quedó en la mesa');
+    perform pg_temp.igual((select count(*)::int from restaurant_qr_requests where place_id = '00000000-0000-0000-0000-00000000f6a1'), v_antes,
+                          'las solicitudes viejas se quedan');
+
+    set local role anon;
+    perform pg_temp.debe_fallar(format('select restaurante_qr_menu(%L)', v_viejo), 'Este QR no está activo.');
+    perform pg_temp.igual(restaurante_qr_menu(v_nuevo) ->> 'mesa', 'Mesa Q6 1', 'el nuevo sirve');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_nuevo_codigo('00000000-0000-0000-0000-00000000f6a1')$q$, '%permission denied%');
+    perform pg_temp.debe_fallar($q$select restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f6c6')$q$, '%permission denied%');
+    reset role;
+    insert into rst_resultado values ('Q9 código nuevo de la mesa', null);
+  exception when others then
+    insert into rst_resultado values ('Q9 código nuevo de la mesa', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from rst_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from rst_resultado) <> 34 then
-    raise exception 'corrieron % casos de 34', (select count(*) from rst_resultado);
+  if (select count(*) from rst_resultado) <> 38 then
+    raise exception 'corrieron % casos de 38', (select count(*) from rst_resultado);
   end if;
 end $$;
 
