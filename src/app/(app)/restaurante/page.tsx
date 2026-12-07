@@ -102,7 +102,7 @@ export default function RestaurantePedidosPage() {
       ) : (
         <div className="space-y-6">
           {!config.loading && config.settingsError && config.settings.branchId !== branchId && <AjustesPendientes config={config} />}
-          <SolicitudesQr solicitudes={qr.solicitudes} loading={qr.loading} branchId={branchId} error={qr.error} mesas={mesas} now={now} canEdit={canEdit} reload={qr.reload} />
+          <SolicitudesQr solicitudes={qr.solicitudes} cargadaPara={qr.cargadaPara} branchId={branchId} error={qr.error} mesas={mesas} now={now} canEdit={canEdit} reload={qr.reload} />
           {config.settings.usesTables && (
             <Card>
               <CardContent className="p-3 sm:p-4">

@@ -12,9 +12,9 @@ import type { RestaurantQrRequest } from '@/lib/types';
 
 type Props = {
   solicitudes: RestaurantQrRequest[];
-  loading: boolean;
-  /** Sucursal: al cambiarla no suena por lo que ya esperaba en la nueva. */
+  /** Sucursal de la página y sucursal de la que son `solicitudes` (el hook trae lo viejo un instante al cambiar). */
   branchId: string;
+  cargadaPara: string;
   error: string | null;
   /** Nombre de cada mesa por id. */
   mesas: Map<string, string>;
@@ -30,26 +30,22 @@ const hace = (desde: string, now: number) => {
 };
 
 /** La tarjeta «Del QR» de Pedidos: lo que los clientes piden desde la mesa. Suena al llegar una nueva. */
-export function SolicitudesQr({ solicitudes, loading, branchId, error, mesas, now, canEdit, reload }: Props) {
+export function SolicitudesQr({ solicitudes, cargadaPara, branchId, error, mesas, now, canEdit, reload }: Props) {
   const { toast } = useToast();
   const { activo, pitar } = useSonido();
   const [enCurso, setEnCurso] = useState<Set<string>>(new Set());
   const [rechazando, setRechazando] = useState<string | null>(null);
   const [motivo, setMotivo] = useState('');
 
-  // Suena solo por solicitudes que no estaban en la carga anterior (la primera no cuenta).
-  // Al cambiar de sucursal el hook aún trae lo viejo un instante: hasta ver pasar
-  // la carga nueva no se toma la foto de partida.
-  const vistos = useRef<Set<string> | null>(null);
-  const vistoCargando = useRef(false);
-  useEffect(() => { vistos.current = null; vistoCargando.current = false; }, [branchId]);
+  // Suena solo por solicitudes que no estaban en la carga anterior de esta sucursal:
+  // la primera carga de cada sucursal solo toma la foto de partida.
+  const vistos = useRef<{ branch: string; ids: Set<string> } | null>(null);
   useEffect(() => {
-    if (loading) { vistoCargando.current = true; return; }
-    if (!vistoCargando.current) return;
+    if (cargadaPara !== branchId) return;
     const ids = new Set(solicitudes.map((s) => s.id));
-    if (vistos.current && solicitudes.some((s) => !vistos.current!.has(s.id))) pitar();
-    vistos.current = ids;
-  }, [solicitudes, loading, pitar]);
+    if (vistos.current && vistos.current.branch === branchId && solicitudes.some((s) => !vistos.current!.ids.has(s.id))) pitar();
+    vistos.current = { branch: branchId, ids };
+  }, [solicitudes, cargadaPara, branchId, pitar]);
 
   if (error) {
     return (

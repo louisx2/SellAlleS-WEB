@@ -139,9 +139,11 @@ export function useSolicitudesQr(branchId: string) {
   const [solicitudes, setSolicitudes] = useState<RestaurantQrRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** La sucursal de la que son `solicitudes` ('' antes de la primera carga). */
+  const [cargadaPara, setCargadaPara] = useState('');
 
   const reload = useCallback(async () => {
-    if (!branchId) { setSolicitudes([]); setError(null); setLoading(false); return; }
+    if (!branchId) { setSolicitudes([]); setCargadaPara(''); setError(null); setLoading(false); return; }
     let data: any[];
     try {
       data = await fetchAllRows((d, h) => supabase
@@ -153,19 +155,20 @@ export function useSolicitudesQr(branchId: string) {
         .order('id')
         .range(d, h));
     } catch (e: any) {
-      setError(e?.message ? `No se pudieron cargar las solicitudes del QR: ${e.message}` : 'No se pudieron cargar las solicitudes del QR.');
+      setError(e?.message || 'Revisa la conexión.');
       setLoading(false);
       return;
     }
     setError(null);
     setSolicitudes(data.map(rowToRestaurantQrRequest));
+    setCargadaPara(branchId);
     setLoading(false);
   }, [branchId]);
 
   useEffect(() => { setLoading(true); void reload(); }, [reload]);
   useRealtimeReload('restaurant_qr_requests', reload);
 
-  return { solicitudes, loading, error, reload };
+  return { solicitudes, loading, error, reload, cargadaPara };
 }
 
 export type TicketDeCocina = KitchenTicket & { order: RestaurantOrder; item: RestaurantOrderItem };
