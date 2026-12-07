@@ -61,7 +61,7 @@ export default function PropinaLegalReportPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><HandCoins className="h-5 w-5" /><span>Propina que dejaron los pedidos de cada camarero</span></CardTitle>
           <CardDescription>
-            El 10 % de ley es del personal, no del negocio: no cuenta como venta ni paga comisión. Los pedidos anulados no cuentan.
+            El 10 % de ley es del personal: no es ganancia del negocio ni paga comisión. Los pedidos anulados no cuentan.
           </CardDescription>
         </CardHeader>
         <CardContent>

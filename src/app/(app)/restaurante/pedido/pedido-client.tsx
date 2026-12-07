@@ -47,8 +47,10 @@ export default function PedidoClient() {
   const canView = usePermission('restaurant', 'view');
   const canEdit = usePermission('restaurant', 'edit');
   const canVoidSent = usePermission('restaurant-void', 'edit');
-  const canTip = usePermission('restaurant-tip', 'edit');
-  const { branches } = useBranches();
+  // La base deja al admin de la empresa aunque su rol no tenga la casilla
+  // (restaurante_tiene_permiso): los roles de antes no la traen.
+  const canTip = usePermission('restaurant-tip', 'edit') || !!appUser?.isCompanyAdmin;
+  const { branches, loading: sucursalesCargando } = useBranches();
 
   const [order, setOrder] = useState<RestaurantOrder | null>(null);
   const [items, setItems] = useState<RestaurantOrderItem[]>([]);
@@ -439,6 +441,15 @@ export default function PedidoClient() {
                 <span>Total</span>
                 <span className="text-xl font-bold tabular-nums text-foreground">{formatCurrency(totales.total)}</span>
               </div>
+            </div>
+          ) : ajustes || (itbisIncluido === undefined && !sucursalesCargando && !config.loading && !config.settingsError) ? (
+            // Ya se leyó todo y aun así no hay cuenta: falta el producto de un plato o la
+            // sucursal del pedido. Se dice en vez de dejar el esqueleto para siempre.
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className="text-destructive">
+                No se pudo calcular la cuenta: falta un producto del menú o la sucursal del pedido.
+              </span>
+              <Button variant="outline" size="sm" onClick={() => window.location.reload()}>Recargar</Button>
             </div>
           ) : (
             <AjustesPendientes config={config} />

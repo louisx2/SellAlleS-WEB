@@ -140,6 +140,12 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
             <Label htmlFor="rs-tip">Cobrar el 10 % de ley</Label>
             <Switch id="rs-tip" disabled={!canEdit} checked={tipEnabled} onCheckedChange={setTipEnabled} />
           </div>
+          {tipEnabled && !s.tipEnabled && (
+            <p className="text-xs text-muted-foreground">
+              Al guardar, actualiza la app en las demás tabletas y cajas: con la versión vieja no se pueden cobrar
+              los pedidos que llevan el 10 %.
+            </p>
+          )}
           {tipEnabled && (
             <>
               <CasillasDeTipos

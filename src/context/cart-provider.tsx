@@ -613,7 +613,8 @@ export const useCart = () => {
   const calcularCobro = (exenta: boolean) => totalesDeCobro(lineas, ajustes, exenta);
   // Con esto no se cobra: el total en pantalla no es el del pedido.
   const bloqueoDelCobro = propinaSinDesglosar(ajustes)
-    ? 'No se pudo leer la configuración de la sucursal. Recarga la página.'
+    ? 'El 10 % va incluido en el precio, pero los precios de esta sucursal no traen el ITBIS. '
+      + 'Corrígelo en Configuración del restaurante, o recarga la página si ya lo cambiaste.'
     : undefined;
   // Una cotización no lleva propina: al cobrarla es una venta sin pedido.
   const totalesSinPropina = totalesDelCarrito(lineas, { itbisIncluido: itbisIncluded });

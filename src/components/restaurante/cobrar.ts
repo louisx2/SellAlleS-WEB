@@ -49,7 +49,7 @@ async function propinaDelPedido(orderId: string): Promise<PropinaResult> {
   const cuenta = ajustesDeLaCuenta(settings, pedido, !!sucursal.data?.itbis_included);
   // Se dice aquí, antes de abrir el carrito: así no se puede cobrar.
   if (propinaSinDesglosar(cuenta)) {
-    return { ok: false, error: 'El 10 % incluido exige precios con ITBIS incluido.' };
+    return { ok: false, error: 'El 10 % va incluido en el precio, pero los precios de esta sucursal no traen el ITBIS. Corrígelo en Configuración del restaurante.' };
   }
   return { ok: true, propina: cuenta.propina };
 }
