@@ -182,11 +182,12 @@ export default function SalesSummaryReportPage() {
   const anuladas = React.useMemo(() => todas.filter((s) => s.cancelledAt), [todas]);
 
   const kpis = React.useMemo(() => {
-    let ingresos = 0, itbis = 0, subtotal = 0, articulos = 0, descuentos = 0;
+    let ingresos = 0, itbis = 0, propina = 0, subtotal = 0, articulos = 0, descuentos = 0;
     const clientes = new Set<string>();
     ventas.forEach((s) => {
       ingresos += s.total;
       itbis += s.itbisAmount;
+      propina += s.propinaLegal ?? 0;
       subtotal += s.subtotal;
       if (s.customerId) clientes.add(s.customerId);
       s.items.forEach((it) => {
@@ -200,7 +201,7 @@ export default function SalesSummaryReportPage() {
       });
     });
     return {
-      ingresos, itbis, subtotal, articulos, descuentos,
+      ingresos, itbis, propina, subtotal, articulos, descuentos,
       clientes: clientes.size,
       ventas: ventas.length,
       ticket: ventas.length > 0 ? ingresos / ventas.length : 0,
@@ -324,6 +325,7 @@ export default function SalesSummaryReportPage() {
               { header: 'Articulos', value: (s) => s.items.reduce((a, i) => a + lineBaseQty(i), 0) },
               { header: 'Subtotal', value: (s) => s.subtotal },
               { header: 'ITBIS', value: (s) => s.itbisAmount },
+              ...(todas.some((s) => s.propinaLegal) ? [{ header: 'Propina legal', value: (s: Sale) => s.propinaLegal ?? 0 }] : []),
               { header: 'Total', value: (s) => s.total },
               { header: 'Metodo', value: (s) => METHOD_LABEL[s.paymentMethod] ?? s.paymentMethod },
               { header: 'Estado', value: (s) => STATUS_LABEL[estadoDe(s)] ?? s.paymentStatus },
@@ -346,6 +348,10 @@ export default function SalesSummaryReportPage() {
                  valor={formatCurrency(kpis.ticket)} pie="por venta" />
             <Kpi titulo="ITBIS recaudado" icono={<Receipt className="h-4 w-4 text-muted-foreground" />}
                  valor={formatCurrency(kpis.itbis)} pie={`sobre ${formatCurrency(kpis.subtotal)} sin impuesto`} />
+            {kpis.propina > 0 && (
+              <Kpi titulo="Propina legal (10 %)" icono={<HandCoins className="h-4 w-4 text-muted-foreground" />}
+                   valor={formatCurrency(kpis.propina)} pie="del personal · incluida en Ingresos" />
+            )}
             <Kpi titulo="Artículos vendidos" icono={<Package className="h-4 w-4 text-muted-foreground" />}
                  valor={cantidad(kpis.articulos)} pie="unidades" />
             <Kpi titulo="Clientes registrados" icono={<Users2 className="h-4 w-4 text-muted-foreground" />}

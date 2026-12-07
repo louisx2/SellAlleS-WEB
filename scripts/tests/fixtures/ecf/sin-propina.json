@@ -1,0 +1,2797 @@
+[
+  {
+    "nombre": "E32 simple",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Detergente",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 118,
+      "itbisGuardado": 18
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 118
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Detergente",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "E32 con vencimiento que no lleva",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Detergente",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 118,
+      "itbisGuardado": 18,
+      "vencimientoSecuencia": "2028-12-31"
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 118
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Detergente",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "E32 a crédito",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": true,
+      "lineas": [
+        {
+          "nombre": "Detergente",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 118,
+      "itbisGuardado": 18,
+      "fechaLimitePago": "2026-11-29"
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 2
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 118
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Detergente",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Emisor con nombre comercial",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130-00000-1",
+        "razonSocial": "A SRL",
+        "nombreComercial": "Tienda A",
+        "direccion": "Calle 1"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Detergente",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 118,
+      "itbisGuardado": 18
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "A SRL",
+            "NombreComercial": "Tienda A",
+            "DireccionEmisor": "Calle 1",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 118
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Detergente",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "ITBIS aparte mixto",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Cable",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Agua",
+          "cantidad": 1,
+          "precio": 50,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 168,
+      "itbisGuardado": 18
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "MontoExento": 50,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 168
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Cable",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "Agua",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 50,
+              "MontoItem": 50
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "ITBIS incluido",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Cable",
+          "cantidad": 1,
+          "precio": 118,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 118,
+      "itbisGuardado": 18
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 1,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 118
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Cable",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 118,
+              "MontoItem": 118
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "ITBIS incluido con exenta",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Cable",
+          "cantidad": 1,
+          "precio": 118,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Agua",
+          "cantidad": 1,
+          "precio": 50,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 168,
+      "itbisGuardado": 18
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 1,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "MontoExento": 50,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 168
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Cable",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 118,
+              "MontoItem": 118
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "Agua",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 50,
+              "MontoItem": 50
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "ITBIS sobre el total",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "A",
+          "cantidad": 1,
+          "precio": 0.3,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "B",
+          "cantidad": 1,
+          "precio": 0.3,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "C",
+          "cantidad": 1,
+          "precio": 0.3,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 1.06,
+      "itbisGuardado": 0.16
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 0.9,
+            "MontoGravadoI1": 0.9,
+            "ITBIS1": 18,
+            "TotalITBIS": 0.16,
+            "TotalITBIS1": 0.16,
+            "MontoTotal": 1.06
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "A",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 0.3,
+              "MontoItem": 0.3
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "B",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 0.3,
+              "MontoItem": 0.3
+            },
+            {
+              "NumeroLinea": 3,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "C",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 0.3,
+              "MontoItem": 0.3
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Decimales aparte",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Tubo",
+          "cantidad": 1.37,
+          "precio": 42.48,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Cable",
+          "cantidad": 2.03,
+          "precio": 117.89,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Cuerda",
+          "cantidad": 2.83,
+          "precio": 118.89,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 748.09,
+      "itbisGuardado": 114.12
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 633.97,
+            "MontoGravadoI1": 633.97,
+            "ITBIS1": 18,
+            "TotalITBIS": 114.12,
+            "TotalITBIS1": 114.12,
+            "MontoTotal": 748.09
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Tubo",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1.37,
+              "PrecioUnitarioItem": 42.48,
+              "MontoItem": 58.2
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Cable",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 2.03,
+              "PrecioUnitarioItem": 117.89,
+              "MontoItem": 239.32
+            },
+            {
+              "NumeroLinea": 3,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Cuerda",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 2.83,
+              "PrecioUnitarioItem": 118.89,
+              "MontoItem": 336.46
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Decimales incluido",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Tubo",
+          "cantidad": 1.37,
+          "precio": 42.48,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Cable",
+          "cantidad": 2.03,
+          "precio": 117.89,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Cuerda",
+          "cantidad": 2.83,
+          "precio": 118.89,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 633.97,
+      "itbisGuardado": 96.71
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 1,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 537.26,
+            "MontoGravadoI1": 537.26,
+            "ITBIS1": 18,
+            "TotalITBIS": 96.71,
+            "TotalITBIS1": 96.71,
+            "MontoTotal": 633.97
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Tubo",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1.37,
+              "PrecioUnitarioItem": 42.48,
+              "MontoItem": 58.2
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Cable",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 2.03,
+              "PrecioUnitarioItem": 117.89,
+              "MontoItem": 239.32
+            },
+            {
+              "NumeroLinea": 3,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Cuerda",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 2.83,
+              "PrecioUnitarioItem": 118.89,
+              "MontoItem": 336.46
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Solo exentas",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Agua",
+          "cantidad": 2,
+          "precio": 25,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 50,
+      "itbisGuardado": 0
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoExento": 50,
+            "MontoTotal": 50
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "Agua",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 2,
+              "PrecioUnitarioItem": 25,
+              "MontoItem": 50
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Cantidad 2.5",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Arroz (lb)",
+          "cantidad": 2.5,
+          "precio": 10,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 25,
+      "itbisGuardado": 0
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoExento": 25,
+            "MontoTotal": 25
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "Arroz (lb)",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 2.5,
+              "PrecioUnitarioItem": 10,
+              "MontoItem": 25
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "E31 a crédito",
+    "datos": {
+      "tipo": 31,
+      "encf": "E310000000005",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": {
+        "rnc": "101023122",
+        "nombre": "Cliente Prueba SRL"
+      },
+      "itbisIncluido": false,
+      "aCredito": true,
+      "lineas": [
+        {
+          "nombre": "Detergente",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 118,
+      "itbisGuardado": 18,
+      "vencimientoSecuencia": "2028-12-31",
+      "fechaLimitePago": "2026-11-29"
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 31,
+            "eNCF": "E310000000005",
+            "FechaVencimientoSecuencia": "31-12-2028",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 2,
+            "FechaLimitePago": "29-11-2026"
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "101023122",
+            "RazonSocialComprador": "Cliente Prueba SRL"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 118
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Detergente",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "E31 contado",
+    "datos": {
+      "tipo": 31,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": {
+        "rnc": "101023122",
+        "nombre": "Cliente Prueba SRL"
+      },
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Detergente",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 118,
+      "itbisGuardado": 18,
+      "vencimientoSecuencia": "2028-12-31",
+      "fechaLimitePago": "2026-11-29"
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 31,
+            "eNCF": "E320000000001",
+            "FechaVencimientoSecuencia": "31-12-2028",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "101023122",
+            "RazonSocialComprador": "Cliente Prueba SRL"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 118
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Detergente",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "E34 anula",
+    "datos": {
+      "tipo": 34,
+      "encf": "E340000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Detergente",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 118,
+      "itbisGuardado": 18,
+      "vencimientoSecuencia": "2028-12-31",
+      "referencia": {
+        "encf": "E320000000007",
+        "fechaEmision": "2026-10-01",
+        "masDe30Dias": false
+      }
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 34,
+            "eNCF": "E340000000001",
+            "IndicadorNotaCredito": 0,
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 118
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Detergente",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            }
+          ]
+        },
+        "InformacionReferencia": {
+          "NCFModificado": "E320000000007",
+          "FechaNCFModificado": "01-10-2026",
+          "CodigoModificacion": 1
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "E34 más de 30 días",
+    "datos": {
+      "tipo": 34,
+      "encf": "E340000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Detergente",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 118,
+      "itbisGuardado": 18,
+      "referencia": {
+        "encf": "E320000000007",
+        "fechaEmision": "2026-10-01",
+        "masDe30Dias": true
+      }
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 34,
+            "eNCF": "E340000000001",
+            "IndicadorNotaCredito": 1,
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 118
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Detergente",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            }
+          ]
+        },
+        "InformacionReferencia": {
+          "NCFModificado": "E320000000007",
+          "FechaNCFModificado": "01-10-2026",
+          "CodigoModificacion": 1
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "E34 código 3",
+    "datos": {
+      "tipo": 34,
+      "encf": "E340000000002",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Moto de prueba",
+          "cantidad": 1,
+          "precio": 84745.76,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 100000,
+      "itbisGuardado": 15254.24,
+      "referencia": {
+        "encf": "E320000000007",
+        "fechaEmision": "2026-10-01",
+        "masDe30Dias": true,
+        "codigoModificacion": 3
+      }
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 34,
+            "eNCF": "E340000000002",
+            "IndicadorNotaCredito": 1,
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 84745.76,
+            "MontoGravadoI1": 84745.76,
+            "ITBIS1": 18,
+            "TotalITBIS": 15254.24,
+            "TotalITBIS1": 15254.24,
+            "MontoTotal": 100000
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Moto de prueba",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 84745.76,
+              "MontoItem": 84745.76
+            }
+          ]
+        },
+        "InformacionReferencia": {
+          "NCFModificado": "E320000000007",
+          "FechaNCFModificado": "01-10-2026",
+          "CodigoModificacion": 3
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "E44 exento",
+    "datos": {
+      "tipo": 44,
+      "encf": "E440000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": {
+        "rnc": "132662067",
+        "nombre": "ZONA FRANCA INDUSTRIAL CABALLONA SRL"
+      },
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Cover",
+          "cantidad": 1,
+          "precio": 300,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 300,
+      "itbisGuardado": 0,
+      "vencimientoSecuencia": "2028-12-31"
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 44,
+            "eNCF": "E440000000001",
+            "FechaVencimientoSecuencia": "31-12-2028",
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "132662067",
+            "RazonSocialComprador": "ZONA FRANCA INDUSTRIAL CABALLONA SRL"
+          },
+          "Totales": {
+            "MontoExento": 300,
+            "MontoTotal": 300
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "Cover",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 300,
+              "MontoItem": 300
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "E45",
+    "datos": {
+      "tipo": 45,
+      "encf": "E450000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": {
+        "rnc": "401506254",
+        "nombre": "DGII"
+      },
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Detergente",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 118,
+      "itbisGuardado": 18,
+      "vencimientoSecuencia": "2028-12-31"
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 45,
+            "eNCF": "E450000000001",
+            "FechaVencimientoSecuencia": "31-12-2028",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "401506254",
+            "RazonSocialComprador": "DGII"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 118
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Detergente",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Servicio",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Instalación",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": true
+        },
+        {
+          "nombre": "Cable",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 236,
+      "itbisGuardado": 36
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 200,
+            "MontoGravadoI1": 200,
+            "ITBIS1": 18,
+            "TotalITBIS": 36,
+            "TotalITBIS1": 36,
+            "MontoTotal": 236
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Instalación",
+              "IndicadorBienoServicio": 2,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Cable",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Tres líneas",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "A",
+          "cantidad": 1,
+          "precio": 10,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "B",
+          "cantidad": 1,
+          "precio": 10,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "C",
+          "cantidad": 1,
+          "precio": 10,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 33.6,
+      "itbisGuardado": 3.6
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 20,
+            "MontoGravadoI1": 20,
+            "MontoExento": 10,
+            "ITBIS1": 18,
+            "TotalITBIS": 3.6,
+            "TotalITBIS1": 3.6,
+            "MontoTotal": 33.6
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "A",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 10,
+              "MontoItem": 10
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "B",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 10,
+              "MontoItem": 10
+            },
+            {
+              "NumeroLinea": 3,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "C",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 10,
+              "MontoItem": 10
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Nombre largo",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "  XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX  ",
+          "cantidad": 1,
+          "precio": 100,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 118,
+      "itbisGuardado": 18
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 100,
+            "MontoGravadoI1": 100,
+            "ITBIS1": 18,
+            "TotalITBIS": 18,
+            "TotalITBIS1": 18,
+            "MontoTotal": 118
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1,
+              "PrecioUnitarioItem": 100,
+              "MontoItem": 100
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "2 x 450 desde sale_items",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Cable",
+          "cantidad": 2,
+          "precio": 450,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 1062,
+      "itbisGuardado": 162
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 900,
+            "MontoGravadoI1": 900,
+            "ITBIS1": 18,
+            "TotalITBIS": 162,
+            "TotalITBIS1": 162,
+            "MontoTotal": 1062
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "Cable",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 2,
+              "PrecioUnitarioItem": 450,
+              "MontoItem": 900
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Al azar 0 aparte",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "P0",
+          "cantidad": 5.91,
+          "precio": 218.8,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "P1",
+          "cantidad": 5.42,
+          "precio": 362.37,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "P2",
+          "cantidad": 1.23,
+          "precio": 405.41,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 3845.57,
+      "itbisGuardado": 89.76
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 498.65,
+            "MontoGravadoI1": 498.65,
+            "MontoExento": 3257.15,
+            "ITBIS1": 18,
+            "TotalITBIS": 89.76,
+            "TotalITBIS1": 89.76,
+            "MontoTotal": 3845.57
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P0",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 5.91,
+              "PrecioUnitarioItem": 218.8,
+              "MontoItem": 1293.11
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P1",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 5.42,
+              "PrecioUnitarioItem": 362.37,
+              "MontoItem": 1964.05
+            },
+            {
+              "NumeroLinea": 3,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "P2",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1.23,
+              "PrecioUnitarioItem": 405.41,
+              "MontoItem": 498.65
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Al azar 0 incluido",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "P0",
+          "cantidad": 5.91,
+          "precio": 218.8,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "P1",
+          "cantidad": 5.42,
+          "precio": 362.37,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "P2",
+          "cantidad": 1.23,
+          "precio": 405.41,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 3755.81,
+      "itbisGuardado": 76.07
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 1,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 422.58,
+            "MontoGravadoI1": 422.58,
+            "MontoExento": 3257.15,
+            "ITBIS1": 18,
+            "TotalITBIS": 76.07,
+            "TotalITBIS1": 76.07,
+            "MontoTotal": 3755.81
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P0",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 5.91,
+              "PrecioUnitarioItem": 218.8,
+              "MontoItem": 1293.11
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P1",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 5.42,
+              "PrecioUnitarioItem": 362.37,
+              "MontoItem": 1964.05
+            },
+            {
+              "NumeroLinea": 3,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "P2",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1.23,
+              "PrecioUnitarioItem": 405.41,
+              "MontoItem": 498.65
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Al azar 1 aparte",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "P0",
+          "cantidad": 9.81,
+          "precio": 3.31,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 38.31,
+      "itbisGuardado": 5.84
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 32.47,
+            "MontoGravadoI1": 32.47,
+            "ITBIS1": 18,
+            "TotalITBIS": 5.84,
+            "TotalITBIS1": 5.84,
+            "MontoTotal": 38.31
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "P0",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 9.81,
+              "PrecioUnitarioItem": 3.31,
+              "MontoItem": 32.47
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Al azar 1 incluido",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "P0",
+          "cantidad": 9.81,
+          "precio": 3.31,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 32.47,
+      "itbisGuardado": 4.95
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 1,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 27.52,
+            "MontoGravadoI1": 27.52,
+            "ITBIS1": 18,
+            "TotalITBIS": 4.95,
+            "TotalITBIS1": 4.95,
+            "MontoTotal": 32.47
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "P0",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 9.81,
+              "PrecioUnitarioItem": 3.31,
+              "MontoItem": 32.47
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Al azar 2 aparte",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "P0",
+          "cantidad": 1.11,
+          "precio": 258.89,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "P1",
+          "cantidad": 2.39,
+          "precio": 477.62,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 1480.61,
+      "itbisGuardado": 51.73
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 287.37,
+            "MontoGravadoI1": 287.37,
+            "MontoExento": 1141.51,
+            "ITBIS1": 18,
+            "TotalITBIS": 51.73,
+            "TotalITBIS1": 51.73,
+            "MontoTotal": 1480.61
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "P0",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1.11,
+              "PrecioUnitarioItem": 258.89,
+              "MontoItem": 287.37
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P1",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 2.39,
+              "PrecioUnitarioItem": 477.62,
+              "MontoItem": 1141.51
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Al azar 2 incluido",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "P0",
+          "cantidad": 1.11,
+          "precio": 258.89,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "P1",
+          "cantidad": 2.39,
+          "precio": 477.62,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 1428.88,
+      "itbisGuardado": 43.84
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 1,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 243.53,
+            "MontoGravadoI1": 243.53,
+            "MontoExento": 1141.51,
+            "ITBIS1": 18,
+            "TotalITBIS": 43.84,
+            "TotalITBIS1": 43.84,
+            "MontoTotal": 1428.88
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "P0",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 1.11,
+              "PrecioUnitarioItem": 258.89,
+              "MontoItem": 287.37
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P1",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 2.39,
+              "PrecioUnitarioItem": 477.62,
+              "MontoItem": 1141.51
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Al azar 3 aparte",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "P0",
+          "cantidad": 3.22,
+          "precio": 145.35,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "P1",
+          "cantidad": 9.08,
+          "precio": 177.05,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "P2",
+          "cantidad": 2.72,
+          "precio": 401.44,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 3456.93,
+      "itbisGuardado": 289.37
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 1607.61,
+            "MontoGravadoI1": 1607.61,
+            "MontoExento": 1559.94,
+            "ITBIS1": 18,
+            "TotalITBIS": 289.37,
+            "TotalITBIS1": 289.37,
+            "MontoTotal": 3456.93
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P0",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 3.22,
+              "PrecioUnitarioItem": 145.35,
+              "MontoItem": 468.03
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "P1",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 9.08,
+              "PrecioUnitarioItem": 177.05,
+              "MontoItem": 1607.61
+            },
+            {
+              "NumeroLinea": 3,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P2",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 2.72,
+              "PrecioUnitarioItem": 401.44,
+              "MontoItem": 1091.92
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Al azar 3 incluido",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "P0",
+          "cantidad": 3.22,
+          "precio": 145.35,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "P1",
+          "cantidad": 9.08,
+          "precio": 177.05,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "P2",
+          "cantidad": 2.72,
+          "precio": 401.44,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 3167.56,
+      "itbisGuardado": 245.23
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 1,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoGravadoTotal": 1362.38,
+            "MontoGravadoI1": 1362.38,
+            "MontoExento": 1559.94,
+            "ITBIS1": 18,
+            "TotalITBIS": 245.23,
+            "TotalITBIS1": 245.23,
+            "MontoTotal": 3167.56
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P0",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 3.22,
+              "PrecioUnitarioItem": 145.35,
+              "MontoItem": 468.03
+            },
+            {
+              "NumeroLinea": 2,
+              "IndicadorFacturacion": 1,
+              "NombreItem": "P1",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 9.08,
+              "PrecioUnitarioItem": 177.05,
+              "MontoItem": 1607.61
+            },
+            {
+              "NumeroLinea": 3,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P2",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 2.72,
+              "PrecioUnitarioItem": 401.44,
+              "MontoItem": 1091.92
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Al azar 4 aparte",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "P0",
+          "cantidad": 9.42,
+          "precio": 108.36,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 1020.75,
+      "itbisGuardado": 0
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoExento": 1020.75,
+            "MontoTotal": 1020.75
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P0",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 9.42,
+              "PrecioUnitarioItem": 108.36,
+              "MontoItem": 1020.75
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  },
+  {
+    "nombre": "Al azar 4 incluido",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "fechaEmision": "2026-10-30",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Supermercado Ejemplo SRL",
+        "direccion": "Av. Principal #50, Santo Domingo"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "P0",
+          "cantidad": 9.42,
+          "precio": 108.36,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 1020.75,
+      "itbisGuardado": 0
+    },
+    "ecf": {
+      "ECF": {
+        "Encabezado": {
+          "Version": "1.0",
+          "IdDoc": {
+            "TipoeCF": 32,
+            "eNCF": "E320000000001",
+            "IndicadorMontoGravado": 0,
+            "TipoIngresos": "01",
+            "TipoPago": 1
+          },
+          "Emisor": {
+            "RNCEmisor": "130000001",
+            "RazonSocialEmisor": "Supermercado Ejemplo SRL",
+            "DireccionEmisor": "Av. Principal #50, Santo Domingo",
+            "FechaEmision": "30-10-2026"
+          },
+          "Comprador": {
+            "RNCComprador": "00000000000",
+            "RazonSocialComprador": "Consumidor Final"
+          },
+          "Totales": {
+            "MontoExento": 1020.75,
+            "MontoTotal": 1020.75
+          }
+        },
+        "DetallesItems": {
+          "Item": [
+            {
+              "NumeroLinea": 1,
+              "IndicadorFacturacion": 4,
+              "NombreItem": "P0",
+              "IndicadorBienoServicio": 1,
+              "CantidadItem": 9.42,
+              "PrecioUnitarioItem": 108.36,
+              "MontoItem": 1020.75
+            }
+          ]
+        },
+        "FechaHoraFirma": ""
+      }
+    }
+  }
+]

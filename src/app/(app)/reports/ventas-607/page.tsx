@@ -56,7 +56,7 @@ export default function Ventas607Page() {
     let cancelled = false;
     fetchAllRows((desde, hasta) => supabase
       .from('credit_notes')
-      .select('*, customers(name, rnc)')
+      .select('*, customers(name, rnc), sales(propina_legal)')
       .or(`branch_id.eq.${activeBranchId},branch_id.is.null`)
       .order('created_at', { ascending: false })
       .order('id')

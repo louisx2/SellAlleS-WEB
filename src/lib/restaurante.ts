@@ -5,6 +5,7 @@ import type {
   ChosenOption, OptionGroup, RestaurantItemStatus, RestaurantOrder, RestaurantOrderItem,
   RestaurantOrderType, RestaurantSettings,
 } from './types';
+import type { AjustesDelCarrito } from './totales-venta';
 
 export const ORDER_TYPE_LABEL: Record<RestaurantOrderType, string> = {
   table: 'Mesa',
@@ -118,12 +119,12 @@ export function estadoDeLaMesa(
 export type PedidoCobrado = {
   staffId: string | null;
   commissionRate: number | null;
-  sale: { total: number; itbisAmount: number; cancelled: boolean };
+  sale: { total: number; itbisAmount: number; propinaLegal?: number; cancelled: boolean };
 };
 
 const redondear = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-/** Vendido y comisión por camarero. Base = total − ITBIS (igual que `baseComisionable` en
+/** Vendido y comisión por camarero. Base = total − ITBIS − propina legal (igual que `baseComisionable` en
  *  comisiones.ts; se repite aquí para que Node cargue este archivo sin dependencias).
  *  Las ventas anuladas no cuentan; sin % congelado la venta suma pero no comisiona;
  *  staffId null = «Sin camarero». De mayor a menor vendido. */
@@ -131,7 +132,7 @@ export function porCamarero(pedidos: PedidoCobrado[]): { staffId: string | null;
   const mapa = new Map<string | null, { staffId: string | null; pedidos: number; vendido: number; comision: number }>();
   for (const p of pedidos) {
     if (p.sale.cancelled) continue;
-    const base = redondear(p.sale.total - p.sale.itbisAmount);
+    const base = redondear(p.sale.total - p.sale.itbisAmount - (p.sale.propinaLegal ?? 0));
     const acc = mapa.get(p.staffId) ?? { staffId: p.staffId, pedidos: 0, vendido: 0, comision: 0 };
     acc.pedidos += 1;
     acc.vendido = redondear(acc.vendido + base);
@@ -139,4 +140,72 @@ export function porCamarero(pedidos: PedidoCobrado[]): { staffId: string | null;
     mapa.set(p.staffId, acc);
   }
   return Array.from(mapa.values()).sort((a, b) => b.vendido - a.vendido);
+}
+
+/** La propina legal que dejaron los pedidos de cada camarero, para repartirla. Las ventas
+ *  anuladas y las que no la llevan no cuentan; staffId null = «Sin camarero». */
+export function repartoDePropina(
+  pedidos: { staffId: string | null; propina: number; cancelled: boolean }[],
+): { staffId: string | null; pedidos: number; propina: number }[] {
+  const mapa = new Map<string | null, { staffId: string | null; pedidos: number; propina: number }>();
+  for (const p of pedidos) {
+    if (p.cancelled || !(p.propina > 0)) continue;
+    const acc = mapa.get(p.staffId) ?? { staffId: p.staffId, pedidos: 0, propina: 0 };
+    acc.pedidos += 1;
+    acc.propina = redondear(acc.propina + p.propina);
+    mapa.set(p.staffId, acc);
+  }
+  return Array.from(mapa.values()).sort((a, b) => b.propina - a.propina);
+}
+
+/** ¿Este pedido lleva la propina legal? Activada en la sucursal, para su tipo de
+ *  pedido y sin que el gerente la haya quitado. */
+export function propinaAplica(
+  s: Pick<RestaurantSettings, 'tipEnabled' | 'tipOrderTypes'>,
+  o: Pick<RestaurantOrder, 'orderType' | 'tipWaived'>,
+): boolean {
+  return s.tipEnabled && !o.tipWaived && s.tipOrderTypes.includes(o.orderType);
+}
+
+/** Cómo se calcula la cuenta del pedido: para `totalesDeCobro` y `propinaSinDesglosar`,
+ *  los mismos ajustes con los que el carrito del POS lo va a cobrar. */
+export function ajustesDeLaCuenta(
+  s: Pick<RestaurantSettings, 'tipEnabled' | 'tipOrderTypes' | 'tipIncluded'>,
+  o: Pick<RestaurantOrder, 'orderType' | 'tipWaived'>,
+  itbisIncluido: boolean,
+): AjustesDelCarrito {
+  return { itbisIncluido, ...(propinaAplica(s, o) ? { propina: { incluida: s.tipIncluded } } : {}) };
+}
+
+/** Qué se puede hacer con el 10 % de este pedido (aparte del permiso): quitarlo, volver
+ *  a ponerlo, o nada si el pedido no lo lleva o ya está cerrado. */
+export function accionDePropina(
+  s: Pick<RestaurantSettings, 'tipEnabled' | 'tipOrderTypes'>,
+  o: Pick<RestaurantOrder, 'status' | 'orderType' | 'tipWaived'>,
+): 'quitar' | 'poner' | null {
+  if (o.status !== 'open' || !propinaAplica(s, { orderType: o.orderType, tipWaived: false })) return null;
+  return o.tipWaived ? 'poner' : 'quitar';
+}
+
+type AjustesDePropina = Pick<RestaurantSettings, 'tipEnabled' | 'tipOrderTypes' | 'tipIncluded'>;
+
+/** Los ajustes del 10 % tal como se guardan, o lo que falta para guardarlos.
+ *  `itbisIncluido` undefined = todavía no se sabe cómo trabaja la sucursal. */
+export function propinaAGuardar(
+  p: AjustesDePropina,
+  tiposPermitidos: RestaurantOrderType[],
+  itbisIncluido: boolean | undefined,
+): { ok: true; data: AjustesDePropina } | { ok: false; error: string } {
+  if (p.tipEnabled && !p.tipOrderTypes.some((t) => tiposPermitidos.includes(t))) {
+    return { ok: false, error: 'Elige en qué tipos de pedido se cobra el 10 % de ley.' };
+  }
+  return {
+    ok: true,
+    data: {
+      tipEnabled: p.tipEnabled,
+      // La base no acepta la lista vacía, tampoco con el 10 % apagado.
+      tipOrderTypes: p.tipOrderTypes.length > 0 ? p.tipOrderTypes : ['table'],
+      tipIncluded: p.tipIncluded && itbisIncluido !== false,
+    },
+  };
 }

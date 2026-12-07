@@ -18,6 +18,7 @@ import { formatQty } from '@/lib/units';
 import { lineBaseQty } from '@/lib/presentations';
 import type { CartItem, Sale } from '@/lib/types';
 import { isUncostedQuick, lineBase, quickUnitPrice, topProductKey } from '@/lib/quick-sales';
+import { lineasSinPropina } from '@/lib/totales-venta';
 import { useExpenses } from '@/context/expense-provider';
 import { useProducts } from '@/context/product-provider';
 import { useBranches } from '@/context/branch-provider';
@@ -68,7 +69,7 @@ export default function GananciasReportPage() {
   // costo no hay con qué calcularlas: salen del ingreso (su base sin ITBIS) y no
   // suman costo. Contarlas como ingreso con costo 0 inflaría la ganancia.
   const ingresoDeVenta = React.useCallback(
-    (sale: Sale) => (sale.items ?? []).reduce(
+    (sale: Sale) => lineasSinPropina(sale).reduce(
       (a, item) => (isUncostedQuick(item) ? a - lineBase(item, !!sale.itbisIncluded, ITBIS_RATE) : a),
       sale.subtotal
     ),
@@ -264,7 +265,7 @@ export default function GananciasReportPage() {
     });
 
     cobradas.forEach(({ sale, fraction }) => {
-      (sale.items ?? []).forEach((item) => {
+      lineasSinPropina(sale).forEach((item) => {
         if (isUncostedQuick(item)) return;
         const itemPrice = item.customPrice ?? item.product.price;
         const stats = filaDe(item);

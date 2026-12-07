@@ -22,8 +22,8 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { lineasDesdeItems } from '../_shared/ecf/armar.ts';
 import type { DatosEcf, TipoEcf } from '../_shared/ecf/armar.ts';
-import { datosEcf, vencimientoDeSecuencia } from '../_shared/ecf/datos.ts';
-import type { EntradaDatos, FilaSecuencia } from '../_shared/ecf/datos.ts';
+import { datosEcf, vencimientoDeSecuencia, ventaDesdeFila } from '../_shared/ecf/datos.ts';
+import type { EntradaDatos, FilaSecuencia, FilaVenta } from '../_shared/ecf/datos.ts';
 import { completarDocumento, emitirDocumento, emitirLote, emitirUno, ErrorDatosEcf } from '../_shared/ecf/emitir.ts';
 import type { CambioDocumento, DepsEmision, DepsLote, DocLote, DocReservado } from '../_shared/ecf/emitir.ts';
 import type { Ambiente } from '../_shared/ecf/mseller.ts';
@@ -179,17 +179,14 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
   }
   if (!ventaId) throw new ErrorDatosEcf('El documento no está enlazado a una venta.');
 
-  const venta = await una<{
-    customer_id: string | null;
-    total: number | string;
-    itbis_amount: number | string;
-    itbis_included: boolean | null;
-    payment_status: string;
-    created_at: string;
-  }>(
+  // `*` y no la lista de columnas: `propina_legal` llega con la migración
+  // 20261202120000_restaurante_propina, y pedirla por nombre antes de aplicarla haría
+  // fallar la lectura de TODAS las ventas (ningún e-CF saldría). Sin la columna,
+  // ventaDesdeFila la toma como 0 (antes de la migración no hay ventas con propina).
+  const venta = await una<FilaVenta & { customer_id: string | null }>(
     admin
       .from('sales')
-      .select('customer_id, total, itbis_amount, itbis_included, payment_status, created_at')
+      .select('*')
       .eq('id', ventaId)
       .limit(1),
     'la venta',
@@ -278,13 +275,7 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
       nombreComercial: config.nombre_comercial,
       direccion: config.direccion,
     },
-    venta: {
-      created_at: venta.created_at,
-      total: numero(venta.total),
-      itbis_amount: numero(venta.itbis_amount),
-      itbis_included: venta.itbis_included,
-      payment_status: String(venta.payment_status),
-    },
+    venta: ventaDesdeFila(venta),
     lineas,
     cliente,
     ultimaCuota,

@@ -56,6 +56,8 @@ export default function DateRangeReportPage() {
   };
 
   const totalRevenue = reportData.reduce((acc, sale) => acc + sale.total, 0);
+  // El 10 % de ley va dentro del total: se dice cuánto es, porque es del personal.
+  const totalPropina = reportData.reduce((acc, sale) => acc + (sale.propinaLegal ?? 0), 0);
   const totalSalesCount = reportData.length;
 
   return (
@@ -70,6 +72,7 @@ export default function DateRangeReportPage() {
               { header: 'Sucursal', value: (s) => s.branchId },
               { header: 'Cliente', value: (s) => s.customer?.name ?? '' },
               { header: 'NCF', value: (s) => s.ncf ?? '' },
+              ...(totalPropina > 0 ? [{ header: 'Propina legal', value: (s: Sale) => s.propinaLegal ?? 0 }] : []),
               { header: 'Total', value: (s) => s.total },
               { header: 'Método', value: (s) => s.paymentMethod },
               { header: 'Estado', value: (s) => s.paymentStatus },
@@ -135,6 +138,11 @@ export default function DateRangeReportPage() {
                 <CardContent>
                     <div className="text-2xl font-bold">{formatCurrency(totalRevenue)}</div>
                     <p className="text-xs text-muted-foreground">de {totalSalesCount} ventas</p>
+                    {totalPropina > 0 && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Incluye {formatCurrency(totalPropina)} de propina legal (10 %).
+                      </p>
+                    )}
                 </CardContent>
                 </Card>
                 <Card>

@@ -3,7 +3,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ventaExentaDeItbis, totalesDeLaVenta } from '../../src/lib/totales-venta.ts';
+import {
+  ventaExentaDeItbis, totalesDeLaVenta, totalesConPropina, propinaDentroDelPrecio, itbisDentroDelPrecio, lineasSinPropina,
+} from '../../src/lib/totales-venta.ts';
+
+test('propina encima de los precios', () => {
+  assert.deepEqual(totalesConPropina([{ bruto: 350, itbis: true }], { itbisIncluido: false, propinaIncluida: false }),
+    { subtotal: 350, itbisAmount: 63, propinaLegal: 35, total: 448 });
+  assert.deepEqual(totalesConPropina([{ bruto: 350, itbis: true }, { bruto: 100, itbis: false }], { itbisIncluido: false, propinaIncluida: false }),
+    { subtotal: 450, itbisAmount: 63, propinaLegal: 45, total: 558 });
+  assert.deepEqual(totalesConPropina([{ bruto: 333.33, itbis: true }], { itbisIncluido: false, propinaIncluida: false }),
+    { subtotal: 333.33, itbisAmount: 60, propinaLegal: 33.33, total: 426.66 });
+});
+
+test('ITBIS y 10 % incluidos en el precio', () => {
+  assert.deepEqual(totalesConPropina([{ bruto: 448, itbis: true }], { itbisIncluido: true, propinaIncluida: true }),
+    { subtotal: 350, itbisAmount: 63, propinaLegal: 35, total: 448 });
+  assert.deepEqual(totalesConPropina([{ bruto: 448, itbis: true }, { bruto: 110, itbis: false }], { itbisIncluido: true, propinaIncluida: true }),
+    { subtotal: 450, itbisAmount: 63, propinaLegal: 45, total: 558 });
+  assert.throws(() => totalesConPropina([{ bruto: 100, itbis: true }], { itbisIncluido: false, propinaIncluida: true }), /ITBIS incluido/);
+});
+
+test('ITBIS incluido y propina encima: el precio de góndola lleva ITBIS, la propina se suma', () => {
+  assert.deepEqual(totalesConPropina([{ bruto: 413, itbis: true }], { itbisIncluido: true, propinaIncluida: false }),
+    { subtotal: 350, itbisAmount: 63, propinaLegal: 35, total: 448 });
+});
 
 test('Régimen especial con comprobante: la venta va exenta de ITBIS', () => {
   assert.equal(ventaExentaDeItbis(true, 'regimen_especial'), true);
@@ -44,4 +68,58 @@ test('Cantidades decimales: el total se redondea a centavos (2.375 lb x 47.50 co
 test('Exenta con cantidades decimales también se redondea', () => {
   const t = totalesDeLaVenta({ subtotal: 112.8125, itbisAmount: 20.31, total: 133.1225, itbisIncluded: false }, true);
   assert.deepEqual(t, { subtotal: 112.81, itbisAmount: 0, total: 112.81 });
+});
+
+test('propina: medio centavo hacia arriba en centavos enteros (40.15 y 41.05)', () => {
+  const o = { itbisIncluido: false, propinaIncluida: false };
+  assert.equal(totalesConPropina([{ bruto: 40.15, itbis: false }], o).propinaLegal, 4.02);
+  assert.equal(totalesConPropina([{ bruto: 41.05, itbis: false }], o).propinaLegal, 4.11);
+  assert.equal(totalesConPropina([{ bruto: 40.15, itbis: false }], o).total, 44.17);
+});
+
+test('propina: todos los subtotales de 0.01 a 1999.99 dan el medio centavo hacia arriba', () => {
+  for (let c = 1; c <= 199999; c++) {
+    const esperado = Math.floor((c + 5) / 10);
+    const t = totalesConPropina([{ bruto: c / 100, itbis: false }], { itbisIncluido: false, propinaIncluida: false });
+    assert.equal(Math.round(t.propinaLegal * 100), esperado, String(c));
+  }
+});
+
+test('propina con cantidades decimales: subtotal e ITBIS iguales a totalesDeLaVenta, total = el suyo + propina', () => {
+  // 2.375 lb x 47.50 con ITBIS: el carrito da subtotal 112.8125, ITBIS 20.31, total 133.1225.
+  const bruto = 2.375 * 47.5;
+  const hoy = totalesDeLaVenta({ subtotal: bruto, itbisAmount: 20.31, total: bruto + 20.31, itbisIncluded: false }, false);
+  const t = totalesConPropina([{ bruto, itbis: true }], { itbisIncluido: false, propinaIncluida: false });
+  assert.equal(t.subtotal, hoy.subtotal);
+  assert.equal(t.itbisAmount, hoy.itbisAmount);
+  assert.equal(t.propinaLegal, 11.28);
+  assert.equal(t.total, Math.round((hoy.total + t.propinaLegal) * 100) / 100);
+  assert.equal(t.total, 144.4);
+});
+
+test('en el recibo: cuándo el 10 % venía dentro del precio', () => {
+  const items = [{ quantity: 1, customPrice: 448, product: { price: 400 } }];
+  const v = { itbisIncluded: true, propinaLegal: 35, total: 448, items };
+  assert.equal(propinaDentroDelPrecio(v), true);
+  // Sumado encima (413 con ITBIS + 35), con ITBIS aparte, o una venta normal.
+  assert.equal(propinaDentroDelPrecio({ ...v, items: [{ quantity: 1, product: { price: 413 } }] }), false);
+  assert.equal(propinaDentroDelPrecio({ ...v, itbisIncluded: false, items: [{ quantity: 1, product: { price: 350 } }] }), false);
+  assert.equal(propinaDentroDelPrecio({ ...v, propinaLegal: 0 }), false);
+  assert.equal(propinaDentroDelPrecio({ ...v, propinaLegal: undefined }), false);
+});
+
+test('en el recibo: el ITBIS que lleva dentro cada línea', () => {
+  assert.equal(itbisDentroDelPrecio(118, false), 118 * 0.18 / 1.18);
+  assert.equal(Math.round(itbisDentroDelPrecio(448, true) * 100) / 100, 63);
+});
+
+test('para la ganancia: el precio de la línea sin el 10 % que llevaba dentro', () => {
+  const linea = (price, itbis, extra = {}) => ({ quantity: 1, product: { price, itbis }, ...extra });
+  const items = [linea(448, true), linea(200, false, { customPrice: 110 })];
+  const venta = { itbisIncluded: true, propinaLegal: 45, total: 558, items };
+  // 448 = 350 + 63 de ITBIS + 35 de propina; 110 = 100 + 10 de propina.
+  assert.deepEqual(lineasSinPropina(venta).map((i) => Math.round(i.customPrice * 100) / 100), [413, 100]);
+  // Sumada encima, o sin propina: las mismas líneas.
+  assert.equal(lineasSinPropina({ ...venta, total: 603 }), items);
+  assert.equal(lineasSinPropina({ ...venta, propinaLegal: 0 }), items);
 });

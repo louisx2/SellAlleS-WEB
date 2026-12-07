@@ -3,6 +3,7 @@
 // archivo solo puede usar sintaxis borrable (nada de enum ni namespace).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   armarEcf,
@@ -10,7 +11,12 @@ import {
   fechaLocal,
   aFechaDgii,
   ITBIS_TASA,
+  PROPINA_TASA,
+  totalesConPropina,
+  propinaIncluidaEnLineas,
 } from '../../supabase/functions/_shared/ecf/armar.ts';
+import { datosEcf } from '../../supabase/functions/_shared/ecf/datos.ts';
+import { propinaDentroDelPrecio, totalesConPropina as totalesConPropinaDeLaVenta } from '../../src/lib/totales-venta.ts';
 
 // Datos mínimos de una factura de consumo; cada prueba pisa lo que necesita.
 const datos = (over = {}) => ({
@@ -513,4 +519,422 @@ test('Una venta de 2 x 450 con ITBIS aparte (desde sale_items) cuadra con 1062',
   const r = armarEcf(datos({ lineas, totalGuardado: 1062, itbisGuardado: 162 }));
   assert.equal(r.ok, true, r.ok ? '' : r.error);
   assert.equal(r.json.ECF.Encabezado.Totales.MontoTotal, 1062);
+});
+
+// ---------------------------------------------------------------------------
+// Propina legal (10 % de ley): impuesto adicional 001 del e-CF
+// ---------------------------------------------------------------------------
+
+// JSON de referencia SIN propina, generado el 2026-12-02 con el armar.ts de antes de
+// la propina (commit 3cc12c6): los casos de este archivo y 10 carritos al azar.
+const SIN_PROPINA = JSON.parse(readFileSync(new URL('./fixtures/ecf/sin-propina.json', import.meta.url), 'utf8'));
+
+test('Sin propina el JSON sale idéntico, byte a byte, al de antes de la propina', () => {
+  assert.ok(SIN_PROPINA.length >= 30);
+  const variantes = [{}, { propinaLegal: 0 }, { propinaLegal: 0, propinaIncluida: false }, { propinaLegal: 0, propinaIncluida: true }];
+  for (const caso of SIN_PROPINA) {
+    for (const extra of variantes) {
+      const r = armarEcf({ ...caso.datos, ...extra });
+      const nombre = `${caso.nombre} ${JSON.stringify(extra)}`;
+      assert.equal(r.ok, true, `${nombre}: ${r.ok ? '' : r.error}`);
+      assert.deepEqual(r.json, caso.ecf, nombre);
+      // deepEqual no mira el orden de las claves; el JSON que se firma sí.
+      assert.equal(JSON.stringify(r.json), JSON.stringify(caso.ecf), nombre);
+    }
+  }
+});
+
+const PROPINA_001 = { ImpuestoAdicional: [{ TipoImpuesto: '001' }] };
+const totalesPropina = (propina) => ({
+  ImpuestoAdicional: [{ TipoImpuesto: '001', TasaImpuestoAdicional: 10, OtrosImpuestosAdicionales: propina }],
+});
+
+// Un plato de 350 con ITBIS aparte y la propina encima: 350 + 63 + 35 = 448.
+const conPropina = (over = {}) => ({
+  lineas: [gravado('Chivo guisado', 1, 350)],
+  totalGuardado: 448,
+  itbisGuardado: 63,
+  propinaLegal: 35,
+  ...over,
+});
+
+test('PROPINA_TASA es 10%', () => {
+  assert.equal(PROPINA_TASA, 0.1);
+});
+
+test('E32 con propina encima: impuesto adicional 001 en la línea y en los totales; MontoTotal la incluye', () => {
+  const ecf = armar(conPropina());
+  const item = ecf.DetallesItems.Item[0];
+  assert.deepEqual(item.TablaImpuestoAdicional, PROPINA_001);
+  assert.deepEqual(Object.keys(item), [
+    'NumeroLinea', 'IndicadorFacturacion', 'NombreItem', 'IndicadorBienoServicio', 'CantidadItem',
+    'PrecioUnitarioItem', 'TablaImpuestoAdicional', 'MontoItem',
+  ]);
+  assert.equal(item.PrecioUnitarioItem, 350);
+  assert.equal(item.MontoItem, 350);
+
+  const t = ecf.Encabezado.Totales;
+  assert.equal(t.MontoImpuestoAdicional, 35);
+  assert.deepEqual(t.ImpuestosAdicionales.ImpuestoAdicional[0], {
+    TipoImpuesto: '001', TasaImpuestoAdicional: 10, OtrosImpuestosAdicionales: 35,
+  });
+  assert.equal(t.MontoTotal, 448);
+  assert.equal(t.MontoGravadoTotal, 350, 'la propina no entra en la base del ITBIS');
+  assert.equal(t.TotalITBIS, 63);
+  assert.deepEqual(Object.keys(t), [
+    'MontoGravadoTotal', 'MontoGravadoI1', 'ITBIS1', 'TotalITBIS', 'TotalITBIS1',
+    'MontoImpuestoAdicional', 'ImpuestosAdicionales', 'MontoTotal',
+  ]);
+  assert.equal(ecf.Encabezado.IdDoc.IndicadorMontoGravado, 0);
+});
+
+test('Propina encima con una línea exenta: las dos líneas llevan el 001 y la propina sale de toda la base', () => {
+  const ecf = armar(conPropina({
+    lineas: [gravado('Chivo guisado', 1, 350), exento('Agua', 1, 100)],
+    totalGuardado: 558,
+    propinaLegal: 45,
+  }));
+  assert.deepEqual(ecf.DetallesItems.Item.map((i) => i.TablaImpuestoAdicional), [PROPINA_001, PROPINA_001]);
+  assert.deepEqual(ecf.Encabezado.Totales, {
+    MontoGravadoTotal: 350,
+    MontoGravadoI1: 350,
+    MontoExento: 100,
+    ITBIS1: 18,
+    TotalITBIS: 63,
+    TotalITBIS1: 63,
+    MontoImpuestoAdicional: 45,
+    ImpuestosAdicionales: totalesPropina(45),
+    MontoTotal: 558,
+  });
+});
+
+test('ITBIS incluido y propina encima: el precio de la línea lleva el ITBIS y no la propina', () => {
+  const ecf = armar(conPropina({ itbisIncluido: true, lineas: [gravado('Chivo guisado', 1, 413)] }));
+  const item = ecf.DetallesItems.Item[0];
+  assert.equal(item.PrecioUnitarioItem, 413);
+  assert.equal(item.MontoItem, 413);
+  assert.deepEqual(item.TablaImpuestoAdicional, PROPINA_001);
+  const t = ecf.Encabezado.Totales;
+  assert.equal(ecf.Encabezado.IdDoc.IndicadorMontoGravado, 1);
+  assert.equal(t.MontoGravadoTotal, 350);
+  assert.equal(t.TotalITBIS, 63);
+  assert.equal(t.MontoImpuestoAdicional, 35);
+  assert.equal(t.MontoTotal, 448);
+});
+
+test('ITBIS y 10 % incluidos: la línea de 448 sale a 413 (con ITBIS, sin propina) y el total sigue en 448', () => {
+  const ecf = armar(conPropina({ itbisIncluido: true, propinaIncluida: true, lineas: [gravado('Chivo guisado', 1, 448)] }));
+  const item = ecf.DetallesItems.Item[0];
+  assert.equal(item.PrecioUnitarioItem, 413);
+  assert.equal(item.MontoItem, 413);
+  assert.deepEqual(item.TablaImpuestoAdicional, PROPINA_001);
+  const t = ecf.Encabezado.Totales;
+  assert.equal(ecf.Encabezado.IdDoc.IndicadorMontoGravado, 1);
+  assert.equal(t.MontoGravadoTotal, 350);
+  assert.equal(t.TotalITBIS, 63);
+  assert.equal(t.MontoImpuestoAdicional, 35);
+  assert.deepEqual(t.ImpuestosAdicionales, totalesPropina(35));
+  assert.equal(t.MontoTotal, 448);
+});
+
+test('ITBIS y 10 % incluidos con una línea exenta (448 + 110) cuadran con el total guardado 558', () => {
+  const ecf = armar(conPropina({
+    itbisIncluido: true,
+    propinaIncluida: true,
+    lineas: [gravado('Chivo guisado', 2, 224), exento('Agua', 1, 110)],
+    totalGuardado: 558,
+    propinaLegal: 45,
+  }));
+  const items = ecf.DetallesItems.Item;
+  assert.deepEqual(items.map((i) => i.PrecioUnitarioItem), [206.5, 100]);
+  assert.deepEqual(items.map((i) => i.MontoItem), [413, 100]);
+  assert.deepEqual(ecf.Encabezado.Totales, {
+    MontoGravadoTotal: 350,
+    MontoGravadoI1: 350,
+    MontoExento: 100,
+    ITBIS1: 18,
+    TotalITBIS: 63,
+    TotalITBIS1: 63,
+    MontoImpuestoAdicional: 45,
+    ImpuestosAdicionales: totalesPropina(45),
+    MontoTotal: 558,
+  });
+});
+
+test('10 % incluido: un precio que no da exacto lleva el precio unitario con 4 decimales', () => {
+  // 500 con ITBIS y 10 % dentro: base 390.625, sin la propina 460.9375.
+  const r = armarEcf(datos(conPropina({
+    itbisIncluido: true,
+    propinaIncluida: true,
+    lineas: [gravado('Parrillada', 3, 500)],
+    totalGuardado: 1500,
+    itbisGuardado: 210.94,
+    propinaLegal: 117.19,
+  })));
+  assert.equal(r.ok, true, r.ok ? '' : r.error);
+  const item = r.json.ECF.DetallesItems.Item[0];
+  assert.equal(item.PrecioUnitarioItem, 460.9375);
+  assert.equal(item.MontoItem, 1382.81);
+  const t = r.json.ECF.Encabezado.Totales;
+  assert.equal(t.MontoTotal, 1500);
+  assert.equal(t.TotalITBIS, 210.94);
+  assert.equal(t.MontoImpuestoAdicional, 117.19);
+  assert.equal(t.MontoGravadoTotal, 1171.87, 'base = total − ITBIS − propina, al centavo');
+});
+
+test('10 % incluido con el gravado en 0 (cortesía) y una exenta: ningún monto negativo y todo suma el total', () => {
+  // Revisión de la Task 3: con [0 gravado, 0.16 exento] el gravado salía -0.01 y el exento 0.15.
+  const r = armarEcf(datos(conPropina({
+    itbisIncluido: true,
+    propinaIncluida: true,
+    lineas: [gravado('Postre de cortesía', 1, 0), exento('Agua', 1, 0.16)],
+    totalGuardado: 0.16,
+    itbisGuardado: 0,
+    propinaLegal: 0.02,
+  })));
+  assert.equal(r.ok, true, r.ok ? '' : r.error);
+  assert.deepEqual(r.json.ECF.Encabezado.Totales, {
+    MontoGravadoTotal: 0,
+    MontoGravadoI1: 0,
+    MontoExento: 0.14,
+    ITBIS1: 18,
+    TotalITBIS: 0,
+    TotalITBIS1: 0,
+    MontoImpuestoAdicional: 0.02,
+    ImpuestosAdicionales: totalesPropina(0.02),
+    MontoTotal: 0.16,
+  });
+});
+
+test('Con propina, montos chicos y cortesías a precio 0: ningún monto es negativo y las piezas suman MontoTotal', () => {
+  const modos = [
+    { itbisIncluido: false, propinaIncluida: false },
+    { itbisIncluido: true, propinaIncluida: false },
+    { itbisIncluido: true, propinaIncluida: true },
+  ];
+  const c = (x) => Math.round((x ?? 0) * 100);
+  let semilla = 20261204;
+  const azar = () => {
+    semilla = (semilla * 1664525 + 1013904223) % 4294967296;
+    return semilla / 4294967296;
+  };
+  let armados = 0;
+  for (let n = 0; n < 4000; n++) {
+    const lineas = [];
+    const cuantas = 1 + Math.floor(azar() * 4);
+    for (let i = 0; i < cuantas; i++) {
+      const cantidad = Math.round((0.1 + azar() * 2.9) * 100) / 100;
+      const precio = azar() < 0.3 ? 0 : Math.round(azar() * 200) / 100;
+      lineas.push({ nombre: `P${i}`, cantidad, precio, itbis: azar() < 0.5, servicio: false });
+    }
+    for (const o of modos) {
+      const t = totalesConPropinaDeLaVenta(lineas.map((l) => ({ bruto: l.precio * l.cantidad, itbis: l.itbis })), o);
+      if (t.propinaLegal === 0) continue; // sin propina es el camino de siempre
+      const caso = JSON.stringify({ lineas, o, t });
+      const r = armarEcf(datos({
+        ...o,
+        lineas,
+        totalGuardado: t.total,
+        itbisGuardado: t.itbisAmount,
+        propinaLegal: t.propinaLegal,
+      }));
+      assert.equal(r.ok, true, `${r.ok ? '' : r.error} ${caso}`);
+      const tt = r.json.ECF.Encabezado.Totales;
+      for (const clave of ['MontoGravadoTotal', 'MontoGravadoI1', 'MontoExento', 'TotalITBIS', 'TotalITBIS1', 'MontoImpuestoAdicional', 'MontoTotal']) {
+        assert.ok(!(tt[clave] < 0), `${clave} = ${tt[clave]} ${caso}`);
+      }
+      for (const item of r.json.ECF.DetallesItems.Item) {
+        assert.ok(item.MontoItem >= 0 && item.PrecioUnitarioItem >= 0, caso);
+      }
+      assert.equal(c(tt.MontoGravadoTotal) + c(tt.MontoExento) + c(tt.TotalITBIS) + c(tt.MontoImpuestoAdicional), c(tt.MontoTotal), caso);
+      armados++;
+    }
+  }
+  assert.ok(armados > 8000, String(armados));
+});
+
+test('E34 que anula una venta con propina: la misma propina y el mismo MontoTotal que la venta', () => {
+  const zona = 'America/Santo_Domingo';
+  const emisor = { rnc: '130000001', razonSocial: 'Restaurante Ejemplo SRL', direccion: 'Calle El Conde #1' };
+  for (const [venta, lineas] of [
+    [{ total: 448, itbis_amount: 63, itbis_included: false, propina_legal: 35 }, [gravado('Chivo guisado', 1, 350)]],
+    [{ total: 558, itbis_amount: 63, itbis_included: true, propina_legal: 45 }, [gravado('Chivo guisado', 1, 448), exento('Agua', 1, 110)]],
+  ]) {
+    const fila = { ...venta, created_at: '2026-12-02T20:00:00Z', payment_status: 'paid' };
+    const comun = { zona, emisor, venta: fila, lineas, cliente: null };
+    const factura = armarEcf(datosEcf({ ...comun, tipo: 32, encf: 'E320000000010' }));
+    const nota = armarEcf(datosEcf({
+      ...comun,
+      tipo: 34,
+      encf: 'E340000000010',
+      // annul_sale copia el total y el ITBIS de la venta (con la propina dentro del total).
+      nota: { created_at: '2026-12-03T15:00:00Z', total: venta.total, itbis_amount: venta.itbis_amount, encfOriginal: 'E320000000010' },
+    }));
+    assert.equal(factura.ok, true, factura.ok ? '' : factura.error);
+    assert.equal(nota.ok, true, nota.ok ? '' : nota.error);
+    const tf = factura.json.ECF.Encabezado.Totales;
+    const tn = nota.json.ECF.Encabezado.Totales;
+    assert.equal(tn.MontoImpuestoAdicional, venta.propina_legal);
+    assert.deepEqual(tn.ImpuestosAdicionales, tf.ImpuestosAdicionales);
+    assert.deepEqual(tn.ImpuestosAdicionales, totalesPropina(venta.propina_legal));
+    assert.equal(tn.MontoTotal, venta.total);
+    assert.deepEqual(tn, tf);
+    assert.deepEqual(nota.json.ECF.DetallesItems, factura.json.ECF.DetallesItems);
+    assert.equal(nota.json.ECF.InformacionReferencia.NCFModificado, 'E320000000010');
+  }
+});
+
+test('Cuadre con propina: la propina guardada también se compara', () => {
+  const r = armarEcf(datos(conPropina({ propinaLegal: 36 })));
+  assert.equal(r.ok, false);
+  assert.match(r.error, /propina/i);
+  assert.match(r.error, /no cuadra/);
+  // Un centavo de diferencia pasa (como el total y el ITBIS).
+  assert.equal(armarEcf(datos(conPropina({ propinaLegal: 35.01, totalGuardado: 448.01 }))).ok, true);
+  // El total guardado sin la propina tampoco cuadra.
+  const sinPropinaEnElTotal = armarEcf(datos(conPropina({ totalGuardado: 413 })));
+  assert.equal(sinPropinaEnElTotal.ok, false);
+  assert.match(sinPropinaEnElTotal.error, /total/);
+});
+
+test('10 % incluido sin ITBIS incluido no se arma', () => {
+  const r = armarEcf(datos(conPropina({ propinaIncluida: true })));
+  assert.equal(r.ok, false);
+  assert.match(r.error, /ITBIS incluido/);
+});
+
+test('Una propina negativa o que no es número no se arma', () => {
+  for (const propinaLegal of [-35, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const r = armarEcf(datos(conPropina({ propinaLegal })));
+    assert.equal(r.ok, false, String(propinaLegal));
+    assert.match(r.error, /propina/i);
+  }
+});
+
+test('totalesConPropina del e-CF es la misma regla que la de la venta (src/lib/totales-venta.ts)', () => {
+  const modos = [
+    { itbisIncluido: false, propinaIncluida: false },
+    { itbisIncluido: true, propinaIncluida: false },
+    { itbisIncluido: true, propinaIncluida: true },
+  ];
+  const fijos = [
+    [{ bruto: 350, itbis: true }],
+    [{ bruto: 350, itbis: true }, { bruto: 100, itbis: false }],
+    [{ bruto: 333.33, itbis: true }],
+    [{ bruto: 448, itbis: true }, { bruto: 110, itbis: false }],
+    [{ bruto: 413, itbis: true }],
+    [{ bruto: 40.15, itbis: false }],
+    [{ bruto: 41.05, itbis: false }],
+    [{ bruto: 0, itbis: true }],
+  ];
+  for (const lineas of fijos) {
+    for (const o of modos) {
+      assert.deepEqual(totalesConPropina(lineas, o), totalesConPropinaDeLaVenta(lineas, o), JSON.stringify({ lineas, o }));
+    }
+  }
+  assert.throws(() => totalesConPropina([{ bruto: 100, itbis: true }], { itbisIncluido: false, propinaIncluida: true }), /ITBIS incluido/);
+
+  let semilla = 20261202;
+  const azar = () => {
+    semilla = (semilla * 1664525 + 1013904223) % 4294967296;
+    return semilla / 4294967296;
+  };
+  for (let n = 0; n < 20000; n++) {
+    const lineas = [];
+    const cuantas = 1 + Math.floor(azar() * 8);
+    for (let i = 0; i < cuantas; i++) {
+      const cantidad = Math.round((0.1 + azar() * 9.9) * 100) / 100;
+      const precio = Math.round((1 + azar() * 1999) * 100) / 100;
+      lineas.push({ bruto: precio * cantidad, itbis: azar() < 0.7 });
+    }
+    const o = modos[n % 3];
+    assert.deepEqual(totalesConPropina(lineas, o), totalesConPropinaDeLaVenta(lineas, o), JSON.stringify({ lineas, o }));
+  }
+});
+
+test('propinaIncluidaEnLineas: con ITBIS incluido y propina, las líneas suman el total cobrado', () => {
+  const plato = (precio) => [gravado('Chivo guisado', 1, precio)];
+  const venta = (over = {}) => ({ itbisIncluido: true, propinaLegal: 35, total: 448, ...over });
+  // El recibo usa la misma regla (propinaDentroDelPrecio, en src/lib/totales-venta.ts).
+  const incluida = (lineas, v) => {
+    const r = propinaIncluidaEnLineas(lineas, v);
+    const items = lineas.map((l) => ({ quantity: l.cantidad, product: { price: l.precio } }));
+    assert.equal(propinaDentroDelPrecio({ itbisIncluded: v.itbisIncluido, propinaLegal: v.propinaLegal, total: v.total, items }), r);
+    return r;
+  };
+  assert.equal(incluida(plato(448), venta()), true);
+  // ITBIS incluido y la propina encima: las líneas suman 413, se cobraron 448.
+  assert.equal(incluida(plato(413), venta()), false);
+  // ITBIS aparte: la propina siempre va encima.
+  assert.equal(incluida(plato(448), venta({ itbisIncluido: false })), false);
+  // Sin propina no hay nada incluido.
+  assert.equal(incluida(plato(448), venta({ propinaLegal: 0 })), false);
+  // Un centavo de holgura (redondeo del total), dos no.
+  assert.equal(incluida(plato(448), venta({ total: 448.01 })), true);
+  assert.equal(incluida(plato(448), venta({ total: 447.99 })), true);
+  assert.equal(incluida(plato(448), venta({ total: 448.02 })), false);
+  // Mixta: 448 gravada + 110 exenta = 558.
+  assert.equal(
+    incluida([gravado('Chivo guisado', 1, 448), exento('Agua', 1, 110)], venta({ total: 558, propinaLegal: 45 })),
+    true,
+  );
+  // Cantidades: 2 x 224 = 448.
+  assert.equal(incluida([gravado('Chivo guisado', 2, 224)], venta()), true);
+});
+
+test('Carritos con propina (los tres modos) cuadran con lo que guarda la venta, y su nota E34 también', () => {
+  const zona = 'America/Santo_Domingo';
+  const emisor = { rnc: '130000001', razonSocial: 'Restaurante Ejemplo SRL', direccion: 'Calle El Conde #1' };
+  const modos = [
+    { itbisIncluido: false, propinaIncluida: false },
+    { itbisIncluido: true, propinaIncluida: false },
+    { itbisIncluido: true, propinaIncluida: true },
+  ];
+  const c = (x) => Math.round((x ?? 0) * 100);
+  let semilla = 20261203;
+  const azar = () => {
+    semilla = (semilla * 1664525 + 1013904223) % 4294967296;
+    return semilla / 4294967296;
+  };
+  let armados = 0;
+  for (let n = 0; n < 1000; n++) {
+    const lineas = [];
+    const cuantas = 1 + Math.floor(azar() * 8);
+    for (let i = 0; i < cuantas; i++) {
+      const cantidad = Math.round((0.1 + azar() * 9.9) * 100) / 100;
+      const precio = Math.round((5 + azar() * 995) * 100) / 100;
+      lineas.push({ nombre: `P${i}`, cantidad, precio, itbis: azar() < 0.7, servicio: false });
+    }
+    for (const o of modos) {
+      const t = totalesConPropinaDeLaVenta(lineas.map((l) => ({ bruto: l.precio * l.cantidad, itbis: l.itbis })), o);
+      const venta = {
+        created_at: '2026-12-02T20:00:00Z',
+        total: t.total,
+        itbis_amount: t.itbisAmount,
+        itbis_included: o.itbisIncluido,
+        payment_status: 'paid',
+        propina_legal: t.propinaLegal,
+      };
+      const caso = JSON.stringify({ lineas, o, t });
+      const d = datosEcf({ tipo: 32, encf: 'E320000000010', zona, emisor, venta, lineas, cliente: null });
+      assert.equal(d.propinaIncluida, o.propinaIncluida, `modo deducido: ${caso}`);
+      const r = armarEcf(d);
+      assert.equal(r.ok, true, `${r.ok ? '' : r.error} ${caso}`);
+      const tt = r.json.ECF.Encabezado.Totales;
+      assert.equal(tt.MontoTotal, t.total, caso);
+      assert.equal(tt.TotalITBIS ?? 0, t.itbisAmount, caso);
+      assert.equal(tt.MontoImpuestoAdicional, t.propinaLegal, caso);
+      // Base gravada + exento + ITBIS + propina = MontoTotal, al centavo.
+      assert.equal(c(tt.MontoGravadoTotal) + c(tt.MontoExento) + c(tt.TotalITBIS) + c(tt.MontoImpuestoAdicional), c(tt.MontoTotal), caso);
+
+      const nota = armarEcf(datosEcf({
+        tipo: 34, encf: 'E340000000010', zona, emisor, venta, lineas, cliente: null,
+        nota: { created_at: '2026-12-03T15:00:00Z', total: t.total, itbis_amount: t.itbisAmount, encfOriginal: 'E320000000010' },
+      }));
+      assert.equal(nota.ok, true, `${nota.ok ? '' : nota.error} ${caso}`);
+      assert.deepEqual(nota.json.ECF.Encabezado.Totales, tt, caso);
+      armados += 2;
+    }
+  }
+  assert.equal(armados, 6000);
 });

@@ -19,6 +19,24 @@ export function reinicioAlCambiarCliente(
 }
 
 /**
+ * El monto pagado cuando cambia el total de un pedido con propina sin reiniciar el
+ * diálogo (régimen especial elegido a mano: la propina va sobre otra base).
+ * En efectivo, el monto que nadie tocó (igual al total anterior) sigue al nuevo, y lo
+ * que tecleó el cajero se respeta. Tarjeta, transferencia y financiado van siempre por
+ * el total. A crédito es el abono inicial: no depende del total.
+ */
+export function montoAlCambiarTotal(
+  metodo: 'cash' | 'card' | 'transfer' | 'credit' | 'financing',
+  monto: number | string,
+  totalAnterior: number,
+  totalNuevo: number,
+): number | string {
+  if (metodo === 'credit') return monto;
+  if (metodo === 'cash' && (monto === '' || Number(monto) !== totalAnterior)) return monto;
+  return totalNuevo;
+}
+
+/**
  * El cupón del carrito al poner un cliente. Un cupón es de un cliente: si cambia
  * el cliente se descarta. Si es el mismo (por ejemplo, "RNC del comprador" le
  * acaba de guardar el RNC y lo vuelve a poner), se conserva.

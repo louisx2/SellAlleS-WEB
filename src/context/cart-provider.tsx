@@ -1,15 +1,17 @@
 'use client';
 
 import { createContext, useEffect, ReactNode, useContext } from 'react';
-import type { CartItem, Product, ProductPresentation, LinePresentation, Sale, Customer, FinancingDetails, Cart, Coupon, NcfType } from '@/lib/types';
-import { ITBIS_RATE, GENERIC_CUSTOMER, round2 } from '@/lib/utils';
+import type { CartItem, LineaACobrar, Product, ProductPresentation, LinePresentation, Sale, Customer, FinancingDetails, Cart, Coupon, NcfType } from '@/lib/types';
+import { GENERIC_CUSTOMER, round2 } from '@/lib/utils';
 import { roundQty, normalizeQty, formatQuantity, unitAllowsDecimals, getUnit } from '@/lib/units';
 import {
   baseQtyInCart, isSoldLoose, lineBaseQty, lineProduct, maxAddable, presentationLabel, toLinePresentation,
 } from '@/lib/presentations';
 import { buildQuickCartItem, quickUnitPrice, type QuickItemInput } from '@/lib/quick-sales';
 import { cuponAlCambiarCliente } from '@/lib/checkout-reinicio';
-import { ventaExentaDeItbis, totalesDeLaVenta } from '@/lib/totales-venta';
+import {
+  ventaExentaDeItbis, totalesDelCarrito, totalesDeCobro, propinaSinDesglosar, type LineaDelCarrito,
+} from '@/lib/totales-venta';
 import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
 import { create, useStore } from 'zustand';
@@ -70,7 +72,7 @@ export const getGenericCustomer = (): Customer => GENERIC_CUSTOMER;
 
 // Precio unitario efectivo: el override manual del cajero siempre gana; si no
 // hay override, se aplica el % de descuento del cliente seleccionado.
-export const getEffectiveUnitPrice = (item: CartItem, customer?: Customer): number => {
+export const getEffectiveUnitPrice = (item: LineaACobrar, customer?: Customer): number => {
   // Artículo rápido: el precio tecleado es el final, sin precio por mayor ni
   // descuento del cliente (no hay producto del catálogo del que partir).
   if (item.isQuick) return quickUnitPrice(item);
@@ -98,6 +100,13 @@ export const getEffectiveUnitPrice = (item: CartItem, customer?: Customer): numb
   if (discount > 0) return round2(basePrice * (1 - discount / 100));
   return basePrice;
 };
+
+/** La línea como entra en los totales (totales-venta.ts): de aquí salen los del carrito
+ *  y los de la cuenta de un pedido del restaurante. */
+export const lineaDeTotales = (item: LineaACobrar, customer?: Customer): LineaDelCarrito => ({
+  bruto: getEffectiveUnitPrice(item, customer) * item.quantity,
+  itbis: item.product.itbis,
+});
 
 const createNewCart = (): Cart => {
   return {
@@ -362,7 +371,7 @@ const cartStore = create<CartStore>()(
       clearCart: () => set(state => ({
         carts: state.carts.map(cart =>
           cart.id === state.activeCartId
-            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined, entrega: undefined, restaurantOrderId: undefined }
+            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined, entrega: undefined, restaurantOrderId: undefined, propinaLegal: undefined }
             : cart
         ),
       })),
@@ -527,14 +536,18 @@ export function openServiceCart(
 
 // Carga un pedido del restaurante como carrito activo para cobrarlo (como
 // openServiceCart). Si ya hay un carrito con ese pedido, lo reemplaza (los platos
-// pudieron cambiar). Devuelve false si ya hay MAX_CARTS carritos con artículos.
-export function openRestaurantCart(items: CartItem[], orderId: string, customer?: Customer): boolean {
+// pudieron cambiar). Con `propina`, el pedido lleva el 10 % de ley.
+// Devuelve false si ya hay MAX_CARTS carritos con artículos.
+export function openRestaurantCart(
+  items: CartItem[], orderId: string, customer?: Customer, propina?: Cart['propinaLegal'],
+): boolean {
   const state = cartStore.getState();
   const newCart: Cart = {
     id: `cart-${Date.now()}-${Math.random()}`,
     items,
     selectedCustomer: customer ?? getGenericCustomer(),
     restaurantOrderId: orderId,
+    ...(propina ? { propinaLegal: propina } : {}),
   };
   const existing = state.carts.find(c => c.restaurantOrderId === orderId);
   const active = state.carts.find(c => c.id === state.activeCartId);
@@ -590,24 +603,21 @@ export const useCart = () => {
 
   const selectedCustomer = activeCart?.selectedCustomer;
 
-  // Suma bruta de las líneas (los precios tal cual se cobran) y su parte gravada.
-  const grossTotal = activeCart?.items.reduce((acc, item) => {
-    const price = getEffectiveUnitPrice(item, selectedCustomer);
-    return acc + price * item.quantity;
-  }, 0) || 0;
-
-  const taxableGross = activeCart?.items.reduce((acc, item) => {
-    const price = getEffectiveUnitPrice(item, selectedCustomer);
-    return item.product.itbis ? acc + price * item.quantity : acc;
-  }, 0) || 0;
-
-  // ITBIS incluido: el impuesto vive dentro del precio (base = precio / 1.18)
-  // y el total no cambia. Excluido: el impuesto se suma encima del precio.
-  const itbisAmount = itbisIncluded
-    ? round2(taxableGross * ITBIS_RATE / (1 + ITBIS_RATE))
-    : round2(taxableGross * ITBIS_RATE);
-  const subtotal = itbisIncluded ? round2(grossTotal - itbisAmount) : grossTotal;
-  const total = itbisIncluded ? grossTotal : grossTotal + itbisAmount;
+  // Los totales salen de las líneas tal cual se cobran. Con un pedido del restaurante
+  // que lleva el 10 % de ley, la propina ya va dentro de `total`.
+  const lineas = (activeCart?.items ?? []).map((item) => lineaDeTotales(item, selectedCustomer));
+  const ajustes = { itbisIncluido: itbisIncluded, propina: activeCart?.propinaLegal };
+  const { subtotal, itbisAmount, propinaLegal, total } = totalesDelCarrito(lineas, ajustes);
+  // Lo que se cobra y se guarda. El cobro (checkout-dialog) lo muestra y createSale lo
+  // graba con esta misma función.
+  const calcularCobro = (exenta: boolean) => totalesDeCobro(lineas, ajustes, exenta);
+  // Con esto no se cobra: el total en pantalla no es el del pedido.
+  const bloqueoDelCobro = propinaSinDesglosar(ajustes)
+    ? 'El 10 % va incluido en el precio, pero los precios de esta sucursal no traen el ITBIS. '
+      + 'Corrígelo en Configuración del restaurante, o recarga la página si ya lo cambiaste.'
+    : undefined;
+  // Una cotización no lleva propina: al cobrarla es una venta sin pedido.
+  const totalesSinPropina = totalesDelCarrito(lineas, { itbisIncluido: itbisIncluded });
 
   const totalItems = roundQty(activeCart?.items.reduce((acc, item) => acc + item.quantity, 0) || 0);
   // Cantidad de renglones. Sumar cantidades no sirve para contar artículos
@@ -643,6 +653,7 @@ export const useCart = () => {
     sellerId?: string;
   }): Omit<Sale, 'id'> & { id: string } => {
     if (!activeCart) throw new Error("No active cart to create sale from");
+    if (bloqueoDelCobro) throw new Error(bloqueoDelCobro);
 
     const { paymentMethod, branchId, amountPaid, paymentReference, downPaymentMethod, downPaymentReference, financingDetails, notes } = options;
 
@@ -650,7 +661,7 @@ export const useCart = () => {
     // El cobro (checkout-dialog) muestra lo mismo con la misma regla. Los totales
     // van redondeados a centavos, que es lo que guarda la base.
     const exenta = ventaExentaDeItbis(options.ncfRequested ?? false, options.ncfType);
-    const totales = totalesDeLaVenta({ subtotal, itbisAmount, total, itbisIncluded }, exenta);
+    const totales = calcularCobro(exenta);
 
     let paymentStatus: Sale['paymentStatus'] = 'paid';
     if (paymentMethod === 'financing' || financingDetails) {
@@ -684,6 +695,7 @@ export const useCart = () => {
       subtotal: totales.subtotal,
       itbisAmount: totales.itbisAmount,
       total: totales.total,
+      propinaLegal: totales.propinaLegal, // 0 si no es un pedido con el 10 % de ley
       itbisIncluded, // congelado para que el recibo desglose igual siempre
       paymentMethod,
       paymentStatus: paymentStatus,
@@ -719,7 +731,11 @@ export const useCart = () => {
     subtotal,
     itbisAmount,
     itbisIncluded,
+    propinaLegal,
     total,
+    calcularCobro,
+    bloqueoDelCobro,
+    totalesSinPropina,
     totalItems,
     totalLines,
     totalDiscount,

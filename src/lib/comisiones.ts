@@ -2,21 +2,22 @@
 //
 // La base congela en cada venta quién vendió (seller_id) y su % de ese día
 // (commission_rate). Aquí solo se hace la cuenta: la comisión es ese % sobre lo
-// vendido sin ITBIS. El total de una venta financiada no lleva el interés, así
+// vendido sin ITBIS ni propina legal. El total de una venta financiada no lleva el interés, así
 // que el interés no comisiona. Las anuladas no comisionan.
 
 export type VentaComisionable = {
   total: number;
   itbisAmount: number;
+  propinaLegal?: number;
   commissionRate?: number | null;
   cancelledAt?: Date | null;
 };
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-/** Lo que se comisiona de una venta: el total menos el ITBIS. */
+/** Lo que se comisiona de una venta: el total menos el ITBIS y la propina legal. */
 export function baseComisionable(v: VentaComisionable): number {
-  return round2(v.total - v.itbisAmount);
+  return round2(v.total - v.itbisAmount - (v.propinaLegal ?? 0));
 }
 
 /** Comisión de una venta. 0 si está anulada o no tiene % congelado. */

@@ -2,7 +2,7 @@
 // el inventario. Sin dependencias de React ni de Supabase, y solo `import type`:
 // las pruebas (`scripts/tests/quick-sales.test.mjs`) cargan este archivo
 // directamente con Node, que quita los tipos pero no resuelve imports de valores.
-import type { CartItem } from './types';
+import type { CartItem, LineaACobrar } from './types';
 import type { UnitCode } from './units';
 
 // Descripción por defecto de la pestaña "Monto" cuando no se escribe otra.
@@ -90,7 +90,7 @@ export function buildQuickCartItem(input: QuickItemInput, cartItemId: string): C
 }
 
 // El precio tecleado es el final: sin precio por mayor ni descuento del cliente.
-export function quickUnitPrice(item: CartItem): number {
+export function quickUnitPrice(item: LineaACobrar): number {
   return item.customPrice ?? item.product.price;
 }
 

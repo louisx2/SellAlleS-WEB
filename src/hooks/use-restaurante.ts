@@ -2,13 +2,13 @@
 
 // Datos del Restaurante por sucursal. Los cuatro hooks leen por tabla (la RLS
 // decide qué se ve); lo que escribe va por restaurante-api.ts (RPC).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { fetchAllByIds, fetchAllRows } from '@/lib/supabase/paginate';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { fechaDeNegocio, pedidoActivo } from '@/lib/restaurante';
 import {
-  defaultRestaurantSettings, rowToKitchenTicket, rowToOptionGroup, rowToProduct,
+  PLATO_CON_PRECIO, defaultRestaurantSettings, rowToKitchenTicket, rowToOptionGroup, rowToProduct,
   rowToRestaurantOrder, rowToRestaurantOrderItem, rowToRestaurantPlace, rowToRestaurantSettings,
   rowToRestaurantStaff, rowToRestaurantStation, rowToRestaurantZone,
 } from '@/lib/supabase/mappers';
@@ -21,18 +21,23 @@ const AYER_MS = 86_400_000;
 /** Cuánto sigue un plato listo en la columna «Listos» de la cocina. */
 export const VENTANA_LISTOS_MS = 10 * 60_000;
 
-/** Configuración de la sucursal. Sin fila de settings valen los valores por defecto. */
+/** Configuración de la sucursal. Sin fila de settings valen los valores por defecto.
+ *  `settings.branchId === branchId` solo cuando ya se leyeron: si la lectura falla no se
+ *  ponen los de fábrica (la cuenta saldría sin el 10 % y el POS lo cobraría). */
 export function useRestauranteConfig(branchId: string) {
-  const [settings, setSettings] = useState<RestaurantSettings>(() => defaultRestaurantSettings(branchId));
+  const [settings, setSettings] = useState<RestaurantSettings>(() => defaultRestaurantSettings(''));
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [zones, setZones] = useState<RestaurantZone[]>([]);
   const [places, setPlaces] = useState<RestaurantPlace[]>([]);
   const [stations, setStations] = useState<RestaurantStation[]>([]);
   const [staff, setStaff] = useState<RestaurantStaff[]>([]);
   const [loading, setLoading] = useState(true);
+  const sucursal = useRef(branchId);
+  sucursal.current = branchId;
 
   const reload = useCallback(async () => {
     if (!branchId) {
-      setSettings(defaultRestaurantSettings(''));
+      setSettings(defaultRestaurantSettings('')); setSettingsError(null);
       setZones([]); setPlaces([]); setStations([]); setStaff([]);
       setLoading(false);
       return;
@@ -44,7 +49,13 @@ export function useRestauranteConfig(branchId: string) {
       supabase.from('restaurant_stations').select('*').eq('branch_id', branchId).order('position').order('id'),
       supabase.from('restaurant_staff').select('*').eq('branch_id', branchId).order('position').order('id'),
     ]);
-    setSettings(s.data ? rowToRestaurantSettings(s.data) : defaultRestaurantSettings(branchId));
+    // Respuesta tardía de la sucursal anterior.
+    if (sucursal.current !== branchId) return;
+    setSettingsError(s.error?.message ?? null);
+    setSettings((antes) => {
+      if (s.error) return antes.branchId === branchId ? antes : defaultRestaurantSettings('');
+      return s.data ? rowToRestaurantSettings(s.data) : defaultRestaurantSettings(branchId);
+    });
     setZones((z.data ?? []).map(rowToRestaurantZone));
     setPlaces((p.data ?? []).map(rowToRestaurantPlace));
     setStations((st.data ?? []).map(rowToRestaurantStation));
@@ -54,7 +65,7 @@ export function useRestauranteConfig(branchId: string) {
 
   useEffect(() => { setLoading(true); void reload(); }, [reload]);
 
-  return { settings, zones, places, stations, staff, loading, reload };
+  return { settings, settingsError, zones, places, stations, staff, loading, reload };
 }
 
 /**
@@ -88,7 +99,7 @@ export function usePedidos(branchId: string) {
       // Los platos por lotes de ids: un `in` con cientos de uuids no cabe en la URL (414).
       const platos = await fetchAllByIds(todos.map((o) => o.id), (lote, d, h) => supabase
         .from('restaurant_order_items')
-        .select('*')
+        .select(PLATO_CON_PRECIO)
         .in('order_id', lote)
         .order('created_at')
         .order('id')

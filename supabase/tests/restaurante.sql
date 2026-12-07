@@ -1,13 +1,15 @@
--- Pruebas del Restaurante, entrega 1.
+-- Pruebas del Restaurante, entregas 1 y 2.
 -- NO es una migración: se corre contra producción dentro de una transacción que se
--- revierte, después del SQL de las migraciones (o sola, si ya están aplicadas):
+-- revierte, después del SQL de las migraciones que falten (o sola, si ya están aplicadas):
 --
 --   begin; <20261201120000_restaurante_base.sql> <20261201130000_restaurante_pedidos.sql>
---          <20261201140000_restaurante_cobro.sql> <este archivo> rollback;
+--          <20261201140000_restaurante_cobro.sql> <20261202120000_restaurante_propina.sql>
+--          <este archivo> rollback;
 --
 -- B* = tablas, RLS y permisos (Task 2). P* = pedidos, cocina y anulaciones por RPC (Task 3).
 -- C* = cobro por el POS con create_sale_with_items (Task 4). Las ventas de los C* son de
 -- la empresa de prueba (sin comprobante, en efectivo, sin caja ni e-CF encendidos).
+-- D* = el 10 % de ley (entrega 2, migración 20261202120000), con ventas como las de los C*.
 --
 -- Usa dos empresas de prueba propias (…f1XX y …f2XX) y usuarios de prueba que nacen
 -- aquí mismo (auth.users → profiles), no la demo ni usuarios reales:
@@ -18,6 +20,8 @@
 --   …f1f5 cocinero de la sucursal …f1b2 (mismo rol).
 --   …f2f1 administrador de la otra empresa …f2a0.
 --   …f1f6 usuario de …f1b1 con un rol que solo tiene pos (nace antes de los P*).
+--   …f1f7 encargado de …f1b1 con un rol que tiene restaurant y restaurant-tip editar
+--         (nace antes de los D*).
 --
 -- Cada caso corre en su propio bloque y anota si pasó; al final, si alguno falló, se
 -- detiene con la lista. Si pasan todos, la última consulta los muestra en «ok».
@@ -1157,8 +1161,8 @@ begin
 end $$;
 
 -- C6. Una venta normal sin pedido sale igual que antes: mismas columnas, mismo total,
---     el stock baja, nada del restaurante. create_sale_with_items es la viva más lo
---     del restaurante (huella), con el mismo dueño, grants y configuración.
+--     el stock baja, nada del restaurante. create_sale_with_items conserva el dueño,
+--     los grants y la configuración (su huella, la de la entrega 2, se mira en D6).
 do $$
 declare
   v_s sales;
@@ -1198,8 +1202,6 @@ begin
     perform pg_temp.igual(v_i.restaurant_item_id, null::uuid, 'sin plato');
     perform pg_temp.igual((select stock from products where id = '00000000-0000-0000-0000-00000000f102'), 22::numeric, 'el stock bajó');
 
-    perform pg_temp.igual(md5(pg_get_functiondef('public.create_sale_with_items(jsonb,jsonb)'::regprocedure)),
-                          'a0c2d022d65a4c045151adf7b50655f7', 'huella de create_sale_with_items');
     perform pg_temp.igual((select proacl::text from pg_proc where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
                           '{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}',
                           'grants de create_sale_with_items');
@@ -1222,13 +1224,344 @@ begin
   end;
 end $$;
 
+-- =============================================================================
+-- D*. El 10 % de ley (migración 20261202120000).
+-- =============================================================================
+
+-- Datos de los D*, como dueño de las tablas (solo columnas que ya existían): la
+-- Mesa 3, libre (la 1 y la 2 tienen cuentas abiertas), y …f1f7, encargado de …f1b1
+-- con un rol que tiene Pedidos y «Quitar el 10 %» (restaurant-tip editar).
+select set_config('request.jwt.claims', '', true);
+insert into restaurant_places (id, company_id, branch_id, zone_id, name) values
+  ('00000000-0000-0000-0000-00000000f143', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1',
+   '00000000-0000-0000-0000-00000000f131', 'Mesa 3');
+
+insert into auth.users (id, instance_id, aud, role, email, raw_user_meta_data, raw_app_meta_data, created_at, updated_at) values
+  ('00000000-0000-0000-0000-00000000f1f7', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+   'restaurante-encargado@prueba.invalid', '{"name":"Elena Encargada"}', '{}', now(), now());
+update profiles set company_id = '00000000-0000-0000-0000-00000000f1a0', role = 'cashier'
+ where id = '00000000-0000-0000-0000-00000000f1f7';
+insert into roles (id, company_id, name, is_system, permissions) values
+  ('00000000-0000-0000-0000-00000000f1d4', '00000000-0000-0000-0000-00000000f1a0', 'Encargado de prueba', false,
+   '{"restaurant":["view","create","edit"],"restaurant-tip":["edit"],"pos":["view","create"]}');
+insert into profile_branches (profile_id, branch_id, company_id, role_id) values
+  ('00000000-0000-0000-0000-00000000f1f7', '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1d4');
+
+-- Un Plato del día con Moro y Chivo: 300 + 50 = 350.
+create function pg_temp.plato_350(p_order uuid) returns restaurant_order_items
+language sql as $$
+  select restaurante_agregar_plato(p_order, '00000000-0000-0000-0000-00000000f101', 1,
+    array['00000000-0000-0000-0000-00000000f183', '00000000-0000-0000-0000-00000000f181']::uuid[], null, false)
+$$;
+
+-- Una venta de …f1b1 con los totales que se le pasen (en efectivo y pagada), como la
+-- arma el POS con el 10 %: la propina va en `propina_legal`, aparte del subtotal.
+create function pg_temp.venta_con_propina(p_order uuid, p_items jsonb, p_subtotal numeric, p_itbis numeric,
+                                          p_propina numeric, p_total numeric) returns sales
+language sql as $$
+  select create_sale_with_items(
+    jsonb_build_object('branch_id', '00000000-0000-0000-0000-00000000f1b1', 'subtotal', p_subtotal,
+                       'itbis_amount', p_itbis, 'propina_legal', p_propina, 'total', p_total,
+                       'payment_method', 'cash', 'payment_status', 'paid', 'amount_paid', p_total,
+                       'ncf_type', 'consumer', 'ncf_requested', false, 'restaurant_order_id', p_order),
+    p_items)
+$$;
+
+-- D1. El administrador enciende el 10 % (por defecto: apagado, solo en Mesa y aparte
+--     del precio); el cajero no lo cambia. Un pedido de mesa con un plato de 350 se
+--     cobra con subtotal 350, ITBIS 63, propina 35 y total 448: queda cobrado y la
+--     venta guarda la propina aparte.
+do $$
+declare
+  v_o restaurant_orders;
+  v_s sales;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform pg_temp.igual((select tip_enabled from restaurant_settings where branch_id = '00000000-0000-0000-0000-00000000f1b1'), false, '10 % apagado');
+    perform pg_temp.igual((select tip_order_types from restaurant_settings where branch_id = '00000000-0000-0000-0000-00000000f1b1'),
+                          '{table}'::text[], 'solo en mesa');
+    perform pg_temp.igual((select tip_included from restaurant_settings where branch_id = '00000000-0000-0000-0000-00000000f1b1'), false, 'aparte del precio');
+    update restaurant_settings set tip_enabled = true where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+    perform pg_temp.igual((select tip_enabled from restaurant_settings where branch_id = '00000000-0000-0000-0000-00000000f1b1'), true, '10 % encendido');
+    perform pg_temp.debe_fallar($q$update restaurant_settings set tip_order_types = '{mesa}' where branch_id = '00000000-0000-0000-0000-00000000f1b1'$q$,
+                                '%restaurant_settings_tip_order_types_check%');
+    perform pg_temp.debe_fallar($q$update restaurant_settings set tip_order_types = '{}' where branch_id = '00000000-0000-0000-0000-00000000f1b1'$q$,
+                                '%restaurant_settings_tip_order_types_check%');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    update restaurant_settings set tip_enabled = false where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+    perform pg_temp.igual((select tip_enabled from restaurant_settings where branch_id = '00000000-0000-0000-0000-00000000f1b1'), true, 'el cajero no lo apaga');
+
+    v_o := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f143',
+                                    null, null, null);
+    perform pg_temp.igual(v_o.tip_waived, false, 'el pedido nace con el 10 %');
+    perform pg_temp.plato_350(v_o.id);
+    v_s := pg_temp.venta_con_propina(v_o.id, pg_temp.lineas(v_o.id), 350, 63, 35, 448);
+    perform pg_temp.igual(v_s.propina_legal, 35::numeric, 'la venta guarda la propina');
+    perform pg_temp.igual(v_s.subtotal, 350::numeric, 'subtotal sin propina');
+    perform pg_temp.igual(v_s.itbis_amount, 63::numeric, 'ITBIS');
+    perform pg_temp.igual(v_s.total, 448::numeric, 'total con propina');
+    perform pg_temp.igual((select propina_legal from sales where id = v_s.id), 35::numeric, 'la propina en la tabla');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'pedido cobrado');
+    perform pg_temp.igual(v_s.restaurant_order_id, v_o.id, 'la venta lleva el pedido');
+    reset role;
+    insert into rst_resultado values ('D1 cobrar con el 10 %', null);
+  exception when others then
+    insert into rst_resultado values ('D1 cobrar con el 10 %', sqlerrm);
+  end;
+end $$;
+
+-- D2. La misma venta con una propina que no cuadra no se cobra: 0, 40 o 35.03 (más
+--     de 2 centavos), ni con un total que no es subtotal + ITBIS + propina (aunque
+--     sea por 2 centavos). Con 35.02 sí: en «10 % incluido» el subtotal se deriva y
+--     el redondeo mueve 1 o 2 centavos.
+do $$
+declare
+  v_o   restaurant_orders;
+  v_l   jsonb;
+  v_s   sales;
+  v_sql text := 'select pg_temp.venta_con_propina(%L, %L::jsonb, %s, %s, %s, %s)';
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f143',
+                                    null, null, null);
+    perform pg_temp.plato_350(v_o.id);
+    v_l := pg_temp.lineas(v_o.id);
+
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, v_l, 350, 63, 0, 413),
+      format('El 10 %% de ley del pedido #%s no cuadra. Vuelve a abrir el cobro desde Pedidos.', v_o.number));
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, v_l, 350, 63, 0, 448), '%no cuadra%');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, v_l, 350, 63, 40, 453), '%no cuadra%');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, v_l, 350, 63, 35.03, 448.03), '%no cuadra%');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, v_l, 350, 63, 35, 413), '%no cuadra%');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, v_l, 350, 63, 35, 448.02), '%no cuadra%');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'open', 'sigue abierto');
+    perform pg_temp.igual((select count(*)::int from sales where restaurant_order_id = v_o.id), 0, 'ninguna venta quedó');
+
+    v_s := pg_temp.venta_con_propina(v_o.id, v_l, 350, 63, 35.02, 448.02);
+    perform pg_temp.igual(v_s.propina_legal, 35.02::numeric, '2 centavos de holgura');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'cobrado');
+    reset role;
+    insert into rst_resultado values ('D2 la propina no cuadra', null);
+  exception when others then
+    insert into rst_resultado values ('D2 la propina no cuadra', sqlerrm);
+  end;
+end $$;
+
+-- D3. En Mostrador (fuera de los tipos del 10 %) la propina va en cero: con 35 no
+--     se cobra; con 0, sí.
+do $$
+declare
+  v_o restaurant_orders;
+  v_l jsonb;
+  v_s sales;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'counter', null, null, null, null);
+    perform pg_temp.plato_350(v_o.id);
+    v_l := pg_temp.lineas(v_o.id);
+    perform pg_temp.debe_fallar(format('select pg_temp.venta_con_propina(%L, %L::jsonb, 350, 63, 35, 448)', v_o.id, v_l),
+      format('El 10 %% de ley del pedido #%s no cuadra. Vuelve a abrir el cobro desde Pedidos.', v_o.number));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'open', 'sigue abierto');
+
+    v_s := pg_temp.venta_con_propina(v_o.id, v_l, 350, 63, 0, 413);
+    perform pg_temp.igual(v_s.propina_legal, 0::numeric, 'sin propina');
+    perform pg_temp.igual(v_s.total, 413::numeric, 'total sin propina');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'cobrado sin el 10 %');
+    reset role;
+    insert into rst_resultado values ('D3 mostrador sin el 10 %', null);
+  exception when others then
+    insert into rst_resultado values ('D3 mostrador sin el 10 %', sqlerrm);
+  end;
+end $$;
+
+-- D4. Una venta normal (sin pedido) con propina no pasa, ni una propina negativa.
+--     Sin la clave sale igual que en C6, con la propina en cero; con la clave en 0
+--     también. Y no le llega el cuadre del total, que es solo de los pedidos (hoy
+--     tampoco lo tiene).
+do $$
+declare
+  v_s sales;
+  v_i sale_items;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.debe_fallar(format('select pg_temp.venta_con_propina(null, %L::jsonb, 120, 0, 10, 130)', pg_temp.refresco(2)),
+                                'La propina legal solo va en pedidos del restaurante.');
+    perform pg_temp.debe_fallar(format('select pg_temp.venta_con_propina(null, %L::jsonb, 120, 0, -1, 119)', pg_temp.refresco(2)),
+                                '%sales_propina_legal_check%');
+    v_s := pg_temp.venta(null, pg_temp.refresco(2));
+    reset role;
+
+    perform pg_temp.igual(v_s.propina_legal, 0::numeric, 'propina en cero');
+    perform pg_temp.igual(v_s.restaurant_order_id, null::uuid, 'sin pedido');
+    perform pg_temp.igual(v_s.company_id, '00000000-0000-0000-0000-00000000f1a0'::uuid, 'empresa');
+    perform pg_temp.igual(v_s.branch_id, '00000000-0000-0000-0000-00000000f1b1'::uuid, 'sucursal');
+    perform pg_temp.igual(v_s.subtotal, 120::numeric, 'subtotal');
+    perform pg_temp.igual(v_s.itbis_amount, 0::numeric, 'ITBIS');
+    perform pg_temp.igual(v_s.total, 120::numeric, 'total');
+    perform pg_temp.igual(v_s.amount_paid, 120::numeric, 'pagado');
+    perform pg_temp.igual(v_s.payment_method::text, 'cash', 'método');
+    perform pg_temp.igual(v_s.payment_status::text, 'paid', 'estado');
+    perform pg_temp.igual(v_s.ncf, null::text, 'sin comprobante');
+    perform pg_temp.igual(v_s.cancelled_at, null::timestamptz, 'vigente');
+    perform pg_temp.igual((select count(*)::int from sale_items where sale_id = v_s.id), 1, 'una línea');
+    select * into v_i from sale_items where sale_id = v_s.id;
+    perform pg_temp.igual(v_i.quantity, 2::numeric, 'cantidad');
+    perform pg_temp.igual(v_i.price, 60::numeric, 'precio');
+    perform pg_temp.igual(v_i.cost, 30::numeric, 'costo congelado');
+    perform pg_temp.igual(v_i.restaurant_item_id, null::uuid, 'sin plato');
+    perform pg_temp.igual((select stock from products where id = '00000000-0000-0000-0000-00000000f102'), 20::numeric, 'el stock bajó');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_s := pg_temp.venta_con_propina(null, pg_temp.refresco(1), 60, 0, 0, 60);
+    perform pg_temp.igual(v_s.propina_legal, 0::numeric, 'con la clave en 0');
+    v_s := pg_temp.venta_con_propina(null, pg_temp.refresco(1), 60, 0, 0, 50);
+    perform pg_temp.igual(v_s.total, 50::numeric, 'una venta normal no se cuadra');
+    reset role;
+    insert into rst_resultado values ('D4 venta normal con propina', null);
+  exception when others then
+    insert into rst_resultado values ('D4 venta normal con propina', sqlerrm);
+  end;
+end $$;
+
+-- D5. Quitar el 10 %: el cajero (sin restaurant-tip) no lo quita ni lo pone, ni lo
+--     cambia por tabla; la cocina de otra sucursal y el admin de otra empresa no lo
+--     encuentran. El encargado: ponerlo sin haberlo quitado no anota nada; sin
+--     motivo no; con motivo queda quitado (quién, cuándo, por qué); lo pone y lo
+--     vuelve a quitar. Quitado, la venta con propina no cuadra y sin propina se
+--     cobra. Cobrado, ya no se quita ni se pone.
+do $$
+declare
+  v_o   restaurant_orders;
+  v_l   jsonb;
+  v_s   sales;
+  v_q   text := 'select restaurante_quitar_propina(%L, %L)';
+  v_p   text := 'select restaurante_poner_propina(%L)';
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f143',
+                                    null, null, null);
+    perform pg_temp.plato_350(v_o.id);
+    v_l := pg_temp.lineas(v_o.id);
+    perform pg_temp.debe_fallar(format(v_q, v_o.id, 'No quiso'), 'Tu rol no permite quitar el 10 % de ley.');
+    perform pg_temp.debe_fallar(format(v_p, v_o.id), 'Tu rol no permite poner el 10 % de ley.');
+    perform pg_temp.debe_fallar(format('update restaurant_orders set tip_waived = true where id = %L', v_o.id), '%permission denied%');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f5');
+    perform pg_temp.debe_fallar(format(v_q, v_o.id, 'Ajeno'), 'Pedido no encontrado.');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f2f1');
+    perform pg_temp.debe_fallar(format(v_q, v_o.id, 'Ajeno'), 'Pedido no encontrado.');
+    perform pg_temp.debe_fallar(format(v_p, v_o.id), 'Pedido no encontrado.');
+    reset role;
+    perform pg_temp.igual((select tip_waived from restaurant_orders where id = v_o.id), false, 'nadie lo quitó');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f7');
+    perform restaurante_poner_propina(v_o.id);
+    perform pg_temp.igual((select tip_waived_by from restaurant_orders where id = v_o.id), null::uuid, 'poner sin quitar no anota quién');
+    perform pg_temp.igual((select tip_waived_at from restaurant_orders where id = v_o.id), null::timestamptz, 'ni cuándo');
+    perform pg_temp.debe_fallar(format(v_q, v_o.id, '   '), 'Escribe el motivo.');
+    perform pg_temp.debe_fallar(format('select restaurante_quitar_propina(%L, null)', v_o.id), 'Escribe el motivo.');
+    perform restaurante_quitar_propina(v_o.id, ' El cliente no quiso ');
+    perform pg_temp.igual((select tip_waived from restaurant_orders where id = v_o.id), true, 'quitado');
+    perform pg_temp.igual((select tip_waived_reason from restaurant_orders where id = v_o.id), 'El cliente no quiso', 'motivo');
+    perform pg_temp.igual((select tip_waived_by from restaurant_orders where id = v_o.id),
+                          '00000000-0000-0000-0000-00000000f1f7'::uuid, 'quién lo quitó');
+    perform pg_temp.igual((select tip_waived_at is not null from restaurant_orders where id = v_o.id), true, 'cuándo');
+    perform restaurante_poner_propina(v_o.id);
+    perform pg_temp.igual((select tip_waived from restaurant_orders where id = v_o.id), false, 'puesto otra vez');
+    perform pg_temp.igual((select tip_waived_reason from restaurant_orders where id = v_o.id), null::text, 'sin motivo');
+    perform pg_temp.igual((select tip_waived_by from restaurant_orders where id = v_o.id),
+                          '00000000-0000-0000-0000-00000000f1f7'::uuid, 'quién lo puso');
+    perform restaurante_quitar_propina(v_o.id, 'Cortesía de la casa');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.debe_fallar(format('select pg_temp.venta_con_propina(%L, %L::jsonb, 350, 63, 35, 448)', v_o.id, v_l),
+      format('El 10 %% de ley del pedido #%s no cuadra. Vuelve a abrir el cobro desde Pedidos.', v_o.number));
+    v_s := pg_temp.venta_con_propina(v_o.id, v_l, 350, 63, 0, 413);
+    perform pg_temp.igual(v_s.propina_legal, 0::numeric, 'cobrado sin propina');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'cobrado');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f7');
+    perform pg_temp.debe_fallar(format(v_q, v_o.id, 'Tarde'), 'Este pedido ya está cerrado.');
+    perform pg_temp.debe_fallar(format(v_p, v_o.id), 'Este pedido ya está cerrado.');
+    reset role;
+    perform pg_temp.igual((select tip_waived from restaurant_orders where id = v_o.id), true, 'sigue quitado');
+    perform pg_temp.igual((select tip_waived_reason from restaurant_orders where id = v_o.id), 'Cortesía de la casa', 'el último motivo');
+    insert into rst_resultado values ('D5 quitar el 10 %', null);
+  exception when others then
+    insert into rst_resultado values ('D5 quitar el 10 %', sqlerrm);
+  end;
+end $$;
+
+-- D6. Huellas y permisos: create_sale_with_items es la viva más la propina (huella
+--     nueva) con el mismo dueño, grants y configuración; restaurante_vincular_venta
+--     conserva los suyos; las RPC nuevas son security definer, las ejecuta
+--     authenticated y no anon. La columna de la venta, y una sola FK del pedido a
+--     profiles (opened_by): tip_waived_by no tiene.
+do $$
+declare
+  v_fn text;
+begin
+  begin
+    perform pg_temp.igual(md5(pg_get_functiondef('public.create_sale_with_items(jsonb,jsonb)'::regprocedure)),
+                          '59f836fc7cf839ff25ac518c5029e86d', 'huella de create_sale_with_items');
+    perform pg_temp.igual((select proacl::text from pg_proc where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
+                          '{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}',
+                          'grants de create_sale_with_items');
+    perform pg_temp.igual((select pg_get_userbyid(proowner)::text from pg_proc where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
+                          'postgres', 'dueño de create_sale_with_items');
+    perform pg_temp.igual((select prosecdef from pg_proc where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
+                          false, 'create_sale_with_items sigue como invoker');
+    perform pg_temp.igual((select proconfig::text from pg_proc where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
+                          '{search_path=public}', 'search_path de create_sale_with_items');
+
+    perform pg_temp.igual((select proacl::text from pg_proc where oid = 'public.restaurante_vincular_venta(uuid)'::regprocedure),
+                          '{postgres=X/postgres,service_role=X/postgres,authenticated=X/postgres}', 'grants de vincular');
+    perform pg_temp.igual((select prosecdef from pg_proc where oid = 'public.restaurante_vincular_venta(uuid)'::regprocedure), true, 'vincular security definer');
+    perform pg_temp.igual((select proconfig::text from pg_proc where oid = 'public.restaurante_vincular_venta(uuid)'::regprocedure),
+                          '{search_path=public}', 'search_path de vincular');
+
+    foreach v_fn in array array['restaurante_quitar_propina(uuid,text)', 'restaurante_poner_propina(uuid)'] loop
+      perform pg_temp.igual(has_function_privilege('anon', 'public.' || v_fn, 'execute'), false, 'anon y ' || v_fn);
+      perform pg_temp.igual(has_function_privilege('authenticated', 'public.' || v_fn, 'execute'), true, 'authenticated y ' || v_fn);
+      perform pg_temp.igual((select prosecdef from pg_proc where oid = ('public.' || v_fn)::regprocedure), true, 'security definer ' || v_fn);
+      perform pg_temp.igual((select proconfig::text from pg_proc where oid = ('public.' || v_fn)::regprocedure),
+                            '{search_path=public}', 'search_path de ' || v_fn);
+    end loop;
+
+    perform pg_temp.igual((select format_type(atttypid, atttypmod) from pg_attribute
+                            where attrelid = 'public.sales'::regclass and attname = 'propina_legal'), 'numeric(12,2)', 'tipo de la propina');
+    perform pg_temp.igual((select attnotnull from pg_attribute
+                            where attrelid = 'public.sales'::regclass and attname = 'propina_legal'), true, 'propina no nula');
+    perform pg_temp.igual((select count(*)::int from pg_constraint
+                            where conrelid = 'public.restaurant_orders'::regclass and contype = 'f'
+                              and confrelid = 'public.profiles'::regclass), 1, 'una sola FK del pedido a profiles');
+    perform pg_temp.igual(has_table_privilege('authenticated', 'public.restaurant_orders', 'update'), false, 'el pedido no se escribe por tabla');
+    insert into rst_resultado values ('D6 huellas y permisos', null);
+  exception when others then
+    insert into rst_resultado values ('D6 huellas y permisos', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from rst_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from rst_resultado) <> 22 then
-    raise exception 'corrieron % casos de 22', (select count(*) from rst_resultado);
+  if (select count(*) from rst_resultado) <> 28 then
+    raise exception 'corrieron % casos de 28', (select count(*) from rst_resultado);
   end if;
 end $$;
 

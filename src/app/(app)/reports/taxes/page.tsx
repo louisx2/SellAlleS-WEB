@@ -13,7 +13,7 @@ import { fetchAllRows } from '@/lib/supabase/paginate';
 import { rowToCreditNote } from '@/lib/supabase/mappers';
 import { useVentasPeriodo } from '@/hooks/use-ventas-periodo';
 import { rangoDelMes } from '@/lib/periodo';
-import type { CreditNote } from '@/lib/types';
+import type { CreditNote, Sale } from '@/lib/types';
 import { classify606 } from '@/lib/dgii-606';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -79,12 +79,14 @@ export default function TaxesReportPage() {
   const stats = useMemo(() => {
     const salesItbis = periodSales.reduce((a, s) => a + s.itbisAmount, 0);
     const salesRevenue = periodSales.reduce((a, s) => a + s.total, 0);
+    const propina = periodSales.reduce((a, s) => a + (s.propinaLegal ?? 0), 0);
     const taxable = periodSales.filter((s) => s.itbisAmount > 0).length;
     // La nota de una venta recuperada con más de 30 días no rebaja el ITBIS.
     const notesItbis = periodNotes.reduce((a, n) => a + itbisQueRebajaLaNota(n, n.saleCreatedAt), 0);
     const sinRebaja = periodNotes.filter((n) => n.itbisAmount > 0 && itbisQueRebajaLaNota(n, n.saleCreatedAt) === 0);
     return {
       salesRevenue,
+      propina,
       taxable,
       // ITBIS cobrado neto (operaciones − devoluciones): la parte "output" de la IT-1.
       outputItbis: salesItbis - notesItbis,
@@ -122,6 +124,7 @@ export default function TaxesReportPage() {
             { header: 'Cliente', value: (s) => s.customer?.name ?? '' },
             { header: 'Subtotal', value: (s) => s.subtotal },
             { header: 'ITBIS', value: (s) => s.itbisAmount },
+            ...(stats.propina > 0 ? [{ header: 'Propina legal', value: (s: Sale) => s.propinaLegal ?? 0 }] : []),
             { header: 'Total', value: (s) => s.total },
           ]}
         />
@@ -209,6 +212,11 @@ export default function TaxesReportPage() {
           <CardContent>
             <div className="text-2xl font-bold">{formatCurrency(stats.salesRevenue)}</div>
             <p className="text-xs text-muted-foreground">Ingresos brutos del período</p>
+            {stats.propina > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Incluye {formatCurrency(stats.propina)} de propina legal (10 %), que no lleva ITBIS.
+              </p>
+            )}
           </CardContent>
         </Card>
         <Card>

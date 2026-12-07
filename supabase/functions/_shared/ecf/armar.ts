@@ -32,6 +32,11 @@ export interface DatosEcf {
   // codigoModificacion: 1 anula el comprobante (por defecto); 3 corrige montos (la nota
   // de una venta recuperada, con sus propias líneas).
   referencia?: { encf: string; fechaEmision: string; masDe30Dias: boolean; codigoModificacion?: 1 | 3 };
+  // Propina legal (10 % de ley) de un pedido del restaurante: sales.propina_legal. Sin
+  // ella, o en 0, el JSON sale igual que siempre. `propinaIncluida`: el 10 % ya venía
+  // dentro del precio de las líneas (ver propinaIncluidaEnLineas).
+  propinaLegal?: number;
+  propinaIncluida?: boolean;
 }
 
 export type ResultadoArmado = { ok: true; json: Record<string, unknown> } | { ok: false; error: string };
@@ -87,6 +92,129 @@ export function lineasDesdeItems(
     servicio: it.es_servicio === true,
   }));
 }
+
+// ---------------------------------------------------------------------------
+// Propina legal (Ley 16-92): 10 % del consumo, sin ITBIS.
+//
+// MISMA REGLA que `totalesConPropina` de src/lib/totales-venta.ts, que es la que
+// cobra y guarda la venta. Deno no puede importar `src/`, por eso se repite aquí:
+// si cambias una, cambia la otra (src/lib/totales-venta.ts). La prueba
+// `scripts/tests/ecf-armar.test.mjs` les pasa los mismos casos a las dos.
+// ---------------------------------------------------------------------------
+
+export const PROPINA_TASA = 0.10;
+
+// El redondeo de totales-venta.ts (con EPSILON), distinto del `round2` de arriba,
+// que sigue siendo el del carrito para las ventas sin propina.
+const centavosPropina = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/** Propina en centavos enteros: 10 % de la base (en centavos), medio centavo hacia arriba. */
+const propinaDeLaBase = (base: number) => Math.floor((Math.round(centavosPropina(base) * 100) + 5) / 10) / 100;
+
+export interface TotalesConPropina {
+  subtotal: number;
+  itbisAmount: number;
+  propinaLegal: number;
+  total: number;
+}
+
+/**
+ * Copia de `totalesConPropina` (src/lib/totales-venta.ts). `bruto` = precio cobrado
+ * por la cantidad de cada línea. Propina = 10 % de su base en centavos enteros.
+ * 1. ITBIS aparte: ITBIS = centavos(gravado × 0.18); subtotal = centavos(bruto);
+ *    total = centavos(bruto + ITBIS) + propina.
+ * 2. ITBIS incluido, propina encima: ITBIS = centavos(gravado × 0.18 / 1.18);
+ *    subtotal = centavos(bruto − ITBIS); total = centavos(bruto) + propina.
+ * 3. Propina incluida (exige ITBIS incluido): base gravada = gravado / 1.28, base
+ *    exenta = exento / 1.10; ITBIS = centavos(base gravada × 0.18); total =
+ *    centavos(bruto); subtotal = total − ITBIS − propina.
+ */
+export function totalesConPropina(
+  lineas: { bruto: number; itbis: boolean }[],
+  o: { itbisIncluido: boolean; propinaIncluida: boolean },
+): TotalesConPropina {
+  if (o.propinaIncluida && !o.itbisIncluido) {
+    throw new Error('El 10 % incluido exige precios con ITBIS incluido.');
+  }
+  const brutoTotal = lineas.reduce((s, l) => s + l.bruto, 0);
+  const brutoGravado = lineas.reduce((s, l) => (l.itbis ? s + l.bruto : s), 0);
+
+  if (o.propinaIncluida) {
+    const baseGravada = brutoGravado / (1 + ITBIS_TASA + PROPINA_TASA);
+    const baseExenta = (brutoTotal - brutoGravado) / (1 + PROPINA_TASA);
+    const itbisAmount = centavosPropina(baseGravada * ITBIS_TASA);
+    const propinaLegal = propinaDeLaBase(baseGravada + baseExenta);
+    const total = centavosPropina(brutoTotal);
+    const subtotal = (Math.round(total * 100) - Math.round(itbisAmount * 100) - Math.round(propinaLegal * 100)) / 100;
+    return { subtotal, itbisAmount, propinaLegal, total };
+  }
+
+  const itbisAmount = centavosPropina(o.itbisIncluido
+    ? (brutoGravado * ITBIS_TASA) / (1 + ITBIS_TASA)
+    : brutoGravado * ITBIS_TASA);
+  const subtotal = centavosPropina(o.itbisIncluido ? brutoTotal - itbisAmount : brutoTotal);
+  const propinaLegal = propinaDeLaBase(subtotal);
+  const antesDePropina = o.itbisIncluido ? centavosPropina(brutoTotal) : centavosPropina(brutoTotal + itbisAmount);
+  const total = (Math.round(antesDePropina * 100) + Math.round(propinaLegal * 100)) / 100;
+  return { subtotal, itbisAmount, propinaLegal, total };
+}
+
+/**
+ * ¿El 10 % ya venía dentro del precio de las líneas? La venta no guarda el modo
+ * (sales solo tiene `itbis_included` y `propina_legal`), así que se deduce:
+ * REGLA: la propina va incluida cuando la venta tiene ITBIS incluido, propina > 0
+ * y la suma bruta de sus líneas (precio × cantidad) es su total (±1 centavo): las
+ * líneas ya traen ITBIS y propina. Si no, la propina va encima de las líneas
+ * (total = líneas + propina, o líneas + ITBIS + propina).
+ * El recibo repite la regla en src/lib/totales-venta.ts (propinaDentroDelPrecio): si
+ * cambias una, cambia la otra.
+ */
+export function propinaIncluidaEnLineas(
+  lineas: Array<{ precio: number; cantidad: number }>,
+  venta: { itbisIncluido: boolean; propinaLegal: number; total: number },
+): boolean {
+  if (!venta.itbisIncluido || !(venta.propinaLegal > 0)) return false;
+  const bruto = lineas.reduce((s, l) => s + l.precio * l.cantidad, 0);
+  return Math.abs(aCentavos(bruto) - aCentavos(venta.total)) <= 1;
+}
+
+// ---------------------------------------------------------------------------
+// La propina en el JSON: impuesto adicional código 001, tasa 10. El formato salió
+// de fuentes de terceros, no de la especificación oficial de la DGII (la Task 4
+// lo prueba en TesteCF): si MSeller pide otros nombres u otro orden, se cambia
+// solo aquí. Quien llama decide dónde van (antes de MontoItem y de MontoTotal).
+// ---------------------------------------------------------------------------
+
+const PROPINA_TIPO_IMPUESTO = '001';
+
+/** Lo que suma cada línea de un comprobante con propina, entre PrecioUnitarioItem y MontoItem. */
+const propinaEnLinea = () => ({
+  TablaImpuestoAdicional: { ImpuestoAdicional: [{ TipoImpuesto: PROPINA_TIPO_IMPUESTO }] },
+});
+
+/** Lo que suman los Totales, entre TotalITBIS1 y MontoTotal. */
+const propinaEnTotales = (propina: number) => ({
+  MontoImpuestoAdicional: propina,
+  ImpuestosAdicionales: {
+    ImpuestoAdicional: [
+      {
+        TipoImpuesto: PROPINA_TIPO_IMPUESTO,
+        TasaImpuestoAdicional: Math.round(PROPINA_TASA * 100),
+        OtrosImpuestosAdicionales: propina,
+      },
+    ],
+  },
+});
+
+/** Con el 10 % incluido, la parte del precio que no es propina: gravado × 1.18/1.28
+ *  (queda con su ITBIS, como cualquier precio con ITBIS incluido), exento ÷ 1.10. */
+const sinPropina = (monto: number, gravado: boolean) =>
+  gravado ? (monto * (1 + ITBIS_TASA)) / (1 + ITBIS_TASA + PROPINA_TASA) : monto / (1 + PROPINA_TASA);
+
+// PrecioUnitarioItem admite 4 decimales: 500 con ITBIS y 10 % dentro da 460.9375,
+// y así precio × cantidad da el MontoItem. TesteCF aceptó
+// 322.6563 (E320000000013) y la propina encima del precio (E320000000012 y 14).
+const round4 = (n: number) => Math.round(n * 10000) / 10000;
 
 /**
  * Arma el JSON que se manda a MSeller. Devuelve `ok: false` con el motivo si
@@ -161,6 +289,18 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
     return falla('El comprobante de régimen especial (E44) va exento de ITBIS, y la venta tiene líneas con ITBIS.');
   }
 
+  // Propina legal (10 % de ley). Sin ella, o en 0, el JSON sale igual que siempre:
+  // todo lo que cambia abajo depende de `conPropina`.
+  const propinaGuardada = d.propinaLegal ?? 0;
+  if (!Number.isFinite(propinaGuardada) || propinaGuardada < 0) {
+    return falla(`La propina legal de la venta no es válida: ${d.propinaLegal}.`);
+  }
+  const conPropina = propinaGuardada > 0;
+  const propinaIncluida = conPropina && d.propinaIncluida === true;
+  if (propinaIncluida && !d.itbisIncluido) {
+    return falla('El 10 % incluido en el precio exige precios con ITBIS incluido.');
+  }
+
   // Sumas brutas SIN redondear por línea (los precios tal cual se cobran), en
   // el mismo orden que el carrito (cart-provider.tsx), para que los totales
   // salgan igual que los que guardó la venta. Con cantidades decimales,
@@ -176,31 +316,64 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
     // Cada renglón sí va redondeado a 2 decimales (MontoItem). Por eso la suma
     // de los MontoItem puede diferir unos centavos de Totales; la DGII lo
     // tolera, pero se confirma en TesteCF.
-    const monto = round2(bruto);
-    return {
+    const monto = round2(propinaIncluida ? sinPropina(bruto, l.itbis) : bruto);
+    const item: Record<string, unknown> = {
       NumeroLinea: i + 1,
       IndicadorFacturacion: l.itbis ? 1 : 4,
       NombreItem: (l.nombre.trim() || 'Artículo').slice(0, MAX_NOMBRE_ITEM),
       IndicadorBienoServicio: l.servicio ? 2 : 1,
       CantidadItem: l.cantidad,
       // Con ITBIS incluido el precio y el monto de la línea ya traen el impuesto.
-      PrecioUnitarioItem: l.precio,
-      MontoItem: monto,
+      // Con el 10 % incluido se les quita la propina: va aparte, como impuesto adicional.
+      PrecioUnitarioItem: propinaIncluida ? round4(sinPropina(l.precio, l.itbis)) : l.precio,
     };
+    if (conPropina) Object.assign(item, propinaEnLinea());
+    item.MontoItem = monto;
+    return item;
   });
 
   const hayGravado = d.lineas.some((l) => l.itbis);
   const hayExento = d.lineas.some((l) => !l.itbis);
 
-  // Misma regla que el carrito (cart-provider.tsx): el ITBIS se calcula sobre
-  // el total gravado sin redondear, no línea por línea; el subtotal y el total
-  // se derivan igual que allá y solo entonces se redondean para el JSON.
-  const itbis = d.itbisIncluido
-    ? round2((brutoGravado * ITBIS_TASA) / (1 + ITBIS_TASA))
-    : round2(brutoGravado * ITBIS_TASA);
-  const baseGravada = round2(d.itbisIncluido ? brutoGravado - itbis : brutoGravado);
-  const montoExento = round2(brutoExento);
-  const montoTotal = round2(d.itbisIncluido ? brutoTotal : brutoTotal + itbis);
+  let itbis: number;
+  let baseGravada: number;
+  let montoExento: number;
+  let montoTotal: number;
+  let propina = 0;
+  if (!conPropina) {
+    // Misma regla que el carrito (cart-provider.tsx): el ITBIS se calcula sobre
+    // el total gravado sin redondear, no línea por línea; el subtotal y el total
+    // se derivan igual que allá y solo entonces se redondean para el JSON.
+    itbis = d.itbisIncluido
+      ? round2((brutoGravado * ITBIS_TASA) / (1 + ITBIS_TASA))
+      : round2(brutoGravado * ITBIS_TASA);
+    baseGravada = round2(d.itbisIncluido ? brutoGravado - itbis : brutoGravado);
+    montoExento = round2(brutoExento);
+    montoTotal = round2(d.itbisIncluido ? brutoTotal : brutoTotal + itbis);
+  } else {
+    // Con propina, la regla con la que se cobró la venta (totalesConPropina, arriba).
+    const t = totalesConPropina(
+      d.lineas.map((l) => ({ bruto: l.precio * l.cantidad, itbis: l.itbis })),
+      { itbisIncluido: d.itbisIncluido, propinaIncluida },
+    );
+    itbis = t.itbisAmount;
+    montoTotal = t.total;
+    propina = t.propinaLegal;
+    // La base sin ITBIS ni propina sale del total (total − ITBIS − propina) y se
+    // reparte entre exento y gravado: así gravado + exento + ITBIS + propina =
+    // MontoTotal al centavo. Con ITBIS incluido puede quedar 1 centavo por debajo o
+    // por encima de t.subtotal (centavos(bruto − ITBIS) ≠ centavos(bruto) − ITBIS).
+    // El exento se redondea solo y el gravado se queda con el resto, salvo que el
+    // gravado sea 0 (una cortesía a precio 0): entonces todo es exento. El exento
+    // nunca pasa de la base, para que el gravado no salga negativo.
+    const baseCentavos = aCentavos(t.total) - aCentavos(t.itbisAmount) - aCentavos(t.propinaLegal);
+    const exentoSinPropina = propinaIncluida ? sinPropina(brutoExento, false) : brutoExento;
+    const exentoCentavos = brutoGravado > 0
+      ? Math.min(aCentavos(centavosPropina(exentoSinPropina)), baseCentavos)
+      : baseCentavos;
+    montoExento = exentoCentavos / 100;
+    baseGravada = (baseCentavos - exentoCentavos) / 100;
+  }
 
   // Cuadre en centavos (restar decimales deja ruido: 168.01 - 168 > 0.01). Lo
   // guardado también se lleva a centavos: la venta puede traer fracciones.
@@ -211,10 +384,13 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
   if (!cuadra(itbis, d.itbisGuardado)) {
     return falla(`El ITBIS del e-CF (${itbis}) no cuadra con el ITBIS guardado (${d.itbisGuardado}).`);
   }
+  if (conPropina && !cuadra(propina, propinaGuardada)) {
+    return falla(`La propina legal del e-CF (${propina}) no cuadra con la guardada (${propinaGuardada}).`);
+  }
 
   // Las claves de monto gravado e ITBIS solo van si hay líneas gravadas, y
-  // MontoExento solo si hay exentas.
-  const totales: Record<string, number> = {};
+  // MontoExento solo si hay exentas. La propina, antes de MontoTotal.
+  const totales: Record<string, unknown> = {};
   if (hayGravado) {
     totales.MontoGravadoTotal = baseGravada;
     totales.MontoGravadoI1 = baseGravada;
@@ -225,6 +401,7 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
     totales.TotalITBIS = itbis;
     totales.TotalITBIS1 = itbis;
   }
+  if (conPropina) Object.assign(totales, propinaEnTotales(propina));
   totales.MontoTotal = montoTotal;
 
   // Las claves van en el orden del esquema de la DGII.

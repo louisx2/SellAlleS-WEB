@@ -16,6 +16,11 @@ test('la base es lo vendido sin ITBIS', () => {
   assert.equal(baseComisionable({ total: 500, itbisAmount: 0 }), 500);
 });
 
+test('la propina legal no comisiona: no es venta del negocio', () => {
+  assert.equal(baseComisionable({ total: 448, itbisAmount: 63, propinaLegal: 35 }), 350);
+  assert.equal(comisionDeVenta({ total: 448, itbisAmount: 63, propinaLegal: 35, commissionRate: 5 }), 17.5);
+});
+
 test('la comisión es el % congelado sobre la base', () => {
   assert.equal(comisionDeVenta({ total: 1180, itbisAmount: 180, commissionRate: 5 }), 50);
   assert.equal(comisionDeVenta({ total: 1000, itbisAmount: 0, commissionRate: 3.5 }), 35);

@@ -8,7 +8,7 @@
 // enum, namespace ni parameter properties), sin APIs de Node ni de Deno y con
 // imports `.ts`.
 
-import { fechaLocal } from './armar.ts';
+import { fechaLocal, propinaIncluidaEnLineas } from './armar.ts';
 import type { DatosEcf, LineaEcf, TipoEcf } from './armar.ts';
 
 export const DIAS_LIMITE_PAGO_FIADO = 30;
@@ -67,6 +67,8 @@ export interface EntradaDatos {
     itbis_amount: number;
     itbis_included: boolean | null;
     payment_status: string;
+    /** sales.propina_legal (10 % de ley de un pedido del restaurante). Sin ella o en 0, nada cambia. */
+    propina_legal?: number | null;
   };
   lineas: LineaEcf[];
   cliente: { name: string | null; rnc: string | null } | null;
@@ -82,6 +84,40 @@ export interface EntradaDatos {
     encfOriginal: string;
     lineas?: LineaEcf[];
     codigoModificacion?: 1 | 3;
+  };
+}
+
+/**
+ * La fila de `sales` tal como la lee la Edge Function con `select('*')`: PostgREST
+ * puede mandar los numeric como texto, y `propina_legal` no viene mientras la
+ * migración 20261202120000_restaurante_propina no esté aplicada (por eso no se
+ * pide por nombre: sin la columna, la lectura fallaría y no saldría ningún e-CF).
+ */
+export interface FilaVenta {
+  created_at: string;
+  total: number | string;
+  itbis_amount: number | string;
+  itbis_included: boolean | null;
+  payment_status: string;
+  propina_legal?: unknown;
+}
+
+/** `sales.propina_legal` como número finito ≥ 0. Sin la columna, null, texto que no
+ *  es número, negativo o infinito: 0 (sin propina, el e-CF de siempre). */
+export function propinaDeLaFila(valor: unknown): number {
+  const n = typeof valor === 'number' ? valor : typeof valor === 'string' && valor.trim() !== '' ? Number(valor) : 0;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/** La venta de `EntradaDatos` a partir de su fila de `sales`. */
+export function ventaDesdeFila(f: FilaVenta): EntradaDatos['venta'] {
+  return {
+    created_at: f.created_at,
+    total: Number(f.total),
+    itbis_amount: Number(f.itbis_amount),
+    itbis_included: f.itbis_included,
+    payment_status: String(f.payment_status),
+    propina_legal: propinaDeLaFila(f.propina_legal),
   };
 }
 
@@ -129,6 +165,21 @@ export function datosEcf(e: EntradaDatos): DatosEcf {
     if (e.nota.codigoModificacion) d.referencia.codigoModificacion = e.nota.codigoModificacion;
     // La nota de una venta recuperada no acredita la venta entera: va con sus líneas.
     if (e.nota.lineas && e.nota.lineas.length > 0) d.lineas = e.nota.lineas;
+  }
+
+  // La propina legal de la venta. La nota que anula la venta entera la lleva igual
+  // (credit_notes no tiene columna de propina, pero su total la incluye); la de una
+  // venta recuperada va con sus propias líneas y sin propina. Si el 10 % venía
+  // dentro del precio se deduce de la venta: sus líneas y su total.
+  const propina = propinaDeLaFila(e.venta.propina_legal);
+  const lineasPropias = esNota && !!e.nota?.lineas && e.nota.lineas.length > 0;
+  if (propina > 0 && !lineasPropias) {
+    d.propinaLegal = propina;
+    d.propinaIncluida = propinaIncluidaEnLineas(e.lineas, {
+      itbisIncluido: d.itbisIncluido,
+      propinaLegal: propina,
+      total: e.venta.total,
+    });
   }
 
   return d;

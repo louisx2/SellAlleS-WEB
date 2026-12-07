@@ -566,6 +566,7 @@ export const rowToSale = (r: any): Sale => ({
   items: (r.sale_items ?? []).map(rowToCartItem),
   subtotal: Number(r.subtotal), itbisAmount: Number(r.itbis_amount), total: Number(r.total),
   itbisIncluded: !!r.itbis_included,
+  propinaLegal: Number(r.propina_legal ?? 0),
   paymentMethod: r.payment_method, paymentStatus: r.payment_status, amountPaid: Number(r.amount_paid),
   paymentReference: r.payment_reference ?? undefined,
   customer: r.customers ? rowToCustomer(r.customers) : undefined,
@@ -623,6 +624,8 @@ export const rowToCreditNote = (r: any): CreditNote => ({
   createdAt: new Date(r.created_at),
   kind: r.kind === 'recuperacion' ? 'recuperacion' : 'anulacion',
   saleCreatedAt: r.sales?.created_at ? new Date(r.sales.created_at) : undefined,
+  // La nota de una venta recuperada es parcial y no lleva propina.
+  propinaLegal: r.sales?.propina_legal == null ? undefined : r.kind === 'recuperacion' ? 0 : Number(r.sales.propina_legal),
 });
 
 // branchUuid ya resuelto por el provider (nombre → uuid).
@@ -647,6 +650,8 @@ export const saleToRow = (s: Omit<Sale, 'id'>, branchUuid: string | null) => ({
   ...(isUuid(s.serviceId) ? { service_id: s.serviceId } : {}),
   // Venta de un pedido del restaurante: la base comprueba sus platos y lo marca cobrado.
   ...(isUuid(s.restaurantOrderId) ? { restaurant_order_id: s.restaurantOrderId } : {}),
+  // Propina legal (10 %): solo la lleva un pedido del restaurante; la base la comprueba.
+  ...(s.propinaLegal ? { propina_legal: s.propinaLegal } : {}),
 });
 
 // ---------- Coupon (fidelidad) ----------
@@ -1275,6 +1280,9 @@ export const rowToRestaurantSettings = (r: any): RestaurantSettings => ({
   waiterCommission: !!r.waiter_commission,
   warnMinutes: Number(r.warn_minutes),
   lateMinutes: Number(r.late_minutes),
+  tipEnabled: !!(r.tip_enabled ?? false),
+  tipOrderTypes: r.tip_order_types ?? ['table'],
+  tipIncluded: !!(r.tip_included ?? false),
 });
 
 /** Lo que valen sin fila de restaurant_settings (los mismos de la tabla). */
@@ -1286,6 +1294,9 @@ export const defaultRestaurantSettings = (branchId: string): RestaurantSettings 
   waiterCommission: false,
   warnMinutes: 10,
   lateMinutes: 20,
+  tipEnabled: false,
+  tipOrderTypes: ['table'],
+  tipIncluded: false,
 });
 
 export const rowToRestaurantZone = (r: any): RestaurantZone => ({
@@ -1331,8 +1342,17 @@ export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
     paidAt: r.paid_at ? new Date(r.paid_at) : undefined,
     saleId: venta?.id ?? undefined,
     saleCancelled: venta ? !!venta.cancelled_at : undefined,
+    saleTotals: venta?.total != null ? {
+      subtotal: Number(venta.subtotal), itbisAmount: Number(venta.itbis_amount),
+      propinaLegal: Number(venta.propina_legal ?? 0), total: Number(venta.total),
+    } : undefined,
+    tipWaived: !!(r.tip_waived ?? false),
+    tipWaivedReason: r.tip_waived_reason ?? undefined,
   };
 };
+
+/** El plato con lo de su producto que hace falta para calcular la cuenta (`PrecioDeLista`). */
+export const PLATO_CON_PRECIO = '*, products(price, itbis, wholesale_price, wholesale_min_quantity)';
 
 export const rowToRestaurantOrderItem = (r: any): RestaurantOrderItem => ({
   id: r.id,
@@ -1341,6 +1361,12 @@ export const rowToRestaurantOrderItem = (r: any): RestaurantOrderItem => ({
   name: r.name,
   quantity: Number(r.quantity),
   unitPrice: Number(r.unit_price),
+  product: r.products ? {
+    price: Number(r.products.price),
+    itbis: !!r.products.itbis,
+    wholesalePrice: r.products.wholesale_price != null ? Number(r.products.wholesale_price) : undefined,
+    wholesaleMinQuantity: r.products.wholesale_min_quantity != null ? Number(r.products.wholesale_min_quantity) : undefined,
+  } : undefined,
   options: Array.isArray(r.options) ? r.options.map((o: any) => ({
     groupName: o.groupName, optionId: o.optionId, name: o.name,
     priceDelta: Number(o.priceDelta ?? 0), stationId: o.stationId ?? null,

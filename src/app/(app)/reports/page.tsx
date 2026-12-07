@@ -17,6 +17,7 @@ import { formatQty } from '@/lib/units';
 import { isReportVisible, unionPermissions } from '@/lib/permissions';
 import { isUncostedQuick, lineBase } from '@/lib/quick-sales';
 import { realizaciones } from '@/lib/ganancia-realizada';
+import { lineasSinPropina } from '@/lib/totales-venta';
 import { useVentasDeGanancia } from '@/hooks/use-ventas-de-ganancia';
 import { SelectorRango, rangoMesActual } from '@/components/reports/filtro-periodo';
 import type { DateRange } from 'react-day-picker';
@@ -137,7 +138,7 @@ export default function ReportsDashboardPage() {
       // Base (sin ITBIS) de las ventas rápidas sin costo: no se puede calcular su
       // ganancia, así que salen del ingreso en vez de contarse como ganancia pura.
       let uncostedQuickBase = 0;
-      (sale.items ?? []).forEach((item) => {
+      lineasSinPropina(sale).forEach((item) => {
         if (isUncostedQuick(item)) {
           uncostedQuickBase += lineBase(item, !!sale.itbisIncluded, ITBIS_RATE);
           return;
