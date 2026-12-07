@@ -60,6 +60,14 @@ export default function RestaurantePedidosPage() {
     () => new Set(orders.filter((o) => o.status === 'open' && o.placeId).map((o) => o.placeId!)),
     [orders],
   );
+  // Al aceptar un pedido del QR que abre la cuenta se pregunta quién atiende la mesa, solo
+  // con la comisión de camarero encendida: los mismos camareros activos de «Nuevo pedido».
+  const camarerosQr = useMemo(
+    () => (config.settings.branchId === branchId && config.settings.waiterCommission
+      ? config.staff.filter((s) => s.isActive && s.branchId === branchId).map((s) => ({ id: s.id, name: s.name }))
+      : []),
+    [config.settings.branchId, config.settings.waiterCommission, config.staff, branchId],
+  );
   const lista = useMemo(
     () => [...orders].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()),
     [orders],
@@ -102,7 +110,10 @@ export default function RestaurantePedidosPage() {
       ) : (
         <div className="space-y-6">
           {!config.loading && config.settingsError && config.settings.branchId !== branchId && <AjustesPendientes config={config} />}
-          <SolicitudesQr solicitudes={qr.solicitudes} cargadaPara={qr.cargadaPara} branchId={branchId} error={qr.error} mesas={mesas} now={now} canEdit={canEdit} reload={qr.reload} />
+          <SolicitudesQr
+            solicitudes={qr.solicitudes} cargadaPara={qr.cargadaPara} branchId={branchId} error={qr.error} mesas={mesas}
+            mesasConCuenta={ocupadas} camareros={camarerosQr} now={now} canEdit={canEdit} reload={qr.reload}
+          />
           {config.settings.usesTables && (
             <Card>
               <CardContent className="p-3 sm:p-4">

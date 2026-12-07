@@ -145,25 +145,30 @@ test('quitarLosQueYaNoHay deja solo las líneas de platos que siguen en el menú
   assert.equal(c.length, 3, 'no muta el carrito');
 });
 
-test('tiempoDeSolicitud: minutos, horas, ayer y otra fecha; de otro día por el día de negocio de RD', () => {
+test('tiempoDeSolicitud: minutos, horas, ayer y otra fecha; vieja = más de 12 horas', () => {
   // 2026-12-07 15:00 en RD = 19:00 UTC.
   const now = Date.parse('2026-12-07T19:00:00Z');
-  assert.deepEqual(tiempoDeSolicitud('2026-12-07T18:59:30Z', now), { texto: 'ahora', deOtroDia: false });
-  assert.deepEqual(tiempoDeSolicitud('2026-12-07T18:55:00Z', now), { texto: 'hace 5 min', deOtroDia: false });
-  assert.deepEqual(tiempoDeSolicitud('2026-12-07T18:00:01Z', now), { texto: 'hace 59 min', deOtroDia: false });
-  assert.deepEqual(tiempoDeSolicitud('2026-12-07T16:30:00Z', now), { texto: 'hace 2 h', deOtroDia: false });
-  // 00:10 de hoy en RD (04:10 UTC): todavía hoy.
-  assert.deepEqual(tiempoDeSolicitud('2026-12-07T04:10:00Z', now), { texto: 'hace 14 h', deOtroDia: false });
+  assert.deepEqual(tiempoDeSolicitud('2026-12-07T18:59:30Z', now), { texto: 'ahora', vieja: false });
+  assert.deepEqual(tiempoDeSolicitud('2026-12-07T18:55:00Z', now), { texto: 'hace 5 min', vieja: false });
+  assert.deepEqual(tiempoDeSolicitud('2026-12-07T18:00:01Z', now), { texto: 'hace 59 min', vieja: false });
+  assert.deepEqual(tiempoDeSolicitud('2026-12-07T16:30:00Z', now), { texto: 'hace 2 h', vieja: false });
+  // Justo 12 horas: todavía se acepta (el servidor rechaza solo las de más de 12 horas).
+  assert.deepEqual(tiempoDeSolicitud('2026-12-07T07:00:00Z', now), { texto: 'hace 12 h', vieja: false });
+  assert.deepEqual(tiempoDeSolicitud('2026-12-07T06:59:00Z', now), { texto: 'hace 12 h', vieja: true });
+  // 00:10 de hoy en RD (04:10 UTC): todavía hoy, pero ya tiene más de 12 horas.
+  assert.deepEqual(tiempoDeSolicitud('2026-12-07T04:10:00Z', now), { texto: 'hace 14 h', vieja: true });
   // 21:40 de ayer en RD (01:40 UTC de hoy): ayer, aunque en UTC sea el mismo día.
-  assert.deepEqual(tiempoDeSolicitud('2026-12-07T01:40:00Z', now), { texto: 'ayer 9:40 p. m.', deOtroDia: true });
-  assert.deepEqual(tiempoDeSolicitud(new Date('2026-12-06T13:05:00Z'), now), { texto: 'ayer 9:05 a. m.', deOtroDia: true });
-  assert.deepEqual(tiempoDeSolicitud('2026-12-05T16:00:00Z', now), { texto: '5 dic 12:00 p. m.', deOtroDia: true });
-  assert.deepEqual(tiempoDeSolicitud('2026-11-30T04:30:00Z', now), { texto: '30 nov 12:30 a. m.', deOtroDia: true });
-  // Un minuto antes de la medianoche de RD, visto a las 00:20: «hace 21 min», pero de otro día.
-  assert.deepEqual(tiempoDeSolicitud('2026-12-07T03:59:00Z', Date.parse('2026-12-07T04:20:00Z')), { texto: 'hace 21 min', deOtroDia: true });
+  assert.deepEqual(tiempoDeSolicitud('2026-12-07T01:40:00Z', now), { texto: 'ayer 9:40 p. m.', vieja: true });
+  assert.deepEqual(tiempoDeSolicitud(new Date('2026-12-06T13:05:00Z'), now), { texto: 'ayer 9:05 a. m.', vieja: true });
+  assert.deepEqual(tiempoDeSolicitud('2026-12-05T16:00:00Z', now), { texto: '5 dic 12:00 p. m.', vieja: true });
+  assert.deepEqual(tiempoDeSolicitud('2026-11-30T04:30:00Z', now), { texto: '30 nov 12:30 a. m.', vieja: true });
+  // Un minuto antes de la medianoche de RD, visto a las 00:20: «hace 21 min» y se acepta.
+  assert.deepEqual(tiempoDeSolicitud('2026-12-07T03:59:00Z', Date.parse('2026-12-07T04:20:00Z')), { texto: 'hace 21 min', vieja: false });
+  // A las 9:40 p. m. de ayer, visto a las 2:00 a. m.: «ayer 9:40 p. m.» y todavía se acepta.
+  assert.deepEqual(tiempoDeSolicitud('2026-12-07T01:40:00Z', Date.parse('2026-12-07T06:00:00Z')), { texto: 'ayer 9:40 p. m.', vieja: false });
   // Reloj del teléfono un poco adelantado: no sale «hace -1 min».
-  assert.deepEqual(tiempoDeSolicitud('2026-12-07T19:00:30Z', now), { texto: 'ahora', deOtroDia: false });
-  assert.deepEqual(tiempoDeSolicitud('no es fecha', now), { texto: '', deOtroDia: false });
+  assert.deepEqual(tiempoDeSolicitud('2026-12-07T19:00:30Z', now), { texto: 'ahora', vieja: false });
+  assert.deepEqual(tiempoDeSolicitud('no es fecha', now), { texto: '', vieja: false });
 });
 
 test('la nota del plato en el QR tiene el mismo tope que el servidor', () => {

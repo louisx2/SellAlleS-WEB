@@ -215,27 +215,30 @@ function horaRd(ms: number): string {
   return `${h % 12 === 0 ? 12 : h % 12}:${min} ${h < 12 ? 'a. m.' : 'p. m.'}`;
 }
 
+/** Una solicitud del QR con más de esto ya no se acepta (restaurante_qr_aceptar la rechaza). */
+export const HORAS_PARA_ACEPTAR_QR = 12;
+
 /**
  * Cuándo llegó una solicitud del QR, para el panel del personal: «ahora», «hace 5 min»
  * (menos de una hora), «hace 2 h» (el mismo día de negocio), «ayer 9:40 p. m.» o
- * «5 dic 9:40 p. m.». `deOtroDia` = llegó en un día de negocio anterior: ya no se acepta.
+ * «5 dic 9:40 p. m.». `vieja` = tiene más de 12 horas: ya no se acepta, solo se rechaza.
  */
-export function tiempoDeSolicitud(creada: string | Date, now: number): { texto: string; deOtroDia: boolean } {
+export function tiempoDeSolicitud(creada: string | Date, now: number): { texto: string; vieja: boolean } {
   const ms = new Date(creada).getTime();
-  if (!Number.isFinite(ms)) return { texto: '', deOtroDia: false };
+  if (!Number.isFinite(ms)) return { texto: '', vieja: false };
   const dia = diaDeNegocio(ms);
-  const deOtroDia = dia < diaDeNegocio(now);
+  const vieja = now - ms > HORAS_PARA_ACEPTAR_QR * 3_600_000;
   const min = Math.max(0, Math.floor((now - ms) / 60_000));
   let texto: string;
   if (min < 1) texto = 'ahora';
   else if (min < 60) texto = `hace ${min} min`;
-  else if (!deOtroDia) texto = `hace ${Math.floor(min / 60)} h`;
+  else if (dia >= diaDeNegocio(now)) texto = `hace ${Math.floor(min / 60)} h`;
   else if (dia === diaDeNegocio(now - 86_400_000)) texto = `ayer ${horaRd(ms)}`;
   else {
     const d = new Date(ms - RD_MS);
     texto = `${d.getUTCDate()} ${MESES[d.getUTCMonth()]} ${horaRd(ms)}`;
   }
-  return { texto, deOtroDia };
+  return { texto, vieja };
 }
 
 export type AvisosMesa = { pedidos: number; camarero: boolean; cuenta: boolean };

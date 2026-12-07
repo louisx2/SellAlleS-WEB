@@ -212,33 +212,42 @@ export function propinaAGuardar(
 
 export type Turno = { orderId: string; numero: number; nombre: string | null; desde: Date };
 
+/** Un pedido de un día de negocio anterior sigue en la pantalla de turnos si su hora fue hace menos de esto. */
+const TURNO_DE_AYER_MS = 3 * 3_600_000;
+
 /**
  * Pantalla de turnos: pedidos de mostrador y para llevar (también los ya cobrados)
- * que están en cocina o listos para recoger. Los anulados no cuentan, y solo los del
- * día de negocio `hoy` (AAAA-MM-DD, como fechaDeNegocio): el número se repite cada día,
- * y un #2 de ayer que nadie entregó no debe salir junto al #2 de hoy.
+ * que están en cocina o listos para recoger. Los anulados no cuentan. Salen los del
+ * día de negocio `hoy` (AAAA-MM-DD, como fechaDeNegocio) y, de un día anterior, solo los
+ * que se enviaron (en cocina) o se pusieron listos hace menos de 3 horas de `ahora`: lo
+ * que se mandó a las 11:55 p. m. no se borra a la medianoche, pero un #2 de ayer que
+ * nadie entregó no sale toda la noche junto al #2 de hoy.
  */
 export function turnosDePedidos(
   orders: RestaurantOrder[],
   itemsByOrder: Map<string, RestaurantOrderItem[]>,
   hoy: string,
+  ahora: Date,
 ): { preparando: Turno[]; listos: Turno[] } {
   const preparando: Turno[] = [];
   const listos: Turno[] = [];
+  const reciente = (t: Turno) => ahora.getTime() - t.desde.getTime() < TURNO_DE_AYER_MS;
   for (const o of orders) {
     if (o.status === 'cancelled') continue;
-    if (o.businessDate !== hoy) continue;
     if (o.orderType !== 'counter' && o.orderType !== 'takeout') continue;
+    const deHoy = o.businessDate === hoy;
     const items = itemsByOrder.get(o.id) ?? [];
     const enCocina = items.filter((i) => i.status === 'in_kitchen');
     const hechos = items.filter((i) => i.status === 'ready');
     const base = { orderId: o.id, numero: o.number, nombre: o.customerName || null };
     if (enCocina.length > 0) {
       const t = Math.min(...enCocina.map((i) => i.sentAt?.getTime() ?? Infinity));
-      preparando.push({ ...base, desde: new Date(Number.isFinite(t) ? t : o.createdAt?.getTime() ?? 0) });
+      const turno = { ...base, desde: new Date(Number.isFinite(t) ? t : o.createdAt?.getTime() ?? 0) };
+      if (deHoy || reciente(turno)) preparando.push(turno);
     } else if (hechos.length > 0) {
       const t = Math.max(...hechos.map((i) => i.readyAt?.getTime() ?? 0));
-      listos.push({ ...base, desde: new Date(t) });
+      const turno = { ...base, desde: new Date(t) };
+      if (deHoy || reciente(turno)) listos.push(turno);
     }
   }
   preparando.sort((a, b) => a.numero - b.numero);

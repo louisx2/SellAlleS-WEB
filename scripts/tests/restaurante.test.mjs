@@ -244,7 +244,7 @@ test('turnosDePedidos: preparando, listos y lo que no sale', () => {
     ['h', [it('in_kitchen', '2026-12-07T10:00:00Z')]],
     ['i', [it('in_kitchen', '2026-12-07T10:30:00Z')]],
   ]);
-  const r = turnosDePedidos(orders, items, '2026-12-07');
+  const r = turnosDePedidos(orders, items, '2026-12-07', new Date('2026-12-07T10:40:00Z'));
   assert.deepEqual(r.preparando.map((t) => t.numero), [1, 9]);
   assert.equal(r.preparando[0].nombre, 'Ana');
   assert.equal(r.preparando[1].nombre, null);
@@ -254,26 +254,34 @@ test('turnosDePedidos: preparando, listos y lo que no sale', () => {
   assert.equal(r.listos[0].orderId, 'g');
 });
 
-test('turnosDePedidos: solo los del día de negocio de hoy (el #2 de ayer no sale junto al #2 de hoy)', () => {
+test('turnosDePedidos: los de hoy, y los de ayer solo si su hora fue hace menos de 3 h (el #2 de ayer no sale junto al #2 de hoy)', () => {
   const ped = (id, number, businessDate, status = 'paid') => ({ id, number, orderType: 'counter', status, businessDate });
-  const it = (status, readyAt) => ({ status, sentAt: new Date('2026-12-07T10:00:00Z'), readyAt: readyAt && new Date(readyAt) });
+  const it = (status, sentAt, readyAt) => ({ status, sentAt: new Date(sentAt), readyAt: readyAt && new Date(readyAt) });
+  // Ahora: 2026-12-07 a las 12:30 a. m. de RD (04:30 UTC).
+  const ahora = new Date('2026-12-07T04:30:00Z');
   const orders = [
-    ped('ayer-listo', 2, '2026-12-06'),
-    ped('ayer-cocina', 5, '2026-12-06', 'open'),
+    ped('ayer-cocina-1h', 41, '2026-12-06', 'open'),   // enviado a las 11:30 p. m.
+    ped('ayer-listo-1h', 40, '2026-12-06'),            // listo a las 11:30 p. m.
+    ped('ayer-cocina-4h', 5, '2026-12-06', 'open'),    // enviado a las 8:30 p. m.
+    ped('ayer-listo-4h', 2, '2026-12-06'),             // listo a las 8:30 p. m.
     ped('hoy-listo', 2, '2026-12-07'),
     ped('hoy-cocina', 3, '2026-12-07', 'open'),
   ];
   const items = new Map([
-    ['ayer-listo', [it('ready', '2026-12-07T01:00:00Z')]],
-    ['ayer-cocina', [it('in_kitchen')]],
-    ['hoy-listo', [it('ready', '2026-12-07T10:20:00Z')]],
-    ['hoy-cocina', [it('in_kitchen')]],
+    ['ayer-cocina-1h', [it('in_kitchen', '2026-12-07T03:30:00Z')]],
+    ['ayer-listo-1h', [it('ready', '2026-12-07T03:00:00Z', '2026-12-07T03:30:00Z')]],
+    ['ayer-cocina-4h', [it('in_kitchen', '2026-12-07T00:30:00Z')]],
+    ['ayer-listo-4h', [it('ready', '2026-12-06T23:00:00Z', '2026-12-07T00:30:00Z')]],
+    ['hoy-listo', [it('ready', '2026-12-07T04:10:00Z', '2026-12-07T04:20:00Z')]],
+    // De hoy con la hora de hace más de 3 h: a los de hoy no se les mira la hora.
+    ['hoy-cocina', [it('in_kitchen', '2026-12-06T20:00:00Z')]],
   ]);
-  const r = turnosDePedidos(orders, items, '2026-12-07');
-  assert.deepEqual(r.listos.map((t) => t.orderId), ['hoy-listo']);
-  assert.deepEqual(r.preparando.map((t) => t.orderId), ['hoy-cocina']);
-  // Visto todavía el día anterior, salen los de ese día.
-  const antes = turnosDePedidos(orders, items, '2026-12-06');
-  assert.deepEqual(antes.listos.map((t) => t.orderId), ['ayer-listo']);
-  assert.deepEqual(antes.preparando.map((t) => t.orderId), ['ayer-cocina']);
+  const r = turnosDePedidos(orders, items, '2026-12-07', ahora);
+  assert.deepEqual(r.listos.map((t) => t.orderId), ['hoy-listo', 'ayer-listo-1h']);
+  assert.deepEqual(r.preparando.map((t) => t.orderId), ['hoy-cocina', 'ayer-cocina-1h']);
+  // Visto todavía el día anterior (11:55 p. m.), salen todos los de ese día, como antes.
+  const deAyer = orders.filter((o) => o.businessDate === '2026-12-06');
+  const antes = turnosDePedidos(deAyer, items, '2026-12-06', new Date('2026-12-07T03:55:00Z'));
+  assert.deepEqual(antes.listos.map((t) => t.orderId), ['ayer-listo-1h', 'ayer-listo-4h']);
+  assert.deepEqual(antes.preparando.map((t) => t.orderId), ['ayer-cocina-4h', 'ayer-cocina-1h']);
 });
