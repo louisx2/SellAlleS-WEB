@@ -19,17 +19,21 @@ import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
 import { useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
 import { supabase } from '@/lib/supabase/client';
-import { PLATO_CON_PRECIO, rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
+import { PEDIDO_CON_VENTAS, PLATO_CON_PRECIO, rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { ORDER_TYPE_LABEL, accionDePropina, ajustesDeLaCuenta, fechaDeNegocio } from '@/lib/restaurante';
 import {
   agregarPlato, anularPlato, cambiarCamarero, cancelarPedido, entregar, enviarACocina, moverPedido, ponerPropina,
   quitarPropina, reabrirPedido,
 } from '@/lib/restaurante-api';
+import {
+  faltaAlgo, faltaPorPlato, hayPartesCobradas, pagadoPorPlato, sumaDeVentas, type LineaDeParte,
+} from '@/lib/restaurante-dividir';
 import { propinaSinDesglosar } from '@/lib/totales-venta';
 import { formatCurrency } from '@/lib/utils';
 import { abrirCobroDelPedido, totalesDelPedido } from '@/components/restaurante/cobrar';
 import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
+import { DividirDialog } from '@/components/restaurante/dividir-dialog';
 import { ElegirOpciones } from '@/components/restaurante/elegir-opciones';
 import { PlatoFila } from '@/components/restaurante/plato-fila';
 import { SELECT_CLASS } from '@/components/restaurante/nuevo-pedido-dialog';
@@ -62,9 +66,7 @@ export default function PedidoClient() {
   const load = useCallback(async () => {
     if (!id) { setEstado('no-existe'); return; }
     const [o, it] = await Promise.all([
-      supabase.from('restaurant_orders')
-        .select('*, sales(id, created_at, cancelled_at, subtotal, itbis_amount, propina_legal, total)')
-        .eq('id', id).maybeSingle(),
+      supabase.from('restaurant_orders').select(PEDIDO_CON_VENTAS).eq('id', id).maybeSingle(),
       supabase.from('restaurant_order_items').select(PLATO_CON_PRECIO).eq('order_id', id).order('created_at').order('id'),
     ]);
     if (o.error || it.error) {
@@ -143,13 +145,33 @@ export default function PedidoClient() {
   const puedeAgregar = puedeOperar && abierto;
 
   const vivos = items.filter((i) => i.status !== 'void');
-  // La cuenta: ya cobrado, lo que dice la venta; si no, lo que va a cobrar el POS. Sale
-  // de la sucursal y de los ajustes: hasta tener los dos no se enseña un total a medias.
+  // Una cuenta puede cobrarse en varias partes (una venta por parte): lo pagado de cada
+  // plato sale de las ventas vivas, y lo que falta es el resto.
+  const ventas = order?.ventas ?? [];
+  const partes = hayPartesCobradas(ventas);
+  const pendiente = faltaAlgo(items, ventas);
+  const falta = faltaPorPlato(items, ventas);
+  const pagadoDe = pagadoPorPlato(ventas);
+  const pagadoCompleto = cobrado && !pendiente;
+  // La cuenta: pagada completa, lo que dicen sus facturas; con partes cobradas, lo pagado
+  // y lo que falta (con los precios y ajustes de ahora); si no, lo que va a cobrar el POS.
+  // Sale de la sucursal y de los ajustes: hasta tener los dos no se enseña un total a medias.
   const itbisIncluido = branches.find((b) => b.id === branchId)?.itbisIncluded;
   const ajustes = order && itbisIncluido !== undefined && config.settings.branchId === branchId
     ? ajustesDeLaCuenta(config.settings, order, itbisIncluido)
     : null;
-  const totales = (cobrado && order?.saleTotals) || (ajustes && totalesDelPedido(items, ajustes));
+  const totales = pagadoCompleto
+    ? sumaDeVentas(ventas)
+    : !partes && ajustes ? totalesDelPedido(items, ajustes) : null;
+  const totalFalta = !pagadoCompleto && partes && ajustes ? totalesDelPedido(items, ajustes, falta)?.total : undefined;
+  const enPartes = totalFalta !== undefined
+    ? (() => {
+      const pagado = sumaDeVentas(ventas).total;
+      return { pagado, falta: totalFalta, total: Math.round((pagado + totalFalta) * 100) / 100 };
+    })()
+    : null;
+  // Dividir: solo con «Cobrar al final» y con algo que cobrar.
+  const puedeDividir = modo === 'at_end' && vivos.length > 0 && pendiente;
   const accionPropina = order && canTip && mismaSucursal ? accionDePropina(config.settings, order) : null;
   const porEnviar = items.filter((i) => i.status === 'pending' && !i.hold);
   const retenidos = items.filter((i) => i.status === 'pending' && i.hold);
@@ -209,13 +231,17 @@ export default function PedidoClient() {
     toast({ title: r.data === 0 ? 'No había platos por enviar' : `${r.data} ${r.data === 1 ? 'plato enviado' : 'platos enviados'} a cocina` });
   };
 
-  const cobrar = async () => {
+  // Sin `parte`, lo que falta (sin partes cobradas, la cuenta entera); con `parte`, la que
+  // se escogió en «Dividir».
+  const [dividiendo, setDividiendo] = useState(false);
+  useEffect(() => { if (!abierto) setDividiendo(false); }, [abierto]);
+  const cobrar = async (parte?: LineaDeParte[]) => {
     if (!order || enCurso.current) return;
     enCurso.current = true;
     setBusy(true);
     let r: Awaited<ReturnType<typeof abrirCobroDelPedido>>;
     try {
-      r = await abrirCobroDelPedido(order.id);
+      r = await abrirCobroDelPedido(order.id, parte);
     } catch (e) {
       fail('No se pudo abrir el cobro', e instanceof Error ? e.message : String(e));
       return;
@@ -224,6 +250,7 @@ export default function PedidoClient() {
       setBusy(false);
     }
     if (!r.ok) { fail('No se pudo abrir el cobro', r.error); return; }
+    setDividiendo(false);
     router.push('/pos');
   };
 
@@ -355,8 +382,8 @@ export default function PedidoClient() {
 
   const etiquetaEstado = cancelado
     ? { t: 'Cancelado', c: 'bg-red-100 text-red-700' }
-    : cobrado && order.saleCancelled
-      ? { t: 'Venta anulada', c: 'bg-red-100 text-red-700' }
+    : cobrado && pendiente
+      ? { t: partes ? 'Parte anulada' : 'Venta anulada', c: 'bg-red-100 text-red-700' }
       : cobrado
         ? { t: 'Cobrado', c: 'bg-blue-100 text-blue-800' }
         : { t: 'Por cobrar', c: 'bg-amber-100 text-amber-800' };
@@ -386,7 +413,7 @@ export default function PedidoClient() {
           Poner el 10 %
         </Button>
       )}
-      {puedeOperar && abierto && (!hayEnviados || canVoidSent) && (
+      {puedeOperar && abierto && !partes && (!hayEnviados || canVoidSent) && (
         <Button
           variant="outline" size="sm" className="text-destructive hover:text-destructive" disabled={busy}
           onClick={() => { setMotivoCancelar(''); setCancelando(true); }}
@@ -411,8 +438,11 @@ export default function PedidoClient() {
                 key={it.id}
                 item={it}
                 canDeliver={puedeOperar}
-                canVoid={puedeOperar && abierto && (it.status === 'pending' || canVoidSent)}
+                // Un plato con algo cobrado no se anula: primero se anula la factura de esa parte.
+                canVoid={puedeOperar && abierto && (it.status === 'pending' || canVoidSent) && !((pagadoDe.get(it.id) ?? 0) > 0)}
                 busy={busy}
+                // Pagada completa no se marca plato por plato: ya lo dice «Cobrado».
+                pagado={pagadoCompleto ? 0 : pagadoDe.get(it.id) ?? 0}
                 onEntregar={(i) => void entregarPlatos([i.id])}
                 onAnular={(i) => void pedirAnular(i)}
               />
@@ -442,6 +472,21 @@ export default function PedidoClient() {
                 <span className="text-xl font-bold tabular-nums text-foreground">{formatCurrency(totales.total)}</span>
               </div>
             </div>
+          ) : enPartes ? (
+            <div className="space-y-0.5 text-sm text-muted-foreground">
+              <div className="flex justify-between">
+                <span>Pagado</span>
+                <span className="tabular-nums">{formatCurrency(enPartes.pagado)}</span>
+              </div>
+              <div className="flex justify-between font-medium text-foreground">
+                <span>Falta</span>
+                <span className="tabular-nums">{formatCurrency(enPartes.falta)}</span>
+              </div>
+              <div className="flex items-baseline justify-between">
+                <span>Total</span>
+                <span className="text-xl font-bold tabular-nums text-foreground">{formatCurrency(enPartes.total)}</span>
+              </div>
+            </div>
           ) : ajustes || (itbisIncluido === undefined && !sucursalesCargando && !config.loading && !config.settingsError) ? (
             // Ya se leyó todo y aun así no hay cuenta: falta el producto de un plato o la
             // sucursal del pedido. Se dice en vez de dejar el esqueleto para siempre.
@@ -466,7 +511,7 @@ export default function PedidoClient() {
             </p>
           )}
 
-          {cobrado && puedeOperar && !order.saleCancelled && hayEnviados && (
+          {cobrado && puedeOperar && !pendiente && hayEnviados && (
             <p className="text-xs text-muted-foreground">
               Para anular platos de un pedido cobrado, anula la venta en Movimientos y vuelve a abrirlo.
             </p>
@@ -490,11 +535,18 @@ export default function PedidoClient() {
                 </Button>
               )}
               {abierto && (
-                <Button className="sm:col-span-2" disabled={busy || vivos.length === 0} onClick={() => void cobrar()}>
-                  {modo === 'upfront' ? 'Cobrar y enviar' : 'Cobrar'}
-                </Button>
+                <div className="flex gap-2 sm:col-span-2">
+                  {puedeDividir && (
+                    <Button variant="outline" disabled={busy || !ajustes} onClick={() => setDividiendo(true)}>
+                      Dividir
+                    </Button>
+                  )}
+                  <Button className="flex-1" disabled={busy || vivos.length === 0 || !pendiente} onClick={() => void cobrar()}>
+                    {partes ? 'Cobrar lo que falta' : modo === 'upfront' ? 'Cobrar y enviar' : 'Cobrar'}
+                  </Button>
+                </div>
               )}
-              {cobrado && order.saleCancelled && (
+              {cobrado && pendiente && (
                 <Button className="sm:col-span-2" disabled={busy} onClick={() => void reabrir()}>
                   Abrir de nuevo para cobrar
                 </Button>
@@ -634,6 +686,20 @@ export default function PedidoClient() {
           )}
         </DialogContent>
       </Dialog>
+
+      {/* Dividir la cuenta */}
+      {ajustes && (
+        <DividirDialog
+          open={dividiendo && abierto}
+          onOpenChange={setDividiendo}
+          orderId={order.id}
+          items={items}
+          falta={falta}
+          ajustes={ajustes}
+          busy={busy}
+          onCobrar={(parte) => void cobrar(parte)}
+        />
+      )}
 
       {/* Anular plato enviado */}
       <Dialog open={!!anulando} onOpenChange={(o) => !o && !busy && setAnulando(null)}>

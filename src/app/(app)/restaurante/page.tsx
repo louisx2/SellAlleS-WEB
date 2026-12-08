@@ -15,7 +15,7 @@ import { usePedidos, useRestauranteConfig, useSolicitudesQr } from '@/hooks/use-
 import { ORDER_TYPE_LABEL, ajustesDeLaCuenta } from '@/lib/restaurante';
 import { formatCurrency } from '@/lib/utils';
 import { totalesDelPedido } from '@/components/restaurante/cobrar';
-import { faltaAlgo, hayPartesCobradas } from '@/lib/restaurante-dividir';
+import { faltaAlgo, faltaPorPlato, hayPartesCobradas } from '@/lib/restaurante-dividir';
 import { avisosPorMesa } from '@/lib/restaurante-qr';
 import { SolicitudesQr } from '@/components/restaurante/solicitudes-qr';
 import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
@@ -148,9 +148,14 @@ export default function RestaurantePedidosPage() {
                     const items = (itemsByOrder.get(o.id) ?? []).filter((i) => i.status !== 'void');
                     const listos = items.filter((i) => i.status === 'ready').length;
                     const porEnviar = items.filter((i) => i.status === 'pending').length;
-                    // El mismo total de la cuenta del pedido (con ITBIS y el 10 % si lo lleva).
+                    // El mismo total de la cuenta del pedido (con ITBIS y el 10 % si lo lleva); con
+                    // partes cobradas, lo que falta.
+                    const conPartes = o.status === 'open' && hayPartesCobradas(o.ventas);
                     const total = itbisIncluido !== undefined
-                      ? totalesDelPedido(items, ajustesDeLaCuenta(config.settings, o, itbisIncluido))?.total
+                      ? totalesDelPedido(
+                        items, ajustesDeLaCuenta(config.settings, o, itbisIncluido),
+                        conPartes ? faltaPorPlato(items, o.ventas) : undefined,
+                      )?.total
                       : null;
                     const minutos = Math.max(0, Math.floor((now - o.createdAt.getTime()) / 60_000));
                     const camarero = o.staffId ? camareros.get(o.staffId) : undefined;
@@ -180,7 +185,9 @@ export default function RestaurantePedidosPage() {
                             </span>
                           )}
                           {o.status === 'open' ? (
-                            <span className="text-xs text-muted-foreground">{total != null && formatCurrency(total)}</span>
+                            <span className="text-xs text-muted-foreground">
+                              {total != null && (conPartes ? `Falta ${formatCurrency(total)}` : formatCurrency(total))}
+                            </span>
                           ) : faltaAlgo(items, o.ventas) ? (
                             <span className="text-xs font-medium text-red-700">
                               {hayPartesCobradas(o.ventas) ? 'Parte anulada' : 'Venta anulada'}

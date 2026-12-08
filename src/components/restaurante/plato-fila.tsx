@@ -28,14 +28,24 @@ type Props = {
    *  (y restaurant-void si ya se envió). */
   canVoid: boolean;
   busy: boolean;
+  /** Lo ya cobrado de este plato en las partes vivas de la cuenta (0 o nada: sin cobrar). */
+  pagado?: number;
   onEntregar: (item: RestaurantOrderItem) => void;
   onAnular: (item: RestaurantOrderItem) => void;
 };
 
-export function PlatoFila({ item, canDeliver, canVoid, busy, onEntregar, onAnular }: Props) {
+/** Una cantidad como la escribe la gente: 2, 0.5, 1.33. */
+const cantidad = (n: number) => n.toLocaleString('es-DO', { maximumFractionDigits: 3 });
+
+export function PlatoFila({ item, canDeliver, canVoid, busy, pagado = 0, onEntregar, onAnular }: Props) {
   const anulado = item.status === 'void';
   const total = Math.round(item.quantity * item.unitPrice * 100) / 100;
   const porEnviar = item.status === 'pending';
+  const pagadoTexto = anulado || !(pagado > 0) || !(item.quantity > 0)
+    ? null
+    : pagado >= item.quantity
+      ? 'Pagado'
+      : `${cantidad(pagado)} de ${cantidad(item.quantity)} pagado`;
 
   return (
     <div className={`flex gap-3 p-3 ${anulado ? 'opacity-60' : ''}`}>
@@ -59,6 +69,7 @@ export function PlatoFila({ item, canDeliver, canVoid, busy, onEntregar, onAnula
           {porEnviar && item.hold && (
             <span className="rounded-full border border-amber-500 px-2 py-0.5 text-[11px] font-semibold text-amber-700">Retenido</span>
           )}
+          {pagadoTexto && <span className="text-xs text-muted-foreground">{pagadoTexto}</span>}
           <span className="flex-1" />
           {canDeliver && item.status === 'ready' && (
             <Button size="sm" className="h-8" disabled={busy} onClick={() => onEntregar(item)}>Entregar</Button>
