@@ -37,8 +37,9 @@ pidan, y enseñarlo en la demo a Baco (restaurante «vieja escuela» de Ocoa).
 - Unir mesas de sucursales distintas.
 
 **Sería un fracaso aunque funcione**
-- Que un plato se cobre dos veces, o que la suma de las partes no dé el total de la
-  cuenta.
+- Que un plato se cobre dos veces, o que alguno se quede sin cobrar.
+- Que una cuenta cobrada entera con «Cobrar» se quede abierta porque, mientras el
+  cajero tenía el carrito abierto, entró un plato por el camarero o por el QR.
 - Que se pierda un plato que está en cocina al unir dos cuentas.
 - Que la DGII rechace un e-CF por la cantidad de una línea.
 - Que quien no divide note algún cambio: cobrar una cuenta entera sigue igual que hoy.
@@ -83,12 +84,30 @@ pidan, y enseñarlo en la demo a Baco (restaurante «vieja escuela» de Ocoa).
 - **Falta de un plato** = su cantidad − lo pagado. Un plato anulado no cuenta.
 - La cuenta está **pagada completa** cuando a ningún plato vigente le falta nada.
 - La pantalla del pedido enseña, junto a cada plato, si está pagado entero, en parte
-  («1 de 2 pagado») o nada. Abajo enseña **Total**, **Pagado** y **Falta**, en pesos.
+  («1 de 2 pagado») o nada. Abajo enseña, en pesos:
+  - **Pagado**: la suma de los totales de las facturas vivas;
+  - **Falta**: lo que falta, con los precios y ajustes de ahora;
+  - **Total** = Pagado + Falta.
+- La cuadratura se mide en platos: cada plato se cobra una sola vez. En pesos, la suma
+  de las partes puede diferir unos centavos del total de una factura única, porque el
+  ITBIS y el 10 % se redondean en cada factura. Si una parte sale con régimen especial
+  (E44), esa parte va sin ITBIS, como cualquier venta así.
 
 ### 5.2 Cobrar una parte (la base)
 
 `restaurante_vincular_venta` cambia su regla de «la venta lleva exactamente todos los
 platos» a esta:
+- **Una venta que no cubre todo lo que falta solo entra si es la parte que se preparó
+  en «Dividir».** Al tocar «Cobrar esta parte» o «Cobrar una parte», el pedido anota la
+  parte en cobro: qué platos y qué cantidades lleva. Va en una columna del pedido, y la
+  escribe una RPC nueva. La venta tiene que traer exactamente esas líneas. Si no, se
+  rechaza como hoy: «Las líneas del pedido cambiaron. Vuelve a abrir el cobro desde
+  Pedidos.» Así, un carrito de «Cobrar» (la cuenta entera) que se quedó viejo porque
+  entró un postre se sigue rechazando, igual que hoy. Al cobrar la parte, la anotación
+  se borra.
+  - Hay una sola parte en cobro por cuenta. Si dos cajeros preparan dos partes a la vez,
+    la segunda reemplaza a la primera, y el carrito de la primera se rechaza con el
+    mismo mensaje.
 - Cada línea con `restaurant_item_id` es un plato vigente de este pedido, con el mismo
   producto, una cantidad mayor que 0, en múltiplos de 0.01, y **no mayor que lo que le
   falta** (sin contar esta venta). Cada plato va una sola vez en la venta, y la venta
@@ -141,6 +160,8 @@ de RD$1,200 entre 3, por ejemplo RD$401.50, RD$399.50 y RD$399.00, antes de ITBI
   algún plato le falta algo. Hoy exige que no quede ninguna venta viva.
 - **Anular un plato** con algo pagado: no se puede. Mensaje: «Ya se cobró una parte de
   este plato. Anula primero la factura de esa parte.»
+- **Anular el último plato que faltaba** cuando ya hay partes cobradas: la cuenta se
+  cierra sola como pagada, porque ya no falta nada.
 - **Cancelar el pedido** con alguna parte cobrada: no se puede. Mensaje: «Este pedido
   tiene partes cobradas. Anula sus facturas primero.»
 - **Agregar platos** después de cobrar una parte: sí se puede, porque la cuenta sigue
@@ -154,7 +175,9 @@ En un pedido de mesa, **«Unir mesa»** deja escoger otra mesa de la misma sucur
 - **Si esa mesa tiene una cuenta abierta:** sus platos pasan a esta cuenta, con sus
   tickets de cocina y sus solicitudes del QR; el ticket sigue en cocina con su estado y
   su hora de envío. La otra cuenta se cierra como cancelada, con motivo «Unida al pedido
-  #N» y un enlace a esta. Sus mesas unidas también pasan a esta cuenta.
+  #N» y una columna que apunta a esta. Sus mesas unidas también pasan a esta cuenta.
+  Esa columna la usan los reportes para no confundir una cuenta unida con una
+  cancelación (§5.6).
 - **Si esa mesa está libre:** solo se suma a esta cuenta.
 - La mesa unida sale **ocupada en el mapa**, como parte de esta cuenta («con Mesa 3»), y
   tocarla abre esta cuenta. El encabezado del pedido dice «Mesa 3 + Mesa 4». Las
@@ -178,7 +201,12 @@ En un pedido de mesa, **«Unir mesa»** deja escoger otra mesa de la misma sucur
 - **Cocina → Por mesa** ya agrupa por cuenta y suma todas sus ventas. Una cuenta unida a
   otra no tiene ventas y no cuenta. La cuenta se queda en su mesa principal.
 - **Camareros y Comisiones:** el % se congela cuando se cobra la última parte. Hasta
-  entonces, las partes ya cobradas salen «sin porcentaje» en Comisiones.
+  entonces, las partes ya cobradas salen «sin porcentaje» en Comisiones. El reporte de
+  Camareros y el reparto de la propina (`porCamarero` y lo que cuenta ventas como
+  cuentas) cuentan **cuentas**, no ventas. Una cuenta pagada en tres partes es una
+  cuenta, y una parte anulada no anula la cuenta.
+- **Platos anulados** (el reporte contra robos) no lista las cuentas unidas a otra. Sus
+  platos no se anularon: pasaron a la otra cuenta.
 - Los demás reportes leen ventas y no cambian.
 
 ### 5.7 Permisos
@@ -199,6 +227,16 @@ En un pedido de mesa, **«Unir mesa»** deja escoger otra mesa de la misma sucur
 - Las mesas unidas no se sueltan al mover la cuenta de mesa.
 - Reabrir sigue siendo a mano. Anular una parte no reabre la cuenta sola.
 - El recibo de una parte no dice «parte 2 de 3».
+- Tras la revisión del constructor (2026-12-08):
+  - Una venta parcial solo entra si es la parte que se preparó en «Dividir». Así,
+    «Cobrar» la cuenta entera se sigue protegiendo como hoy.
+  - La cuadratura se mide en platos, y en pesos puede haber centavos de diferencia.
+  - La cuenta unida no sale en Platos anulados.
+  - Camareros y el reparto cuentan cuentas, no ventas.
+  - Anular el último plato que faltaba cierra la cuenta.
+  - Al revisar si hay existencias al agregar un plato, cuenta solo lo que falta por
+    cobrar.
+  - Al reabrir una cuenta, sus mesas unidas siguen libres.
 
 ## 7. Lo que queda al constructor
 
