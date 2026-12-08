@@ -7,8 +7,9 @@ import { supabase } from '@/lib/supabase/client';
 import { fetchAllByIds, fetchAllRows } from '@/lib/supabase/paginate';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { fechaDeNegocio, pedidoActivo } from '@/lib/restaurante';
+import { faltaAlgo } from '@/lib/restaurante-dividir';
 import {
-  PLATO_CON_PRECIO, defaultRestaurantSettings, rowToKitchenTicket, rowToOptionGroup, rowToProduct,
+  PEDIDO_CON_VENTAS, PLATO_CON_PRECIO, defaultRestaurantSettings, rowToKitchenTicket, rowToOptionGroup, rowToProduct,
   rowToRestaurantOrder, rowToRestaurantOrderItem, rowToRestaurantPlace, rowToRestaurantQrRequest, rowToRestaurantSettings,
   rowToRestaurantStaff, rowToRestaurantStation, rowToRestaurantZone,
 } from '@/lib/supabase/mappers';
@@ -87,7 +88,7 @@ export function usePedidos(branchId: string) {
     try {
       const filas = await fetchAllRows((d, h) => supabase
         .from('restaurant_orders')
-        .select('*, sales(id, created_at, cancelled_at)')
+        .select(PEDIDO_CON_VENTAS)
         .eq('branch_id', branchId)
         .or(`status.eq.open,and(status.eq.paid,business_date.gte.${desde})`)
         .order('business_date', { ascending: false })
@@ -116,10 +117,10 @@ export function usePedidos(branchId: string) {
       return;
     }
     setError(null);
-    // Un pedido cobrado cuya venta se anuló sigue a la vista aunque ya se haya
+    // Un pedido cobrado al que le falta algo por cobrar (venta o parte anulada) sigue a la vista aunque ya se haya
     // entregado todo: desde aquí se abre de nuevo para cobrarlo.
     const activos = todos.filter((o) =>
-      pedidoActivo(o, porPedido.get(o.id) ?? []) || (o.status === 'paid' && o.saleCancelled === true));
+      pedidoActivo(o, porPedido.get(o.id) ?? []) || (o.status === 'paid' && faltaAlgo(porPedido.get(o.id) ?? [], o.ventas)));
     const vivos = new Map<string, RestaurantOrderItem[]>();
     for (const o of activos) vivos.set(o.id, porPedido.get(o.id) ?? []);
     setOrders(activos);

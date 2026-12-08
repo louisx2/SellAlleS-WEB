@@ -1497,6 +1497,15 @@ export type RestaurantSettings = {
   qrEnabled: boolean;
 };
 
+/** Una venta de la cuenta (una parte cobrada). `lineas` solo viene si la consulta trae los platos. */
+export type RestaurantOrderSale = {
+  id: string;
+  createdAt: Date;
+  cancelled: boolean;
+  totals?: { subtotal: number; itbisAmount: number; propinaLegal: number; total: number };
+  lineas?: { itemId: string; quantity: number }[];
+};
+
 export type RestaurantOrder = {
   id: string;
   branchId: string;
@@ -1519,6 +1528,12 @@ export type RestaurantOrder = {
   /** El gerente quitó la propina de este pedido (con motivo). */
   tipWaived: boolean;
   tipWaivedReason?: string;
+  /** Las ventas de la cuenta, por fecha: una por parte cobrada (anuladas incluidas). */
+  ventas: RestaurantOrderSale[];
+  /** Otras mesas que lleva la cuenta además de `placeId`. */
+  joinedPlaceIds: string[];
+  /** Si la cuenta se juntó con otra, la que quedó. */
+  mergedInto: string | null;
 };
 
 export type RestaurantOrderItem = {

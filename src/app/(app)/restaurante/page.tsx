@@ -15,6 +15,7 @@ import { usePedidos, useRestauranteConfig, useSolicitudesQr } from '@/hooks/use-
 import { ORDER_TYPE_LABEL, ajustesDeLaCuenta } from '@/lib/restaurante';
 import { formatCurrency } from '@/lib/utils';
 import { totalesDelPedido } from '@/components/restaurante/cobrar';
+import { faltaAlgo, hayPartesCobradas } from '@/lib/restaurante-dividir';
 import { avisosPorMesa } from '@/lib/restaurante-qr';
 import { SolicitudesQr } from '@/components/restaurante/solicitudes-qr';
 import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
@@ -180,8 +181,10 @@ export default function RestaurantePedidosPage() {
                           )}
                           {o.status === 'open' ? (
                             <span className="text-xs text-muted-foreground">{total != null && formatCurrency(total)}</span>
-                          ) : o.saleCancelled ? (
-                            <span className="text-xs font-medium text-red-700">Venta anulada</span>
+                          ) : faltaAlgo(items, o.ventas) ? (
+                            <span className="text-xs font-medium text-red-700">
+                              {hayPartesCobradas(o.ventas) ? 'Parte anulada' : 'Venta anulada'}
+                            </span>
                           ) : (
                             <span className="text-xs font-medium text-blue-700">Cobrado</span>
                           )}

@@ -1,4 +1,4 @@
-import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest } from '@/lib/types';
+import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
 import { normalizeUnitCode, DEFAULT_UNIT_CODE } from '@/lib/units';
@@ -1323,11 +1323,27 @@ export const rowToRestaurantStaff = (r: any): RestaurantStaff => ({
 
 /** `sales` llega de un embed inverso (restaurant_orders → sales): la venta vigente
  *  es la más reciente que no esté anulada; si todas lo están, la última (anulada). */
+export const PEDIDO_CON_VENTAS =
+  '*, sales(id, created_at, cancelled_at, subtotal, itbis_amount, propina_legal, total, sale_items(restaurant_item_id, quantity))';
+
 export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
   const ventas: any[] = Array.isArray(r.sales) ? r.sales : r.sales ? [r.sales] : [];
   const orden = [...ventas].sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
   const vigente = [...orden].reverse().find((s) => !s.cancelled_at);
   const venta = vigente ?? orden[orden.length - 1];
+  const ventasMapeadas: RestaurantOrderSale[] = orden.map((s) => ({
+    id: s.id,
+    createdAt: new Date(s.created_at),
+    cancelled: !!s.cancelled_at,
+    totals: s.total != null ? {
+      subtotal: Number(s.subtotal), itbisAmount: Number(s.itbis_amount),
+      propinaLegal: Number(s.propina_legal ?? 0), total: Number(s.total),
+    } : undefined,
+    lineas: Array.isArray(s.sale_items)
+      ? s.sale_items.filter((i: any) => i.restaurant_item_id)
+        .map((i: any) => ({ itemId: i.restaurant_item_id as string, quantity: Number(i.quantity) }))
+      : undefined,
+  }));
   return {
     id: r.id,
     branchId: r.branch_id,
@@ -1351,6 +1367,9 @@ export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
     } : undefined,
     tipWaived: !!(r.tip_waived ?? false),
     tipWaivedReason: r.tip_waived_reason ?? undefined,
+    ventas: ventasMapeadas,
+    joinedPlaceIds: r.joined_place_ids ?? [],
+    mergedInto: r.merged_into ?? null,
   };
 };
 
