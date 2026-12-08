@@ -24,7 +24,7 @@ import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { ORDER_TYPE_LABEL, accionDePropina, ajustesDeLaCuenta, fechaDeNegocio } from '@/lib/restaurante';
 import {
   agregarPlato, anularPlato, cambiarCamarero, cancelarPedido, entregar, enviarACocina, moverPedido, ponerPropina,
-  quitarPropina, reabrirPedido,
+  quitarPropina, reabrirPedido, soltarMesa, unirMesa,
 } from '@/lib/restaurante-api';
 import {
   faltaAlgo, faltaPorPlato, hayPartesCobradas, pagadoPorPlato, sumaDeVentas, type LineaDeParte,
@@ -181,8 +181,10 @@ export default function PedidoClient() {
   // (lo retenido, o lo que quedó sin enviar).
   const puedeEnviar = puedeOperar && ((modo === 'at_end' && abierto) || cobrado);
 
+  const nombreMesa = (id: string) => config.places.find((p) => p.id === id)?.name ?? 'Mesa';
+  // Principal y después las unidas: «Mesa 3 + Mesa 4». Sin principal, solo las unidas.
   const lugar = order
-    ? (order.placeId && config.places.find((p) => p.id === order.placeId)?.name) || null
+    ? [...(order.placeId ? [order.placeId] : []), ...order.joinedPlaceIds].map(nombreMesa).join(' + ') || null
     : null;
   const camarero = order?.staffId ? config.staff.find((s) => s.id === order.staffId)?.name : undefined;
   const minutos = order ? Math.max(0, Math.floor((now - order.createdAt.getTime()) / 60_000)) : 0;
@@ -295,10 +297,45 @@ export default function PedidoClient() {
     setNuevaMesa(order.placeId ?? '');
     setOcupadas(new Set());
     setMoviendo(true);
+    setOcupadas(await mesasOcupadasDeOtras(order.branchId, order.id));
+  };
+  // Mesas con otra cuenta abierta, sea como principal o como unida.
+  const mesasOcupadasDeOtras = async (branchId: string, exceptoId: string) => {
     const { data } = await supabase
-      .from('restaurant_orders').select('id, place_id')
-      .eq('branch_id', order.branchId).eq('status', 'open').not('place_id', 'is', null);
-    setOcupadas(new Set((data ?? []).filter((r: any) => r.id !== order.id).map((r: any) => r.place_id as string)));
+      .from('restaurant_orders').select('id, place_id, joined_place_ids')
+      .eq('branch_id', branchId).eq('status', 'open');
+    const s = new Set<string>();
+    for (const r of (data ?? []) as any[]) {
+      if (r.id === exceptoId) continue;
+      if (r.place_id) s.add(r.place_id as string);
+      for (const j of (r.joined_place_ids ?? []) as string[]) s.add(j);
+    }
+    return s;
+  };
+
+  // Unir mesa: la mesa elegida pasa a ser parte de esta cuenta (si tenía cuenta, se pasan sus platos).
+  const [uniendo, setUniendo] = useState(false);
+  const [mesaAUnir, setMesaAUnir] = useState('');
+  const [ocupadasUnir, setOcupadasUnir] = useState<Set<string>>(new Set());
+  const abrirUnir = async () => {
+    if (!order) return;
+    setMesaAUnir('');
+    setOcupadasUnir(new Set());
+    setUniendo(true);
+    setOcupadasUnir(await mesasOcupadasDeOtras(order.branchId, order.id));
+  };
+  const confirmarUnir = async () => {
+    if (!order || !mesaAUnir) return;
+    const r = await correr(() => unirMesa(order.id, mesaAUnir), 'No se pudo unir la mesa');
+    if (!r) return;
+    setUniendo(false);
+    toast({ title: 'Mesa unida' });
+  };
+  const soltar = async (placeId: string) => {
+    if (!order) return;
+    const r = await correr(() => soltarMesa(order.id, placeId), 'No se pudo soltar la mesa');
+    if (!r) return;
+    toast({ title: 'Mesa suelta' });
   };
   const confirmarMover = async () => {
     if (!order) return;
@@ -395,6 +432,16 @@ export default function PedidoClient() {
           {order.placeId ? 'Mover de mesa' : 'Poner en mesa'}
         </Button>
       )}
+      {puedeOperar && abierto && order.placeId && !partes && (
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => void abrirUnir()}>
+          Unir mesa
+        </Button>
+      )}
+      {puedeOperar && abierto && order.joinedPlaceIds.map((id) => (
+        <Button key={id} variant="outline" size="sm" disabled={busy} onClick={() => void soltar(id)}>
+          Soltar {nombreMesa(id)}
+        </Button>
+      ))}
       {puedeOperar && abierto && (
         <Button
           variant="outline" size="sm" disabled={busy}
@@ -753,6 +800,33 @@ export default function PedidoClient() {
             >
               Mover
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Unir mesa */}
+      <Dialog open={uniendo} onOpenChange={(o) => !o && !busy && setUniendo(false)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Unir mesa</DialogTitle>
+            <DialogDescription>Pedido #{order.number}{lugar ? `, ahora en ${lugar}` : ''}.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="unir-mesa">Mesa</Label>
+            <select id="unir-mesa" className={SELECT_CLASS} value={mesaAUnir} onChange={(e) => setMesaAUnir(e.target.value)}>
+              <option value="" disabled>Elige la mesa…</option>
+              {config.places
+                .filter((p) => p.isActive && p.id !== order.placeId && !order.joinedPlaceIds.includes(p.id))
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}{ocupadasUnir.has(p.id) ? ' (tiene cuenta: se pasan sus platos)' : ''}
+                  </option>
+                ))}
+            </select>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => setUniendo(false)}>Cerrar</Button>
+            <Button disabled={busy || !mesaAUnir} onClick={() => void confirmarUnir()}>Unir</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

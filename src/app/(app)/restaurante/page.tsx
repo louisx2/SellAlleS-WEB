@@ -58,7 +58,8 @@ export default function RestaurantePedidosPage() {
     [config.staff, appUser],
   );
   const ocupadas = useMemo(
-    () => new Set(orders.filter((o) => o.status === 'open' && o.placeId).map((o) => o.placeId!)),
+    () => new Set(orders.filter((o) => o.status === 'open')
+      .flatMap((o) => [...(o.placeId ? [o.placeId] : []), ...o.joinedPlaceIds])),
     [orders],
   );
   // Al aceptar un pedido del QR que abre la cuenta se pregunta quién atiende la mesa, solo

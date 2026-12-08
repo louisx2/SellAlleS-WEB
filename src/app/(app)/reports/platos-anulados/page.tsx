@@ -89,6 +89,7 @@ export default function PlatosAnuladosReportPage() {
             .from('restaurant_orders')
             .select('id, number, business_date, customer_name, cancelled_at, cancelled_by, cancel_reason')
             .eq('status', 'cancelled')
+            .is('merged_into', null)
             .gte('cancelled_at', desdeIso)
             .lte('cancelled_at', hastaIso)
             .order('cancelled_at', { ascending: false })
