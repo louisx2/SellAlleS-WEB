@@ -7,6 +7,7 @@ import {
   fechaDeNegocio, precioDelPlato, nombreDelPlato, validarEleccion, estacionesDelPlato,
   colorDelTiempo, pedidoActivo, estadoDeLaMesa, ORDER_TYPE_LABEL, ITEM_STATUS_LABEL,
   propinaAplica, ajustesDeLaCuenta, accionDePropina, propinaAGuardar,
+  nombreBaseDelPlato, lineasDelTicket,
 } from '../../src/lib/restaurante.ts';
 import { propinaSinDesglosar, totalesDeCobro } from '../../src/lib/totales-venta.ts';
 
@@ -161,6 +162,7 @@ test('el módulo Restaurante nace apagado y manda sus rutas', () => {
   assert.equal(moduleForRoute('/reports/camareros'), 'restaurant');
   assert.equal(moduleForRoute('/reports/platos-anulados'), 'restaurant');
   assert.equal(moduleForRoute('/reports/propina-legal'), 'restaurant');
+  assert.equal(moduleForRoute('/reports/cocina'), 'restaurant');
   assert.equal(moduleForRoute('/reports/sales-summary'), 'reports');
 });
 
@@ -284,4 +286,30 @@ test('turnosDePedidos: los de hoy, y los de ayer solo si su hora fue hace menos 
   const antes = turnosDePedidos(deAyer, items, '2026-12-06', new Date('2026-12-07T03:55:00Z'));
   assert.deepEqual(antes.listos.map((t) => t.orderId), ['ayer-listo-1h', 'ayer-listo-4h']);
   assert.deepEqual(antes.preparando.map((t) => t.orderId), ['ayer-cocina-4h', 'ayer-cocina-1h']);
+});
+
+test('nombreBaseDelPlato quita las opciones del nombre', () => {
+  assert.equal(nombreBaseDelPlato('Plato del día (Moro, Res)', [{ name: 'Moro' }, { name: 'Res' }]), 'Plato del día');
+  assert.equal(nombreBaseDelPlato('Refresco', []), 'Refresco');
+  assert.equal(nombreBaseDelPlato('Pollo (asado)', [{ name: 'Moro' }]), 'Pollo (asado)');
+});
+test('lineasDelTicket no repite opciones y dice de qué plato es una parte suelta', () => {
+  const item = { name: 'Plato del día (Moro, Chivo)', options: [{ name: 'Moro' }, { name: 'Chivo' }] };
+  assert.deepEqual(lineasDelTicket(['Plato del día', 'Moro'], item), { lineas: ['Plato del día', 'Moro'], de: null, aparte: ['Chivo'] });
+  assert.deepEqual(lineasDelTicket(['Chivo'], item), { lineas: ['Chivo'], de: 'Plato del día', aparte: [] });
+  assert.deepEqual(lineasDelTicket(['Refresco'], { name: 'Refresco', options: [] }), { lineas: ['Refresco'], de: null, aparte: [] });
+});
+test('lineasDelTicket: el ticket principal dice qué opciones van aparte, en su orden', () => {
+  const item = {
+    name: 'Plato del día (Moro, Chivo, Habichuela, Tostones)',
+    options: [{ name: 'Moro' }, { name: 'Chivo' }, { name: 'Habichuela' }, { name: 'Tostones' }],
+  };
+  // Chivo va a Parrilla y Tostones a Freidora; el resto, con el plato.
+  assert.deepEqual(lineasDelTicket(['Plato del día', 'Moro', 'Habichuela'], item), {
+    lineas: ['Plato del día', 'Moro', 'Habichuela'], de: null, aparte: ['Chivo', 'Tostones'],
+  });
+  // Todo en la misma estación: nada aparte.
+  assert.deepEqual(lineasDelTicket(['Plato del día', 'Moro', 'Chivo', 'Habichuela', 'Tostones'], item).aparte, []);
+  // El ticket de otra estación no lleva «Aparte»: ya dice de qué plato es.
+  assert.deepEqual(lineasDelTicket(['Chivo'], item), { lineas: ['Chivo'], de: 'Plato del día', aparte: [] });
 });

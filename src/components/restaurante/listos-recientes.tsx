@@ -2,6 +2,7 @@
 
 import { Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { lineasDelTicket } from '@/lib/restaurante';
 import type { TicketDeCocina } from '@/hooks/use-restaurante';
 
 /** Columna con lo que se marcó listo en los últimos minutos, con «Deshacer». */
@@ -23,11 +24,14 @@ export function ListosRecientes({
         )}
         {tickets.map((t) => {
           const min = t.readyAt ? Math.max(0, Math.floor((ahora - t.readyAt.getTime()) / 60000)) : 0;
+          // Una parte suelta dice de qué plato es: «Chivo — Plato del día».
+          const { lineas, de } = lineasDelTicket(t.parts, t.item);
+          const plato = lineas[0] ? (de ? `${lineas[0]} — ${de}` : lineas[0]) : t.item.name;
           return (
             <div key={t.id} className="flex items-center justify-between gap-2 rounded-lg border bg-muted/40 px-2 py-2">
               <div className="min-w-0">
                 <div className="truncate font-semibold">#{t.order.number} · {lugarDe(t)}</div>
-                <div className="truncate text-sm text-muted-foreground">{t.parts[0] ?? t.item.name}</div>
+                <div className="truncate text-sm text-muted-foreground">{plato}</div>
                 <div className="text-xs text-muted-foreground">hace {min} min</div>
               </div>
               {puedeDeshacer && (
