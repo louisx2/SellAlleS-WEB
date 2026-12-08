@@ -22,9 +22,10 @@
 -- cuándo ve el cliente sus solicitudes (la medianoche de hoy o hace 12 horas, lo que sea antes).
 -- R* = reporte de cocina (entrega 4A, migración 20261207220000; va en el begin después de la
 -- 20261207200000), con datos propios en días fijos de junio de 2026: R1 tiempos por estación
--- (solo tickets listos, atrasados), R2 la hora de RD, R3 más vendidos y opciones (venta
--- anulada y cobrada otra vez), R4 por mesa, R5 filtros (sucursal, día sin datos, la RLS del
--- cajero) y R6 permisos (anon, otra empresa).
+-- (solo tickets listos, platos por cantidad, atrasados con el umbral de la sucursal) y el
+-- resumen (un plato de dos estaciones una vez), R2 la hora de RD, R3 más vendidos y opciones
+-- (venta anulada y cobrada otra vez), R4 por mesa, R5 filtros (sucursal en cada fila, día
+-- sin datos, la RLS del cajero) y R6 permisos (anon, otra empresa).
 --
 -- Usa dos empresas de prueba propias (…f1XX y …f2XX) y usuarios de prueba que nacen
 -- aquí mismo (auth.users → profiles), no la demo ni usuarios reales:
@@ -2556,8 +2557,10 @@ end $$;
 -- Datos de los R*, como dueño de las tablas y en días fijos de junio de 2026 (ningún otro
 -- caso tiene nada en esas fechas); cada caso pide el día de RD que le toca. El admin va en
 -- los claims solo para que el trigger de inventario sepa la empresa (el Refresco descuenta).
+-- …f1b1 pone la tarjeta en rojo a los 10 min (no a los 20 del default) para todos los R*.
 --   15-jun (R1) …f1b1: tickets de Cocina de 5, 10 y 25 min y uno sin listo; el plato de
---     5 min lleva Chivo, que va a Parrilla (8 min): dos tickets de un plato.
+--     5 min es 2× y lleva Chivo, que va a Parrilla (enviado 2 min después, 6 min): dos
+--     tickets de un plato, que va del primer envío (12:10) al último listo (12:18).
 --   16-jun (R2) …f1b1: un ticket enviado a las 11:30 p. m. de RD (03:30 UTC del 17).
 --   18-jun (R3) …f1b1: el pedido #1 con una venta anulada y otra viva (Plato del día con
 --     Moro y Res a 350 × 1; con Moro y Chivo a 400 × 2, en Cocina y Parrilla; Refresco a
@@ -2568,9 +2571,12 @@ end $$;
 --     Por mesa no las mira.
 --   22-jun (R5) …f1b1: un Refresco de 6 min en Cocina, cobrado. …f1b2 (sin estaciones ni
 --     configuración: el umbral es el de la columna, 20): un Sancocho R de 20 min sin
---     estación, cobrado.
+--     estación, cobrado. Cada sucursal cobra además un Plato del día (sin ticket).
 select set_config('request.jwt.claims', '', true);
 select pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+
+update restaurant_settings set warn_minutes = 5, late_minutes = 10
+ where branch_id = '00000000-0000-0000-0000-00000000f1b1';
 
 -- Una opción como la guarda restaurante_agregar_plato en restaurant_order_items.options.
 create function pg_temp.opcion(p_id uuid, p_grupo text, p_nombre text, p_delta numeric, p_estacion uuid default null)
@@ -2611,7 +2617,7 @@ insert into restaurant_order_items (id, company_id, order_id, branch_id, product
                                     status, created_at, sent_at, ready_at, delivered_at, cancelled_at) values
   -- R1
   ('00000000-0000-0000-0000-00000000f8b1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f801',
-   '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f101', 'Plato del día (Moro, Chivo)', 1, 350,
+   '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f101', 'Plato del día (Moro, Chivo)', 2, 350,
    jsonb_build_array(pg_temp.opcion('00000000-0000-0000-0000-00000000f183', 'Arroz', 'Moro', 0),
                      pg_temp.opcion('00000000-0000-0000-0000-00000000f181', 'Carne', 'Chivo', 50, '00000000-0000-0000-0000-00000000f152')),
    'ready', '2026-06-15 12:05-04', '2026-06-15 12:10-04', '2026-06-15 12:18-04', null, null),
@@ -2677,16 +2683,23 @@ insert into restaurant_order_items (id, company_id, order_id, branch_id, product
    'delivered', '2026-06-22 12:00-04', '2026-06-22 12:00-04', '2026-06-22 12:06-04', '2026-06-22 12:08-04', null),
   ('00000000-0000-0000-0000-00000000f8e7', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f80a',
    '00000000-0000-0000-0000-00000000f1b2', '00000000-0000-0000-0000-00000000f8f1', 'Sancocho R', 1, 400, '[]'::jsonb,
-   'delivered', '2026-06-22 12:00-04', '2026-06-22 12:00-04', '2026-06-22 12:20-04', '2026-06-22 12:22-04', null);
+   'delivered', '2026-06-22 12:00-04', '2026-06-22 12:00-04', '2026-06-22 12:20-04', '2026-06-22 12:22-04', null),
+  ('00000000-0000-0000-0000-00000000f8e8', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f809',
+   '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f101', 'Plato del día', 1, 300, '[]'::jsonb,
+   'delivered', '2026-06-22 12:00-04', null, null, '2026-06-22 12:08-04', null),
+  ('00000000-0000-0000-0000-00000000f8e9', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f80a',
+   '00000000-0000-0000-0000-00000000f1b2', '00000000-0000-0000-0000-00000000f101', 'Plato del día', 1, 300, '[]'::jsonb,
+   'delivered', '2026-06-22 12:00-04', null, null, '2026-06-22 12:04-04', null);
 
 insert into restaurant_kitchen_tickets (id, company_id, item_id, order_id, branch_id, station_id, parts, status, sent_at, ready_at) values
-  -- R1: Cocina 5, 10, 25 y uno sin listo; Parrilla 8 (el mismo plato que el de 5).
+  -- R1: Cocina 5 (el plato 2×), 10, 25 y uno sin listo; Parrilla 6 (el mismo plato 2×,
+  --     enviado a las 12:12 y listo a las 12:18).
   ('00000000-0000-0000-0000-00000000f8c1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f8b1',
    '00000000-0000-0000-0000-00000000f801', '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f151',
    '{Plato del día,Moro}', 'ready', '2026-06-15 12:10-04', '2026-06-15 12:15-04'),
   ('00000000-0000-0000-0000-00000000f8c2', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f8b1',
    '00000000-0000-0000-0000-00000000f801', '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f152',
-   '{Chivo}', 'ready', '2026-06-15 12:10-04', '2026-06-15 12:18-04'),
+   '{Chivo}', 'ready', '2026-06-15 12:12-04', '2026-06-15 12:18-04'),
   ('00000000-0000-0000-0000-00000000f8c3', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f8b2',
    '00000000-0000-0000-0000-00000000f801', '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f151',
    '{Plato del día,Moro,Pollo}', 'ready', '2026-06-15 12:40-04', '2026-06-15 12:50-04'),
@@ -2767,7 +2780,9 @@ select v.sale_id, '00000000-0000-0000-0000-00000000f1a0', it.product_id, it.name
                ('00000000-0000-0000-0000-00000000f8d2', '00000000-0000-0000-0000-00000000f8b8'),
                ('00000000-0000-0000-0000-00000000f8d3', '00000000-0000-0000-0000-00000000f8b9'),
                ('00000000-0000-0000-0000-00000000f8d9', '00000000-0000-0000-0000-00000000f8e6'),
-               ('00000000-0000-0000-0000-00000000f8da', '00000000-0000-0000-0000-00000000f8e7')) v(sale_id, item_id)
+               ('00000000-0000-0000-0000-00000000f8d9', '00000000-0000-0000-0000-00000000f8e8'),
+               ('00000000-0000-0000-0000-00000000f8da', '00000000-0000-0000-0000-00000000f8e7'),
+               ('00000000-0000-0000-0000-00000000f8da', '00000000-0000-0000-0000-00000000f8e9')) v(sale_id, item_id)
   join restaurant_order_items it on it.id = v.item_id
   join products p on p.id = it.product_id;
 select set_config('request.jwt.claims', '', true);
@@ -2779,28 +2794,36 @@ begin
                                     (p_dia + 1)::timestamp at time zone 'America/Santo_Domingo' - interval '1 millisecond');
 end $$;
 
--- R1. Tiempos por estación (15-jun): Cocina cuenta sus tres tickets listos (5, 10 y 25 min:
---     promedio 13.3, el más lento 25 y uno atrasado con el umbral de 20) y no el que sigue
---     en cocina, ni como 0 min; Parrilla, el suyo de 8 (el plato con Chivo cuenta en las
---     dos). Por hora: las 12 con tres tickets y las 13 con uno.
+-- R1. Tiempos por estación (15-jun), con el umbral de …f1b1 en 10: Cocina cuenta los platos
+--     de sus tres tickets listos (5 min el 2×, 10 y 25: 4 platos, promedio pesado por
+--     cantidad (5×2 + 10 + 25) / 4 = 11.3, el más lento 25 y 2 atrasados, el de 10 y el de
+--     25) y no el que sigue en cocina, ni como 0 min; Parrilla, el 2× de 6 min (el plato con
+--     Chivo cuenta en las dos). Por hora: las 12 con 5 platos ((5×2 + 6×2 + 10) / 5 = 6.4)
+--     y las 13 con 1. El resumen cuenta el plato 2× una vez, del primer envío (12:10) al
+--     último listo (12:18): 8 min; 4 platos, (8×2 + 10 + 25) / 4 = 12.8 y 2 atrasados.
+--     Todas las filas traen su sucursal.
 do $$
 declare
   v jsonb;
 begin
   begin
-    perform pg_temp.igual((select late_minutes from restaurant_settings where branch_id = '00000000-0000-0000-0000-00000000f1b1'), 20, 'umbral de …f1b1');
+    perform pg_temp.igual((select late_minutes from restaurant_settings where branch_id = '00000000-0000-0000-0000-00000000f1b1'), 10, 'umbral de …f1b1');
     set local role authenticated;
     perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
     v := pg_temp.reporte(null, '2026-06-15');
     reset role;
     perform pg_temp.igual(v -> 'estaciones', '[
-      {"stationId": "00000000-0000-0000-0000-00000000f151", "nombre": "Cocina", "platos": 3, "promedioMin": 13.3, "maxMin": 25, "atrasados": 1},
-      {"stationId": "00000000-0000-0000-0000-00000000f152", "nombre": "Parrilla", "platos": 1, "promedioMin": 8, "maxMin": 8, "atrasados": 0}
+      {"stationId": "00000000-0000-0000-0000-00000000f151", "nombre": "Cocina", "sucursal": "Principal",
+       "platos": 4, "promedioMin": 11.3, "maxMin": 25, "atrasados": 2},
+      {"stationId": "00000000-0000-0000-0000-00000000f152", "nombre": "Parrilla", "sucursal": "Principal",
+       "platos": 2, "promedioMin": 6, "maxMin": 6, "atrasados": 0}
     ]'::jsonb, 'estaciones');
     perform pg_temp.igual(v -> 'horas', '[
-      {"hora": 12, "platos": 3, "promedioMin": 7.7},
+      {"hora": 12, "platos": 5, "promedioMin": 6.4},
       {"hora": 13, "platos": 1, "promedioMin": 25}
     ]'::jsonb, 'por hora');
+    perform pg_temp.igual(v -> 'resumen', '{"platos": 4, "promedioMin": 12.8, "atrasados": 2}'::jsonb,
+                          'resumen: el plato de dos estaciones una vez');
     insert into rst_resultado values ('R1 tiempos por estación', null);
   exception when others then
     insert into rst_resultado values ('R1 tiempos por estación', sqlerrm);
@@ -2808,7 +2831,8 @@ begin
 end $$;
 
 -- R2. La hora es la de RD: el ticket enviado a las 11:30 p. m. del 16-jun (03:30 UTC del
---     17) entra en el día 16 y sale en la hora 23, no en la 3.
+--     17) entra en el día 16 y sale en la hora 23, no en la 3. Sus 12 min pasan del umbral
+--     de 10: atrasado.
 do $$
 declare
   v jsonb;
@@ -2822,8 +2846,10 @@ begin
     reset role;
     perform pg_temp.igual(v -> 'horas', '[{"hora": 23, "platos": 1, "promedioMin": 12}]'::jsonb, 'hora de RD');
     perform pg_temp.igual(v -> 'estaciones', '[
-      {"stationId": "00000000-0000-0000-0000-00000000f151", "nombre": "Cocina", "platos": 1, "promedioMin": 12, "maxMin": 12, "atrasados": 0}
+      {"stationId": "00000000-0000-0000-0000-00000000f151", "nombre": "Cocina", "sucursal": "Principal",
+       "platos": 1, "promedioMin": 12, "maxMin": 12, "atrasados": 1}
     ]'::jsonb, 'en Cocina');
+    perform pg_temp.igual(v -> 'resumen', '{"platos": 1, "promedioMin": 12, "atrasados": 1}'::jsonb, 'resumen');
     insert into rst_resultado values ('R2 hora de RD', null);
   exception when others then
     insert into rst_resultado values ('R2 hora de RD', sqlerrm);
@@ -2832,9 +2858,10 @@ end $$;
 
 -- R3. Más vendidos y opciones (18-jun): el pedido anulado y cobrado otra vez cuenta una
 --     vez (la venta viva) y el que solo tiene su venta anulada no cuenta. «Vendido» es el
---     precio de la línea (no el del producto) por la cantidad. El plato con Chivo tiene
---     dos tickets (Cocina y Parrilla) y cuenta una sola vez. Las cuentas de mostrador no
---     salen por mesa.
+--     precio de la línea (no el del producto) por la cantidad. El plato con Chivo (2×)
+--     tiene dos tickets (Cocina y Parrilla) y cuenta una sola vez en Más vendidos y en el
+--     resumen (15 min el de Res y 20 el de Chivo: (15 + 20×2) / 3 = 18.3); en Tiempos
+--     cuenta en cada estación con sus 2 platos. Las cuentas de mostrador no salen por mesa.
 do $$
 declare
   v jsonb;
@@ -2847,17 +2874,18 @@ begin
     v := pg_temp.reporte(null, '2026-06-18');
     reset role;
     perform pg_temp.igual(v -> 'platos', '[
-      {"productId": "00000000-0000-0000-0000-00000000f101", "nombre": "Plato del día", "cantidad": 3, "vendido": 1150},
-      {"productId": "00000000-0000-0000-0000-00000000f102", "nombre": "Refresco", "cantidad": 2, "vendido": 120}
+      {"productId": "00000000-0000-0000-0000-00000000f101", "nombre": "Plato del día", "sucursal": "Principal", "cantidad": 3, "vendido": 1150},
+      {"productId": "00000000-0000-0000-0000-00000000f102", "nombre": "Refresco", "sucursal": "Principal", "cantidad": 2, "vendido": 120}
     ]'::jsonb, 'más vendidos');
     perform pg_temp.igual(v -> 'opciones', '[
       {"grupo": "Arroz", "nombre": "Moro", "cantidad": 3, "extra": 0},
       {"grupo": "Carne", "nombre": "Chivo", "cantidad": 2, "extra": 200},
       {"grupo": "Carne", "nombre": "Res", "cantidad": 1, "extra": 50}
     ]'::jsonb, 'opciones');
-    perform pg_temp.igual((select array_agg((e ->> 'nombre') || ' ' || (e ->> 'platos') order by n)
-                             from jsonb_array_elements(v -> 'estaciones') with ordinality x(e, n)),
-                          array['Cocina 2', 'Parrilla 1'], 'tickets por estación');
+    perform pg_temp.igual((select jsonb_object_agg(e ->> 'nombre', e -> 'platos') from jsonb_array_elements(v -> 'estaciones') e),
+                          '{"Cocina": 3, "Parrilla": 2}'::jsonb, 'platos por estación');
+    perform pg_temp.igual(v -> 'resumen', '{"platos": 3, "promedioMin": 18.3, "atrasados": 3}'::jsonb,
+                          'resumen: el plato con Chivo una vez');
     perform pg_temp.igual(v -> 'mesas', '[]'::jsonb, 'sin mesas');
     insert into rst_resultado values ('R3 más vendidos y opciones', null);
   exception when others then
@@ -2879,9 +2907,9 @@ begin
     v := pg_temp.reporte(null, '2026-06-20');
     reset role;
     perform pg_temp.igual(v -> 'mesas', '[
-      {"placeId": "00000000-0000-0000-0000-00000000f8a1", "nombre": "Barra R", "zona": null,
+      {"placeId": "00000000-0000-0000-0000-00000000f8a1", "nombre": "Barra R", "zona": null, "sucursal": "Principal",
        "cuentas": 1, "platos": 3, "vendido": 1050, "minutosPromedio": 20},
-      {"placeId": "00000000-0000-0000-0000-00000000f141", "nombre": "Mesa 1", "zona": "Terraza",
+      {"placeId": "00000000-0000-0000-0000-00000000f141", "nombre": "Mesa 1", "zona": "Terraza", "sucursal": "Principal",
        "cuentas": 2, "platos": 3, "vendido": 1000, "minutosPromedio": 40}
     ]'::jsonb, 'por mesa');
     insert into rst_resultado values ('R4 por mesa', null);
@@ -2891,12 +2919,15 @@ begin
 end $$;
 
 -- R5. Filtros (22-jun): el admin ve las dos sucursales (…f1b2 sin estación y con el umbral
---     de la columna: 20 min es atrasado); con p_branch_id solo esa. El cajero de …f1b1 ve
---     solo lo suyo (RLS), y con …f1b2 nada. Otra sucursal en el día del R1 y un día sin
---     datos dan los cinco arreglos vacíos.
+--     de la columna: 20 min es atrasado; …f1b1 con el suyo de 10: 6 min no lo es), cada
+--     fila con su sucursal, y el Plato del día de cada sucursal en su propia fila; con
+--     p_branch_id solo esa. El cajero de …f1b1 ve solo lo suyo (RLS), y con …f1b2 nada.
+--     Otra sucursal en el día del R1 y un día sin datos dan los cinco arreglos vacíos y
+--     el resumen en ceros.
 do $$
 declare
-  v_vacio jsonb := '{"estaciones": [], "horas": [], "platos": [], "opciones": [], "mesas": []}';
+  v_vacio jsonb := '{"estaciones": [], "horas": [], "resumen": {"platos": 0, "promedioMin": 0, "atrasados": 0},
+                     "platos": [], "opciones": [], "mesas": []}';
   v jsonb;
   v_b2 jsonb;
   v_cajero jsonb;
@@ -2919,23 +2950,34 @@ begin
     reset role;
 
     perform pg_temp.igual(v -> 'estaciones', '[
-      {"stationId": "00000000-0000-0000-0000-00000000f151", "nombre": "Cocina", "platos": 1, "promedioMin": 6, "maxMin": 6, "atrasados": 0},
-      {"stationId": null, "nombre": "Sin estación", "platos": 1, "promedioMin": 20, "maxMin": 20, "atrasados": 1}
+      {"stationId": "00000000-0000-0000-0000-00000000f151", "nombre": "Cocina", "sucursal": "Principal",
+       "platos": 1, "promedioMin": 6, "maxMin": 6, "atrasados": 0},
+      {"stationId": null, "nombre": "Sin estación", "sucursal": "Segunda",
+       "platos": 1, "promedioMin": 20, "maxMin": 20, "atrasados": 1}
     ]'::jsonb, 'el admin: las dos sucursales');
+    perform pg_temp.igual(v -> 'resumen', '{"platos": 2, "promedioMin": 13, "atrasados": 1}'::jsonb,
+                          'el admin: resumen con el umbral de cada sucursal');
     perform pg_temp.igual(v -> 'platos', '[
-      {"productId": "00000000-0000-0000-0000-00000000f8f1", "nombre": "Sancocho R", "cantidad": 1, "vendido": 400},
-      {"productId": "00000000-0000-0000-0000-00000000f102", "nombre": "Refresco", "cantidad": 1, "vendido": 60}
-    ]'::jsonb, 'el admin: lo vendido en las dos');
+      {"productId": "00000000-0000-0000-0000-00000000f8f1", "nombre": "Sancocho R", "sucursal": "Segunda", "cantidad": 1, "vendido": 400},
+      {"productId": "00000000-0000-0000-0000-00000000f101", "nombre": "Plato del día", "sucursal": "Principal", "cantidad": 1, "vendido": 300},
+      {"productId": "00000000-0000-0000-0000-00000000f101", "nombre": "Plato del día", "sucursal": "Segunda", "cantidad": 1, "vendido": 300},
+      {"productId": "00000000-0000-0000-0000-00000000f102", "nombre": "Refresco", "sucursal": "Principal", "cantidad": 1, "vendido": 60}
+    ]'::jsonb, 'el admin: lo vendido en las dos, por sucursal');
     perform pg_temp.igual(v_b2 -> 'estaciones', '[
-      {"stationId": null, "nombre": "Sin estación", "platos": 1, "promedioMin": 20, "maxMin": 20, "atrasados": 1}
+      {"stationId": null, "nombre": "Sin estación", "sucursal": "Segunda", "platos": 1, "promedioMin": 20, "maxMin": 20, "atrasados": 1}
     ]'::jsonb, 'solo …f1b2');
     perform pg_temp.igual(v_b2 -> 'platos', '[
-      {"productId": "00000000-0000-0000-0000-00000000f8f1", "nombre": "Sancocho R", "cantidad": 1, "vendido": 400}
+      {"productId": "00000000-0000-0000-0000-00000000f8f1", "nombre": "Sancocho R", "sucursal": "Segunda", "cantidad": 1, "vendido": 400},
+      {"productId": "00000000-0000-0000-0000-00000000f101", "nombre": "Plato del día", "sucursal": "Segunda", "cantidad": 1, "vendido": 300}
     ]'::jsonb, 'lo vendido en …f1b2');
     perform pg_temp.igual(v_cajero, '{"estaciones": [
-      {"stationId": "00000000-0000-0000-0000-00000000f151", "nombre": "Cocina", "platos": 1, "promedioMin": 6, "maxMin": 6, "atrasados": 0}],
+      {"stationId": "00000000-0000-0000-0000-00000000f151", "nombre": "Cocina", "sucursal": "Principal",
+       "platos": 1, "promedioMin": 6, "maxMin": 6, "atrasados": 0}],
       "horas": [{"hora": 12, "platos": 1, "promedioMin": 6}],
-      "platos": [{"productId": "00000000-0000-0000-0000-00000000f102", "nombre": "Refresco", "cantidad": 1, "vendido": 60}],
+      "resumen": {"platos": 1, "promedioMin": 6, "atrasados": 0},
+      "platos": [
+        {"productId": "00000000-0000-0000-0000-00000000f101", "nombre": "Plato del día", "sucursal": "Principal", "cantidad": 1, "vendido": 300},
+        {"productId": "00000000-0000-0000-0000-00000000f102", "nombre": "Refresco", "sucursal": "Principal", "cantidad": 1, "vendido": 60}],
       "opciones": [], "mesas": []}'::jsonb, 'el cajero: solo …f1b1');
     perform pg_temp.igual(v_cajero_b2, v_vacio, 'el cajero con …f1b2');
     perform pg_temp.igual(v_otra, v_vacio, 'otra sucursal');
@@ -2951,7 +2993,8 @@ end $$;
 --     …f1b1.
 do $$
 declare
-  v_vacio jsonb := '{"estaciones": [], "horas": [], "platos": [], "opciones": [], "mesas": []}';
+  v_vacio jsonb := '{"estaciones": [], "horas": [], "resumen": {"platos": 0, "promedioMin": 0, "atrasados": 0},
+                     "platos": [], "opciones": [], "mesas": []}';
   v_todo jsonb;
   v_b1 jsonb;
 begin
@@ -2963,7 +3006,7 @@ begin
     perform pg_temp.igual((select prosecdef from pg_proc where oid = 'public.restaurante_reporte_cocina(uuid,timestamptz,timestamptz)'::regprocedure),
                           false, 'security invoker');
     set local role anon;
-    perform pg_temp.debe_fallar($q$select restaurante_reporte_cocina(null, '2026-06-01', '2026-07-01')$q$, '%permission denied%');
+    perform pg_temp.debe_fallar($q$select restaurante_reporte_cocina(null, '2026-06-01', '2026-07-01')$q$, '%permission denied for function%');
     reset role;
 
     set local role authenticated;
