@@ -26,6 +26,13 @@
 -- resumen (un plato de dos estaciones una vez), R2 la hora de RD, R3 más vendidos y opciones
 -- (venta anulada y cobrada otra vez), R4 por mesa, R5 filtros (sucursal en cada fila, día
 -- sin datos, la RLS del cajero) y R6 permisos (anon, otra empresa).
+-- S* = dividir la cuenta, cobrar por partes (entrega 4B, migración 20261208100000; va en el
+-- begin después de la 20261207220000), con cuentas de mostrador en «cobrar al final»: S1 por
+-- plato en dos partes, S2 protecciones (carrito viejo, venta que no es la parte preparada,
+-- lo que preparar no acepta, «cobrar al pedir», otro cajero cobra todo, un plato de la parte
+-- anulado), S3 partes casi iguales (0.33 + 0.33 + 0.34), S4 anular una parte y reabrir, S5
+-- anular un plato y cancelar con una parte cobrada, S6 existencias (de las cuentas abiertas
+-- cuenta solo lo que falta por cobrar) y S7 permisos.
 --
 -- Usa dos empresas de prueba propias (…f1XX y …f2XX) y usuarios de prueba que nacen
 -- aquí mismo (auth.users → profiles), no la demo ni usuarios reales:
@@ -3022,13 +3029,432 @@ begin
   end;
 end $$;
 
+-- =============================================================================
+-- S*. Dividir la cuenta: cobrar por partes (entrega 4B, migración 20261208100000).
+-- =============================================================================
+
+-- …f1b1 cobra al final, con la comisión del camarero (Juan, 5 %) y sin el 10 %, y así
+-- se queda (S2 pasa un momento a «cobrar al pedir» y lo devuelve). El Refresco entra al
+-- menú de …f1b1 para pedirlo por RPC. Las cuentas son de mostrador, del cajero con Juan,
+-- y las ventas como las de los C* (sin ITBIS). Cada caso deja sus cuentas cobradas o
+-- canceladas.
+select set_config('request.jwt.claims', '', true);
+update restaurant_settings set charge_mode = 'at_end', waiter_commission = true, tip_enabled = false
+ where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+insert into restaurant_menu_items (company_id, branch_id, product_id) values
+  ('00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f102');
+
+-- Una cuenta de mostrador del cajero con Juan, y sus platos: el Plato del día con Moro
+-- y Pollo (300) y el Refresco (60).
+create function pg_temp.cuenta() returns restaurant_orders
+language sql as $$
+  select restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'counter', null, null, null,
+                                  '00000000-0000-0000-0000-00000000f161')
+$$;
+create function pg_temp.plato(p_order uuid, p_qty numeric) returns restaurant_order_items
+language sql as $$
+  select restaurante_agregar_plato(p_order, '00000000-0000-0000-0000-00000000f101', p_qty,
+    array['00000000-0000-0000-0000-00000000f183', '00000000-0000-0000-0000-00000000f182']::uuid[], null, false)
+$$;
+create function pg_temp.refresco_en(p_order uuid, p_qty numeric) returns restaurant_order_items
+language sql as $$
+  select restaurante_agregar_plato(p_order, '00000000-0000-0000-0000-00000000f102', p_qty, '{}'::uuid[], null, false)
+$$;
+
+-- Una línea de una parte, como la manda «Dividir» ([{item_id, quantity}]); se juntan con ||.
+create function pg_temp.parte(p_item uuid, p_qty numeric) returns jsonb
+language sql as $$
+  select jsonb_build_array(jsonb_build_object('item_id', p_item, 'quantity', p_qty))
+$$;
+
+-- Las líneas de la venta de una parte, como las arma «Cobrar esta parte»: como
+-- pg_temp.lineas, pero solo los platos de la parte y con su cantidad. Un plato que ya
+-- no existe (uno pendiente se borra al anularlo) no sale.
+create function pg_temp.lineas_parte(p_parte jsonb) returns jsonb
+language sql as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'product_id', it.product_id, 'product_name', it.name, 'quantity', (e ->> 'quantity')::numeric,
+           'price', p.price, 'custom_price', it.unit_price, 'itbis', false, 'unit', 'und',
+           'restaurant_item_id', it.id) order by it.created_at, it.id), '[]'::jsonb)
+    from jsonb_array_elements(p_parte) e
+    join restaurant_order_items it on it.id = (e ->> 'item_id')::uuid
+    join products p on p.id = it.product_id
+$$;
+
+-- S1. Por plato en dos partes: de un Plato ×2 y un Refresco, la primera parte (un
+--     plato) se prepara y se cobra (300): la cuenta sigue abierta, sin parte en cobro,
+--     sin % ni hora de cobro. La segunda, con lo que falta y sin preparar, la cierra con
+--     el % del camarero. Las dos ventas vivas suman la cuenta (660).
+do $$
+declare
+  v_o  restaurant_orders;
+  v_x  restaurant_order_items;
+  v_y  restaurant_order_items;
+  v_s  sales;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 2);
+    v_y := pg_temp.refresco_en(v_o.id, 1);
+
+    perform restaurante_preparar_parte(v_o.id, pg_temp.parte(v_x.id, 1));
+    perform pg_temp.igual((select charging_part from restaurant_orders where id = v_o.id), pg_temp.parte(v_x.id, 1),
+                          'la parte en cobro');
+    v_s := pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    perform pg_temp.igual(v_s.total, 300::numeric, 'total de la primera parte');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'open', 'la cuenta sigue abierta');
+    perform pg_temp.igual((select charging_part from restaurant_orders where id = v_o.id), null::jsonb, 'sin parte en cobro');
+    perform pg_temp.igual((select commission_rate from restaurant_orders where id = v_o.id), null::numeric, 'sin % todavía');
+    perform pg_temp.igual((select paid_at from restaurant_orders where id = v_o.id), null::timestamptz, 'sin hora de cobro');
+
+    v_s := pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1) || pg_temp.parte(v_y.id, 1)));
+    perform pg_temp.igual(v_s.total, 360::numeric, 'total de lo que faltaba');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'cobrada con lo que falta');
+    perform pg_temp.igual((select paid_at is not null from restaurant_orders where id = v_o.id), true, 'hora de cobro');
+    perform pg_temp.igual((select commission_rate from restaurant_orders where id = v_o.id), 5::numeric, '% del camarero');
+    perform pg_temp.igual((select sum(total) from sales where restaurant_order_id = v_o.id and cancelled_at is null),
+                          660::numeric, 'las dos partes suman la cuenta');
+    reset role;
+    insert into rst_resultado values ('S1 por plato en dos partes', null);
+  exception when others then
+    insert into rst_resultado values ('S1 por plato en dos partes', sqlerrm);
+  end;
+end $$;
+
+-- S2. Protecciones. (a) Un carrito de «Cobrar» que se quedó viejo (entró un Refresco)
+--     se rechaza como hoy; (b) una venta que no es la parte preparada, también.
+--     Preparar no acepta (c) más de lo que falta, (d) más de 2 decimales, (e) ningún
+--     plato (vacío o solo ceros), un plato repetido ni (f) «cobrar al pedir». (g) Otro
+--     cajero cobra todo lo que falta sin preparar mientras hay una parte preparada: la
+--     cuenta queda cobrada una vez, sin parte en cobro, y el carrito de la parte ya no
+--     entra (la cuenta ya está cobrada); y un carrito de todo armado antes de cobrar
+--     una parte pasa de lo que falta y se rechaza. (h) Un plato de la parte preparada se anula antes de cobrarla (pendiente:
+--     se borra): la venta ya no es la parte y se rechaza, y esa parte no se vuelve a
+--     preparar.
+do $$
+declare
+  v_o   restaurant_orders;
+  v_x   restaurant_order_items;
+  v_y   restaurant_order_items;
+  v_l   jsonb;
+  v_sql text := 'select restaurante_preparar_parte(%L, %L::jsonb)';
+  v_ven text := 'select pg_temp.venta(%L, %L::jsonb)';
+  v_msg text := 'Las líneas del pedido cambiaron. Vuelve a abrir el cobro desde Pedidos.';
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    -- (a) y (b): Plato ×1, y el Refresco entra después de armar el carrito.
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 1);
+    v_l := pg_temp.lineas(v_o.id);
+    v_y := pg_temp.refresco_en(v_o.id, 1);
+    perform pg_temp.debe_fallar(format(v_ven, v_o.id, v_l), v_msg);
+    perform restaurante_preparar_parte(v_o.id, pg_temp.parte(v_x.id, 1));
+    perform pg_temp.debe_fallar(format(v_ven, v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_y.id, 1))), v_msg);
+
+    -- (c), (d), (e)
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, pg_temp.parte(v_x.id, 2)),
+                                format('La cantidad de «%s» pasa de lo que falta.', v_x.name));
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, pg_temp.parte(v_x.id, 0.333)), 'La DGII acepta 2 decimales en la cantidad.');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, '[]'), 'Elige al menos un plato.');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, pg_temp.parte(v_x.id, 0)), 'Elige al menos un plato.');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, pg_temp.parte(v_x.id, 0.5) || pg_temp.parte(v_x.id, 0.5)), '%una sola vez%');
+    perform pg_temp.igual((select charging_part from restaurant_orders where id = v_o.id), pg_temp.parte(v_x.id, 1),
+                          'sigue la parte de (b)');
+    perform pg_temp.igual((select count(*)::int from sales where restaurant_order_id = v_o.id), 0, 'ninguna venta quedó');
+
+    -- (f) «Cobrar al pedir» un momento, y de vuelta a «cobrar al final».
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    update restaurant_settings set charge_mode = 'upfront' where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, pg_temp.parte(v_x.id, 1)), 'Dividir la cuenta es solo con «Cobrar al final».');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    update restaurant_settings set charge_mode = 'at_end' where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform restaurante_cancelar_pedido(v_o.id, null);
+
+    -- (g) Plato ×2: parte de un plato preparada, y la venta de todo lo que falta entra.
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 2);
+    perform restaurante_preparar_parte(v_o.id, pg_temp.parte(v_x.id, 1));
+    perform pg_temp.venta(v_o.id, pg_temp.lineas(v_o.id));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'cobrada entera');
+    perform pg_temp.igual((select charging_part from restaurant_orders where id = v_o.id), null::jsonb, 'la parte se borró');
+    perform pg_temp.igual((select commission_rate from restaurant_orders where id = v_o.id), 5::numeric, '% del camarero');
+    perform pg_temp.debe_fallar(format(v_ven, v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1))),
+                                format('El pedido #%s ya fue cobrado.', v_o.number));
+    perform pg_temp.igual((select count(*)::int from sales where restaurant_order_id = v_o.id), 1, 'cobrada una sola vez');
+    -- Y al revés: el carrito de «Cobrar» (todo) armado antes de cobrar una parte pasa de
+    -- lo que falta y se rechaza; lo que falta sí entra.
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 2);
+    v_l := pg_temp.lineas(v_o.id);
+    perform restaurante_preparar_parte(v_o.id, pg_temp.parte(v_x.id, 1));
+    perform pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    perform pg_temp.debe_fallar(format(v_ven, v_o.id, v_l), v_msg);
+    perform pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'cobrada con lo que faltaba');
+
+    -- (h) Plato ×2 y Refresco: parte de un plato y el Refresco; el Refresco se anula.
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 2);
+    v_y := pg_temp.refresco_en(v_o.id, 1);
+    v_l := pg_temp.parte(v_x.id, 1) || pg_temp.parte(v_y.id, 1);
+    perform restaurante_preparar_parte(v_o.id, v_l);
+    perform restaurante_anular_plato(v_y.id, '');
+    perform pg_temp.debe_fallar(format(v_ven, v_o.id, pg_temp.lineas_parte(v_l)), v_msg);
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, v_l), 'Ese plato no está en este pedido.');
+    perform pg_temp.igual((select count(*)::int from sales where restaurant_order_id = v_o.id), 0, 'no se cobró');
+    perform restaurante_cancelar_pedido(v_o.id, null);
+    reset role;
+    insert into rst_resultado values ('S2 protecciones', null);
+  exception when others then
+    insert into rst_resultado values ('S2 protecciones', sqlerrm);
+  end;
+end $$;
+
+-- S3. Partes casi iguales: un Plato entre tres, con 2 decimales. 0.33 y 0.33 (99 cada
+--     una) dejan la cuenta abierta; la última se lleva lo que falta (0.34, sin preparar)
+--     y la cierra. Las tres ventas suman el plato (300).
+do $$
+declare
+  v_o  restaurant_orders;
+  v_x  restaurant_order_items;
+  v_s1 sales;
+  v_s2 sales;
+  v_s3 sales;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 1);
+
+    perform restaurante_preparar_parte(v_o.id, pg_temp.parte(v_x.id, 0.33));
+    v_s1 := pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 0.33)));
+    perform pg_temp.igual(v_s1.total, 99::numeric, 'primera parte');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'open', 'abierta tras la primera');
+    perform restaurante_preparar_parte(v_o.id, pg_temp.parte(v_x.id, 0.33));
+    v_s2 := pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 0.33)));
+    perform pg_temp.igual(v_s2.total, 99::numeric, 'segunda parte');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'open', 'abierta tras la segunda');
+    v_s3 := pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 0.34)));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'la última la cierra');
+
+    perform pg_temp.igual((select quantity from sale_items where sale_id = v_s1.id), 0.33::numeric, 'cantidad de la primera');
+    perform pg_temp.igual((select quantity from sale_items where sale_id = v_s2.id), 0.33::numeric, 'cantidad de la segunda');
+    perform pg_temp.igual((select quantity from sale_items where sale_id = v_s3.id), 0.34::numeric, 'cantidad de la última');
+    perform pg_temp.igual((select sum(total) from sales where restaurant_order_id = v_o.id and cancelled_at is null),
+                          300::numeric, 'las tres suman el plato');
+    reset role;
+    insert into rst_resultado values ('S3 partes casi iguales', null);
+  exception when others then
+    insert into rst_resultado values ('S3 partes casi iguales', sqlerrm);
+  end;
+end $$;
+
+-- S4. Anular una parte y reabrir: una cuenta cobrada en dos partes (un plato y un
+--     plato). Anular la segunda no la reabre sola; reabrirla la deja abierta, sin % ni
+--     hora de cobro, y lo que falta se cobra sin preparar. Pagada y sin nada que falte
+--     no se reabre (el mensaje de siempre).
+do $$
+declare
+  v_o restaurant_orders;
+  v_x restaurant_order_items;
+  v_s sales;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 2);
+    perform restaurante_preparar_parte(v_o.id, pg_temp.parte(v_x.id, 1));
+    perform pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    v_s := pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'cobrada en dos partes');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform annul_sale(v_s.id, 'Prueba', 'cash');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'anular una parte no la reabre sola');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform restaurante_reabrir_pedido(v_o.id);
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'open', 'reabierta');
+    perform pg_temp.igual((select commission_rate from restaurant_orders where id = v_o.id), null::numeric, 'sin % congelado');
+    perform pg_temp.igual((select paid_at from restaurant_orders where id = v_o.id), null::timestamptz, 'sin hora de cobro');
+
+    perform pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'cobrada otra vez');
+    perform pg_temp.igual((select commission_rate from restaurant_orders where id = v_o.id), 5::numeric, '% otra vez');
+    perform pg_temp.debe_fallar(format('select restaurante_reabrir_pedido(%L)', v_o.id), 'Este pedido tiene una venta vigente.');
+    reset role;
+    insert into rst_resultado values ('S4 anular una parte y reabrir', null);
+  exception when others then
+    insert into rst_resultado values ('S4 anular una parte y reabrir', sqlerrm);
+  end;
+end $$;
+
+-- S5. Con una parte cobrada (el Plato de un Plato y un Refresco): el plato con algo
+--     pagado no se anula y la cuenta no se cancela. Anular el Refresco que faltaba
+--     (pendiente) la cierra sola, con el % del camarero.
+do $$
+declare
+  v_o restaurant_orders;
+  v_x restaurant_order_items;
+  v_y restaurant_order_items;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 1);
+    v_y := pg_temp.refresco_en(v_o.id, 1);
+    perform restaurante_preparar_parte(v_o.id, pg_temp.parte(v_x.id, 1));
+    perform pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'open', 'falta el Refresco');
+
+    perform pg_temp.debe_fallar(format('select restaurante_anular_plato(%L, %L)', v_x.id, 'x'),
+                                'Ya se cobró una parte de este plato. Anula primero la factura de esa parte.');
+    perform pg_temp.debe_fallar(format('select restaurante_cancelar_pedido(%L, %L)', v_o.id, 'x'),
+                                'Este pedido tiene partes cobradas. Anula sus facturas primero.');
+    perform pg_temp.igual((select status from restaurant_order_items where id = v_x.id), 'pending', 'el plato sigue');
+
+    perform restaurante_anular_plato(v_y.id, '');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'se cerró sola');
+    perform pg_temp.igual((select paid_at is not null from restaurant_orders where id = v_o.id), true, 'hora de cobro');
+    perform pg_temp.igual((select commission_rate from restaurant_orders where id = v_o.id), 5::numeric, '% del camarero');
+    reset role;
+    insert into rst_resultado values ('S5 anular plato y cancelar con partes', null);
+  exception when others then
+    insert into rst_resultado values ('S5 anular plato y cancelar con partes', sqlerrm);
+  end;
+end $$;
+
+-- S6. Existencias: de lo pedido en cuentas abiertas cuenta solo lo que falta por cobrar
+--     (lo cobrado ya bajó el stock). Otros casos dejan Refrescos en cuentas abiertas, así
+--     que P = lo que falta de ellos; el Refresco queda en P + 3. La cuenta A pide 2 y
+--     cobra uno (queda P + 2); la B pide uno y entra, otro más ya no. El menú del QR
+--     cuenta igual: lo ofrece antes del Refresco de B y ya no después. Luego A se cobra entera, B
+--     se cancela y el Refresco vuelve a su existencia.
+do $$
+declare
+  v_antes numeric;
+  v_p     numeric;
+  v_a     restaurant_orders;
+  v_b     restaurant_orders;
+  v_x     restaurant_order_items;
+begin
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    select stock into v_antes from products where id = '00000000-0000-0000-0000-00000000f102';
+    select coalesce(sum(i.quantity - coalesce((
+             select sum(si.quantity)
+               from sale_items si
+               join sales s on s.id = si.sale_id
+              where si.restaurant_item_id = i.id and s.restaurant_order_id = i.order_id and s.cancelled_at is null), 0)), 0)
+      into v_p
+      from restaurant_order_items i
+      join restaurant_orders o on o.id = i.order_id
+     where i.product_id = '00000000-0000-0000-0000-00000000f102' and i.status <> 'void'
+       and o.company_id = '00000000-0000-0000-0000-00000000f1a0' and o.status = 'open';
+    update products set stock = v_p + 3 where id = '00000000-0000-0000-0000-00000000f102';
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_a := pg_temp.cuenta();
+    v_x := pg_temp.refresco_en(v_a.id, 2);
+    perform restaurante_preparar_parte(v_a.id, pg_temp.parte(v_x.id, 1));
+    perform pg_temp.venta(v_a.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    perform pg_temp.igual((select stock from products where id = '00000000-0000-0000-0000-00000000f102'), v_p + 2, 'la parte bajó el stock');
+    reset role;
+    perform pg_temp.igual(exists (select 1 from _restaurante_qr_platos_hoy('00000000-0000-0000-0000-00000000f1b1',
+                                    '00000000-0000-0000-0000-00000000f1a0') where pid = '00000000-0000-0000-0000-00000000f102'),
+                          true, 'el menú del QR lo ofrece');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_b := pg_temp.cuenta();
+    perform pg_temp.refresco_en(v_b.id, 1);
+    perform pg_temp.debe_fallar(format('select pg_temp.refresco_en(%L, 1)', v_b.id), '«Refresco» no hay hoy (sin existencia).');
+    reset role;
+    perform pg_temp.igual(exists (select 1 from _restaurante_qr_platos_hoy('00000000-0000-0000-0000-00000000f1b1',
+                                    '00000000-0000-0000-0000-00000000f1a0') where pid = '00000000-0000-0000-0000-00000000f102'),
+                          false, 'el menú del QR ya no lo ofrece');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.venta(v_a.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_a.id), 'paid', 'A cobrada');
+    perform restaurante_cancelar_pedido(v_b.id, null);
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    update products set stock = v_antes where id = '00000000-0000-0000-0000-00000000f102';
+    insert into rst_resultado values ('S6 existencias con partes', null);
+  exception when others then
+    insert into rst_resultado values ('S6 existencias con partes', sqlerrm);
+  end;
+end $$;
+
+-- S7. Permisos: anon no ejecuta restaurante_preparar_parte; la cocina de otra sucursal
+--     no encuentra el pedido. Es security definer, la ejecuta authenticated y no anon;
+--     las internas (_restaurante_pagado, _restaurante_cerrar_cuenta) no las ejecuta
+--     authenticated.
+do $$
+declare
+  v_o restaurant_orders;
+  v_x restaurant_order_items;
+  v_sql text := 'select restaurante_preparar_parte(%L, %L::jsonb)';
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 1);
+    reset role;
+
+    set local role anon;
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, pg_temp.parte(v_x.id, 1)), '%permission denied for function%');
+    reset role;
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f5');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, pg_temp.parte(v_x.id, 1)), 'Pedido no encontrado.');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform restaurante_cancelar_pedido(v_o.id, null);
+    reset role;
+
+    perform pg_temp.igual((select proacl::text from pg_proc
+                            where oid = 'public.restaurante_preparar_parte(uuid,jsonb)'::regprocedure) like '%anon%',
+                          false, 'proacl sin anon');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public.restaurante_preparar_parte(uuid,jsonb)', 'execute'),
+                          true, 'authenticated la ejecuta');
+    perform pg_temp.igual((select prosecdef from pg_proc where oid = 'public.restaurante_preparar_parte(uuid,jsonb)'::regprocedure),
+                          true, 'security definer');
+    perform pg_temp.igual((select proconfig::text from pg_proc where oid = 'public.restaurante_preparar_parte(uuid,jsonb)'::regprocedure),
+                          '{search_path=public}', 'search_path');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public._restaurante_pagado(uuid)', 'execute'), false,
+                          'authenticated y _restaurante_pagado');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public._restaurante_cerrar_cuenta(uuid)', 'execute'), false,
+                          'authenticated y _restaurante_cerrar_cuenta');
+    insert into rst_resultado values ('S7 permisos de dividir', null);
+  exception when others then
+    insert into rst_resultado values ('S7 permisos de dividir', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from rst_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from rst_resultado) <> 49 then
-    raise exception 'corrieron % casos de 49', (select count(*) from rst_resultado);
+  if (select count(*) from rst_resultado) <> 56 then
+    raise exception 'corrieron % casos de 56', (select count(*) from rst_resultado);
   end if;
 end $$;
 
