@@ -15,7 +15,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useSales } from '@/context/sales-provider';
 import { useProducts } from '@/context/product-provider';
 import { formatCurrency } from '@/lib/utils';
-import { avisoNotaAlAnular, tipoDeEncf } from '@/lib/ecf';
+import { avisoNotaAlAnular, notaEsperaFactura, tipoDeEncf } from '@/lib/ecf';
 import type { RefundMethod, Sale } from '@/lib/types';
 
 interface AnnulSaleDialogProps {
@@ -76,12 +76,19 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
       const abono = result.paymentsVoided > 0
         ? ` Se anuló el abono inicial de ${formatCurrency(result.paymentsVoided)}.`
         : '';
-      // La nota de crédito de un e-CF es una E34. Si no alcanzó a firmarse y
-      // enviarse (result.ecf vacío), el servidor la reintenta solo.
+      // La nota de crédito de un e-CF es una E34. Si la DGII todavía no aceptó la
+      // factura, el servidor la guarda y la envía cuando la acepte (si sale antes,
+      // la DGII la rechaza). Si no alcanzó a firmarse y enviarse (result.ecf
+      // vacío o aún por enviar), el servidor la reintenta solo.
       const notaElectronica = tipoDeEncf(result.ncf) === 34;
+      const notaPorEnviar = !result.ecf || result.ecf.estado === 'por_enviar' || result.ecf.estado === 'enviando';
+      const cuandoSale = !notaPorEnviar
+        ? ''
+        : notaEsperaFactura(sale.ecf?.estado)
+          ? ` Se enviará a la DGII cuando acepte la factura ${sale.ncf}.`
+          : ' Se enviará a la DGII en unos minutos.';
       const notaCredito = notaElectronica
-        ? `Nota de crédito electrónica ${result.ncf} emitida por ${formatCurrency(result.total)}.`
-          + (result.ecf ? '' : ' Se enviará a la DGII en unos minutos.')
+        ? `Nota de crédito electrónica ${result.ncf} emitida por ${formatCurrency(result.total)}.` + cuandoSale
         : `Nota de crédito ${result.ncf} emitida por ${formatCurrency(result.total)}.`;
       toast({
         title: 'Venta anulada',

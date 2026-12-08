@@ -22,6 +22,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { EcfEstadoBadge } from '@/components/ecf/ecf-estado-badge';
+import { NotaCreditoEcf } from '@/components/ecf/nota-credito-ecf';
 import { avisarCambioDeEcf } from '@/components/ecf/ecf-problemas-banner';
 import { supabase } from '@/lib/supabase/client';
 import { rowToEcfDocumento } from '@/lib/supabase/mappers';
@@ -348,8 +349,19 @@ export default function SaleReceiptClient() {
       )}
       {sale.cancelledAt && (
         <div className="mb-4 rounded-md border border-destructive bg-destructive/10 p-3 text-center text-sm font-semibold text-destructive">
-          VENTA ANULADA el {sale.cancelledAt.toLocaleDateString('es-DO')} — se emitió nota de crédito.
+          VENTA ANULADA el {sale.cancelledAt.toLocaleDateString('es-DO')} — se emitió nota de crédito
+          {sale.notaCredito?.ncf ? <> <span className="font-mono">{sale.notaCredito.ncf}</span></> : null}.
         </div>
+      )}
+      {/* La E34 de la venta anulada o recuperada: dónde va en la DGII y, si la
+          rechazó, cómo reemitirla. Va antes que el estado de la factura que anula. */}
+      {sale.notaCredito?.ecf && (sale.cancelledAt || sale.recoveredAt) && (
+        <NotaCreditoEcf
+          nota={sale.notaCredito}
+          factura={ecf}
+          puedeAdministrar={puedeAdministrarEcf}
+          onCambio={reload}
+        />
       )}
       {ecf && esEcf(sale.ncf) && (
         <div
@@ -359,7 +371,7 @@ export default function SaleReceiptClient() {
           )}
         >
           <div className="flex items-center justify-between gap-2">
-            <p className="font-semibold">Estado en la DGII</p>
+            <p className="font-semibold">{sale.notaCredito?.ecf ? 'Factura en la DGII' : 'Estado en la DGII'}</p>
             <EcfEstadoBadge estado={ecf.estado} />
           </div>
           {ecfPorResolver && PISTA_ECF[ecf.estado] && (

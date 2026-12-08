@@ -1,0 +1,196 @@
+'use client';
+
+// La nota de crédito electrónica (E34) de una venta anulada o recuperada, en el
+// detalle de la venta: su estado en la DGII, por qué espera o qué falló, y cómo
+// resolverla (Reemitir si la DGII la rechazó; Reintentar si no se pudo armar o no
+// había cupo). Antes no se veía en ningún lado: la venta ya estaba anulada, así
+// que el aviso de arriba contaba una nota que nadie encontraba.
+//
+// La nota no sale mientras la DGII no acepte la factura que anula (si sale antes,
+// la rechaza con el código 614): eso lo decide la base (ecf_nota_puede_salir) y
+// aquí solo se explica.
+
+import { useCallback, useEffect, useState } from 'react';
+import { FilePlus2, Loader2, RefreshCw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { EcfEstadoBadge } from '@/components/ecf/ecf-estado-badge';
+import { avisarCambioDeEcf } from '@/components/ecf/ecf-problemas-banner';
+import { useToast } from '@/hooks/use-toast';
+import { supabase } from '@/lib/supabase/client';
+import { rowToEcfDocumento } from '@/lib/supabase/mappers';
+import { emitirEcf } from '@/lib/ecf-client';
+import { ecfConProblema, notaEsperaFactura, pistaNotaCredito, puedeReemitirNota, puedeReintentarNota } from '@/lib/ecf';
+import { cn, formatCurrency } from '@/lib/utils';
+import type { EcfDocumento, NotaCreditoDeVenta } from '@/lib/types';
+
+// Todo el documento menos `request_json` (la copia de lo enviado, solo para soporte).
+const COLUMNAS = 'id, tipo_ecf, encf, estado, security_code, qr_url, signed_at, mensajes_dgii, reemplazado_por, created_at';
+
+type Accion = 'reintentar' | 'reemitir';
+
+interface Props {
+  nota: NotaCreditoDeVenta;
+  /** El e-CF vigente de la venta: la factura que la nota anula. */
+  factura?: EcfDocumento;
+  /** Reintentar y Reemitir los resuelve el administrador (la base lo exige). */
+  puedeAdministrar: boolean;
+  /** Tras una acción: recargar la lista de ventas (Movimientos). */
+  onCambio?: () => void | Promise<void>;
+}
+
+export function NotaCreditoEcf({ nota, factura, puedeAdministrar, onCambio }: Props) {
+  const { toast } = useToast();
+  // El estado se lee fresco al abrir y tras cada acción: el de la lista puede tener minutos.
+  const [fresca, setFresca] = useState<EcfDocumento | undefined>(undefined);
+  const [accion, setAccion] = useState<Accion | null>(null);
+  const [confirmar, setConfirmar] = useState(false);
+
+  const cargar = useCallback(async (): Promise<EcfDocumento | undefined> => {
+    const { data, error } = await supabase
+      .from('ecf_documentos')
+      .select(COLUMNAS)
+      .eq('credit_note_id', nota.id)
+      .is('reemplazado_por', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    // Si la consulta falla se sigue con el de la lista: no se borra el estado.
+    return !error && data ? rowToEcfDocumento(data) : undefined;
+  }, [nota.id]);
+
+  useEffect(() => {
+    setFresca(undefined);
+    let cancelado = false;
+    cargar().then((d) => { if (!cancelado) setFresca(d); });
+    return () => { cancelado = true; };
+  }, [cargar]);
+
+  const doc = fresca ?? nota.ecf;
+  if (!doc) return null;
+
+  const laFactura = `la factura${factura?.encf ? ` ${factura.encf}` : ''}`;
+
+  const ejecutar = async (a: Accion) => {
+    setAccion(a);
+    try {
+      if (a === 'reintentar') {
+        const { error } = await supabase.rpc('ecf_reintentar', { p_documento: doc.id });
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.rpc('reemitir_nota_credito', { p_credit_note_id: nota.id });
+        if (error) throw error;
+      }
+      // Si la nota espera a la factura, el servidor no la envía y la devuelve como
+      // está. null = no respondió a tiempo; el servidor la reintenta solo.
+      await emitirEcf({ creditNoteId: nota.id });
+      const nueva = await cargar();
+      if (nueva) setFresca(nueva);
+      avisarCambioDeEcf();
+      await onCambio?.();
+      if (nueva && ecfConProblema(nueva.estado)) {
+        toast({
+          title: 'Nota de crédito con problemas',
+          description: 'Sigue con problemas: revisa el estado y los mensajes de la DGII.',
+          variant: 'destructive',
+        });
+        return;
+      }
+      toast({
+        title: a === 'reemitir' ? `Nota de crédito reemitida${nueva ? `: ${nueva.encf}` : ''}` : 'Reintento enviado',
+        description: notaEsperaFactura(factura?.estado)
+          ? `Se enviará a la DGII cuando acepte ${laFactura}.`
+          : 'Se está enviando a la DGII; vuelve a revisar en unos minutos.',
+      });
+    } catch (e: any) {
+      toast({
+        title: a === 'reemitir' ? 'No se pudo reemitir la nota de crédito' : 'No se pudo reintentar',
+        description: e?.message ?? 'Inténtalo de nuevo.',
+        variant: 'destructive',
+      });
+    } finally {
+      setAccion(null);
+    }
+  };
+
+  const conProblema = ecfConProblema(doc.estado);
+  const pista = pistaNotaCredito(doc, factura);
+  const verReemitir = puedeAdministrar && puedeReemitirNota(doc, factura?.estado);
+  const verReintentar = puedeAdministrar && puedeReintentarNota(doc, factura?.estado);
+
+  return (
+    <div
+      className={cn(
+        'mb-4 rounded-md border p-3 text-sm print:hidden',
+        conProblema && 'border-destructive/50 bg-destructive/5',
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-semibold">
+          Nota de crédito <span className="font-mono">{doc.encf}</span>
+        </p>
+        <EcfEstadoBadge estado={doc.estado} />
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Por {formatCurrency(nota.total)}
+        {factura?.encf ? <> · anula <span className="font-mono">{factura.encf}</span></> : null}
+      </p>
+      {pista && <p className="mt-2 text-xs text-muted-foreground">{pista}</p>}
+      {doc.mensajesDgii.length > 0 && (
+        <div className="mt-2 space-y-1 text-xs">
+          <p className="font-medium">Mensajes de la DGII</p>
+          <ul className="space-y-0.5 text-muted-foreground">
+            {doc.mensajesDgii.map((m, i) => (
+              <li key={`${m.codigo}-${i}`}>
+                <span className="font-mono">{m.codigo}</span> · {m.valor}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {(verReintentar || verReemitir) && (
+        <div className="mt-3 flex flex-wrap justify-end gap-2">
+          {verReintentar && (
+            <Button variant="outline" size="sm" disabled={accion !== null} onClick={() => ejecutar('reintentar')}>
+              {accion === 'reintentar'
+                ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                : <RefreshCw className="mr-1.5 h-4 w-4" />}
+              Reintentar
+            </Button>
+          )}
+          {verReemitir && (
+            <Button variant="outline" size="sm" disabled={accion !== null} onClick={() => setConfirmar(true)}>
+              {accion === 'reemitir'
+                ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                : <FilePlus2 className="mr-1.5 h-4 w-4" />}
+              Reemitir nota
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* Reemitir gasta un E34 nuevo de la secuencia: se confirma antes. */}
+      <AlertDialog open={confirmar} onOpenChange={setConfirmar}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>¿Reemitir la nota de crédito?</AlertDialogTitle>
+            <AlertDialogDescription>
+              La nota recibirá un E34 nuevo y la {doc.encf}, rechazada por la DGII, quedará reemplazada.
+              {notaEsperaFactura(factura?.estado)
+                ? ` La nueva se enviará cuando la DGII acepte ${laFactura}.`
+                : ''}
+              {' '}Esta acción no se puede deshacer.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => ejecutar('reemitir')}>Reemitir</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

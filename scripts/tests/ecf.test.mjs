@@ -34,6 +34,11 @@ import {
   ECF_QR_ATRIBUTO,
   esperarQrEcf,
   avisoNotaAlAnular,
+  notaEsperaFactura,
+  ventaConProblemaEcf,
+  puedeReemitirNota,
+  puedeReintentarNota,
+  pistaNotaCredito,
   avisoPruebaSinMarca,
   cantidadExcedeDecimalesEcf,
   redondearCantidadEcf,
@@ -446,6 +451,64 @@ test('avisoNotaAlAnular: sigue al NCF de la venta, como annul_sale', () => {
   assert.match(avisoNotaAlAnular('E310000000012', 'recibido'), /E34/);
   // Rechazado: la DGII nunca lo aceptó y se anula sin nota.
   assert.equal(avisoNotaAlAnular('E320000000012', 'rechazado'), '');
+});
+
+test('avisoNotaAlAnular: con la factura aún en la DGII, avisa que la nota espera a que la acepte', () => {
+  assert.match(avisoNotaAlAnular('E320000000023', 'recibido'), /se enviará cuando lo acepte/);
+  assert.doesNotMatch(avisoNotaAlAnular('E320000000023', 'aceptado'), /cuando lo acepte/);
+  assert.doesNotMatch(avisoNotaAlAnular('E320000000023', 'aceptado_condicional'), /cuando lo acepte/);
+});
+
+test('notaEsperaFactura: espeja ecf_nota_puede_salir (solo sale con la factura aceptada)', () => {
+  for (const e of ESTADOS) {
+    const espera = !['aceptado', 'aceptado_condicional', 'rechazado'].includes(e);
+    assert.equal(notaEsperaFactura(e), espera, e);
+  }
+  // Sin e-CF en la venta no hay nada que esperar.
+  assert.equal(notaEsperaFactura(undefined), false);
+  assert.equal(notaEsperaFactura(null), false);
+});
+
+test('ventaConProblemaEcf: el e-CF de la venta vigente o el de su nota de crédito', () => {
+  // La venta anulada cuya E34 rechazó la DGII (caso E340000000010): sí cuenta.
+  assert.equal(ventaConProblemaEcf('recibido', true, 'rechazado'), true);
+  assert.equal(ventaConProblemaEcf('aceptado', true, 'error_datos'), true);
+  // La nota que espera o ya está en la DGII no es un problema.
+  assert.equal(ventaConProblemaEcf('recibido', true, 'por_enviar'), false);
+  assert.equal(ventaConProblemaEcf('aceptado', true, 'aceptado'), false);
+  // Lo de antes no cambia: venta vigente con problema sí, anulada no.
+  assert.equal(ventaConProblemaEcf('rechazado', false, undefined), true);
+  assert.equal(ventaConProblemaEcf('rechazado', true, undefined), false);
+  assert.equal(ventaConProblemaEcf(undefined, false, undefined), false);
+});
+
+test('puedeReemitirNota y puedeReintentarNota: no con la factura rechazada', () => {
+  const rechazada = doc({ tipoEcf: 34, encf: 'E340000000010', estado: 'rechazado' });
+  const conError = doc({ tipoEcf: 34, encf: 'E340000000010', estado: 'error_datos' });
+  assert.equal(puedeReemitirNota(rechazada, 'aceptado'), true);
+  // Aún en la DGII: se reemite igual y la nueva espera sola.
+  assert.equal(puedeReemitirNota(rechazada, 'recibido'), true);
+  assert.equal(puedeReemitirNota(rechazada, 'rechazado'), false);
+  assert.equal(puedeReemitirNota(conError, 'aceptado'), false);
+  assert.equal(puedeReintentarNota(conError, 'aceptado'), true);
+  assert.equal(puedeReintentarNota(conError, 'rechazado'), false);
+  assert.equal(puedeReintentarNota(rechazada, 'aceptado'), false);
+});
+
+test('pistaNotaCredito: qué pasa con la E34 según ella y la factura que anula', () => {
+  const nota = (estado) => doc({ tipoEcf: 34, encf: 'E340000000010', estado });
+  const factura = (estado) => ({ encf: 'E320000000023', estado });
+  assert.match(pistaNotaCredito(nota('por_enviar'), factura('recibido')), /Espera a que la DGII acepte la factura E320000000023/);
+  assert.equal(pistaNotaCredito(nota('por_enviar'), factura('aceptado')), '');
+  assert.match(pistaNotaCredito(nota('rechazado'), factura('aceptado')), /reemitirla sale con un E34 nuevo\.$/);
+  assert.match(pistaNotaCredito(nota('rechazado'), factura('recibido')), /cuando la DGII acepte la factura E320000000023/);
+  assert.match(pistaNotaCredito(nota('rechazado'), factura('rechazado')), /no hace falta otra nota/);
+  assert.match(pistaNotaCredito(nota('error_datos'), factura('rechazado')), /la nota no se envía/);
+  assert.match(pistaNotaCredito(nota('error_datos'), factura('aceptado')), /se reintenta/);
+  assert.equal(pistaNotaCredito(nota('aceptado'), factura('aceptado')), '');
+  assert.equal(pistaNotaCredito(nota('recibido'), factura('aceptado')), '');
+  // Sin factura conocida no se inventa el número.
+  assert.match(pistaNotaCredito(nota('error_datos'), { estado: 'rechazado' }), /La DGII rechazó la factura, que es la que/);
 });
 
 test('avisoPruebaSinMarca: dice qué falta para que la conexión quede marcada', () => {

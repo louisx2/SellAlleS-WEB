@@ -22,7 +22,7 @@ import { useBranches } from '@/context/branch-provider';
 import { SalesDataTable } from '@/components/sales/sales-data-table';
 import { salesColumns } from '@/components/sales/sales-columns';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { cuentaComoProblemaEcf } from '@/lib/ecf';
+import { ventaConProblemaEcf } from '@/lib/ecf';
 import { useVentasPeriodo } from '@/hooks/use-ventas-periodo';
 import { useVenta } from '@/hooks/use-venta';
 
@@ -121,9 +121,11 @@ function SalesContent() {
     }
 
     // Solo los e-CF que una persona tiene que resolver (rechazado, con error, sin
-    // cupo). Una venta anulada con el comprobante rechazado ya no cuenta.
+    // cupo): el de la venta o el de su nota de crédito. Una venta anulada con el
+    // comprobante rechazado ya no cuenta; su nota rechazada sí (la misma regla que el aviso).
     if (soloProblemasEcf) {
-      filtered = filtered.filter(sale => cuentaComoProblemaEcf(sale.ecf?.estado, !!sale.cancelledAt));
+      filtered = filtered.filter(sale =>
+        ventaConProblemaEcf(sale.ecf?.estado, !!sale.cancelledAt, sale.notaCredito?.ecf?.estado));
     }
 
     // La venta del ID buscado, si la lista no la tenía (es de antes del tope o
