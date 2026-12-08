@@ -72,6 +72,7 @@ const ROUTE_MODULE: Array<{ prefix: string; module: ModuleKey }> = [
   { prefix: '/payables',  module: 'payables' },
   // Antes que '/reports': gana la primera que coincide.
   { prefix: '/reports/camareros', module: 'restaurant' },
+  { prefix: '/reports/cocina', module: 'restaurant' },
   { prefix: '/reports/platos-anulados', module: 'restaurant' },
   { prefix: '/reports/propina-legal', module: 'restaurant' },
   { prefix: '/reports/comisiones', module: 'commissions' },

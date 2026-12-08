@@ -97,6 +97,7 @@ const reportsNavItems = [
     { href: '/reports/ventas-607', label: 'Ventas (Formato 607)' },
     { href: '/reports/anulados-608', label: 'NCF Anulados (Formato 608)' },
     { href: '/reports/camareros', label: 'Camareros' },
+    { href: '/reports/cocina', label: 'Cocina' },
     { href: '/reports/platos-anulados', label: 'Platos anulados' },
     { href: '/reports/propina-legal', label: 'Propina legal (10 %)' },
 ];
@@ -378,7 +379,7 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
     if (slug === 'comisiones' && !isModuleEnabled('commissions')) return false;
     // El de servicios, solo con el módulo encendido.
     if (slug === 'taller' && !isModuleEnabled('services')) return false;
-    if ((slug === 'camareros' || slug === 'platos-anulados' || slug === 'propina-legal') && !isModuleEnabled('restaurant')) return false;
+    if ((slug === 'camareros' || slug === 'cocina' || slug === 'platos-anulados' || slug === 'propina-legal') && !isModuleEnabled('restaurant')) return false;
     if ((slug === 'vehiculos' || slug === 'cobranza' || slug === 'cuadres' || slug === 'recuperaciones') && !isModuleEnabled('motoprestamos')) return false;
     return isReportVisible(effectivePermissions, slug);
   });
