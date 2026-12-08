@@ -4,6 +4,7 @@
 // Las `_restaurante_*` y `restaurante_vincular_venta` no se llaman desde la app.
 import { supabase } from '@/lib/supabase/client';
 import { rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
+import type { LineaDeParte } from '@/lib/restaurante-dividir';
 import type { RestaurantOrder, RestaurantOrderItem, RestaurantOrderType } from '@/lib/types';
 
 export type RpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -118,3 +119,16 @@ export const nuevoCodigoQrDeMesa = (placeId: string): Promise<RpcResult<string>>
 /** Marca como atendida una llamada al camarero o un pedido de cuenta. */
 export const atenderSolicitudQr = (requestId: string): Promise<RpcResult<void>> =>
   llamar('restaurante_qr_atender', { p_request_id: requestId }, nada);
+
+/** Deja lista una parte de la cuenta: los platos y cantidades que se van a cobrar ahora. */
+export const prepararParte = (orderId: string, lineas: LineaDeParte[]): Promise<RpcResult<void>> =>
+  llamar('restaurante_preparar_parte',
+    { p_order_id: orderId, p_lineas: lineas.map((l) => ({ item_id: l.itemId, quantity: l.quantity })) }, nada);
+
+/** Suma otra mesa a la cuenta. */
+export const unirMesa = (orderId: string, placeId: string): Promise<RpcResult<void>> =>
+  llamar('restaurante_unir_mesa', { p_order_id: orderId, p_place_id: placeId }, nada);
+
+/** Suelta una mesa que se había unido a la cuenta. */
+export const soltarMesa = (orderId: string, placeId: string): Promise<RpcResult<void>> =>
+  llamar('restaurante_soltar_mesa', { p_order_id: orderId, p_place_id: placeId }, nada);

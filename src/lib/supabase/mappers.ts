@@ -1,4 +1,4 @@
-import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest } from '@/lib/types';
+import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
 import { normalizeUnitCode, DEFAULT_UNIT_CODE } from '@/lib/units';
@@ -1321,13 +1321,31 @@ export const rowToRestaurantStaff = (r: any): RestaurantStaff => ({
   profileId: r.profile_id ?? null, isActive: r.is_active !== false, position: Number(r.position ?? 0),
 });
 
-/** `sales` llega de un embed inverso (restaurant_orders → sales): la venta vigente
- *  es la más reciente que no esté anulada; si todas lo están, la última (anulada). */
+/** El pedido con sus ventas, sus montos y sus líneas de platos: lo que hace falta para
+ *  saber lo pagado y lo que falta de cada plato. */
+export const PEDIDO_CON_VENTAS =
+  '*, sales(id, created_at, cancelled_at, subtotal, itbis_amount, propina_legal, total, sale_items(restaurant_item_id, quantity))';
+
+/** `sales` llega de un embed inverso (restaurant_orders → sales) y sale en `ventas`, por
+ *  fecha y con las anuladas: una venta por parte cobrada. Los montos (`totals`) vienen si
+ *  el embed trae `total`, y las líneas (`lineas`, solo las que son platos del pedido) si
+ *  trae `sale_items`; `PEDIDO_CON_VENTAS` trae las dos cosas. */
 export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
   const ventas: any[] = Array.isArray(r.sales) ? r.sales : r.sales ? [r.sales] : [];
   const orden = [...ventas].sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
-  const vigente = [...orden].reverse().find((s) => !s.cancelled_at);
-  const venta = vigente ?? orden[orden.length - 1];
+  const ventasMapeadas: RestaurantOrderSale[] = orden.map((s) => ({
+    id: s.id,
+    createdAt: new Date(s.created_at),
+    cancelled: !!s.cancelled_at,
+    totals: s.total != null ? {
+      subtotal: Number(s.subtotal), itbisAmount: Number(s.itbis_amount),
+      propinaLegal: Number(s.propina_legal ?? 0), total: Number(s.total),
+    } : undefined,
+    lineas: Array.isArray(s.sale_items)
+      ? s.sale_items.filter((i: any) => i.restaurant_item_id)
+        .map((i: any) => ({ itemId: i.restaurant_item_id as string, quantity: Number(i.quantity) }))
+      : undefined,
+  }));
   return {
     id: r.id,
     branchId: r.branch_id,
@@ -1343,14 +1361,12 @@ export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
     notes: r.notes ?? undefined,
     createdAt: new Date(r.created_at),
     paidAt: r.paid_at ? new Date(r.paid_at) : undefined,
-    saleId: venta?.id ?? undefined,
-    saleCancelled: venta ? !!venta.cancelled_at : undefined,
-    saleTotals: venta?.total != null ? {
-      subtotal: Number(venta.subtotal), itbisAmount: Number(venta.itbis_amount),
-      propinaLegal: Number(venta.propina_legal ?? 0), total: Number(venta.total),
-    } : undefined,
     tipWaived: !!(r.tip_waived ?? false),
     tipWaivedReason: r.tip_waived_reason ?? undefined,
+    ventas: ventasMapeadas,
+    joinedPlaceIds: r.joined_place_ids ?? [],
+    mergedInto: r.merged_into ?? null,
+    cancelReason: r.cancel_reason ?? undefined,
   };
 };
 

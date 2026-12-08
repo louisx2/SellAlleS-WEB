@@ -12,17 +12,16 @@ import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { usePedidos, useRestauranteConfig, useSolicitudesQr } from '@/hooks/use-restaurante';
-import { ORDER_TYPE_LABEL, ajustesDeLaCuenta } from '@/lib/restaurante';
+import { ORDER_TYPE_LABEL, ajustesDeLaCuenta, mesasDelPedido, rutaDelPedido } from '@/lib/restaurante';
 import { formatCurrency } from '@/lib/utils';
 import { totalesDelPedido } from '@/components/restaurante/cobrar';
+import { faltaAlgo, faltaPorPlato, hayPartesCobradas } from '@/lib/restaurante-dividir';
 import { avisosPorMesa } from '@/lib/restaurante-qr';
 import { SolicitudesQr } from '@/components/restaurante/solicitudes-qr';
 import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
 import { MapaMesas } from '@/components/restaurante/mapa-mesas';
 import { NuevoPedidoDialog } from '@/components/restaurante/nuevo-pedido-dialog';
 import type { RestaurantOrder, RestaurantPlace } from '@/lib/types';
-
-const detalle = (id: string) => `/restaurante/pedido?id=${id}`;
 
 export default function RestaurantePedidosPage() {
   const router = useRouter();
@@ -57,7 +56,8 @@ export default function RestaurantePedidosPage() {
     [config.staff, appUser],
   );
   const ocupadas = useMemo(
-    () => new Set(orders.filter((o) => o.status === 'open' && o.placeId).map((o) => o.placeId!)),
+    () => new Set(orders.filter((o) => o.status === 'open')
+      .flatMap((o) => [...(o.placeId ? [o.placeId] : []), ...o.joinedPlaceIds])),
     [orders],
   );
   // Al aceptar un pedido del QR que abre la cuenta se pregunta quién atiende la mesa, solo
@@ -73,9 +73,10 @@ export default function RestaurantePedidosPage() {
     [orders],
   );
 
-  const abrirDetalle = (id: string) => router.push(detalle(id));
+  const abrirDetalle = (id: string) => router.push(rutaDelPedido(id));
+  // Las mesas como en el encabezado del pedido («Mesa 3 + Mesa 4»); sin mesa, el cliente.
   const nombreDelPedido = (o: RestaurantOrder) =>
-    (o.placeId && mesas.get(o.placeId)) || o.customerName || ORDER_TYPE_LABEL[o.orderType];
+    mesasDelPedido(o, config.places) || o.customerName || ORDER_TYPE_LABEL[o.orderType];
 
   if (!canView) {
     return (
@@ -147,16 +148,21 @@ export default function RestaurantePedidosPage() {
                     const items = (itemsByOrder.get(o.id) ?? []).filter((i) => i.status !== 'void');
                     const listos = items.filter((i) => i.status === 'ready').length;
                     const porEnviar = items.filter((i) => i.status === 'pending').length;
-                    // El mismo total de la cuenta del pedido (con ITBIS y el 10 % si lo lleva).
+                    // El mismo total de la cuenta del pedido (con ITBIS y el 10 % si lo lleva); con
+                    // partes cobradas, lo que falta.
+                    const conPartes = o.status === 'open' && hayPartesCobradas(o.ventas);
                     const total = itbisIncluido !== undefined
-                      ? totalesDelPedido(items, ajustesDeLaCuenta(config.settings, o, itbisIncluido))?.total
+                      ? totalesDelPedido(
+                        items, ajustesDeLaCuenta(config.settings, o, itbisIncluido),
+                        conPartes ? faltaPorPlato(items, o.ventas) : undefined,
+                      )?.total
                       : null;
                     const minutos = Math.max(0, Math.floor((now - o.createdAt.getTime()) / 60_000));
                     const camarero = o.staffId ? camareros.get(o.staffId) : undefined;
                     return (
                       <Link
                         key={o.id}
-                        href={detalle(o.id)}
+                        href={rutaDelPedido(o.id)}
                         className="flex items-center gap-3 p-3 hover:bg-muted/50 active:bg-muted"
                       >
                         <div className="w-12 shrink-0 text-center">
@@ -179,9 +185,13 @@ export default function RestaurantePedidosPage() {
                             </span>
                           )}
                           {o.status === 'open' ? (
-                            <span className="text-xs text-muted-foreground">{total != null && formatCurrency(total)}</span>
-                          ) : o.saleCancelled ? (
-                            <span className="text-xs font-medium text-red-700">Venta anulada</span>
+                            <span className="text-xs text-muted-foreground">
+                              {total != null && (conPartes ? `Falta ${formatCurrency(total)}` : formatCurrency(total))}
+                            </span>
+                          ) : faltaAlgo(items, o.ventas) ? (
+                            <span className="text-xs font-medium text-red-700">
+                              {hayPartesCobradas(o.ventas) ? 'Parte anulada' : 'Venta anulada'}
+                            </span>
                           ) : (
                             <span className="text-xs font-medium text-blue-700">Cobrado</span>
                           )}

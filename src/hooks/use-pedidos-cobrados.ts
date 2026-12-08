@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { DateRange } from 'react-day-picker';
 import { supabase } from '@/lib/supabase/client';
 import { fetchAllRows } from '@/lib/supabase/paginate';
+import { hayPartesCobradas, sumaDeVentas } from '@/lib/restaurante-dividir';
 import type { PedidoCobrado } from '@/lib/restaurante';
 
 type FilaPedido = {
@@ -12,7 +13,7 @@ type FilaPedido = {
   commission_rate: number | null;
   restaurant_staff: { name: string } | null;
   sales: {
-    total: number; itbis_amount: number; propina_legal: number; cancelled_at: string | null; created_at: string;
+    subtotal: number; total: number; itbis_amount: number; propina_legal: number; cancelled_at: string | null; created_at: string;
   }[] | null;
 };
 
@@ -44,7 +45,7 @@ export function usePedidosCobrados(rango: DateRange | undefined, branchId: strin
     fetchAllRows<FilaPedido>((ini, fin) => {
       let q = supabase
         .from('restaurant_orders')
-        .select('id, staff_id, commission_rate, restaurant_staff(name), sales(total, itbis_amount, propina_legal, cancelled_at, created_at)')
+        .select('id, staff_id, commission_rate, restaurant_staff(name), sales(subtotal, total, itbis_amount, propina_legal, cancelled_at, created_at)')
         .eq('status', 'paid')
         .gte('paid_at', desdeIso)
         .lte('paid_at', hastaIso)
@@ -65,15 +66,21 @@ export function usePedidosCobrados(rango: DateRange | undefined, branchId: strin
     for (const p of filas) {
       const ventas = p.sales ?? [];
       if (!ventas.length) continue;
-      // Un pedido puede tener varias ventas (una anulada y otra cobrada de nuevo): cuenta la viva.
-      const viva = ventas.find((s) => !s.cancelled_at);
-      const v = viva ?? ventas[0];
+      // Una cuenta puede cobrarse en varias partes: es un solo pedido con la suma de las vivas.
+      const mapeadas = ventas.map((v) => ({
+        cancelled: !!v.cancelled_at,
+        totals: {
+          subtotal: Number(v.subtotal ?? 0), itbisAmount: Number(v.itbis_amount),
+          propinaLegal: Number(v.propina_legal ?? 0), total: Number(v.total),
+        },
+      }));
+      const suma = sumaDeVentas(mapeadas);
       cobrados.push({
         staffId: p.staff_id,
         commissionRate: p.commission_rate,
         sale: {
-          total: Number(v.total), itbisAmount: Number(v.itbis_amount), propinaLegal: Number(v.propina_legal ?? 0),
-          cancelled: !viva,
+          total: suma.total, itbisAmount: suma.itbisAmount, propinaLegal: suma.propinaLegal,
+          cancelled: !hayPartesCobradas(mapeadas),
         },
       });
     }

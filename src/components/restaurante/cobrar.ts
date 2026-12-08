@@ -2,12 +2,14 @@
 
 import { supabase } from '@/lib/supabase/client';
 import {
-  defaultRestaurantSettings, rowToProduct, rowToRestaurantOrder, rowToRestaurantSettings,
+  PEDIDO_CON_VENTAS, defaultRestaurantSettings, rowToProduct, rowToRestaurantOrder, rowToRestaurantSettings,
 } from '@/lib/supabase/mappers';
 import { ajustesDeLaCuenta } from '@/lib/restaurante';
+import { faltaPorPlato, validarParte, type LineaDeParte } from '@/lib/restaurante-dividir';
+import { prepararParte } from '@/lib/restaurante-api';
 import { propinaSinDesglosar, totalesDeCobro, type AjustesDelCarrito, type TotalesConPropina } from '@/lib/totales-venta';
 import { lineaDeTotales, openRestaurantCart } from '@/context/cart-provider';
-import type { Cart, CartItem, PrecioDeLista, RestaurantOrderItem } from '@/lib/types';
+import type { Cart, CartItem, PrecioDeLista, RestaurantOrderItem, RestaurantOrderSale } from '@/lib/types';
 
 /** El precio del plato (con lo que suman las opciones) manda sobre el de lista. */
 const precioDelPedido = (unitPrice: number, producto: PrecioDeLista) =>
@@ -16,25 +18,34 @@ const precioDelPedido = (unitPrice: number, producto: PrecioDeLista) =>
 /** Lo que se va a cobrar por un pedido, al centavo: las líneas con las que
  *  `abrirCobroDelPedido` abre el carrito, pasadas por la cuenta del carrito. Los platos
  *  se leen con `PLATO_CON_PRECIO` (sin él no se sabe si llevan ITBIS y no hay total);
- *  `ajustes` sale de `ajustesDeLaCuenta`. */
-export function totalesDelPedido(items: RestaurantOrderItem[], ajustes: AjustesDelCarrito): TotalesConPropina | null {
+ *  `ajustes` sale de `ajustesDeLaCuenta`. Con `cantidades` (id del plato → cantidad),
+ *  cada plato entra con esa cantidad, y los que no están o tienen 0 no entran: lo que
+ *  falta, o una parte. */
+export function totalesDelPedido(
+  items: RestaurantOrderItem[], ajustes: AjustesDelCarrito, cantidades?: Map<string, number>,
+): TotalesConPropina | null {
   const lineas = [];
-  for (const { status, product, quantity, unitPrice } of items) {
+  for (const { id, status, product, quantity, unitPrice } of items) {
     if (status === 'void') continue;
+    const cantidad = cantidades ? cantidades.get(id) ?? 0 : quantity;
+    if (cantidades && !(cantidad > 0)) continue;
     if (!product) return null;
-    lineas.push(lineaDeTotales({ product, quantity, ...precioDelPedido(unitPrice, product) }));
+    lineas.push(lineaDeTotales({ product, quantity: cantidad, ...precioDelPedido(unitPrice, product) }));
   }
   return totalesDeCobro(lineas, ajustes, false);
 }
 
 export type CobroResult = { ok: true } | { ok: false; error: string };
 
-type PropinaResult = { ok: true; propina?: Cart['propinaLegal'] } | { ok: false; error: string };
+type PedidoResult =
+  | { ok: true; propina?: Cart['propinaLegal']; ventas: RestaurantOrderSale[] }
+  | { ok: false; error: string };
 
-/** El 10 % de ley de este pedido según la base (lo mismo que comprueba al guardar la
- *  venta): los ajustes o «Quitar el 10 %» pudieron cambiar en otra pantalla. */
-async function propinaDelPedido(orderId: string): Promise<PropinaResult> {
-  const { data: fila, error } = await supabase.from('restaurant_orders').select('*').eq('id', orderId).maybeSingle();
+/** El pedido según la base: sus ventas con sus líneas (para saber lo que falta de cada
+ *  plato) y el 10 % de ley que le toca (lo mismo que comprueba al guardar la venta): los
+ *  ajustes o «Quitar el 10 %» pudieron cambiar en otra pantalla. */
+async function pedidoParaCobrar(orderId: string): Promise<PedidoResult> {
+  const { data: fila, error } = await supabase.from('restaurant_orders').select(PEDIDO_CON_VENTAS).eq('id', orderId).maybeSingle();
   if (error) return { ok: false, error: error.message };
   if (!fila) return { ok: false, error: 'Pedido no encontrado.' };
   const pedido = rowToRestaurantOrder(fila);
@@ -51,44 +62,68 @@ async function propinaDelPedido(orderId: string): Promise<PropinaResult> {
   if (propinaSinDesglosar(cuenta)) {
     return { ok: false, error: 'El 10 % va incluido en el precio, pero los precios de esta sucursal no traen el ITBIS. Corrígelo en Configuración del restaurante.' };
   }
-  return { ok: true, propina: cuenta.propina };
+  return { ok: true, propina: cuenta.propina, ventas: pedido.ventas };
 }
 
 /** Abre en el POS un carrito con los platos del pedido para cobrarlo como venta
- *  normal. Los platos se leen de la base en este momento (no de la pantalla) para
- *  cobrar exactamente lo que hay: la base rechaza la venta si las líneas no son
- *  los platos vigentes del pedido, o si el 10 % de ley no es el que le toca
- *  (restaurante_vincular_venta). */
-export async function abrirCobroDelPedido(orderId: string): Promise<CobroResult> {
-  const [{ data, error }, propina] = await Promise.all([
+ *  normal. Los platos y lo ya cobrado se leen de la base en este momento (no de la
+ *  pantalla) para cobrar exactamente lo que hay: la base rechaza la venta si las líneas
+ *  no son los platos vigentes del pedido, o si el 10 % de ley no es el que le toca
+ *  (restaurante_vincular_venta).
+ *  - Sin `parte`, el carrito lleva lo que falta de cada plato (sin partes cobradas, todo
+ *    el pedido, igual que siempre).
+ *  - Con `parte` (de «Dividir»), lleva esas cantidades, y antes se le dice a la base
+ *    qué parte se va a cobrar (`prepararParte`): una venta que no cubre todo lo que falta
+ *    solo entra si es esa parte. */
+export async function abrirCobroDelPedido(orderId: string, parte?: LineaDeParte[]): Promise<CobroResult> {
+  const [{ data, error }, pedido] = await Promise.all([
     supabase
       .from('restaurant_order_items')
-      .select('id, name, quantity, unit_price, products(*)')
+      .select('id, name, status, quantity, unit_price, products(*)')
       .eq('order_id', orderId)
       .neq('status', 'void')
       .order('created_at')
       .order('id'),
-    propinaDelPedido(orderId),
+    pedidoParaCobrar(orderId),
   ]);
   if (error) return { ok: false, error: error.message };
   const platos = (data ?? []) as any[];
   if (platos.length === 0) return { ok: false, error: 'El pedido no tiene nada que cobrar.' };
-  if (!propina.ok) return propina;
+  if (!pedido.ok) return pedido;
 
-  const items: CartItem[] = platos.map((plato) => {
+  const falta = faltaPorPlato(
+    platos.map((p) => ({ id: p.id as string, status: p.status, quantity: Number(p.quantity) })),
+    pedido.ventas,
+  );
+  let cantidades: Map<string, number>;
+  if (parte) {
+    const invalida = validarParte(parte, falta);
+    if (invalida) return { ok: false, error: invalida };
+    cantidades = new Map(parte.filter((l) => l.quantity > 0).map((l) => [l.itemId, l.quantity]));
+  } else {
+    cantidades = new Map([...falta].filter(([, q]) => q > 0));
+    if (cantidades.size === 0) return { ok: false, error: 'El pedido no tiene nada que cobrar.' };
+  }
+
+  const items: CartItem[] = platos.filter((p) => (cantidades.get(p.id) ?? 0) > 0).map((plato) => {
     const producto = rowToProduct(plato.products);
     const unitPrice = Number(plato.unit_price);
     return {
       cartItemId: `item-${plato.id}`,
       // El nombre del plato lleva las opciones elegidas: «Plato del día (Moro, Chivo)».
       product: { ...producto, name: plato.name },
-      quantity: Number(plato.quantity),
+      quantity: cantidades.get(plato.id)!,
       ...precioDelPedido(unitPrice, producto),
       restaurantItemId: plato.id,
     };
   });
 
-  const ok = openRestaurantCart(items, orderId, undefined, propina.propina);
+  if (parte) {
+    const preparada = await prepararParte(orderId, [...cantidades].map(([itemId, quantity]) => ({ itemId, quantity })));
+    if (!preparada.ok) return { ok: false, error: preparada.error };
+  }
+
+  const ok = openRestaurantCart(items, orderId, undefined, pedido.propina);
   if (!ok) {
     return { ok: false, error: 'Los carritos del POS están llenos. Cobra o cierra alguno e inténtalo de nuevo.' };
   }

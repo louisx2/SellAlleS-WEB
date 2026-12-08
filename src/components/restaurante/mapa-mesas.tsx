@@ -46,9 +46,10 @@ export function MapaMesas({ zones, places, orders, itemsByOrder, now, canCreate,
   const porMesa = useMemo(() => {
     const m = new Map<string, RestaurantOrder[]>();
     for (const o of orders) {
-      if (!o.placeId) continue;
-      const l = m.get(o.placeId);
-      if (l) l.push(o); else m.set(o.placeId, [o]);
+      for (const id of [...(o.placeId ? [o.placeId] : []), ...o.joinedPlaceIds]) {
+        const l = m.get(id);
+        if (l) l.push(o); else m.set(id, [o]);
+      }
     }
     return m;
   }, [orders]);
@@ -95,7 +96,11 @@ export function MapaMesas({ zones, places, orders, itemsByOrder, now, canCreate,
               const desde = suyos.length ? Math.min(...suyos.map((o) => o.createdAt.getTime())) : null;
               const minutos = desde != null ? Math.max(0, Math.floor((now - desde) / 60_000)) : null;
               const aviso = avisos?.get(p.id);
+              // Mesa unida a la cuenta de otra: «con Mesa 3» (el aviso del QR tiene prioridad).
+              const unidaA = suyos.find((o) => o.status === 'open' && o.placeId !== p.id && o.joinedPlaceIds.includes(p.id));
+              const conMesa = unidaA?.placeId ? `con ${places.find((x) => x.id === unidaA.placeId)?.name ?? 'otra mesa'}` : null;
               const etiqueta = aviso ? (aviso.pedidos > 0 ? 'Pedido QR' : aviso.cuenta ? 'Cuenta' : aviso.camarero ? 'Camarero' : null) : null;
+              const textoEtiqueta = etiqueta ?? conMesa;
               const deshabilitada = estado === 'free' && !canCreate;
               return (
                 <button
@@ -108,7 +113,9 @@ export function MapaMesas({ zones, places, orders, itemsByOrder, now, canCreate,
                 >
                   <span className="line-clamp-2 text-sm font-semibold leading-tight">{p.name}</span>
                   {minutos != null && <span className="mt-0.5 text-xs opacity-90">{minutos} min</span>}
-                  {etiqueta && <span className="mt-0.5 rounded bg-amber-400 px-1.5 text-[11px] font-semibold text-amber-950">{etiqueta}</span>}
+                  {etiqueta
+                    ? <span className="mt-0.5 rounded bg-amber-400 px-1.5 text-[11px] font-semibold text-amber-950">{etiqueta}</span>
+                    : conMesa && <span className="mt-0.5 line-clamp-1 text-[11px] font-medium opacity-90">{textoEtiqueta}</span>}
                   {estado === 'ready' && <span className="text-[11px] font-medium">Listo</span>}
                 </button>
               );

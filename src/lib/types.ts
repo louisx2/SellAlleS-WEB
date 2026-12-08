@@ -1497,6 +1497,15 @@ export type RestaurantSettings = {
   qrEnabled: boolean;
 };
 
+/** Una venta de la cuenta (una parte cobrada). `lineas` solo viene si la consulta trae los platos. */
+export type RestaurantOrderSale = {
+  id: string;
+  createdAt: Date;
+  cancelled: boolean;
+  totals?: { subtotal: number; itbisAmount: number; propinaLegal: number; total: number };
+  lineas?: { itemId: string; quantity: number }[];
+};
+
 export type RestaurantOrder = {
   id: string;
   branchId: string;
@@ -1512,13 +1521,19 @@ export type RestaurantOrder = {
   notes?: string;
   createdAt: Date;
   paidAt?: Date;
-  saleId?: string;
-  saleCancelled?: boolean;
-  /** Lo que se cobró; solo si la consulta trae los montos de la venta. */
-  saleTotals?: { subtotal: number; itbisAmount: number; propinaLegal: number; total: number };
   /** El gerente quitó la propina de este pedido (con motivo). */
   tipWaived: boolean;
   tipWaivedReason?: string;
+  /** Las ventas de la cuenta, por fecha: una por parte cobrada (anuladas incluidas).
+   *  `lineas` y `totals` solo vienen si el pedido se cargó con `PEDIDO_CON_VENTAS`: sin
+   *  ellos, lo pagado y lo que falta (`faltaPorPlato`, `faltaAlgo`) no sirven. */
+  ventas: RestaurantOrderSale[];
+  /** Otras mesas que lleva la cuenta además de `placeId`. */
+  joinedPlaceIds: string[];
+  /** Si la cuenta se juntó con otra, la que quedó. */
+  mergedInto: string | null;
+  /** Por qué se canceló (la absorbida al unir: «Unida al pedido #N»). */
+  cancelReason?: string;
 };
 
 export type RestaurantOrderItem = {
