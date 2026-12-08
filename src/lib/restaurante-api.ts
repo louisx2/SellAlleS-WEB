@@ -100,3 +100,21 @@ export const marcarAgotado = (
 
 export const reabrirPedido = (orderId: string): Promise<RpcResult<void>> =>
   llamar('restaurante_reabrir_pedido', { p_order_id: orderId }, nada);
+
+/** Acepta una solicitud del QR: arma el pedido y devuelve su id. `staffId` = el camarero
+ *  de la cuenta si aceptar la abre (con la mesa ya abierta la base lo ignora); solo se
+ *  manda cuando se eligió uno. */
+export const aceptarSolicitudQr = (requestId: string, staffId?: string | null): Promise<RpcResult<string>> =>
+  llamar('restaurante_qr_aceptar', staffId ? { p_request_id: requestId, p_staff_id: staffId } : { p_request_id: requestId },
+    (d) => String(d));
+
+export const rechazarSolicitudQr = (requestId: string, reason: string | null): Promise<RpcResult<void>> =>
+  llamar('restaurante_qr_rechazar', { p_request_id: requestId, p_reason: reason }, nada);
+
+/** Cambia el código del QR de una mesa (el QR impreso anterior deja de funcionar). */
+export const nuevoCodigoQrDeMesa = (placeId: string): Promise<RpcResult<string>> =>
+  llamar('restaurante_qr_nuevo_codigo', { p_place_id: placeId }, (d) => String(d));
+
+/** Marca como atendida una llamada al camarero o un pedido de cuenta. */
+export const atenderSolicitudQr = (requestId: string): Promise<RpcResult<void>> =>
+  llamar('restaurante_qr_atender', { p_request_id: requestId }, nada);

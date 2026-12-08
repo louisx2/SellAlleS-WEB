@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { estadoDeLaMesa } from '@/lib/restaurante';
+import type { AvisosMesa } from '@/lib/restaurante-qr';
 import type { RestaurantOrder, RestaurantOrderItem, RestaurantPlace, RestaurantZone } from '@/lib/types';
 
 const ESTILO: Record<'free' | 'busy' | 'ready', string> = {
@@ -29,6 +30,8 @@ type Props = {
   canCreate: boolean;
   onFree: (place: RestaurantPlace) => void;
   onOpenOrder: (orderId: string) => void;
+  /** Solicitudes del QR por mesa: aro ámbar y etiqueta corta. */
+  avisos?: Map<string, AvisosMesa>;
 };
 
 /**
@@ -37,7 +40,7 @@ type Props = {
  * todos los platos vivos de la mesa, y al tocarla se abre la cuenta abierta; si
  * no hay, el pedido más reciente, o se pregunta cuál si hay varios.
  */
-export function MapaMesas({ zones, places, orders, itemsByOrder, now, canCreate, onFree, onOpenOrder }: Props) {
+export function MapaMesas({ zones, places, orders, itemsByOrder, now, canCreate, onFree, onOpenOrder, avisos }: Props) {
   const [elegir, setElegir] = useState<{ place: RestaurantPlace; orders: RestaurantOrder[] } | null>(null);
 
   const porMesa = useMemo(() => {
@@ -91,6 +94,8 @@ export function MapaMesas({ zones, places, orders, itemsByOrder, now, canCreate,
               const estado = estadoDeLaMesa(suyos.length ? { activo: true, items } : null);
               const desde = suyos.length ? Math.min(...suyos.map((o) => o.createdAt.getTime())) : null;
               const minutos = desde != null ? Math.max(0, Math.floor((now - desde) / 60_000)) : null;
+              const aviso = avisos?.get(p.id);
+              const etiqueta = aviso ? (aviso.pedidos > 0 ? 'Pedido QR' : aviso.cuenta ? 'Cuenta' : aviso.camarero ? 'Camarero' : null) : null;
               const deshabilitada = estado === 'free' && !canCreate;
               return (
                 <button
@@ -98,11 +103,12 @@ export function MapaMesas({ zones, places, orders, itemsByOrder, now, canCreate,
                   type="button"
                   disabled={deshabilitada}
                   onClick={() => tocar(p)}
-                  aria-label={`${p.name}: ${ESTADO_LABEL[estado]}`}
-                  className={`flex min-h-[4.5rem] flex-col items-center justify-center rounded-lg border-2 px-2 py-2 text-center transition active:scale-95 disabled:cursor-default disabled:active:scale-100 ${ESTILO[estado]}`}
+                  aria-label={`${p.name}: ${ESTADO_LABEL[estado]}${etiqueta ? `, ${etiqueta}` : ''}`}
+                  className={`flex min-h-[4.5rem] flex-col items-center justify-center rounded-lg border-2 px-2 py-2 text-center transition active:scale-95 disabled:cursor-default disabled:active:scale-100 ${ESTILO[estado]}${etiqueta ? ' ring-4 ring-amber-400' : ''}`}
                 >
                   <span className="line-clamp-2 text-sm font-semibold leading-tight">{p.name}</span>
                   {minutos != null && <span className="mt-0.5 text-xs opacity-90">{minutos} min</span>}
+                  {etiqueta && <span className="mt-0.5 rounded bg-amber-400 px-1.5 text-[11px] font-semibold text-amber-950">{etiqueta}</span>}
                   {estado === 'ready' && <span className="text-[11px] font-medium">Listo</span>}
                 </button>
               );

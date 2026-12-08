@@ -1,4 +1,4 @@
-import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption } from '@/lib/types';
+import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
 import { normalizeUnitCode, DEFAULT_UNIT_CODE } from '@/lib/units';
@@ -1283,6 +1283,7 @@ export const rowToRestaurantSettings = (r: any): RestaurantSettings => ({
   tipEnabled: !!(r.tip_enabled ?? false),
   tipOrderTypes: r.tip_order_types ?? ['table'],
   tipIncluded: !!(r.tip_included ?? false),
+  qrEnabled: !!(r.qr_enabled ?? false),
 });
 
 /** Lo que valen sin fila de restaurant_settings (los mismos de la tabla). */
@@ -1297,6 +1298,7 @@ export const defaultRestaurantSettings = (branchId: string): RestaurantSettings 
   tipEnabled: false,
   tipOrderTypes: ['table'],
   tipIncluded: false,
+  qrEnabled: false,
 });
 
 export const rowToRestaurantZone = (r: any): RestaurantZone => ({
@@ -1306,6 +1308,7 @@ export const rowToRestaurantZone = (r: any): RestaurantZone => ({
 export const rowToRestaurantPlace = (r: any): RestaurantPlace => ({
   id: r.id, branchId: r.branch_id, zoneId: r.zone_id ?? null, name: r.name,
   kind: r.kind, isActive: r.is_active !== false, position: Number(r.position ?? 0),
+  qrCode: r.qr_code ?? '',
 });
 
 export const rowToRestaurantStation = (r: any): RestaurantStation => ({
@@ -1411,4 +1414,23 @@ export const rowToOptionGroup = (r: any): OptionGroup => ({
     stationId: o.station_id ?? null,
     position: Number(o.position ?? 0),
   })).sort(byPosition),
+});
+
+export const rowToRestaurantQrRequest = (r: any): RestaurantQrRequest => ({
+  id: r.id,
+  branchId: r.branch_id,
+  placeId: r.place_id,
+  kind: r.kind,
+  lines: (Array.isArray(r.lines) ? r.lines : []).map((l: any) => ({
+    productId: l.productId,
+    cantidad: Number(l.cantidad),
+    opciones: Array.isArray(l.opciones) ? l.opciones : [],
+    nota: l.nota ?? null,
+    nombre: l.nombre ?? '',
+  })),
+  customerName: r.customer_name ?? null,
+  note: r.note ?? null,
+  status: r.status,
+  orderId: r.order_id ?? null,
+  createdAt: r.created_at,
 });

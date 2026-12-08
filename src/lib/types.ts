@@ -1494,6 +1494,7 @@ export type RestaurantSettings = {
   tipEnabled: boolean;
   tipOrderTypes: RestaurantOrderType[];
   tipIncluded: boolean;
+  qrEnabled: boolean;
 };
 
 export type RestaurantOrder = {
@@ -1560,6 +1561,7 @@ export type RestaurantPlace = {
   kind: 'table' | 'room';
   isActive: boolean;
   position: number;
+  qrCode: string;
 };
 
 export type RestaurantStation = { id: string; branchId: string; name: string; isActive: boolean; position: number };
@@ -1573,4 +1575,18 @@ export type RestaurantStaff = {
   profileId: string | null;
   isActive: boolean;
   position: number;
+};
+
+/** Solicitud hecha desde el QR de una mesa, por confirmar por el personal. */
+export type RestaurantQrRequest = {
+  id: string;
+  branchId: string;
+  placeId: string;
+  kind: 'order' | 'waiter' | 'bill';
+  lines: { productId: string; cantidad: number; opciones: string[]; nota: string | null; nombre: string }[];
+  customerName: string | null;
+  note: string | null;
+  status: 'pending' | 'accepted' | 'rejected' | 'done';
+  orderId: string | null;
+  createdAt: string;
 };

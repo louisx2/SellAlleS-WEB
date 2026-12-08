@@ -15,9 +15,15 @@ type Props = {
   /** Precio base del plato, para mostrar el total en vivo. */
   basePrice: number;
   onConfirm: (ids: string[], note: string, quantity: number, hold: boolean) => void;
+  /** Con false no sale «Retener» (la pantalla del cliente por QR) y `hold` va siempre en false. */
+  permitirRetener?: boolean;
+  /** Tope de la cantidad (undefined = sin tope: las pantallas del personal). */
+  cantidadMaxima?: number;
+  /** Tope de caracteres de la nota (undefined = sin tope: las pantallas del personal). */
+  notaMaxima?: number;
 };
 
-export function ElegirOpciones({ groups, hoy, basePrice, onConfirm }: Props) {
+export function ElegirOpciones({ groups, hoy, basePrice, onConfirm, permitirRetener = true, cantidadMaxima, notaMaxima }: Props) {
   const [ids, setIds] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const [quantity, setQuantity] = useState(1);
@@ -83,12 +89,14 @@ export function ElegirOpciones({ groups, hoy, basePrice, onConfirm }: Props) {
         );
       })}
 
-      <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Nota para cocina (sin cebolla, bien cocido…)" aria-label="Nota" />
+      <Input value={note} maxLength={notaMaxima} onChange={(e) => setNote(e.target.value)} placeholder="Nota para cocina (sin cebolla, bien cocido…)" aria-label="Nota" />
 
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" className="h-4 w-4" checked={hold} onChange={(e) => setHold(e.target.checked)} />
-        Retener (no enviar a cocina todavía)
-      </label>
+      {permitirRetener && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="h-4 w-4" checked={hold} onChange={(e) => setHold(e.target.checked)} />
+          Retener (no enviar a cocina todavía)
+        </label>
+      )}
 
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
@@ -96,7 +104,7 @@ export function ElegirOpciones({ groups, hoy, basePrice, onConfirm }: Props) {
             <Minus className="h-4 w-4" />
           </Button>
           <span className="w-8 text-center font-medium">{quantity}</span>
-          <Button type="button" variant="outline" size="icon" aria-label="Más" onClick={() => setQuantity((q) => q + 1)}>
+          <Button type="button" variant="outline" size="icon" aria-label="Más" disabled={cantidadMaxima !== undefined && quantity >= cantidadMaxima} onClick={() => setQuantity((q) => q + 1)}>
             <Plus className="h-4 w-4" />
           </Button>
         </div>
@@ -107,7 +115,7 @@ export function ElegirOpciones({ groups, hoy, basePrice, onConfirm }: Props) {
       </div>
 
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-      <Button type="button" className="w-full" disabled={!!error} onClick={() => onConfirm(ids, note.trim(), quantity, hold)}>
+      <Button type="button" className="w-full" disabled={!!error} onClick={() => onConfirm(ids, note.trim(), quantity, permitirRetener && hold)}>
         Agregar
       </Button>
     </div>

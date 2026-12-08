@@ -9,12 +9,12 @@ import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { fechaDeNegocio, pedidoActivo } from '@/lib/restaurante';
 import {
   PLATO_CON_PRECIO, defaultRestaurantSettings, rowToKitchenTicket, rowToOptionGroup, rowToProduct,
-  rowToRestaurantOrder, rowToRestaurantOrderItem, rowToRestaurantPlace, rowToRestaurantSettings,
+  rowToRestaurantOrder, rowToRestaurantOrderItem, rowToRestaurantPlace, rowToRestaurantQrRequest, rowToRestaurantSettings,
   rowToRestaurantStaff, rowToRestaurantStation, rowToRestaurantZone,
 } from '@/lib/supabase/mappers';
 import type {
   KitchenTicket, OptionGroup, Product, RestaurantOrder, RestaurantOrderItem, RestaurantPlace,
-  RestaurantSettings, RestaurantStaff, RestaurantStation, RestaurantZone,
+  RestaurantQrRequest, RestaurantSettings, RestaurantStaff, RestaurantStation, RestaurantZone,
 } from '@/lib/types';
 
 const AYER_MS = 86_400_000;
@@ -132,6 +132,43 @@ export function usePedidos(branchId: string) {
   useRealtimeReload('restaurant_order_items', reload);
 
   return { orders, itemsByOrder, loading, error, reload };
+}
+
+/** Solicitudes del QR por confirmar en la sucursal, las más viejas primero. */
+export function useSolicitudesQr(branchId: string) {
+  const [solicitudes, setSolicitudes] = useState<RestaurantQrRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  /** La sucursal de la que son `solicitudes` ('' antes de la primera carga). */
+  const [cargadaPara, setCargadaPara] = useState('');
+
+  const reload = useCallback(async () => {
+    if (!branchId) { setSolicitudes([]); setCargadaPara(''); setError(null); setLoading(false); return; }
+    let data: any[];
+    try {
+      data = await fetchAllRows((d, h) => supabase
+        .from('restaurant_qr_requests')
+        .select('*')
+        .eq('branch_id', branchId)
+        .eq('status', 'pending')
+        .order('created_at')
+        .order('id')
+        .range(d, h));
+    } catch (e: any) {
+      setError(e?.message || 'Revisa la conexión.');
+      setLoading(false);
+      return;
+    }
+    setError(null);
+    setSolicitudes(data.map(rowToRestaurantQrRequest));
+    setCargadaPara(branchId);
+    setLoading(false);
+  }, [branchId]);
+
+  useEffect(() => { setLoading(true); void reload(); }, [reload]);
+  useRealtimeReload('restaurant_qr_requests', reload);
+
+  return { solicitudes, loading, error, reload, cargadaPara };
 }
 
 export type TicketDeCocina = KitchenTicket & { order: RestaurantOrder; item: RestaurantOrderItem };
