@@ -33,6 +33,14 @@
 -- anulado), S3 partes casi iguales (0.33 + 0.33 + 0.34), S4 anular una parte y reabrir, S5
 -- anular un plato y cancelar con una parte cobrada, S6 existencias (de las cuentas abiertas
 -- cuenta solo lo que falta por cobrar) y S7 permisos.
+-- U* = unir mesas (entrega 4B, migración 20261208110000; va en el begin después de la
+-- 20261208100000), con cuentas de las Mesas 1 a 4 de …f1b1 en «cobrar al final»: U1 unir
+-- una mesa libre, soltarla y mover la cuenta a una de sus mesas unidas, U2 unir una mesa
+-- con cuenta (sus platos, tickets y solicitudes del QR pasan a esta; la otra queda
+-- cancelada y apunta a esta), U3 lo que no se puede (partes cobradas, la mesa ya está en
+-- la cuenta, otra sucursal, sin mesa, soltar una que no está unida), U4 cobrar la cuenta
+-- (la mesa unida queda libre) y reabrirla (sin mesas unidas), U5 el QR de una mesa unida
+-- (aceptar y estado) y U6 permisos.
 --
 -- Usa dos empresas de prueba propias (…f1XX y …f2XX) y usuarios de prueba que nacen
 -- aquí mismo (auth.users → profiles), no la demo ni usuarios reales:
@@ -3448,13 +3456,393 @@ begin
   end;
 end $$;
 
+-- =============================================================================
+-- U*. Unir mesas (entrega 4B, migración 20261208110000).
+-- =============================================================================
+
+-- Datos de los U*, como dueño de las tablas: la Mesa 4 (…f144) en la zona de las otras
+-- (la Mesa 2 y la Mesa 3 nacieron en los P* y los D*) y una mesa de la Segunda (…f145).
+-- …f1b1 cobra al final, como la dejan los S*. Las cuentas que otros casos dejaron
+-- abiertas en las Mesas 1 a 4 se cancelan (el admin, con motivo): cada U* empieza con
+-- las cuatro libres y las deja libres (cobra o cancela lo que abre).
+select set_config('request.jwt.claims', '', true);
+insert into restaurant_places (id, company_id, branch_id, zone_id, name) values
+  ('00000000-0000-0000-0000-00000000f144', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1',
+   '00000000-0000-0000-0000-00000000f131', 'Mesa 4'),
+  ('00000000-0000-0000-0000-00000000f145', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b2',
+   null, 'Mesa de la Segunda');
+update restaurant_settings set charge_mode = 'at_end' where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+do $$
+declare
+  v_id uuid;
+begin
+  perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+  for v_id in
+    select id from restaurant_orders
+     where status = 'open'
+       and place_id in ('00000000-0000-0000-0000-00000000f141', '00000000-0000-0000-0000-00000000f142',
+                        '00000000-0000-0000-0000-00000000f143', '00000000-0000-0000-0000-00000000f144')
+  loop
+    perform restaurante_cancelar_pedido(v_id, 'Prueba: mesa libre para los U*');
+  end loop;
+  perform set_config('request.jwt.claims', '', true);
+end $$;
+
+-- U1. Unir una mesa libre: la Mesa 2 entra en la cuenta de la Mesa 1 y ya no abre otra
+--     cuenta; soltarla la deja libre. Otra cuenta no se mueve a una mesa unida. Mover la
+--     cuenta a una de sus mesas unidas la hace la principal y la saca de las unidas; las
+--     otras unidas se quedan y la mesa de antes queda libre.
+do $$
+declare
+  v_o restaurant_orders;
+  v_b restaurant_orders;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f141',
+                                    null, null, null);
+    perform restaurante_unir_mesa(v_o.id, '00000000-0000-0000-0000-00000000f142');
+    perform pg_temp.igual((select joined_place_ids from restaurant_orders where id = v_o.id),
+                          array['00000000-0000-0000-0000-00000000f142']::uuid[], 'la Mesa 2 unida');
+    perform pg_temp.debe_fallar($q$select restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table',
+      '00000000-0000-0000-0000-00000000f142', null, null, null)$q$, '%ya tiene una cuenta abierta%');
+    perform pg_temp.debe_fallar($q$select restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table',
+      '00000000-0000-0000-0000-00000000f142', null, null, null)$q$, 'La mesa Mesa 2 ya tiene una cuenta abierta.');
+
+    perform restaurante_soltar_mesa(v_o.id, '00000000-0000-0000-0000-00000000f142');
+    perform pg_temp.igual((select joined_place_ids from restaurant_orders where id = v_o.id), '{}'::uuid[], 'la Mesa 2 suelta');
+    v_b := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f142',
+                                    null, null, null);
+    perform pg_temp.igual(v_b.place_id, '00000000-0000-0000-0000-00000000f142'::uuid, 'la Mesa 2 libre otra vez');
+
+    -- La Mesa 3 unida a la cuenta de la Mesa 1: la de la Mesa 2 no se mueve ahí.
+    perform restaurante_unir_mesa(v_o.id, '00000000-0000-0000-0000-00000000f143');
+    perform pg_temp.debe_fallar(format('select restaurante_mover_pedido(%L, %L)', v_b.id, '00000000-0000-0000-0000-00000000f143'),
+                                'La mesa Mesa 3 ya tiene una cuenta abierta.');
+    perform restaurante_cancelar_pedido(v_b.id, null);
+
+    -- Mover la cuenta a la Mesa 2, unida a ella.
+    perform restaurante_unir_mesa(v_o.id, '00000000-0000-0000-0000-00000000f142');
+    perform restaurante_mover_pedido(v_o.id, '00000000-0000-0000-0000-00000000f142');
+    perform pg_temp.igual((select place_id from restaurant_orders where id = v_o.id),
+                          '00000000-0000-0000-0000-00000000f142'::uuid, 'la Mesa 2 es la principal');
+    perform pg_temp.igual((select joined_place_ids from restaurant_orders where id = v_o.id),
+                          array['00000000-0000-0000-0000-00000000f143']::uuid[], 'la Mesa 2 salió de las unidas y la Mesa 3 sigue');
+    v_b := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f141',
+                                    null, null, null);
+    perform pg_temp.igual(v_b.place_id, '00000000-0000-0000-0000-00000000f141'::uuid, 'la Mesa 1 quedó libre');
+
+    perform restaurante_cancelar_pedido(v_b.id, null);
+    perform restaurante_cancelar_pedido(v_o.id, null);
+    reset role;
+    insert into rst_resultado values ('U1 unir mesa libre', null);
+  exception when others then
+    insert into rst_resultado values ('U1 unir mesa libre', sqlerrm);
+  end;
+end $$;
+
+-- U2. Unir una mesa con cuenta: la cuenta B de la Mesa 3 (con su camarero, la Mesa 4
+--     unida, un plato en cocina desde hace 7 minutos y una solicitud del QR aceptada) pasa
+--     a la cuenta A de la Mesa 1 (sin camarero y con una parte preparada). El plato, su
+--     ticket (con su estado y su hora de envío) y la solicitud quedan en A; B queda
+--     cancelada «Unida al pedido #<A>», apuntando a A y sin mesas; A se queda con la
+--     Mesa 3 y la Mesa 4, con el camarero de B y sin parte en cobro. La Mesa 4 no abre
+--     otra cuenta.
+do $$
+declare
+  v_a  restaurant_orders;
+  v_b  restaurant_orders;
+  v_ax restaurant_order_items;
+  v_x  restaurant_order_items;
+  v_t  restaurant_kitchen_tickets;
+  v_r  uuid := gen_random_uuid();
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_a := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f141',
+                                    null, null, null);
+    v_ax := pg_temp.plato(v_a.id, 1);
+    perform restaurante_preparar_parte(v_a.id, pg_temp.parte(v_ax.id, 1));
+    v_b := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f143',
+                                    null, null, '00000000-0000-0000-0000-00000000f161');
+    perform restaurante_unir_mesa(v_b.id, '00000000-0000-0000-0000-00000000f144');
+    v_x := pg_temp.plato(v_b.id, 1);
+    perform pg_temp.igual(restaurante_enviar_a_cocina(v_b.id), 1, 'el plato de B a cocina');
+    reset role;
+
+    -- Como dueño: el ticket salió hace 7 minutos y B tiene una solicitud del QR aceptada.
+    perform set_config('request.jwt.claims', '', true);
+    update restaurant_kitchen_tickets set sent_at = now() - interval '7 minutes' where order_id = v_b.id;
+    perform pg_temp.igual((select count(*)::int from restaurant_kitchen_tickets where item_id = v_x.id), 1, 'un ticket');
+    select * into v_t from restaurant_kitchen_tickets where item_id = v_x.id;
+    insert into restaurant_qr_requests (id, company_id, branch_id, place_id, kind, lines, device, status, order_id) values
+      (v_r, '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f143',
+       'order', '[]'::jsonb, 'dispositivo-u2-aaaa', 'accepted', v_b.id);
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform restaurante_unir_mesa(v_a.id, '00000000-0000-0000-0000-00000000f143');
+    reset role;
+
+    perform pg_temp.igual((select order_id from restaurant_order_items where id = v_x.id), v_a.id, 'el plato pasó a A');
+    perform pg_temp.igual((select status from restaurant_order_items where id = v_x.id), 'in_kitchen', 'el plato sigue en cocina');
+    perform pg_temp.igual((select order_id from restaurant_kitchen_tickets where id = v_t.id), v_a.id, 'el ticket pasó a A');
+    perform pg_temp.igual((select status from restaurant_kitchen_tickets where id = v_t.id), v_t.status, 'el ticket conserva su estado');
+    perform pg_temp.igual((select sent_at from restaurant_kitchen_tickets where id = v_t.id), v_t.sent_at, 'el ticket conserva su hora');
+    perform pg_temp.igual((select order_id from restaurant_qr_requests where id = v_r), v_a.id, 'la solicitud pasó a A');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_b.id), 0, 'B sin platos');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_a.id), 2, 'A con los dos platos');
+
+    select * into v_b from restaurant_orders where id = v_b.id;
+    perform pg_temp.igual(v_b.status, 'cancelled', 'B cancelada');
+    perform pg_temp.igual(v_b.cancel_reason, format('Unida al pedido #%s', v_a.number), 'motivo de B');
+    perform pg_temp.igual(v_b.merged_into, v_a.id, 'B apunta a A');
+    perform pg_temp.igual(v_b.cancelled_by, '00000000-0000-0000-0000-00000000f1f2'::uuid, 'quién unió');
+    perform pg_temp.igual(v_b.cancelled_at is not null, true, 'cuándo');
+    perform pg_temp.igual(v_b.joined_place_ids, '{}'::uuid[], 'B sin mesas unidas');
+
+    select * into v_a from restaurant_orders where id = v_a.id;
+    perform pg_temp.igual(v_a.status, 'open', 'A sigue abierta');
+    perform pg_temp.igual(v_a.place_id, '00000000-0000-0000-0000-00000000f141'::uuid, 'A sigue en la Mesa 1');
+    perform pg_temp.igual((select array_agg(x order by x) from unnest(v_a.joined_place_ids) x),
+                          array['00000000-0000-0000-0000-00000000f143', '00000000-0000-0000-0000-00000000f144']::uuid[],
+                          'A con la Mesa 3 y la Mesa 4');
+    perform pg_temp.igual(v_a.staff_id, '00000000-0000-0000-0000-00000000f161'::uuid, 'el camarero de B');
+    perform pg_temp.igual(v_a.charging_part, null::jsonb, 'sin parte en cobro');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.debe_fallar($q$select restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table',
+      '00000000-0000-0000-0000-00000000f144', null, null, null)$q$, 'La mesa Mesa 4 ya tiene una cuenta abierta.');
+
+    -- A tiene un plato en cocina: la cancela el admin, con motivo.
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform restaurante_cancelar_pedido(v_a.id, 'Prueba');
+    reset role;
+    insert into rst_resultado values ('U2 unir con cuenta', null);
+  exception when others then
+    insert into rst_resultado values ('U2 unir con cuenta', sqlerrm);
+  end;
+end $$;
+
+-- U3. Lo que no se puede: unir con una parte cobrada en esta cuenta o en la de la otra
+--     mesa; unir la mesa principal o una ya unida; una mesa de otra sucursal; una cuenta
+--     de mostrador sin mesa o una ya cerrada; soltar una mesa que no está unida (tampoco
+--     la principal). Nada cambia.
+do $$
+declare
+  v_p   restaurant_orders;
+  v_q   restaurant_orders;
+  v_k   restaurant_orders;
+  v_x   restaurant_order_items;
+  v_sql text := 'select restaurante_unir_mesa(%L, %L)';
+  v_sol text := 'select restaurante_soltar_mesa(%L, %L)';
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    -- P (Mesa 1) con una parte cobrada; Q (Mesa 2) sin nada cobrado.
+    v_p := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f141',
+                                    null, null, null);
+    v_x := pg_temp.plato(v_p.id, 2);
+    perform restaurante_preparar_parte(v_p.id, pg_temp.parte(v_x.id, 1));
+    perform pg_temp.venta(v_p.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    v_q := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f142',
+                                    null, null, null);
+    perform pg_temp.plato(v_q.id, 1);
+
+    perform pg_temp.debe_fallar(format(v_sql, v_p.id, '00000000-0000-0000-0000-00000000f143'),
+                                'No se puede unir: una de las cuentas ya tiene partes cobradas.');
+    perform pg_temp.debe_fallar(format(v_sql, v_q.id, '00000000-0000-0000-0000-00000000f141'), '%partes cobradas%');
+    perform pg_temp.debe_fallar(format(v_sql, v_q.id, '00000000-0000-0000-0000-00000000f142'), 'Esa mesa ya está en esta cuenta.');
+    perform restaurante_unir_mesa(v_q.id, '00000000-0000-0000-0000-00000000f144');
+    perform pg_temp.debe_fallar(format(v_sql, v_q.id, '00000000-0000-0000-0000-00000000f144'), '%ya está en esta cuenta%');
+    perform pg_temp.debe_fallar(format(v_sql, v_q.id, '00000000-0000-0000-0000-00000000f145'), 'Esa mesa no es de esta sucursal.');
+    v_k := pg_temp.cuenta();
+    perform pg_temp.debe_fallar(format(v_sql, v_k.id, '00000000-0000-0000-0000-00000000f143'), 'Pon primero esta cuenta en una mesa.');
+    perform restaurante_cancelar_pedido(v_k.id, null);
+    perform pg_temp.debe_fallar(format(v_sql, v_k.id, '00000000-0000-0000-0000-00000000f143'), 'Este pedido ya no está abierto.');
+    perform pg_temp.debe_fallar(format(v_sol, v_q.id, '00000000-0000-0000-0000-00000000f143'), 'Esa mesa no está unida a esta cuenta.');
+    perform pg_temp.debe_fallar(format(v_sol, v_q.id, '00000000-0000-0000-0000-00000000f142'), '%no está unida%');
+
+    perform pg_temp.igual((select joined_place_ids from restaurant_orders where id = v_p.id), '{}'::uuid[], 'P sin mesas unidas');
+    perform pg_temp.igual((select joined_place_ids from restaurant_orders where id = v_q.id),
+                          array['00000000-0000-0000-0000-00000000f144']::uuid[], 'Q solo con la Mesa 4');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_p.id), 'open', 'P sigue abierta');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_q.id), 'open', 'Q sigue abierta');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_q.id), 1, 'Q con su plato');
+
+    -- P se cobra entera (lo que falta) y Q se cancela.
+    perform pg_temp.venta(v_p.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_p.id), 'paid', 'P cobrada');
+    perform restaurante_cancelar_pedido(v_q.id, null);
+    reset role;
+    insert into rst_resultado values ('U3 lo que no se puede unir', null);
+  exception when others then
+    insert into rst_resultado values ('U3 lo que no se puede unir', sqlerrm);
+  end;
+end $$;
+
+-- U4. Cobrar y reabrir: la cuenta de la Mesa 1 con la Mesa 3 unida se cobra entera y la
+--     Mesa 3 queda libre (abre otra cuenta). Anulada la venta, la cuenta se reabre en la
+--     Mesa 1 sin mesas unidas.
+do $$
+declare
+  v_a restaurant_orders;
+  v_c restaurant_orders;
+  v_s sales;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_a := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f141',
+                                    null, null, null);
+    perform pg_temp.plato(v_a.id, 1);
+    perform restaurante_unir_mesa(v_a.id, '00000000-0000-0000-0000-00000000f143');
+    v_s := pg_temp.venta(v_a.id, pg_temp.lineas(v_a.id));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_a.id), 'paid', 'cobrada entera');
+    v_c := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f143',
+                                    null, null, null);
+    perform pg_temp.igual(v_c.place_id, '00000000-0000-0000-0000-00000000f143'::uuid, 'la Mesa 3 quedó libre');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform annul_sale(v_s.id, 'Prueba', 'cash');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform restaurante_reabrir_pedido(v_a.id);
+    perform pg_temp.igual((select status from restaurant_orders where id = v_a.id), 'open', 'reabierta');
+    perform pg_temp.igual((select place_id from restaurant_orders where id = v_a.id),
+                          '00000000-0000-0000-0000-00000000f141'::uuid, 'en la Mesa 1');
+    perform pg_temp.igual((select joined_place_ids from restaurant_orders where id = v_a.id), '{}'::uuid[], 'sin mesas unidas');
+
+    perform restaurante_cancelar_pedido(v_c.id, null);
+    perform restaurante_cancelar_pedido(v_a.id, null);
+    reset role;
+    insert into rst_resultado values ('U4 cobrar y reabrir', null);
+  exception when others then
+    insert into rst_resultado values ('U4 cobrar y reabrir', sqlerrm);
+  end;
+end $$;
+
+-- U5. El QR de una mesa unida (con el QR de …f1b1 encendido mientras dura el caso): un
+--     pedido desde la Mesa 2, unida a la cuenta de la Mesa 1, se acepta en esa cuenta sin
+--     abrir otra, y el cliente de la Mesa 2 ve el número de esa cuenta.
+do $$
+declare
+  v_a      restaurant_orders;
+  v_codigo text;
+  v_dev    text := 'dispositivo-u5-aaaa';
+  v_req    uuid;
+  v_est    jsonb;
+begin
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    update restaurant_settings set qr_enabled = true where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+    select qr_code into v_codigo from restaurant_places where id = '00000000-0000-0000-0000-00000000f142';
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_a := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f141',
+                                    null, null, null);
+    perform pg_temp.plato(v_a.id, 1);
+    perform restaurante_unir_mesa(v_a.id, '00000000-0000-0000-0000-00000000f142');
+    reset role;
+
+    perform set_config('request.jwt.claims', '', true);
+    set local role anon;
+    v_req := restaurante_qr_enviar(v_codigo, v_dev, 'order',
+      '[{"productId":"00000000-0000-0000-0000-00000000f101","cantidad":1,
+         "opciones":["00000000-0000-0000-0000-00000000f183","00000000-0000-0000-0000-00000000f182"]}]'::jsonb, 'Lucía', null);
+    reset role;
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.igual(restaurante_qr_aceptar(v_req), v_a.id, 'aceptada en la cuenta de la Mesa 1');
+    reset role;
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_a.id), 2, 'el plato del QR en la cuenta');
+    perform pg_temp.igual((select order_id from restaurant_qr_requests where id = v_req), v_a.id, 'la solicitud apunta a la cuenta');
+    perform pg_temp.igual((select count(*)::int from restaurant_orders
+                            where place_id = '00000000-0000-0000-0000-00000000f142' and status = 'open'), 0, 'la Mesa 2 no abrió cuenta');
+
+    perform set_config('request.jwt.claims', '', true);
+    set local role anon;
+    v_est := restaurante_qr_estado(v_codigo, v_dev);
+    reset role;
+    perform pg_temp.igual((v_est -> 'pedido' ->> 'numero')::int, v_a.number, 'el cliente de la Mesa 2 ve la cuenta de la Mesa 1');
+
+    -- La cuenta tiene platos en cocina: la cancela el admin, con motivo. El QR se apaga.
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform restaurante_cancelar_pedido(v_a.id, 'Prueba');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    update restaurant_settings set qr_enabled = false where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+    insert into rst_resultado values ('U5 QR de una mesa unida', null);
+  exception when others then
+    insert into rst_resultado values ('U5 QR de una mesa unida', sqlerrm);
+  end;
+end $$;
+
+-- U6. Permisos: anon no ejecuta unir ni soltar; la cocina de otra sucursal no encuentra
+--     el pedido y un rol sin Pedidos «editar» no lo cambia. Las dos son security definer,
+--     las ejecuta authenticated y no anon; la interna _restaurante_cuenta_de_mesa no la
+--     ejecuta authenticated.
+do $$
+declare
+  v_o   restaurant_orders;
+  v_fn  text;
+  v_sql text := 'select restaurante_unir_mesa(%L, %L)';
+  v_sol text := 'select restaurante_soltar_mesa(%L, %L)';
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := restaurante_abrir_pedido('00000000-0000-0000-0000-00000000f1b1', 'table', '00000000-0000-0000-0000-00000000f141',
+                                    null, null, null);
+    perform restaurante_unir_mesa(v_o.id, '00000000-0000-0000-0000-00000000f143');
+    reset role;
+
+    set local role anon;
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, '00000000-0000-0000-0000-00000000f142'), '%permission denied for function%');
+    perform pg_temp.debe_fallar(format(v_sol, v_o.id, '00000000-0000-0000-0000-00000000f143'), '%permission denied for function%');
+    reset role;
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f5');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, '00000000-0000-0000-0000-00000000f142'), '%no encontrado%');
+    perform pg_temp.debe_fallar(format(v_sol, v_o.id, '00000000-0000-0000-0000-00000000f143'), '%no encontrado%');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f6');
+    perform pg_temp.debe_fallar(format(v_sql, v_o.id, '00000000-0000-0000-0000-00000000f142'), 'Tu rol no permite cambiar pedidos.');
+    perform pg_temp.debe_fallar(format(v_sol, v_o.id, '00000000-0000-0000-0000-00000000f143'), 'Tu rol no permite cambiar pedidos.');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.igual((select joined_place_ids from restaurant_orders where id = v_o.id),
+                          array['00000000-0000-0000-0000-00000000f143']::uuid[], 'nada cambió');
+    perform restaurante_cancelar_pedido(v_o.id, null);
+    reset role;
+
+    foreach v_fn in array array['public.restaurante_unir_mesa(uuid,uuid)', 'public.restaurante_soltar_mesa(uuid,uuid)'] loop
+      perform pg_temp.igual((select proacl::text from pg_proc where oid = v_fn::regprocedure) like '%anon%', false,
+                            v_fn || ': proacl sin anon');
+      perform pg_temp.igual(has_function_privilege('authenticated', v_fn, 'execute'), true, v_fn || ': authenticated la ejecuta');
+      perform pg_temp.igual((select prosecdef from pg_proc where oid = v_fn::regprocedure), true, v_fn || ': security definer');
+      perform pg_temp.igual((select proconfig::text from pg_proc where oid = v_fn::regprocedure), '{search_path=public}',
+                            v_fn || ': search_path');
+    end loop;
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public._restaurante_cuenta_de_mesa(uuid)', 'execute'), false,
+                          'authenticated y _restaurante_cuenta_de_mesa');
+    insert into rst_resultado values ('U6 permisos de unir', null);
+  exception when others then
+    insert into rst_resultado values ('U6 permisos de unir', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from rst_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from rst_resultado) <> 56 then
-    raise exception 'corrieron % casos de 56', (select count(*) from rst_resultado);
+  if (select count(*) from rst_resultado) <> 62 then
+    raise exception 'corrieron % casos de 62', (select count(*) from rst_resultado);
   end if;
 end $$;
 
