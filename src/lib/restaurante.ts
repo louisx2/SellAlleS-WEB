@@ -45,13 +45,20 @@ export function nombreBaseDelPlato(nombre: string, opciones: { name: string }[])
   return nombre.endsWith(sufijo) ? nombre.slice(0, nombre.length - sufijo.length) : nombre;
 }
 
-/** Las líneas de la tarjeta de cocina; `de` dice de qué plato es un ticket que solo trae opciones. */
+/**
+ * Las líneas de la tarjeta de cocina; `de` dice de qué plato es un ticket que solo trae opciones.
+ * En el ticket principal (`de` null), `aparte` son las opciones del plato que se preparan en otra
+ * estación, para que quien arma el plato sepa que llegan por separado.
+ */
 export function lineasDelTicket(
   parts: string[],
   item: { name: string; options: { name: string }[] },
-): { lineas: string[]; de: string | null } {
+): { lineas: string[]; de: string | null; aparte: string[] } {
   const base = nombreBaseDelPlato(item.name, item.options);
-  return { lineas: parts, de: parts[0] === base ? null : base };
+  const de = parts[0] === base ? null : base;
+  const propias = parts.slice(1);
+  const aparte = de === null ? item.options.map((o) => o.name).filter((n) => !propias.includes(n)) : [];
+  return { lineas: parts, de, aparte };
 }
 
 /** null si la elección vale; si no, el mensaje para el mesero. */

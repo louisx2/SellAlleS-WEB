@@ -31,7 +31,7 @@ export function TicketCocina({
   onSeleccionar: () => void;
 }) {
   const { order, item } = ticket;
-  const { lineas, de } = lineasDelTicket(ticket.parts, item);
+  const { lineas, de, aparte } = lineasDelTicket(ticket.parts, item);
   return (
     <div
       role="button"
@@ -65,6 +65,7 @@ export function TicketCocina({
           </div>
         ))}
         {de && <div className="text-xl leading-snug text-muted-foreground">— {de}</div>}
+        {aparte.length > 0 && <div className="text-xl leading-snug text-muted-foreground">Aparte: {aparte.join(', ')}</div>}
         {item.note && (
           <div className="mt-1 rounded-md bg-amber-100 px-2 py-1 text-xl font-semibold text-amber-950">
             {item.note}

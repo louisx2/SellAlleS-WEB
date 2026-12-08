@@ -2,11 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { deReporteCocina, resumenDeTiempos, horaConAmPm } from '../../src/lib/restaurante-reportes.ts';
+import { deReporteCocina, horaConAmPm } from '../../src/lib/restaurante-reportes.ts';
 
-test('deReporteCocina: sin datos devuelve los cinco arreglos vacíos', () => {
+const RESUMEN_CERO = { platos: 0, promedioMin: 0, atrasados: 0 };
+
+test('deReporteCocina: sin datos devuelve los cinco arreglos vacíos y el resumen en ceros', () => {
   const r = deReporteCocina(null);
-  assert.deepEqual(r, { estaciones: [], horas: [], platos: [], opciones: [], mesas: [] });
+  assert.deepEqual(r, { estaciones: [], horas: [], resumen: RESUMEN_CERO, platos: [], opciones: [], mesas: [] });
 });
 
 test('deReporteCocina: convierte números que llegan como texto y rellena lo que falta', () => {
@@ -17,19 +19,34 @@ test('deReporteCocina: convierte números que llegan como texto y rellena lo que
   assert.equal(r.estaciones[0].platos, 3);
   assert.equal(r.estaciones[0].promedioMin, 13.3);
   assert.equal(r.estaciones[0].stationId, null);
+  assert.equal(r.estaciones[0].sucursal, null);
+  assert.deepEqual(r.resumen, RESUMEN_CERO);
   assert.deepEqual([r.horas, r.platos, r.opciones, r.mesas], [[], [], [], []]);
 });
 
-test('resumenDeTiempos: promedio ponderado por platos', () => {
-  const base = { stationId: null, nombre: 'x', maxMin: 0 };
+test('deReporteCocina: el resumen pasa a número y lo que falte es 0', () => {
   assert.deepEqual(
-    resumenDeTiempos([
-      { ...base, platos: 3, promedioMin: 10, atrasados: 1 },
-      { ...base, platos: 1, promedioMin: 30, atrasados: 1 },
-    ]),
-    { platos: 4, promedioMin: 15, atrasados: 2 },
+    deReporteCocina({ resumen: { platos: '4.000', promedioMin: '12.8', atrasados: '2' } }).resumen,
+    { platos: 4, promedioMin: 12.8, atrasados: 2 },
   );
-  assert.deepEqual(resumenDeTiempos([]), { platos: 0, promedioMin: 0, atrasados: 0 });
+  assert.deepEqual(deReporteCocina({ resumen: { platos: 5 } }).resumen, { platos: 5, promedioMin: 0, atrasados: 0 });
+  assert.deepEqual(deReporteCocina({ resumen: 'nada' }).resumen, RESUMEN_CERO);
+});
+
+test('deReporteCocina: una fila de más vendidos con números como texto y su sucursal', () => {
+  const r = deReporteCocina({
+    platos: [{ productId: 'p1', nombre: 'Plato del día', sucursal: 'Principal', cantidad: '3.000', vendido: '1150.00' }],
+  });
+  assert.deepEqual(r.platos, [{ productId: 'p1', nombre: 'Plato del día', sucursal: 'Principal', cantidad: 3, vendido: 1150 }]);
+});
+
+test('deReporteCocina: una fila por mesa con números como texto, sin zona ni sucursal', () => {
+  const r = deReporteCocina({
+    mesas: [{ placeId: 'm1', nombre: 'Barra', zona: null, cuentas: '2', platos: '3.000', vendido: '1000.00', minutosPromedio: '40.0' }],
+  });
+  assert.deepEqual(r.mesas, [{
+    placeId: 'm1', nombre: 'Barra', zona: null, sucursal: null, cuentas: 2, platos: 3, vendido: 1000, minutosPromedio: 40,
+  }]);
 });
 
 test('horaConAmPm: estilo dominicano', () => {

@@ -9,11 +9,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ExportButton } from '@/components/reports/export-button';
 import { FiltroPeriodo, rangoMesActual, useFiltroSucursal } from '@/components/reports/filtro-periodo';
 import { useReporteCocina } from '@/hooks/use-reporte-cocina';
-import { horaConAmPm, resumenDeTiempos } from '@/lib/restaurante-reportes';
+import { horaConAmPm, type PlatoVendido } from '@/lib/restaurante-reportes';
+import type { ReportColumn } from '@/lib/report-export';
 import { formatCurrency } from '@/lib/utils';
 
 const SIN_DATOS = 'No hay datos en este período.';
 const min = (n: number) => `${n} min`;
+const RESUMEN_CERO = { platos: 0, promedioMin: 0, atrasados: 0 };
 
 function Vacio() {
   return <p className="py-6 text-center text-sm text-muted-foreground">{SIN_DATOS}</p>;
@@ -29,7 +31,15 @@ export default function CocinaReportPage() {
   const platos = reporte?.platos ?? [];
   const opciones = reporte?.opciones ?? [];
   const mesas = reporte?.mesas ?? [];
-  const resumen = React.useMemo(() => resumenDeTiempos(estaciones), [estaciones]);
+  const resumen = reporte?.resumen ?? RESUMEN_CERO;
+  // Con todas las sucursales, las tablas dicen de cuál es cada fila.
+  const todas = branchId === 'all';
+  const columnasExport: ReportColumn<PlatoVendido>[] = [
+    { header: 'Plato', value: (p) => p.nombre },
+    ...(todas ? [{ header: 'Sucursal', value: (p: PlatoVendido) => p.sucursal ?? '' }] : []),
+    { header: 'Cantidad', value: (p) => p.cantidad },
+    { header: 'Vendido', value: (p) => p.vendido },
+  ];
 
   // Cada parte decide qué muestra: cargando, error, vacío o su tabla.
   const cuerpo = (hayDatos: boolean, tabla: React.ReactNode) => {
@@ -47,11 +57,7 @@ export default function CocinaReportPage() {
           <ExportButton
             filename="cocina-mas-vendidos"
             rows={platos}
-            columns={[
-              { header: 'Plato', value: (p) => p.nombre },
-              { header: 'Cantidad', value: (p) => p.cantidad },
-              { header: 'Vendido', value: (p) => p.vendido },
-            ]}
+            columns={columnasExport}
           />
         </div>
       </PageHeader>
@@ -81,50 +87,56 @@ export default function CocinaReportPage() {
         <CardContent className="space-y-6">
           {cuerpo(estaciones.length > 0 || horas.length > 0, (
             <>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Estación</TableHead>
-                      <TableHead className="text-right">Platos</TableHead>
-                      <TableHead className="text-right">Promedio</TableHead>
-                      <TableHead className="text-right">Más lento</TableHead>
-                      <TableHead className="text-right">Atrasados</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {estaciones.map((e) => (
-                      <TableRow key={e.stationId ?? 'sin-estacion'}>
-                        <TableCell className="font-medium">{e.nombre}</TableCell>
-                        <TableCell className="text-right">{e.platos}</TableCell>
-                        <TableCell className="text-right">{min(e.promedioMin)}</TableCell>
-                        <TableCell className="text-right">{min(e.maxMin)}</TableCell>
-                        <TableCell className="text-right">{e.atrasados}</TableCell>
+              {estaciones.length > 0 && (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Estación</TableHead>
+                        {todas && <TableHead>Sucursal</TableHead>}
+                        <TableHead className="text-right">Platos</TableHead>
+                        <TableHead className="text-right">Promedio</TableHead>
+                        <TableHead className="text-right">Más lento</TableHead>
+                        <TableHead className="text-right">Atrasados</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Hora</TableHead>
-                      <TableHead className="text-right">Platos</TableHead>
-                      <TableHead className="text-right">Promedio</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {horas.map((h) => (
-                      <TableRow key={h.hora}>
-                        <TableCell className="font-medium">{horaConAmPm(h.hora)}</TableCell>
-                        <TableCell className="text-right">{h.platos}</TableCell>
-                        <TableCell className="text-right">{min(h.promedioMin)}</TableCell>
+                    </TableHeader>
+                    <TableBody>
+                      {estaciones.map((e, i) => (
+                        <TableRow key={`${e.stationId ?? 'sin-estacion'}-${i}`}>
+                          <TableCell className="font-medium">{e.nombre}</TableCell>
+                          {todas && <TableCell>{e.sucursal ?? '—'}</TableCell>}
+                          <TableCell className="text-right">{e.platos}</TableCell>
+                          <TableCell className="text-right">{min(e.promedioMin)}</TableCell>
+                          <TableCell className="text-right">{min(e.maxMin)}</TableCell>
+                          <TableCell className="text-right">{e.atrasados}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+              {horas.length > 0 && (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Hora</TableHead>
+                        <TableHead className="text-right">Platos</TableHead>
+                        <TableHead className="text-right">Promedio</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                    </TableHeader>
+                    <TableBody>
+                      {horas.map((h) => (
+                        <TableRow key={h.hora}>
+                          <TableCell className="font-medium">{horaConAmPm(h.hora)}</TableCell>
+                          <TableCell className="text-right">{h.platos}</TableCell>
+                          <TableCell className="text-right">{min(h.promedioMin)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
             </>
           ))}
         </CardContent>
@@ -133,53 +145,59 @@ export default function CocinaReportPage() {
       <Card>
         <CardHeader>
           <CardTitle>Más vendidos</CardTitle>
-          <CardDescription>Platos cobrados en el período; las ventas anuladas no cuentan.</CardDescription>
+          <CardDescription>Platos cobrados en el período, al precio de la cuenta (con ITBIS si el precio lo incluye). Las ventas anuladas no cuentan.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
           {cuerpo(platos.length > 0 || opciones.length > 0, (
             <>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Plato</TableHead>
-                      <TableHead className="text-right">Cantidad</TableHead>
-                      <TableHead className="text-right">Vendido</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {platos.map((p) => (
-                      <TableRow key={p.productId}>
-                        <TableCell className="font-medium">{p.nombre}</TableCell>
-                        <TableCell className="text-right">{p.cantidad}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(p.vendido)}</TableCell>
+              {platos.length > 0 && (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Plato</TableHead>
+                        {todas && <TableHead>Sucursal</TableHead>}
+                        <TableHead className="text-right">Cantidad</TableHead>
+                        <TableHead className="text-right">Vendido</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Grupo</TableHead>
-                      <TableHead>Opción</TableHead>
-                      <TableHead className="text-right">Veces</TableHead>
-                      <TableHead className="text-right">Extra cobrado</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {opciones.map((o) => (
-                      <TableRow key={`${o.grupo}|${o.nombre}`}>
-                        <TableCell>{o.grupo}</TableCell>
-                        <TableCell className="font-medium">{o.nombre}</TableCell>
-                        <TableCell className="text-right">{o.cantidad}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(o.extra)}</TableCell>
+                    </TableHeader>
+                    <TableBody>
+                      {platos.map((p, i) => (
+                        <TableRow key={`${p.productId}-${i}`}>
+                          <TableCell className="font-medium">{p.nombre}</TableCell>
+                          {todas && <TableCell>{p.sucursal ?? '—'}</TableCell>}
+                          <TableCell className="text-right">{p.cantidad}</TableCell>
+                          <TableCell className="text-right">{formatCurrency(p.vendido)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+              {opciones.length > 0 && (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Grupo</TableHead>
+                        <TableHead>Opción</TableHead>
+                        <TableHead className="text-right">Veces</TableHead>
+                        <TableHead className="text-right">Extra cobrado</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                    </TableHeader>
+                    <TableBody>
+                      {opciones.map((o) => (
+                        <TableRow key={`${o.grupo}|${o.nombre}`}>
+                          <TableCell>{o.grupo}</TableCell>
+                          <TableCell className="font-medium">{o.nombre}</TableCell>
+                          <TableCell className="text-right">{o.cantidad}</TableCell>
+                          <TableCell className="text-right">{formatCurrency(o.extra)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
             </>
           ))}
         </CardContent>
@@ -199,6 +217,7 @@ export default function CocinaReportPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Mesa</TableHead>
+                    {todas && <TableHead>Sucursal</TableHead>}
                     <TableHead>Zona</TableHead>
                     <TableHead className="text-right">Cuentas</TableHead>
                     <TableHead className="text-right">Platos</TableHead>
@@ -210,6 +229,7 @@ export default function CocinaReportPage() {
                   {mesas.map((m) => (
                     <TableRow key={m.placeId}>
                       <TableCell className="font-medium">{m.nombre}</TableCell>
+                      {todas && <TableCell>{m.sucursal ?? '—'}</TableCell>}
                       <TableCell>{m.zona ?? '—'}</TableCell>
                       <TableCell className="text-right">{m.cuentas}</TableCell>
                       <TableCell className="text-right">{m.platos}</TableCell>

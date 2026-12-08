@@ -25,6 +25,8 @@ export function useReporteCocina(rango: DateRange | undefined, branchId: string 
   useEffect(() => {
     if (!desdeIso || !hastaIso || !branchId) { setReporte(null); setError(null); setLoading(false); return; }
     let cancelado = false;
+    // Lo del período anterior no se queda en pantalla mientras carga el nuevo.
+    setReporte(null);
     setLoading(true);
     setError(null);
     (async () => {
