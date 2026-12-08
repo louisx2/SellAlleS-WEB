@@ -142,9 +142,9 @@ una parte cobrada, «Cobrar» pasa a llamarse **«Cobrar lo que falta»**.
 con esas líneas y esas cantidades. Las líneas siguen trancadas en el carrito. Cada
 parte se cobra con su cliente, su comprobante y su forma de pago, como cualquier venta.
 
-**Partes iguales y los 2 decimales** (pregunta abierta, §8). Como cada línea solo
-admite 2 decimales, «⅓ de cada plato» no se puede facturar exacto. El diseño propone
-repartir lo que falta de cada plato en cantidades de 2 decimales, balanceando entre
+**Partes iguales y los 2 decimales** (decidido por Louis, §8: casi iguales). Como cada
+línea solo admite 2 decimales, «⅓ de cada plato» no se puede facturar exacto. Se
+reparte lo que falta de cada plato en cantidades de 2 decimales, balanceando entre
 platos para que las partes queden lo más parejas posible, y que **la última parte se
 lleve exactamente lo que quede**. Las partes pueden diferir unos pesos: en una cuenta
 de RD$1,200 entre 3, por ejemplo RD$401.50, RD$399.50 y RD$399.00, antes de ITBIS y el
@@ -219,7 +219,6 @@ En un pedido de mesa, **«Unir mesa»** deja escoger otra mesa de la misma sucur
 - Dividir solo con «Cobrar al final».
 - El número de partes iguales se recuerda en el aparato y no en la base.
 - Por plato se escoge de uno en uno, o escribiendo una cantidad con 2 decimales.
-- Partes iguales: casi iguales, y la última cuadra el total (pendiente de Louis, §8).
 - Una parte cobrada impide unir, anular un plato y cancelar la cuenta. Primero se anula
   esa factura.
 - La cuenta absorbida queda cancelada con motivo «Unida al pedido #N» y un enlace a la
@@ -251,13 +250,14 @@ En un pedido de mesa, **«Unir mesa»** deja escoger otra mesa de la misma sucur
 - **Antes de fusionar:** probar en TesteCF una parte con cantidades de 2 decimales
   (E32, y E31 con RNC).
 
-## 8. Pregunta abierta para Louis
+## 8. Partes iguales con factura por parte (decidido)
 
-**Partes iguales con factura por parte.** La DGII no acepta ⅓ exacto. Hay tres
-caminos:
-- **a. Casi iguales** (propuesto): cada factura lleva una fracción de cada plato con 2
-  decimales. Las partes difieren unos pesos y la última cuadra el total.
-- **b. Exactas al centavo**, ajustando unos centavos el precio de una línea en cada
-  factura. El precio unitario sale raro en la factura (RD$252.53 en vez de RD$250).
-- **c. Una sola factura** para las partes iguales, con varios pagos. Solo «por plato»
-  daría factura por persona.
+La DGII no acepta ⅓ exacto. Se le presentaron a Louis tres caminos:
+- **a. Casi iguales:** cada factura lleva una fracción de cada plato, con 2 decimales.
+  Las partes difieren unos pesos y la última cuadra el total.
+- **b. Exactas al centavo:** se ajustan unos centavos del precio de una línea en cada
+  factura.
+- **c. Una sola factura** para las partes iguales, con varios pagos.
+
+**Louis eligió la a** (2026-12-08). Cada parte se lleva su factura, y el diálogo enseña
+el monto real de cada parte.
