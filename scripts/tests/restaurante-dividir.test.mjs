@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 
 import {
   pagadoPorPlato, faltaPorPlato, faltaAlgo, hayPartesCobradas, sumaDeVentas, parteIgual, validarParte,
+  partesQueQuedan,
 } from '../../src/lib/restaurante-dividir.ts';
 
 const viva = (lineas, total = 0) => ({ cancelled: false, lineas, totals: { subtotal: total, itbisAmount: 0, propinaLegal: 0, total } });
@@ -50,4 +51,10 @@ test('validarParte', () => {
   assert.equal(validarParte([{ itemId: 'a', quantity: 0.333 }], falta), 'La DGII acepta 2 decimales en la cantidad.');
   assert.equal(validarParte([{ itemId: 'a', quantity: 2.01 }], falta), 'Esa cantidad pasa de lo que falta.');
   assert.equal(validarParte([{ itemId: 'z', quantity: 1 }], falta), 'Esa cantidad pasa de lo que falta.');
+});
+
+test('partesQueQuedan: la última parte no se vuelve a dividir', () => {
+  assert.equal(partesQueQuedan(3), 2);
+  assert.equal(partesQueQuedan(2), 1);
+  assert.equal(partesQueQuedan(1), null);
 });

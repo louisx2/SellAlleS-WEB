@@ -3,7 +3,7 @@
 // Los mensajes de validarEleccion se repiten igual en SQL: no los cambies sueltos.
 import type {
   ChosenOption, OptionGroup, RestaurantItemStatus, RestaurantOrder, RestaurantOrderItem,
-  RestaurantOrderType, RestaurantSettings,
+  RestaurantOrderType, RestaurantPlace, RestaurantSettings,
 } from './types';
 import type { AjustesDelCarrito } from './totales-venta';
 
@@ -120,6 +120,21 @@ export function colorDelTiempo(
   if (minutos >= s.lateMinutes) return 'late';
   if (minutos >= s.warnMinutes) return 'warn';
   return 'normal';
+}
+
+/** La pantalla de un pedido. */
+export const rutaDelPedido = (id: string) => `/restaurante/pedido?id=${id}`;
+
+type Mesa = Pick<RestaurantPlace, 'id' | 'name'>;
+
+/** El nombre de una mesa de la sucursal; «Mesa» si ya no está. */
+export const nombreDeMesa = (places: Mesa[], id: string): string =>
+  places.find((p) => p.id === id)?.name ?? 'Mesa';
+
+/** Las mesas de la cuenta, la principal y después las unidas: «Mesa 3 + Mesa 4». Sin
+ *  principal, solo las unidas; sin ninguna, null. */
+export function mesasDelPedido(o: Pick<RestaurantOrder, 'placeId' | 'joinedPlaceIds'>, places: Mesa[]): string | null {
+  return [...(o.placeId ? [o.placeId] : []), ...o.joinedPlaceIds].map((id) => nombreDeMesa(places, id)).join(' + ') || null;
 }
 
 /** Un pedido pagado sigue activo mientras quede algún plato por entregar. */

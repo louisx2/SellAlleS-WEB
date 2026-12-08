@@ -7,7 +7,7 @@ import {
   fechaDeNegocio, precioDelPlato, nombreDelPlato, validarEleccion, estacionesDelPlato,
   colorDelTiempo, pedidoActivo, estadoDeLaMesa, ORDER_TYPE_LABEL, ITEM_STATUS_LABEL,
   propinaAplica, ajustesDeLaCuenta, accionDePropina, propinaAGuardar,
-  nombreBaseDelPlato, lineasDelTicket,
+  nombreBaseDelPlato, lineasDelTicket, mesasDelPedido, nombreDeMesa, rutaDelPedido,
 } from '../../src/lib/restaurante.ts';
 import { propinaSinDesglosar, totalesDeCobro } from '../../src/lib/totales-venta.ts';
 
@@ -312,4 +312,16 @@ test('lineasDelTicket: el ticket principal dice qué opciones van aparte, en su 
   assert.deepEqual(lineasDelTicket(['Plato del día', 'Moro', 'Chivo', 'Habichuela', 'Tostones'], item).aparte, []);
   // El ticket de otra estación no lleva «Aparte»: ya dice de qué plato es.
   assert.deepEqual(lineasDelTicket(['Chivo'], item), { lineas: ['Chivo'], de: 'Plato del día', aparte: [] });
+});
+
+test('mesasDelPedido: la principal y las unidas, como el encabezado', () => {
+  const places = [{ id: 'm3', name: 'Mesa 3' }, { id: 'm4', name: 'Mesa 4' }, { id: 'm5', name: 'Terraza' }];
+  assert.equal(mesasDelPedido({ placeId: 'm3', joinedPlaceIds: [] }, places), 'Mesa 3');
+  assert.equal(mesasDelPedido({ placeId: 'm3', joinedPlaceIds: ['m4', 'm5'] }, places), 'Mesa 3 + Mesa 4 + Terraza');
+  assert.equal(mesasDelPedido({ placeId: null, joinedPlaceIds: ['m4'] }, places), 'Mesa 4');
+  assert.equal(mesasDelPedido({ placeId: null, joinedPlaceIds: [] }, places), null);
+  assert.equal(mesasDelPedido({ placeId: 'zz', joinedPlaceIds: ['m4'] }, places), 'Mesa + Mesa 4');
+  assert.equal(nombreDeMesa(places, 'm5'), 'Terraza');
+  assert.equal(nombreDeMesa([], 'm5'), 'Mesa');
+  assert.equal(rutaDelPedido('abc'), '/restaurante/pedido?id=abc');
 });

@@ -80,6 +80,10 @@ export function parteIgual(
   return filas.filter((f) => f.cent > 0).map((f) => ({ itemId: f.itemId, quantity: f.cent / 100 }));
 }
 
+/** Partes iguales: cuántas quedan después de cobrar una de `partes`. 1 es «la última
+ *  parte» (se cobra todo lo que falta); null, ya no queda ninguna. */
+export const partesQueQuedan = (partes: number): number | null => (partes - 1 >= 1 ? partes - 1 : null);
+
 /** Mensaje de por qué la parte no sirve, o null si está bien. */
 export function validarParte(parte: LineaDeParte[], falta: Map<string, number>): string | null {
   const con = parte.filter((l) => l.quantity > 0);

@@ -30,9 +30,9 @@
 -- begin después de la 20261207220000), con cuentas de mostrador en «cobrar al final»: S1 por
 -- plato en dos partes, S2 protecciones (carrito viejo, venta que no es la parte preparada,
 -- lo que preparar no acepta, «cobrar al pedir», otro cajero cobra todo, un plato de la parte
--- anulado), S3 partes casi iguales (0.33 + 0.33 + 0.34), S4 anular una parte y reabrir, S5
--- anular un plato y cancelar con una parte cobrada, S6 existencias (de las cuentas abiertas
--- cuenta solo lo que falta por cobrar) y S7 permisos.
+-- anulado, pendiente o en cocina), S3 partes casi iguales (0.33 + 0.33 + 0.34), S4 anular
+-- una parte y reabrir, S5 anular un plato y cancelar con una parte cobrada, S6 existencias
+-- (de las cuentas abiertas cuenta solo lo que falta por cobrar) y S7 permisos.
 -- U* = unir mesas (entrega 4B, migración 20261208110000; va en el begin después de la
 -- 20261208100000), con cuentas de las Mesas 1 a 4 de …f1b1 en «cobrar al final»: U1 unir
 -- una mesa libre, soltarla y mover la cuenta a una de sus mesas unidas, U2 unir una mesa
@@ -3138,15 +3138,18 @@ end $$;
 --     cajero cobra todo lo que falta sin preparar mientras hay una parte preparada: la
 --     cuenta queda cobrada una vez, sin parte en cobro, y el carrito de la parte ya no
 --     entra (la cuenta ya está cobrada); y un carrito de todo armado antes de cobrar
---     una parte pasa de lo que falta y se rechaza. (h) Un plato de la parte preparada se anula antes de cobrarla (pendiente:
---     se borra): la venta ya no es la parte y se rechaza, y esa parte no se vuelve a
---     preparar.
+--     una parte pasa de lo que falta y se rechaza. (h) Un plato de la parte preparada
+--     se anula antes de cobrarla (pendiente: se borra): la venta ya no es la parte y se
+--     rechaza, y esa parte no se vuelve a preparar. (i) Lo mismo con el plato en cocina
+--     (queda «void», con su motivo): la venta armada antes de anularlo se rechaza y la
+--     cuenta sigue abierta, sin venta.
 do $$
 declare
   v_o   restaurant_orders;
   v_x   restaurant_order_items;
   v_y   restaurant_order_items;
   v_l   jsonb;
+  v_lv  jsonb;
   v_sql text := 'select restaurante_preparar_parte(%L, %L::jsonb)';
   v_ven text := 'select pg_temp.venta(%L, %L::jsonb)';
   v_msg text := 'Las líneas del pedido cambiaron. Vuelve a abrir el cobro desde Pedidos.';
@@ -3221,6 +3224,26 @@ begin
     perform pg_temp.debe_fallar(format(v_sql, v_o.id, v_l), 'Ese plato no está en este pedido.');
     perform pg_temp.igual((select count(*)::int from sales where restaurant_order_id = v_o.id), 0, 'no se cobró');
     perform restaurante_cancelar_pedido(v_o.id, null);
+
+    -- (i) Plato ×1 y Refresco ×1 en cocina; las líneas de la venta se arman antes de
+    --     preparar la parte de los dos, y el administrador anula el Refresco con motivo.
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 1);
+    v_y := pg_temp.refresco_en(v_o.id, 1);
+    perform pg_temp.igual(restaurante_enviar_a_cocina(v_o.id), 2, 'los dos a cocina');
+    v_l := pg_temp.parte(v_x.id, 1) || pg_temp.parte(v_y.id, 1);
+    v_lv := pg_temp.lineas_parte(v_l);
+    perform restaurante_preparar_parte(v_o.id, v_l);
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform restaurante_anular_plato(v_y.id, 'Se derramó');
+    perform pg_temp.igual((select status from restaurant_order_items where id = v_y.id), 'void', 'el Refresco queda anulado');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform pg_temp.debe_fallar(format(v_ven, v_o.id, v_lv), '%Las líneas del pedido cambiaron%');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'open', 'sigue abierta');
+    perform pg_temp.igual((select count(*)::int from sales where restaurant_order_id = v_o.id and cancelled_at is null), 0,
+                          'sin venta viva');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform restaurante_cancelar_pedido(v_o.id, 'Prueba');
     reset role;
     insert into rst_resultado values ('S2 protecciones', null);
   exception when others then

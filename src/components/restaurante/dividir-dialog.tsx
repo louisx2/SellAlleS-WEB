@@ -10,7 +10,9 @@ import {
 } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { formatCurrency } from '@/lib/utils';
-import { MAX_PARTES, parteIgual, validarParte, type LineaDeParte } from '@/lib/restaurante-dividir';
+import {
+  MAX_PARTES, parteIgual, partesQueQuedan, validarParte, type LineaDeParte,
+} from '@/lib/restaurante-dividir';
 import type { AjustesDelCarrito } from '@/lib/totales-venta';
 import type { RestaurantOrderItem } from '@/lib/types';
 import { totalesDelPedido } from '@/components/restaurante/cobrar';
@@ -24,27 +26,32 @@ type Props = {
   falta: Map<string, number>;
   ajustes: AjustesDelCarrito;
   busy: boolean;
-  /** Abre el cobro de esta parte (las cantidades van en múltiplos de 0.01). */
-  onCobrar: (parte: LineaDeParte[]) => void;
+  /** Abre el cobro de esta parte (las cantidades van en múltiplos de 0.01). true si el
+   *  cobro se abrió (y ya se va al POS); false si no. */
+  onCobrar: (parte: LineaDeParte[]) => Promise<boolean>;
 };
 
-const MIN_PARTES = 2;
+// 1 es «la última parte»: se cobra todo lo que falta. Sin número guardado, entre 2.
+const MIN_PARTES = 1;
+const PARTES_DE_ENTRADA = 2;
 // El número de partes se recuerda en este aparato, no en la base.
 const claveDePartes = (orderId: string) => `restaurante:partes:${orderId}`;
 const acotarPartes = (n: number) => Math.min(MAX_PARTES, Math.max(MIN_PARTES, Math.trunc(n)));
 
 function partesGuardadas(orderId: string): number {
   try {
-    const n = Number(window.localStorage.getItem(claveDePartes(orderId)));
-    return Number.isFinite(n) && n >= MIN_PARTES ? acotarPartes(n) : MIN_PARTES;
+    const guardado = window.localStorage.getItem(claveDePartes(orderId));
+    const n = guardado === null ? Number.NaN : Number(guardado);
+    return Number.isFinite(n) && n >= MIN_PARTES ? acotarPartes(n) : PARTES_DE_ENTRADA;
   } catch {
-    return MIN_PARTES;
+    return PARTES_DE_ENTRADA;
   }
 }
 
-function guardarPartes(orderId: string, n: number) {
+/** Las partes que quedan, o null para olvidar el número (ya no queda ninguna). */
+function guardarPartes(orderId: string, n: number | null) {
   try {
-    if (n < MIN_PARTES) window.localStorage.removeItem(claveDePartes(orderId));
+    if (n === null) window.localStorage.removeItem(claveDePartes(orderId));
     else window.localStorage.setItem(claveDePartes(orderId), String(n));
   } catch {
     // Sin almacenamiento (modo privado): la próxima vez se escribe el número.
@@ -65,7 +72,7 @@ const aMapa = (parte: LineaDeParte[]) => new Map(parte.filter((l) => l.quantity 
 export function DividirDialog({ open, onOpenChange, orderId, items, falta, ajustes, busy, onCobrar }: Props) {
   const [pestana, setPestana] = useState<'plato' | 'iguales'>('plato');
   const [textos, setTextos] = useState<Record<string, string>>({});
-  const [partesTexto, setPartesTexto] = useState(String(MIN_PARTES));
+  const [partesTexto, setPartesTexto] = useState(String(PARTES_DE_ENTRADA));
 
   // Cada vez que se abre, arranca limpio y con el número de partes de la última vez.
   useEffect(() => {
@@ -95,7 +102,8 @@ export function DividirDialog({ open, onOpenChange, orderId, items, falta, ajust
 
   // ── Partes iguales ─────────────────────────────────────────────────────────
   const leidas = Number.parseInt(partesTexto, 10);
-  const partes = Number.isFinite(leidas) ? acotarPartes(leidas) : MIN_PARTES;
+  const partes = Number.isFinite(leidas) ? acotarPartes(leidas) : PARTES_DE_ENTRADA;
+  const ultima = partes === 1;
   const totalFalta = montoDe(falta);
   const parte = parteIgual(
     conFalta.map((it) => ({ itemId: it.id, falta: falta.get(it.id) ?? 0, precio: it.unitPrice })),
@@ -104,9 +112,10 @@ export function DividirDialog({ open, onOpenChange, orderId, items, falta, ajust
   const vacia = parte.length === 0;
   const errorIgual = vacia ? null : validarParte(parte, falta);
 
-  const cobrarIgual = () => {
-    guardarPartes(orderId, partes - 1);
-    onCobrar(parte);
+  // El número que queda se guarda solo si el cobro se abrió: con 3, quedan 2; con 2,
+  // queda 1 (la última); con 1 ya no queda ninguna y se olvida.
+  const cobrarIgual = async () => {
+    if (await onCobrar(parte)) guardarPartes(orderId, partesQueQuedan(partes));
   };
 
   return (
@@ -167,7 +176,7 @@ export function DividirDialog({ open, onOpenChange, orderId, items, falta, ajust
               <span className="text-sm text-muted-foreground">Esta parte:</span>
               <span className="text-lg font-bold tabular-nums">{monto(montoDe(aMapa(porPlato)))}</span>
             </div>
-            <Button type="button" className="w-full" disabled={busy || !!errorPlato} onClick={() => onCobrar(porPlato.filter((l) => l.quantity > 0))}>
+            <Button type="button" className="w-full" disabled={busy || !!errorPlato} onClick={() => void onCobrar(porPlato.filter((l) => l.quantity > 0))}>
               Cobrar esta parte
             </Button>
             {errorPlato && (nadaElegido
@@ -207,16 +216,20 @@ export function DividirDialog({ open, onOpenChange, orderId, items, falta, ajust
               </Button>
             </div>
             <div className="space-y-0.5">
-              <div className="flex items-baseline justify-between text-sm text-muted-foreground">
-                <span>Cada uno:</span>
-                <span className="tabular-nums">~{monto(totalFalta === undefined ? undefined : totalFalta / partes)}</span>
-              </div>
+              {ultima ? (
+                <p className="text-sm text-muted-foreground">Es la última parte.</p>
+              ) : (
+                <div className="flex items-baseline justify-between text-sm text-muted-foreground">
+                  <span>Cada uno:</span>
+                  <span className="tabular-nums">~{monto(totalFalta === undefined ? undefined : totalFalta / partes)}</span>
+                </div>
+              )}
               <div className="flex items-baseline justify-between">
                 <span className="text-sm text-muted-foreground">Esta parte:</span>
                 <span className="text-lg font-bold tabular-nums">{vacia ? '—' : monto(montoDe(aMapa(parte)))}</span>
               </div>
             </div>
-            <Button type="button" className="w-full" disabled={busy || vacia || !!errorIgual} onClick={cobrarIgual}>
+            <Button type="button" className="w-full" disabled={busy || vacia || !!errorIgual} onClick={() => void cobrarIgual()}>
               Cobrar una parte
             </Button>
             {vacia ? (

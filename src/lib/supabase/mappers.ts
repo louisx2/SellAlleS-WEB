@@ -1366,6 +1366,7 @@ export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
     ventas: ventasMapeadas,
     joinedPlaceIds: r.joined_place_ids ?? [],
     mergedInto: r.merged_into ?? null,
+    cancelReason: r.cancel_reason ?? undefined,
   };
 };
 

@@ -12,7 +12,7 @@ import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { usePedidos, useRestauranteConfig, useSolicitudesQr } from '@/hooks/use-restaurante';
-import { ORDER_TYPE_LABEL, ajustesDeLaCuenta } from '@/lib/restaurante';
+import { ORDER_TYPE_LABEL, ajustesDeLaCuenta, mesasDelPedido, rutaDelPedido } from '@/lib/restaurante';
 import { formatCurrency } from '@/lib/utils';
 import { totalesDelPedido } from '@/components/restaurante/cobrar';
 import { faltaAlgo, faltaPorPlato, hayPartesCobradas } from '@/lib/restaurante-dividir';
@@ -22,8 +22,6 @@ import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
 import { MapaMesas } from '@/components/restaurante/mapa-mesas';
 import { NuevoPedidoDialog } from '@/components/restaurante/nuevo-pedido-dialog';
 import type { RestaurantOrder, RestaurantPlace } from '@/lib/types';
-
-const detalle = (id: string) => `/restaurante/pedido?id=${id}`;
 
 export default function RestaurantePedidosPage() {
   const router = useRouter();
@@ -75,9 +73,10 @@ export default function RestaurantePedidosPage() {
     [orders],
   );
 
-  const abrirDetalle = (id: string) => router.push(detalle(id));
+  const abrirDetalle = (id: string) => router.push(rutaDelPedido(id));
+  // Las mesas como en el encabezado del pedido («Mesa 3 + Mesa 4»); sin mesa, el cliente.
   const nombreDelPedido = (o: RestaurantOrder) =>
-    (o.placeId && mesas.get(o.placeId)) || o.customerName || ORDER_TYPE_LABEL[o.orderType];
+    mesasDelPedido(o, config.places) || o.customerName || ORDER_TYPE_LABEL[o.orderType];
 
   if (!canView) {
     return (
@@ -163,7 +162,7 @@ export default function RestaurantePedidosPage() {
                     return (
                       <Link
                         key={o.id}
-                        href={detalle(o.id)}
+                        href={rutaDelPedido(o.id)}
                         className="flex items-center gap-3 p-3 hover:bg-muted/50 active:bg-muted"
                       >
                         <div className="w-12 shrink-0 text-center">

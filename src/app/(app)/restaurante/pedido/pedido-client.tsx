@@ -21,7 +21,9 @@ import { useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/u
 import { supabase } from '@/lib/supabase/client';
 import { PEDIDO_CON_VENTAS, PLATO_CON_PRECIO, rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
-import { ORDER_TYPE_LABEL, accionDePropina, ajustesDeLaCuenta, fechaDeNegocio } from '@/lib/restaurante';
+import {
+  ORDER_TYPE_LABEL, accionDePropina, ajustesDeLaCuenta, fechaDeNegocio, mesasDelPedido, nombreDeMesa, rutaDelPedido,
+} from '@/lib/restaurante';
 import {
   agregarPlato, anularPlato, cambiarCamarero, cancelarPedido, entregar, enviarACocina, moverPedido, ponerPropina,
   quitarPropina, reabrirPedido, soltarMesa, unirMesa,
@@ -181,11 +183,9 @@ export default function PedidoClient() {
   // (lo retenido, o lo que quedó sin enviar).
   const puedeEnviar = puedeOperar && ((modo === 'at_end' && abierto) || cobrado);
 
-  const nombreMesa = (id: string) => config.places.find((p) => p.id === id)?.name ?? 'Mesa';
+  const nombreMesa = (id: string) => nombreDeMesa(config.places, id);
   // Principal y después las unidas: «Mesa 3 + Mesa 4». Sin principal, solo las unidas.
-  const lugar = order
-    ? [...(order.placeId ? [order.placeId] : []), ...order.joinedPlaceIds].map(nombreMesa).join(' + ') || null
-    : null;
+  const lugar = order ? mesasDelPedido(order, config.places) : null;
   const camarero = order?.staffId ? config.staff.find((s) => s.id === order.staffId)?.name : undefined;
   const minutos = order ? Math.max(0, Math.floor((now - order.createdAt.getTime()) / 60_000)) : 0;
 
@@ -234,11 +234,11 @@ export default function PedidoClient() {
   };
 
   // Sin `parte`, lo que falta (sin partes cobradas, la cuenta entera); con `parte`, la que
-  // se escogió en «Dividir».
+  // se escogió en «Dividir». true si el cobro se abrió y ya se va al POS.
   const [dividiendo, setDividiendo] = useState(false);
   useEffect(() => { if (!abierto) setDividiendo(false); }, [abierto]);
-  const cobrar = async (parte?: LineaDeParte[]) => {
-    if (!order || enCurso.current) return;
+  const cobrar = async (parte?: LineaDeParte[]): Promise<boolean> => {
+    if (!order || enCurso.current) return false;
     enCurso.current = true;
     setBusy(true);
     let r: Awaited<ReturnType<typeof abrirCobroDelPedido>>;
@@ -246,14 +246,15 @@ export default function PedidoClient() {
       r = await abrirCobroDelPedido(order.id, parte);
     } catch (e) {
       fail('No se pudo abrir el cobro', e instanceof Error ? e.message : String(e));
-      return;
+      return false;
     } finally {
       enCurso.current = false;
       setBusy(false);
     }
-    if (!r.ok) { fail('No se pudo abrir el cobro', r.error); return; }
+    if (!r.ok) { fail('No se pudo abrir el cobro', r.error); return false; }
     setDividiendo(false);
     router.push('/pos');
+    return true;
   };
 
   const entregarPlatos = async (ids: string[]) => {
@@ -689,9 +690,17 @@ export default function PedidoClient() {
           Este pedido es de otra sucursal. Cambia a esa sucursal para trabajarlo.
         </p>
       )}
-      {cancelado && (
+      {cancelado && (order.mergedInto ? (
+        // Se unió a otra cuenta: sus platos están allá.
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          <span>{order.cancelReason ?? 'Este pedido está cancelado.'}</span>
+          <Button variant="outline" size="sm" asChild>
+            <Link href={rutaDelPedido(order.mergedInto)}>Ir a la cuenta</Link>
+          </Button>
+        </div>
+      ) : (
         <p className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">Este pedido está cancelado.</p>
-      )}
+      ))}
 
       {accionesSecundarias}
 
@@ -744,7 +753,7 @@ export default function PedidoClient() {
           falta={falta}
           ajustes={ajustes}
           busy={busy}
-          onCobrar={(parte) => void cobrar(parte)}
+          onCobrar={(parte) => cobrar(parte)}
         />
       )}
 

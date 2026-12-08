@@ -1532,6 +1532,8 @@ export type RestaurantOrder = {
   joinedPlaceIds: string[];
   /** Si la cuenta se juntó con otra, la que quedó. */
   mergedInto: string | null;
+  /** Por qué se canceló (la absorbida al unir: «Unida al pedido #N»). */
+  cancelReason?: string;
 };
 
 export type RestaurantOrderItem = {
