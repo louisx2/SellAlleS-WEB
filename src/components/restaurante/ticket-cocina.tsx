@@ -2,7 +2,7 @@
 
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { ORDER_TYPE_LABEL } from '@/lib/restaurante';
+import { ORDER_TYPE_LABEL, lineasDelTicket } from '@/lib/restaurante';
 import type { TicketDeCocina } from '@/hooks/use-restaurante';
 
 const COLOR_TIEMPO = {
@@ -31,7 +31,7 @@ export function TicketCocina({
   onSeleccionar: () => void;
 }) {
   const { order, item } = ticket;
-  const opciones = item.options.map((o) => o.name).filter(Boolean);
+  const { lineas, de } = lineasDelTicket(ticket.parts, item);
   return (
     <div
       role="button"
@@ -58,15 +58,13 @@ export function TicketCocina({
         </div>
       </div>
       <div className="flex-1 space-y-1 px-3 py-3">
-        {ticket.parts.map((p, i) => (
+        {lineas.map((p, i) => (
           <div key={i} className="text-2xl font-bold leading-tight">
             {i === 0 && item.quantity > 1 && <span className="mr-1 text-primary">{item.quantity}×</span>}
             {p}
           </div>
         ))}
-        {opciones.length > 0 && (
-          <div className="text-xl leading-snug text-muted-foreground">{opciones.join(' · ')}</div>
-        )}
+        {de && <div className="text-xl leading-snug text-muted-foreground">— {de}</div>}
         {item.note && (
           <div className="mt-1 rounded-md bg-amber-100 px-2 py-1 text-xl font-semibold text-amber-950">
             {item.note}

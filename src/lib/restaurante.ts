@@ -38,6 +38,22 @@ export function nombreDelPlato(producto: string, elegidas: Pick<ChosenOption, 'n
   return elegidas.length ? `${producto} (${elegidas.map((o) => o.name).join(', ')})` : producto;
 }
 
+/** El nombre del plato sin el « (A, B)» que le pone `nombreDelPlato`. */
+export function nombreBaseDelPlato(nombre: string, opciones: { name: string }[]): string {
+  if (!opciones.length) return nombre;
+  const sufijo = ` (${opciones.map((o) => o.name).join(', ')})`;
+  return nombre.endsWith(sufijo) ? nombre.slice(0, nombre.length - sufijo.length) : nombre;
+}
+
+/** Las líneas de la tarjeta de cocina; `de` dice de qué plato es un ticket que solo trae opciones. */
+export function lineasDelTicket(
+  parts: string[],
+  item: { name: string; options: { name: string }[] },
+): { lineas: string[]; de: string | null } {
+  const base = nombreBaseDelPlato(item.name, item.options);
+  return { lineas: parts, de: parts[0] === base ? null : base };
+}
+
 /** null si la elección vale; si no, el mensaje para el mesero. */
 export function validarEleccion(grupos: OptionGroup[], ids: string[], hoy: string): string | null {
   const ordenados = [...grupos].sort((a, b) => a.position - b.position);
