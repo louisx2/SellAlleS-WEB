@@ -1,4 +1,4 @@
-import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest } from '@/lib/types';
+import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
 import { normalizeUnitCode, DEFAULT_UNIT_CODE } from '@/lib/units';
@@ -593,7 +593,21 @@ export const rowToSale = (r: any): Sale => ({
   // El embed trae todos los documentos de la venta (el rechazado y el que lo
   // reemplazó): solo cuenta el vigente.
   ecf: documentoVigente((r.ecf_documentos ?? []).map(rowToEcfDocumento)),
+  notaCredito: rowToNotaCreditoDeVenta(r.credit_notes),
 });
+
+// La nota de crédito embebida en la venta (credit_notes.sale_id es único: PostgREST
+// la entrega como objeto, pero se acepta también como lista). Con su E34 vigente.
+export const rowToNotaCreditoDeVenta = (embed: any): NotaCreditoDeVenta | undefined => {
+  const n = Array.isArray(embed) ? embed[0] : embed;
+  if (!n?.id) return undefined;
+  return {
+    id: n.id,
+    ncf: n.ncf ?? undefined,
+    total: Number(n.total ?? 0),
+    ecf: documentoVigente((n.ecf_documentos ?? []).map(rowToEcfDocumento)),
+  };
+};
 
 // ---------- NCF anulado (Formato 608) ----------
 export const rowToVoidedNcf = (r: any): VoidedNcf => ({

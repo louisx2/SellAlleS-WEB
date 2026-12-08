@@ -83,12 +83,24 @@ export const salesColumns: ColumnDef<Sale>[] = [
   {
     // Estado del e-CF ante la DGII. Vacía en las ventas que no lo llevan (serie B
     // o sin comprobante). Es el documento vigente: lo trae el listado de ventas
-    // y se pone al día al recargar.
+    // y se pone al día al recargar. Debajo, el de la nota de crédito (E34) de la
+    // venta anulada: es el que puede quedar por resolver.
     id: 'dgii',
     header: 'DGII',
     cell: ({ row }) => {
       const ecf = row.original.ecf;
-      return ecf ? <EcfEstadoBadge estado={ecf.estado} /> : null;
+      const nota = row.original.notaCredito?.ecf;
+      if (!ecf && !nota) return null;
+      return (
+        <div className="flex flex-col items-start gap-1">
+          {ecf && <EcfEstadoBadge estado={ecf.estado} />}
+          {nota && (
+            <span className="flex items-center gap-1 text-xs text-muted-foreground" title={`Nota de crédito ${nota.encf}`}>
+              NC <EcfEstadoBadge estado={nota.estado} />
+            </span>
+          )}
+        </div>
+      );
     },
   },
   {

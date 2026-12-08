@@ -131,12 +131,16 @@ export const resolveBranchId = async (branchName?: string): Promise<string | nul
   return data?.id ?? null;
 };
 
-// El embed de e-CF va por el nombre de la FK: sin él, el día que ecf_documentos
-// gane otra relación con sales PostgREST lo tomaría por ambiguo (300) y nadie
-// vería sus ventas.
+// Los embeds de e-CF van por el nombre de la FK: sin él, el día que
+// ecf_documentos gane otra relación con sales PostgREST lo tomaría por ambiguo
+// (300) y nadie vería sus ventas. La nota de crédito (una por venta) trae su E34:
+// sin ella, una nota rechazada por la DGII contaba en el aviso pero no salía en
+// Movimientos, porque la venta ya está anulada.
+const ECF_EMBED = 'id, tipo_ecf, encf, estado, security_code, qr_url, signed_at, mensajes_dgii, reemplazado_por, created_at';
 export const SALE_SELECT =
   '*, sale_items(*), customers(*), branches(name), financing_installments(*), ' +
-  'ecf_documentos!ecf_documentos_sale_id_fkey(id, tipo_ecf, encf, estado, security_code, qr_url, signed_at, mensajes_dgii, reemplazado_por, created_at)';
+  `ecf_documentos!ecf_documentos_sale_id_fkey(${ECF_EMBED}), ` +
+  `credit_notes!credit_notes_sale_id_fkey(id, ncf, total, ecf_documentos!ecf_documentos_credit_note_id_fkey(${ECF_EMBED}))`;
 
 /**
  * Una venta por su id, con lo mismo que trae el provider. Para abrir una que ya

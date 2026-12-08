@@ -576,6 +576,16 @@ export type Sale = {
   // El e-CF vigente de la venta (el más reciente que nadie ha reemplazado).
   // undefined = la venta no lleva comprobante electrónico.
   ecf?: EcfDocumento;
+  // La nota de crédito de la venta (anulada, o recuperada en Motopréstamos 4B).
+  // Su `ecf` es el E34 vigente: sin él la nota es B04 o no llevó comprobante.
+  notaCredito?: NotaCreditoDeVenta;
+};
+
+export type NotaCreditoDeVenta = {
+  id: string;
+  ncf?: string;
+  total: number;
+  ecf?: EcfDocumento;
 };
 
 // NCF anulado sin efecto (Formato 608): comprobante quemado por deterioro,

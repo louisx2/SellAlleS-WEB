@@ -102,6 +102,75 @@ export function cuentaComoProblemaEcf(estado: EcfEstado | null | undefined, vent
   return ecfConProblema(estado) && !ventaAnulada;
 }
 
+/**
+ * ¿Hay algo que resolver en esta venta? Su e-CF (si no está anulada) o el de su
+ * nota de crédito (E34), que vive justo en las ventas anuladas: el aviso cuenta
+ * los dos, y Movimientos tiene que poder mostrar los dos.
+ */
+export function ventaConProblemaEcf(
+  estadoVenta: EcfEstado | null | undefined,
+  ventaAnulada: boolean,
+  estadoNota: EcfEstado | null | undefined,
+): boolean {
+  return cuentaComoProblemaEcf(estadoVenta, ventaAnulada) || ecfConProblema(estadoNota);
+}
+
+// La factura que la DGII ya aceptó: la nota de crédito que la anula ya puede salir.
+const FACTURA_LISTA_PARA_NOTA: EcfEstado[] = ['aceptado', 'aceptado_condicional'];
+
+/**
+ * ¿La nota de crédito (E34) espera a la factura que anula? Si sale antes de que
+ * la DGII acepte la factura, la DGII la rechaza (código 614, «El eNCF modificado
+ * no ha sido emitido»), así que el servidor no la manda hasta entonces (espeja
+ * `ecf_nota_puede_salir`). Sin e-CF en la venta no hay nada que esperar, y una
+ * factura rechazada nunca se aceptará: esa nota no sale (`pistaNotaCredito`).
+ */
+export function notaEsperaFactura(estadoFactura: EcfEstado | null | undefined): boolean {
+  return !!estadoFactura && estadoFactura !== 'rechazado' && !FACTURA_LISTA_PARA_NOTA.includes(estadoFactura);
+}
+
+/** La nota rechazada se reemite con un E34 nuevo, salvo que la DGII haya rechazado también la factura (`reemitir_nota_credito`). */
+export function puedeReemitirNota(nota: EcfDocumento, estadoFactura: EcfEstado | null | undefined): boolean {
+  return puedeReemitir(nota) && estadoFactura !== 'rechazado';
+}
+
+/** Igual que `puedeReintentar`, menos la nota de una factura rechazada: no se puede enviar (`ecf_reintentar`). */
+export function puedeReintentarNota(nota: EcfDocumento, estadoFactura: EcfEstado | null | undefined): boolean {
+  return puedeReintentar(nota) && estadoFactura !== 'rechazado';
+}
+
+/**
+ * Qué pasa con la nota de crédito electrónica, para quien la ve en el detalle de
+ * la venta. Vacío cuando no hay nada que explicar (ya está en la DGII o aceptada).
+ */
+export function pistaNotaCredito(
+  nota: EcfDocumento,
+  factura: { encf?: string | null; estado?: EcfEstado | null } | null | undefined,
+): string {
+  const laFactura = factura?.encf ? `la factura ${factura.encf}` : 'la factura';
+  const facturaRechazada = factura?.estado === 'rechazado';
+  switch (nota.estado) {
+    case 'por_enviar':
+    case 'enviando':
+      return notaEsperaFactura(factura?.estado)
+        ? `Espera a que la DGII acepte ${laFactura}: si sale antes, la DGII la rechaza. Se envía sola en cuanto la acepte.`
+        : '';
+    case 'rechazado':
+      if (facturaRechazada) return `La DGII rechazó esta nota y también ${laFactura}: no hace falta otra nota de crédito.`;
+      return notaEsperaFactura(factura?.estado)
+        ? `La DGII rechazó esta nota. Al reemitirla sale con un E34 nuevo, cuando la DGII acepte ${laFactura}.`
+        : 'La DGII rechazó esta nota. Al reemitirla sale con un E34 nuevo.';
+    case 'error_datos':
+      return facturaRechazada
+        ? `La DGII rechazó ${laFactura}, que es la que esta nota anula: la nota no se envía.`
+        : 'No se pudo armar la nota de crédito. Cuando se corrija, se reintenta el envío.';
+    case 'sin_cupo':
+      return 'No había cupo para enviarla. Se puede reintentar cuando el plan lo permita.';
+    default:
+      return '';
+  }
+}
+
 type VentaEmbebida = { cancelled_at?: string | null };
 
 /**
@@ -385,7 +454,10 @@ export function avisoNotaAlAnular(ncf: string | null | undefined, estadoEcf: Ecf
     return ' Se emitirá una nota de crédito (B04) que referencia el NCF original: necesitas una secuencia B04 activa.';
   }
   if (estadoEcf === 'rechazado') return '';
-  return ' Se emitirá una nota de crédito electrónica (E34) que referencia el e-NCF original.';
+  const nota = ' Se emitirá una nota de crédito electrónica (E34) que referencia el e-NCF original.';
+  return notaEsperaFactura(estadoEcf)
+    ? `${nota} La DGII todavía no ha aceptado ese e-NCF: la nota se enviará cuando lo acepte.`
+    : nota;
 }
 
 /**
