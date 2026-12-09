@@ -34,6 +34,37 @@ export async function emitirEcf(
   }
 }
 
+/** Lo que contesta `ecf-anular`. `resultado` falta cuando la base no dejó pedirla (motivo en `mensaje`). */
+export type RespuestaAnularNumero = {
+  ok: boolean;
+  resultado?: 'aceptada' | 'rechazada' | 'no_enviada' | 'incierta';
+  mensaje: string;
+};
+
+const ERROR_ANULAR = 'No se pudo completar la anulación. Intenta de nuevo en unos minutos.';
+
+/**
+ * Pide anular ante la DGII el número de una nota de crédito que nunca va a salir
+ * (la DGII rechazó la factura que anula). Nunca lanza. Con un status de error
+ * (400, 500…) supabase-js entrega el cuerpo en `error.context`, no en `data`.
+ */
+export async function anularNumeroDeNota(creditNoteId: string): Promise<RespuestaAnularNumero> {
+  try {
+    const { data, error } = await supabase.functions.invoke('ecf-anular', { body: { creditNoteId } });
+    if (!error && data && typeof data === 'object' && typeof data.mensaje === 'string') {
+      return { ok: data.ok === true, resultado: data.resultado, mensaje: data.mensaje };
+    }
+    const respuesta = (error as { context?: unknown } | null)?.context;
+    if (respuesta instanceof Response) {
+      const cuerpo = await respuesta.json().catch(() => null);
+      if (cuerpo && typeof cuerpo.error === 'string') return { ok: false, mensaje: cuerpo.error };
+    }
+    return { ok: false, mensaje: ERROR_ANULAR };
+  } catch {
+    return { ok: false, mensaje: ERROR_ANULAR };
+  }
+}
+
 /** Lo que el panel le pide a `ecf-admin` (solo el super admin de la plataforma). */
 export type PedidoEcfAdmin =
   | { accion: 'guardar_credenciales'; companyId: string; ambiente: AmbienteEcf; email: string; password: string; apiKey: string }

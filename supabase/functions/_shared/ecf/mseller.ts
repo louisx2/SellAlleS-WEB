@@ -446,6 +446,166 @@ export async function consultar(
   return estadoDesde(encf, status, o);
 }
 
+// ---------------------------------------------------------------------------
+// Anulación de números que nunca se usaron (ANECF, `void-ncf`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Cómo terminó un pedido de anulación:
+ *  - 'aceptada': la DGII anuló el número; ya no se puede emitir;
+ *  - 'rechazada': la DGII no lo aceptó (p. ej. «ya fue utilizada»);
+ *  - 'incierta': el proveedor dice «Error» (no llegó a la DGII o no se confirmó).
+ * Lo que ni siquiera se mandó (datos, credenciales, cupo) llega como MsellerError
+ * de tipo 'datos', 'auth' o 'cupo'; sin respuesta, como 'red' o 'servidor'.
+ */
+export interface ResultadoAnulacion {
+  resultado: 'aceptada' | 'rechazada' | 'incierta';
+  voidId: string | null;
+  mensajes: string[];
+}
+
+/** Los mensajes de la DGII de una anulación (`dgiiResponse.mensajes`: textos u objetos con `valor`). */
+function mensajesDeAnulacion(o: Json): string[] {
+  const dgii = objeto(o.dgiiResponse);
+  const lista = dgii && Array.isArray(dgii.mensajes) ? dgii.mensajes : [];
+  const salida: string[] = [];
+  for (const m of lista) {
+    const t = typeof m === 'string' ? m : texto(objeto(m)?.valor) || texto(objeto(m)?.mensaje);
+    if (t.trim()) salida.push(t.trim());
+  }
+  return salida;
+}
+
+/** `status` de una anulación (Aceptado, Rechazado, Error) a su resultado. */
+function resultadoDeAnulacion(status: string): ResultadoAnulacion['resultado'] {
+  const s = status.trim();
+  if (s === 'Aceptado') return 'aceptada';
+  if (s === 'Rechazado') return 'rechazada';
+  return 'incierta';
+}
+
+function anulacionDesde(o: Json): ResultadoAnulacion {
+  return {
+    resultado: resultadoDeAnulacion(texto(o.status)),
+    voidId: texto(o.voidId) || null,
+    mensajes: mensajesDeAnulacion(o),
+  };
+}
+
+// El servicio de anulación no lleva API key (solo el idToken): así lo dice la
+// documentación del proveedor.
+function encabezadosAnulacion(s: Sesion): Record<string, string> {
+  return { Authorization: `Bearer ${s.idToken}`, 'Content-Type': 'application/json' };
+}
+
+/**
+ * Pide a la DGII, por el proveedor, anular un solo e-NCF que nunca se usó
+ * (POST /{ambiente}/customer/void-ncf). La respuesta ya trae lo que dijo la DGII:
+ * 200 «Aceptado» o 422 «Rechazado».
+ *
+ * NO es idempotente: cada llamada es una anulación nueva ante la DGII. Si no hay
+ * respuesta, quien llama no debe repetirla a ciegas: primero `buscarAnulacion`.
+ */
+export async function anularSecuencia(
+  a: Ambiente,
+  s: Sesion,
+  encf: string,
+  f: typeof fetch,
+): Promise<ResultadoAnulacion> {
+  const cuerpo = {
+    ranges: [{ secuenciaDesde: encf, secuenciaHasta: encf, tipoeCF: encf.slice(1, 3) }],
+  };
+  const secretos = [s.idToken];
+  let status: number;
+  let contenido: string;
+  try {
+    const r = await f(`${MSELLER_BASE}/${a}/customer/void-ncf`, {
+      method: 'POST',
+      headers: encabezadosAnulacion(s),
+      body: JSON.stringify(cuerpo),
+      signal: AbortSignal.timeout(PLAZO_MS),
+    });
+    status = r.status;
+    contenido = await r.text();
+  } catch (e) {
+    const detalle = limpiar(descripcionDe(e), secretos).slice(0, MAX_DETALLE);
+    throw new MsellerError('red', `Sin respuesta de MSeller (${detalle})`);
+  }
+
+  // 422: la DGII rechazó la anulación. Trae el mismo cuerpo que un 200.
+  if (status === 422) {
+    let o: Json | null = null;
+    try {
+      o = objeto(JSON.parse(contenido));
+    } catch {
+      // sin cuerpo legible: igual fue la DGII la que dijo que no
+    }
+    return o ? { ...anulacionDesde(o), resultado: 'rechazada' } : { resultado: 'rechazada', voidId: null, mensajes: [] };
+  }
+  if (status < 200 || status >= 300) throw errorHttp(status, contenido, secretos);
+
+  let o: Json | null = null;
+  try {
+    o = objeto(JSON.parse(contenido));
+  } catch {
+    // un 2xx sin JSON: no se sabe qué pasó
+  }
+  if (!o) return { resultado: 'incierta', voidId: null, mensajes: [] };
+  return anulacionDesde(o);
+}
+
+/** ¿Este rango incluye el e-NCF? Mismo tipo y serie (los 3 primeros caracteres) y número dentro. */
+function rangoIncluye(r: unknown, encf: string): boolean {
+  const o = objeto(r);
+  if (!o) return false;
+  const desde = texto(o.secuenciaDesde);
+  const hasta = texto(o.secuenciaHasta) || desde;
+  if (desde.length !== encf.length || hasta.length !== encf.length) return false;
+  if (desde.slice(0, 3) !== encf.slice(0, 3) || hasta.slice(0, 3) !== encf.slice(0, 3)) return false;
+  // Mismo largo y mismo prefijo: el orden de los textos es el de los números.
+  return desde <= encf && encf <= hasta;
+}
+
+/**
+ * Busca en el historial del proveedor una anulación que incluya este e-NCF: por
+ * `voidId` si se conoce, si no en la lista de la empresa desde `desde`. Si hay
+ * varias, vale la aceptada; si no, la más reciente. `null` si no hay ninguna, o
+ * sea que el pedido anterior nunca llegó y se puede pedir otra vez.
+ */
+export async function buscarAnulacion(
+  a: Ambiente,
+  s: Sesion,
+  encf: string,
+  voidId: string | null,
+  desde: Date,
+  f: typeof fetch,
+): Promise<ResultadoAnulacion | null> {
+  const secretos = [s.idToken];
+  const pedirGet = (url: string) => pedir(f, { metodo: 'GET', url, encabezados: encabezadosAnulacion(s), secretos });
+
+  if (voidId) {
+    try {
+      const o = objeto(await pedirGet(`${MSELLER_BASE}/${a}/customer/void-ncf?voidId=${encodeURIComponent(voidId)}`));
+      if (!o) throw sinObjeto('la consulta de la anulación');
+      return anulacionDesde(o);
+    } catch (e) {
+      if (!(e instanceof MsellerError && e.tipo === 'no_encontrado')) throw e;
+      // No la conoce por ese id: se busca en la lista.
+    }
+  }
+
+  const o = objeto(
+    await pedirGet(`${MSELLER_BASE}/${a}/customer/void-ncf?fromDate=${desde.getTime()}&limit=100`),
+  );
+  if (!o || !Array.isArray(o.items)) throw sinObjeto('el historial de anulaciones');
+  // La lista viene de la más reciente a la más vieja.
+  const suyas = o.items
+    .map((i) => objeto(i))
+    .filter((i): i is Json => !!i && Array.isArray(i.ranges) && i.ranges.some((r) => rangoIncluye(r, encf)))
+    .map(anulacionDesde);
+  return suyas.find((x) => x.resultado === 'aceptada') ?? suyas[0] ?? null;
+}
+
 /** Estado de hasta 100 e-CF en una sola llamada. */
 export async function consultarLote(
   a: Ambiente,
