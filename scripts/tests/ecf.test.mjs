@@ -39,6 +39,7 @@ import {
   puedeReemitirNota,
   puedeReintentarNota,
   pistaNotaCredito,
+  puedeAnularNumeroNota,
   avisoPruebaSinMarca,
   cantidadExcedeDecimalesEcf,
   redondearCantidadEcf,
@@ -62,7 +63,7 @@ const doc = (over = {}) => ({
 
 const ESTADOS = [
   'por_enviar', 'enviando', 'recibido', 'aceptado', 'aceptado_condicional',
-  'rechazado', 'error_datos', 'sin_cupo',
+  'rechazado', 'error_datos', 'sin_cupo', 'anulado',
 ];
 
 test('ECF_NOMBRE: los nombres de los tipos que salen en el ticket', () => {
@@ -177,7 +178,7 @@ test('ecfEstadoEtiqueta: todo estado tiene etiqueta', () => {
   for (const e of ESTADOS) {
     const etiqueta = ecfEstadoEtiqueta(e);
     assert.ok(etiqueta.texto, `falta el texto de ${e}`);
-    assert.ok(['ok', 'espera', 'error'].includes(etiqueta.tono), `tono inválido en ${e}`);
+    assert.ok(['ok', 'espera', 'error', 'neutro'].includes(etiqueta.tono), `tono inválido en ${e}`);
   }
 });
 
@@ -509,6 +510,35 @@ test('pistaNotaCredito: qué pasa con la E34 según ella y la factura que anula'
   assert.equal(pistaNotaCredito(nota('recibido'), factura('aceptado')), '');
   // Sin factura conocida no se inventa el número.
   assert.match(pistaNotaCredito(nota('error_datos'), { estado: 'rechazado' }), /La DGII rechazó la factura, que es la que/);
+  // La factura rechazada: la nota no sale y se ofrece anular su número.
+  assert.match(pistaNotaCredito(nota('error_datos'), factura('rechazado')), /Anula su número ante la DGII/);
+  assert.doesNotMatch(pistaNotaCredito(nota('error_datos'), factura('aceptado')), /Anula su número/);
+  assert.match(pistaNotaCredito(nota('anulado'), factura('rechazado')), /rechazó la factura E320000000023, así que esta nota no se envió: su número quedó anulado/);
+  assert.match(pistaNotaCredito(nota('anulado'), null), /^Esta nota no se envió: su número quedó anulado/);
+});
+
+test('anulado: el número que se anuló ante la DGII sale en gris y ya no es un problema', () => {
+  assert.deepEqual(ecfEstadoEtiqueta('anulado'), { texto: 'Número anulado', tono: 'neutro' });
+  assert.equal(ecfConProblema('anulado'), false);
+  assert.equal(ventaConProblemaEcf('rechazado', true, 'anulado'), false);
+  assert.equal(ventaConProblemaEcf('rechazado', true, 'error_datos'), true);
+  assert.equal(resultadoDeEcf(doc({ estado: 'anulado' })), 'desconocido');
+  // Un estado que la app todavía no conoce no rompe la etiqueta.
+  assert.deepEqual(ecfEstadoEtiqueta('otro'), { texto: 'otro', tono: 'neutro' });
+});
+
+test('puedeAnularNumeroNota: solo la nota con error cuya factura rechazó la DGII', () => {
+  const nota = (estado) => doc({ tipoEcf: 34, encf: 'E340000000013', estado });
+  assert.equal(puedeAnularNumeroNota(nota('error_datos'), 'rechazado'), true);
+  for (const factura of ['por_enviar', 'recibido', 'aceptado', 'aceptado_condicional', 'error_datos', undefined, null]) {
+    assert.equal(puedeAnularNumeroNota(nota('error_datos'), factura), false, String(factura));
+  }
+  for (const e of ESTADOS.filter((x) => x !== 'error_datos')) {
+    assert.equal(puedeAnularNumeroNota(nota(e), 'rechazado'), false, e);
+  }
+  // Y en ese caso no se ofrece reintentar ni reemitir: no saldría nunca.
+  assert.equal(puedeReintentarNota(nota('error_datos'), 'rechazado'), false);
+  assert.equal(puedeReemitirNota(nota('error_datos'), 'rechazado'), false);
 });
 
 test('avisoPruebaSinMarca: dice qué falta para que la conexión quede marcada', () => {

@@ -17,6 +17,8 @@ import {
   mapearEstado,
   extraerMensajes,
   proximoIntento,
+  anularSecuencia,
+  buscarAnulacion,
 } from '../../supabase/functions/_shared/ecf/mseller.ts';
 
 const AHORA = new Date('2026-10-30T12:00:00.000Z');
@@ -650,4 +652,119 @@ test('proximoIntento', () => {
   assert.equal(proximoIntento(9, AHORA).getTime(), minutos(60).getTime());
   // No se muta la fecha recibida.
   assert.equal(AHORA.toISOString(), '2026-10-30T12:00:00.000Z');
+});
+
+// ---------------------------------------------------------------------------
+// Anulación de números sin usar (void-ncf)
+// ---------------------------------------------------------------------------
+
+const VOID_URL = `${MSELLER_BASE}/TesteCF/customer/void-ncf`;
+const ENCF_NOTA = 'E340000000013';
+
+const anulacionOk = (over = {}) => ({
+  message: 'Rangos de e-NCF anulados correctamente.',
+  voidId: 'void-123',
+  status: 'Aceptado',
+  rnc: '132893662',
+  totalVoided: 1,
+  ranges: [{ tipoeCF: '34', secuenciaDesde: ENCF_NOTA, secuenciaHasta: ENCF_NOTA, cantidad: 1 }],
+  dgiiResponse: { codigo: '1', nombre: 'Aceptado', mensajes: [] },
+  ...over,
+});
+
+test('anularSecuencia: pide un solo número, sin API key, y la DGII lo acepta', async () => {
+  const f = fetchFalso(res(200, anulacionOk()));
+  const r = await anularSecuencia('TesteCF', sesion(), ENCF_NOTA, f);
+  assert.deepEqual(r, { resultado: 'aceptada', voidId: 'void-123', mensajes: [] });
+  const [ll] = f.llamadas;
+  assert.equal(ll.url, VOID_URL);
+  assert.equal(ll.metodo, 'POST');
+  assert.equal(ll.headers.get('Authorization'), 'Bearer id-token-secreto-789');
+  assert.equal(ll.headers.get('X-API-KEY'), null);
+  assert.deepEqual(ll.cuerpo, { ranges: [{ secuenciaDesde: ENCF_NOTA, secuenciaHasta: ENCF_NOTA, tipoeCF: '34' }] });
+});
+
+test('anularSecuencia: un 422 es la DGII diciendo que no, con sus mensajes', async () => {
+  const f = fetchFalso(res(422, {
+    message: 'La DGII rechazó la anulación.',
+    voidId: 'void-9',
+    status: 'Rechazado',
+    dgiiResponse: { codigo: '2', nombre: 'Rechazado', mensajes: ['La secuencia E340000000013 ya fue utilizada'] },
+  }));
+  const r = await anularSecuencia('TesteCF', sesion(), ENCF_NOTA, f);
+  assert.deepEqual(r, { resultado: 'rechazada', voidId: 'void-9', mensajes: ['La secuencia E340000000013 ya fue utilizada'] });
+});
+
+test('anularSecuencia: mensajes como objetos, 422 sin cuerpo y 200 en «Error»', async () => {
+  let r = await anularSecuencia('TesteCF', sesion(), ENCF_NOTA, fetchFalso(res(422, {
+    status: 'Rechazado', dgiiResponse: { mensajes: [{ codigo: 2, valor: 'Secuencia no autorizada' }] },
+  })));
+  assert.deepEqual(r.mensajes, ['Secuencia no autorizada']);
+  r = await anularSecuencia('TesteCF', sesion(), ENCF_NOTA, fetchFalso(res(422, '')));
+  assert.deepEqual(r, { resultado: 'rechazada', voidId: null, mensajes: [] });
+  r = await anularSecuencia('TesteCF', sesion(), ENCF_NOTA, fetchFalso(res(200, anulacionOk({ status: 'Error' }))));
+  assert.equal(r.resultado, 'incierta');
+  r = await anularSecuencia('TesteCF', sesion(), ENCF_NOTA, fetchFalso(res(200, 'no json')));
+  assert.deepEqual(r, { resultado: 'incierta', voidId: null, mensajes: [] });
+});
+
+test('anularSecuencia: 400, 401, 412 y 429 lanzan (no se mandó nada); sin respuesta, red', async () => {
+  const casos = [
+    [res(400, { message: 'El rango no es válido', code: 'INVALID_RANGE_ORDER' }), 'datos'],
+    [res(401, { code: 'UNAUTHORIZED' }), 'auth'],
+    [res(412, { code: 'CERTIFICATE_NOT_CONFIGURED' }), 'datos'],
+    [res(429, ''), 'cupo'],
+    [res(502, { code: 'DGII_VOID_ERROR' }), 'servidor'],
+    [new TypeError('fetch failed'), 'red'],
+  ];
+  for (const [respuesta, tipo] of casos) {
+    await assert.rejects(
+      anularSecuencia('TesteCF', sesion(), ENCF_NOTA, fetchFalso(respuesta)),
+      (e) => e instanceof MsellerError && e.tipo === tipo && !e.message.includes('id-token-secreto-789'),
+      tipo,
+    );
+  }
+});
+
+test('buscarAnulacion: por voidId cuando se conoce', async () => {
+  const f = fetchFalso(res(200, anulacionOk()));
+  const r = await buscarAnulacion('TesteCF', sesion(), ENCF_NOTA, 'void-123', new Date(0), f);
+  assert.equal(r.resultado, 'aceptada');
+  assert.equal(f.llamadas[0].url, `${VOID_URL}?voidId=void-123`);
+  assert.equal(f.llamadas[0].metodo, 'GET');
+  assert.equal(f.llamadas[0].headers.get('X-API-KEY'), null);
+});
+
+test('buscarAnulacion: si el voidId no existe, busca en la lista desde la fecha', async () => {
+  const desde = new Date('2026-12-09T15:00:00Z');
+  const f = fetchFalso(
+    res(404, { message: 'no existe' }),
+    res(200, { items: [
+      anulacionOk({ voidId: 'otro', status: 'Aceptado', ranges: [{ secuenciaDesde: 'E340000000001', secuenciaHasta: 'E340000000005' }] }),
+      anulacionOk({ voidId: 'void-7', status: 'Rechazado', ranges: [{ secuenciaDesde: 'E340000000010', secuenciaHasta: 'E340000000020' }] }),
+    ] }),
+  );
+  const r = await buscarAnulacion('TesteCF', sesion(), ENCF_NOTA, 'void-x', desde, f);
+  assert.deepEqual(r, { resultado: 'rechazada', voidId: 'void-7', mensajes: [] });
+  assert.equal(f.llamadas[1].url, `${VOID_URL}?fromDate=${desde.getTime()}&limit=100`);
+});
+
+test('buscarAnulacion: vale la aceptada; otro tipo o serie no cuenta; sin ninguna, null', async () => {
+  const lista = (items) => fetchFalso(res(200, { items }));
+  let r = await buscarAnulacion('TesteCF', sesion(), ENCF_NOTA, null, new Date(0), lista([
+    anulacionOk({ voidId: 'nuevo', status: 'Error' }),
+    anulacionOk({ voidId: 'viejo', status: 'Aceptado' }),
+  ]));
+  assert.equal(r.voidId, 'viejo');
+  r = await buscarAnulacion('TesteCF', sesion(), ENCF_NOTA, null, new Date(0), lista([
+    anulacionOk({ ranges: [{ secuenciaDesde: 'E320000000013', secuenciaHasta: 'E320000000013' }] }),
+    anulacionOk({ ranges: [{ secuenciaDesde: 'E340000000014', secuenciaHasta: 'E340000000099' }] }),
+  ]));
+  assert.equal(r, null);
+  r = await buscarAnulacion('TesteCF', sesion(), ENCF_NOTA, null, new Date(0), lista([]));
+  assert.equal(r, null);
+  await assert.rejects(
+    buscarAnulacion('TesteCF', sesion(), ENCF_NOTA, null, new Date(0), fetchFalso(res(200, { nada: 1 }))),
+    (e) => e instanceof MsellerError && e.tipo === 'servidor',
+  );
 });

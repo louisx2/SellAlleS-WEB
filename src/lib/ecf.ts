@@ -60,7 +60,10 @@ export function documentoVigente(docs: EcfDocumento[]): EcfDocumento | undefined
   return vigente;
 }
 
-const ETIQUETAS: Record<EcfEstado, { texto: string; tono: 'ok' | 'espera' | 'error' }> = {
+/** Color del estado: verde, ámbar, rojo, o gris para lo que quedó cerrado sin usarse. */
+export type TonoEcf = 'ok' | 'espera' | 'error' | 'neutro';
+
+const ETIQUETAS: Record<EcfEstado, { texto: string; tono: TonoEcf }> = {
   por_enviar:           { texto: 'Por enviar',                 tono: 'espera' },
   enviando:             { texto: 'Por enviar',                 tono: 'espera' },
   recibido:             { texto: 'En la DGII',                 tono: 'espera' },
@@ -69,11 +72,12 @@ const ETIQUETAS: Record<EcfEstado, { texto: string; tono: 'ok' | 'espera' | 'err
   rechazado:            { texto: 'Rechazado',                  tono: 'error' },
   error_datos:          { texto: 'Con error',                  tono: 'error' },
   sin_cupo:             { texto: 'Sin cupo',                   tono: 'error' },
+  anulado:              { texto: 'Número anulado',             tono: 'neutro' },
 };
 
-/** Texto y tono (color) con que se muestra un estado. */
-export function ecfEstadoEtiqueta(e: EcfEstado): { texto: string; tono: 'ok' | 'espera' | 'error' } {
-  return ETIQUETAS[e];
+/** Texto y tono (color) con que se muestra un estado. Uno desconocido sale tal cual, en gris. */
+export function ecfEstadoEtiqueta(e: EcfEstado): { texto: string; tono: TonoEcf } {
+  return ETIQUETAS[e] ?? { texto: String(e), tono: 'neutro' };
 }
 
 /** El cliente no ve el nombre de quien firma y envía los e-CF (los mensajes guardados pueden traerlo). */
@@ -140,6 +144,16 @@ export function puedeReintentarNota(nota: EcfDocumento, estadoFactura: EcfEstado
 }
 
 /**
+ * ¿Se puede anular ante la DGII el número de esta nota? Solo el de una nota que
+ * nunca va a salir porque la DGII rechazó la factura que anula. La base pone las
+ * demás condiciones (que nunca se haya enviado, que no haya otra en curso):
+ * `ecf_preparar_anulacion_nota`.
+ */
+export function puedeAnularNumeroNota(nota: EcfDocumento, estadoFactura: EcfEstado | null | undefined): boolean {
+  return nota.estado === 'error_datos' && estadoFactura === 'rechazado';
+}
+
+/**
  * Qué pasa con la nota de crédito electrónica, para quien la ve en el detalle de
  * la venta. Vacío cuando no hay nada que explicar (ya está en la DGII o aceptada).
  */
@@ -162,10 +176,15 @@ export function pistaNotaCredito(
         : 'La DGII rechazó esta nota. Al reemitirla sale con un E34 nuevo.';
     case 'error_datos':
       return facturaRechazada
-        ? `La DGII rechazó ${laFactura}, que es la que esta nota anula: la nota no se envía.`
+        ? `La DGII rechazó ${laFactura}, que es la que esta nota anula: la nota no se envía. ` +
+          `Anula su número ante la DGII para cerrar el caso.`
         : 'No se pudo armar la nota de crédito. Cuando se corrija, se reintenta el envío.';
     case 'sin_cupo':
       return 'No había cupo para enviarla. Se puede reintentar cuando el plan lo permita.';
+    case 'anulado':
+      return facturaRechazada
+        ? `La DGII rechazó ${laFactura}, así que esta nota no se envió: su número quedó anulado ante la DGII.`
+        : 'Esta nota no se envió: su número quedó anulado ante la DGII.';
     default:
       return '';
   }

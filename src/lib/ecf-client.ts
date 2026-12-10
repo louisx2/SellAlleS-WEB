@@ -1,6 +1,6 @@
 import type { EcfDocumento } from '@/lib/types';
 import type { AmbienteEcf } from '@/lib/ecf';
-import { supabase } from '@/lib/supabase/client';
+import { supabase, cabeceraImpersonacionHorneada } from '@/lib/supabase/client';
 import { rowToEcfDocumento } from '@/lib/supabase/mappers';
 
 /**
@@ -31,6 +31,45 @@ export async function emitirEcf(
     return null;
   } finally {
     clearTimeout(temporizador);
+  }
+}
+
+/** Lo que contesta `ecf-anular`. `resultado` falta cuando la base no dejó pedirla (motivo en `mensaje`). */
+export type RespuestaAnularNumero = {
+  ok: boolean;
+  resultado?: 'aceptada' | 'rechazada' | 'no_enviada' | 'incierta';
+  mensaje: string;
+};
+
+const ERROR_ANULAR = 'No se pudo completar la anulación. Intenta de nuevo en unos minutos.';
+
+/**
+ * Pide anular ante la DGII el número de una nota de crédito que nunca va a salir
+ * (la DGII rechazó la factura que anula). Nunca lanza. Con un status de error
+ * (400, 500…) supabase-js entrega el cuerpo en `error.context`, no en `data`.
+ *
+ * A diferencia de las demás funciones, `ecf-anular` decide con la sesión del
+ * usuario (`current_company_id()`), así que necesita saber en qué empresa está el
+ * super admin: se le manda la cabecera de impersonación, que el cliente de
+ * funciones quita por defecto (lib/supabase/client.ts) y esta función sí admite.
+ */
+export async function anularNumeroDeNota(creditNoteId: string): Promise<RespuestaAnularNumero> {
+  try {
+    const headers: Record<string, string> | undefined = cabeceraImpersonacionHorneada
+      ? { 'x-impersonate-company': cabeceraImpersonacionHorneada }
+      : undefined;
+    const { data, error } = await supabase.functions.invoke('ecf-anular', { body: { creditNoteId }, headers });
+    if (!error && data && typeof data === 'object' && typeof data.mensaje === 'string') {
+      return { ok: data.ok === true, resultado: data.resultado, mensaje: data.mensaje };
+    }
+    const respuesta = (error as { context?: unknown } | null)?.context;
+    if (respuesta instanceof Response) {
+      const cuerpo = await respuesta.json().catch(() => null);
+      if (cuerpo && typeof cuerpo.error === 'string') return { ok: false, mensaje: cuerpo.error };
+    }
+    return { ok: false, mensaje: ERROR_ANULAR };
+  } catch {
+    return { ok: false, mensaje: ERROR_ANULAR };
   }
 }
 

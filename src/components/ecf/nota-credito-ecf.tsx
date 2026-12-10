@@ -3,15 +3,16 @@
 // La nota de crédito electrónica (E34) de una venta anulada o recuperada, en el
 // detalle de la venta: su estado en la DGII, por qué espera o qué falló, y cómo
 // resolverla (Reemitir si la DGII la rechazó; Reintentar si no se pudo armar o no
-// había cupo). Antes no se veía en ningún lado: la venta ya estaba anulada, así
-// que el aviso de arriba contaba una nota que nadie encontraba.
+// había cupo; Anular número si la DGII rechazó la factura que anula, así que la
+// nota nunca va a salir). Antes no se veía en ningún lado: la venta ya estaba
+// anulada, así que el aviso de arriba contaba una nota que nadie encontraba.
 //
 // La nota no sale mientras la DGII no acepte la factura que anula (si sale antes,
 // la rechaza con el código 614): eso lo decide la base (ecf_nota_puede_salir) y
 // aquí solo se explica.
 
 import { useCallback, useEffect, useState } from 'react';
-import { FilePlus2, Loader2, RefreshCw } from 'lucide-react';
+import { Ban, FilePlus2, Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -22,21 +23,24 @@ import { avisarCambioDeEcf } from '@/components/ecf/ecf-problemas-banner';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase/client';
 import { rowToEcfDocumento } from '@/lib/supabase/mappers';
-import { emitirEcf } from '@/lib/ecf-client';
-import { ecfConProblema, notaEsperaFactura, pistaNotaCredito, puedeReemitirNota, puedeReintentarNota } from '@/lib/ecf';
+import { anularNumeroDeNota, emitirEcf } from '@/lib/ecf-client';
+import {
+  ecfConProblema, notaEsperaFactura, pistaNotaCredito, puedeAnularNumeroNota, puedeReemitirNota, puedeReintentarNota,
+  sinNombreDelProveedor,
+} from '@/lib/ecf';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { EcfDocumento, NotaCreditoDeVenta } from '@/lib/types';
 
 // Todo el documento menos `request_json` (la copia de lo enviado, solo para soporte).
 const COLUMNAS = 'id, tipo_ecf, encf, estado, security_code, qr_url, signed_at, mensajes_dgii, reemplazado_por, created_at';
 
-type Accion = 'reintentar' | 'reemitir';
+type Accion = 'reintentar' | 'reemitir' | 'anular';
 
 interface Props {
   nota: NotaCreditoDeVenta;
   /** El e-CF vigente de la venta: la factura que la nota anula. */
   factura?: EcfDocumento;
-  /** Reintentar y Reemitir los resuelve el administrador (la base lo exige). */
+  /** Reintentar, Reemitir y Anular número los resuelve el administrador (la base lo exige). */
   puedeAdministrar: boolean;
   /** Tras una acción: recargar la lista de ventas (Movimientos). */
   onCambio?: () => void | Promise<void>;
@@ -47,7 +51,14 @@ export function NotaCreditoEcf({ nota, factura, puedeAdministrar, onCambio }: Pr
   // El estado se lee fresco al abrir y tras cada acción: el de la lista puede tener minutos.
   const [fresca, setFresca] = useState<EcfDocumento | undefined>(undefined);
   const [accion, setAccion] = useState<Accion | null>(null);
-  const [confirmar, setConfirmar] = useState(false);
+  // Qué se confirma, aparte de si el diálogo está abierto: al cerrarse, el texto
+  // sigue siendo el mismo mientras se desvanece.
+  const [confirmar, setConfirmar] = useState<'reemitir' | 'anular'>('reemitir');
+  const [confirmando, setConfirmando] = useState(false);
+  const pedirConfirmacion = (a: 'reemitir' | 'anular') => {
+    setConfirmar(a);
+    setConfirmando(true);
+  };
 
   const cargar = useCallback(async (): Promise<EcfDocumento | undefined> => {
     const { data, error } = await supabase
@@ -74,7 +85,28 @@ export function NotaCreditoEcf({ nota, factura, puedeAdministrar, onCambio }: Pr
 
   const laFactura = `la factura${factura?.encf ? ` ${factura.encf}` : ''}`;
 
+  // Anular el número: lo pide la Edge Function ecf-anular, que contesta en el
+  // momento lo que dijo la DGII.
+  const anular = async () => {
+    setAccion('anular');
+    try {
+      const r = await anularNumeroDeNota(nota.id);
+      const nueva = await cargar();
+      if (nueva) setFresca(nueva);
+      avisarCambioDeEcf();
+      await onCambio?.();
+      toast({
+        title: r.ok ? `Número ${doc.encf} anulado` : 'No se anuló el número',
+        description: sinNombreDelProveedor(r.mensaje),
+        variant: r.ok ? undefined : 'destructive',
+      });
+    } finally {
+      setAccion(null);
+    }
+  };
+
   const ejecutar = async (a: Accion) => {
+    if (a === 'anular') return anular();
     setAccion(a);
     try {
       if (a === 'reintentar') {
@@ -120,6 +152,7 @@ export function NotaCreditoEcf({ nota, factura, puedeAdministrar, onCambio }: Pr
   const pista = pistaNotaCredito(doc, factura);
   const verReemitir = puedeAdministrar && puedeReemitirNota(doc, factura?.estado);
   const verReintentar = puedeAdministrar && puedeReintentarNota(doc, factura?.estado);
+  const verAnular = puedeAdministrar && puedeAnularNumeroNota(doc, factura?.estado);
 
   return (
     <div
@@ -151,7 +184,7 @@ export function NotaCreditoEcf({ nota, factura, puedeAdministrar, onCambio }: Pr
           </ul>
         </div>
       )}
-      {(verReintentar || verReemitir) && (
+      {(verReintentar || verReemitir || verAnular) && (
         <div className="mt-3 flex flex-wrap justify-end gap-2">
           {verReintentar && (
             <Button variant="outline" size="sm" disabled={accion !== null} onClick={() => ejecutar('reintentar')}>
@@ -162,32 +195,54 @@ export function NotaCreditoEcf({ nota, factura, puedeAdministrar, onCambio }: Pr
             </Button>
           )}
           {verReemitir && (
-            <Button variant="outline" size="sm" disabled={accion !== null} onClick={() => setConfirmar(true)}>
+            <Button variant="outline" size="sm" disabled={accion !== null} onClick={() => pedirConfirmacion('reemitir')}>
               {accion === 'reemitir'
                 ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
                 : <FilePlus2 className="mr-1.5 h-4 w-4" />}
               Reemitir nota
             </Button>
           )}
+          {verAnular && (
+            <Button variant="outline" size="sm" disabled={accion !== null} onClick={() => pedirConfirmacion('anular')}>
+              {accion === 'anular'
+                ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                : <Ban className="mr-1.5 h-4 w-4" />}
+              Anular número en la DGII
+            </Button>
+          )}
         </div>
       )}
 
-      {/* Reemitir gasta un E34 nuevo de la secuencia: se confirma antes. */}
-      <AlertDialog open={confirmar} onOpenChange={setConfirmar}>
+      {/* Reemitir gasta un E34 nuevo de la secuencia, y anular el número no se
+          deshace ante la DGII: los dos se confirman antes. */}
+      <AlertDialog open={confirmando} onOpenChange={setConfirmando}>
         <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>¿Reemitir la nota de crédito?</AlertDialogTitle>
-            <AlertDialogDescription>
-              La nota recibirá un E34 nuevo y la {doc.encf}, rechazada por la DGII, quedará reemplazada.
-              {notaEsperaFactura(factura?.estado)
-                ? ` La nueva se enviará cuando la DGII acepte ${laFactura}.`
-                : ''}
-              {' '}Esta acción no se puede deshacer.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
+          {confirmar === 'anular' ? (
+            <AlertDialogHeader>
+              <AlertDialogTitle>¿Anular el número {doc.encf} en la DGII?</AlertDialogTitle>
+              <AlertDialogDescription>
+                La DGII rechazó {laFactura}, así que esta nota de crédito nunca se va a enviar. Se le avisa a la
+                DGII que el número {doc.encf} no se usará. La venta sigue anulada como está. Esta acción no se
+                puede deshacer.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+          ) : (
+            <AlertDialogHeader>
+              <AlertDialogTitle>¿Reemitir la nota de crédito?</AlertDialogTitle>
+              <AlertDialogDescription>
+                La nota recibirá un E34 nuevo y la {doc.encf}, rechazada por la DGII, quedará reemplazada.
+                {notaEsperaFactura(factura?.estado)
+                  ? ` La nueva se enviará cuando la DGII acepte ${laFactura}.`
+                  : ''}
+                {' '}Esta acción no se puede deshacer.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={() => ejecutar('reemitir')}>Reemitir</AlertDialogAction>
+            <AlertDialogAction onClick={() => ejecutar(confirmar)}>
+              {confirmar === 'anular' ? 'Anular número' : 'Reemitir'}
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -498,7 +498,10 @@ export type EcfEstado =
   | 'aceptado_condicional'
   | 'rechazado'
   | 'error_datos'
-  | 'sin_cupo';
+  | 'sin_cupo'
+  // El número se anuló ante la DGII sin llegar a usarse (la nota de crédito de
+  // una factura que la DGII rechazó): ecf_registrar_anulacion_nota.
+  | 'anulado';
 
 // Observación que devuelve la DGII junto al estado (código y texto tal cual).
 export type EcfMensajeDgii = { codigo: number; valor: string };
