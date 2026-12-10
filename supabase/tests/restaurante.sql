@@ -41,6 +41,15 @@
 -- la cuenta, otra sucursal, sin mesa, soltar una que no está unida), U4 cobrar la cuenta
 -- (la mesa unida queda libre) y reabrirla (sin mesas unidas), U5 el QR de una mesa unida
 -- (aceptar y estado) y U6 permisos.
+-- W* = devolver un plato cobrado (entrega 4C, migraciones 20261210100000, 20261210110000 y
+-- 20261210120000; van en el begin después de la 20261208110000), con cuentas de mostrador
+-- de …f1b1 en «cobrar al final» y ventas sin comprobante que el administrador devuelve con
+-- «Sin devolución»: W1 el plato entero (anulado con «Devolución: <motivo>», sin tickets,
+-- la cuenta sigue cobrada, pagado 0), W2 parte de un plato (baja la cantidad y nace una
+-- fila anulada con lo devuelto), W3 un plato cobrado en dos facturas (solo se devuelve lo
+-- de la factura escogida; lo pagado y lo que falta siguen cuadrando), W4 el reporte de
+-- cocina en neto (25-jun: más vendidos, opciones y mesas) y W5 «Anular plato» sobre un
+-- plato cobrado sigue fallando como antes.
 --
 -- Usa dos empresas de prueba propias (…f1XX y …f2XX) y usuarios de prueba que nacen
 -- aquí mismo (auth.users → profiles), no la demo ni usuarios reales:
@@ -3859,13 +3868,295 @@ begin
   end;
 end $$;
 
+-- =============================================================================
+-- W*. Devolver un plato cobrado (entrega 4C, migraciones 20261210100000, 20261210110000
+-- y 20261210120000).
+-- =============================================================================
+
+-- …f1b1 cobra al final, como la dejan los U*. Las cuentas son de mostrador, del cajero
+-- con Juan, y las ventas como las de los C* (sin comprobante, en efectivo, sin caja ni
+-- e-CF): el administrador devuelve con «Sin devolución» (none) y la nota queda sin número.
+select set_config('request.jwt.claims', '', true);
+update restaurant_settings set charge_mode = 'at_end' where branch_id = '00000000-0000-0000-0000-00000000f1b1';
+
+-- Lo que se devuelve ([{sale_item_id, quantity}]): la línea de la venta que lleva el plato.
+create function pg_temp.devolucion(p_sale uuid, p_item uuid, p_qty numeric) returns jsonb
+language sql as $$
+  select jsonb_build_array(jsonb_build_object('sale_item_id', si.id, 'quantity', p_qty))
+    from sale_items si
+   where si.sale_id = p_sale and si.restaurant_item_id = p_item
+$$;
+
+-- Lo pagado de un plato y lo que le falta a la cuenta (sus platos vigentes), como los
+-- cuenta la base. Se llaman como dueño: _restaurante_pagado no tiene grant.
+create function pg_temp.pagado(p_order uuid, p_item uuid) returns numeric
+language sql as $$
+  select p.pagado from _restaurante_pagado(p_order) p where p.item_id = p_item
+$$;
+create function pg_temp.falta(p_order uuid) returns numeric
+language sql as $$
+  select coalesce(sum(it.quantity - p.pagado), 0)
+    from restaurant_order_items it
+    join _restaurante_pagado(p_order) p on p.item_id = it.id
+   where it.order_id = p_order and it.status <> 'void'
+$$;
+
+-- W1. Plato entero: un Plato ×1 enviado a cocina y cobrado. El administrador lo devuelve
+--     con el motivo «Se acabó»: el plato queda anulado («Devolución: Se acabó», quién y
+--     cuándo), sin tickets de cocina y sin fila aparte; la cuenta sigue cobrada y lo
+--     pagado del plato queda en 0. La función interna no la ejecutan authenticated ni anon.
+do $$
+declare
+  v_o restaurant_orders;
+  v_x restaurant_order_items;
+  v_s sales;
+  v_r jsonb;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 1);
+    perform restaurante_enviar_a_cocina(v_o.id);
+    v_s := pg_temp.venta(v_o.id, pg_temp.lineas(v_o.id));
+    reset role;
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'cobrada');
+    perform pg_temp.igual((select count(*)::int from restaurant_kitchen_tickets where item_id = v_x.id), 1, 'su ticket');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    v_r := devolver_articulos(v_s.id, pg_temp.devolucion(v_s.id, v_x.id, 1), 'none', 'Se acabó');
+    reset role;
+
+    perform pg_temp.igual((v_r ->> 'total')::numeric, 300::numeric, 'total de la nota');
+    perform pg_temp.igual(v_r ->> 'ncf', null::text, 'nota sin número');
+    perform pg_temp.igual((select status from restaurant_order_items where id = v_x.id), 'void', 'plato anulado');
+    perform pg_temp.igual((select cancel_reason from restaurant_order_items where id = v_x.id), 'Devolución: Se acabó', 'motivo');
+    perform pg_temp.igual((select cancelled_by from restaurant_order_items where id = v_x.id),
+                          '00000000-0000-0000-0000-00000000f1f1'::uuid, 'quién lo devolvió');
+    perform pg_temp.igual((select cancelled_at is not null from restaurant_order_items where id = v_x.id), true, 'cuándo');
+    perform pg_temp.igual((select quantity from restaurant_order_items where id = v_x.id), 1::numeric, 'la cantidad no cambia');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_o.id), 1, 'sin fila aparte');
+    perform pg_temp.igual((select count(*)::int from restaurant_kitchen_tickets where item_id = v_x.id), 0, 'sin tickets de cocina');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'la cuenta sigue cobrada');
+    perform pg_temp.igual(pg_temp.pagado(v_o.id, v_x.id), 0::numeric, 'pagado del plato');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public._restaurante_devolver_plato(uuid,numeric,text)', 'execute'),
+                          false, 'authenticated y _restaurante_devolver_plato');
+    perform pg_temp.igual(has_function_privilege('anon', 'public._restaurante_devolver_plato(uuid,numeric,text)', 'execute'),
+                          false, 'anon y _restaurante_devolver_plato');
+    insert into rst_resultado values ('W1 devolver el plato entero', null);
+  exception when others then
+    insert into rst_resultado values ('W1 devolver el plato entero', sqlerrm);
+  end;
+end $$;
+
+-- W2. Parte de un plato: un Plato ×2 cobrado en una venta. Devolver 1 deja el plato en 1,
+--     vigente, y una fila nueva anulada de 1 en el mismo pedido (copia del plato: producto,
+--     nombre, precio, opciones, nota y fechas) con el motivo. Lo pagado del plato es 1, a la
+--     cuenta no le falta nada y sigue cobrada.
+do $$
+declare
+  v_o restaurant_orders;
+  v_x restaurant_order_items;
+  v_v restaurant_order_items;
+  v_s sales;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 2);
+    v_s := pg_temp.venta(v_o.id, pg_temp.lineas(v_o.id));
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform devolver_articulos(v_s.id, pg_temp.devolucion(v_s.id, v_x.id, 1), 'none', 'Se quemó');
+    reset role;
+
+    select * into v_x from restaurant_order_items where id = v_x.id;
+    perform pg_temp.igual(v_x.quantity, 1::numeric, 'el plato queda en 1');
+    perform pg_temp.igual(v_x.status, 'pending', 'el plato sigue vigente');
+    perform pg_temp.igual(v_x.cancel_reason, null::text, 'el plato sin motivo');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_o.id), 2, 'una fila nueva');
+    select * into v_v from restaurant_order_items where order_id = v_o.id and id <> v_x.id;
+    perform pg_temp.igual(v_v.status, 'void', 'la nueva, anulada');
+    perform pg_temp.igual(v_v.quantity, 1::numeric, 'la nueva, de 1');
+    perform pg_temp.igual(v_v.cancel_reason, 'Devolución: Se quemó', 'la nueva, con el motivo');
+    perform pg_temp.igual(v_v.cancelled_by, '00000000-0000-0000-0000-00000000f1f1'::uuid, 'la nueva, quién');
+    perform pg_temp.igual(v_v.cancelled_at is not null, true, 'la nueva, cuándo');
+    perform pg_temp.igual(row(v_v.company_id, v_v.branch_id, v_v.product_id, v_v.name, v_v.unit_price, v_v.options, v_v.note,
+                              v_v.created_at, v_v.sent_at, v_v.ready_at, v_v.delivered_at)::text,
+                          row(v_x.company_id, v_x.branch_id, v_x.product_id, v_x.name, v_x.unit_price, v_x.options, v_x.note,
+                              v_x.created_at, v_x.sent_at, v_x.ready_at, v_x.delivered_at)::text, 'la nueva copia el plato');
+    perform pg_temp.igual(pg_temp.pagado(v_o.id, v_x.id), 1::numeric, 'pagado del plato');
+    perform pg_temp.igual(pg_temp.falta(v_o.id), 0::numeric, 'no falta nada');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'la cuenta sigue cobrada');
+    insert into rst_resultado values ('W2 devolver parte de un plato', null);
+  exception when others then
+    insert into rst_resultado values ('W2 devolver parte de un plato', sqlerrm);
+  end;
+end $$;
+
+-- W3. Plato en dos facturas: un Plato ×2 cobrado en dos partes (1 + 1, como S1). Devolver
+--     1 de la primera factura deja el plato en 1 y su fila anulada de 1; lo devuelto queda
+--     solo en la línea de esa factura, lo pagado del plato es 1 (el de la segunda) y no
+--     falta nada. Devolver después lo de la segunda deja el plato anulado entero: pagado 0
+--     y 2 anulados en total.
+do $$
+declare
+  v_o restaurant_orders;
+  v_x restaurant_order_items;
+  v_a sales;
+  v_b sales;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 2);
+    perform restaurante_preparar_parte(v_o.id, pg_temp.parte(v_x.id, 1));
+    v_a := pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    v_b := pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'cobrada en dos partes');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform devolver_articulos(v_a.id, pg_temp.devolucion(v_a.id, v_x.id, 1), 'none', 'Prueba');
+    reset role;
+
+    perform pg_temp.igual((select quantity from restaurant_order_items where id = v_x.id), 1::numeric, 'el plato queda en 1');
+    perform pg_temp.igual((select status from restaurant_order_items where id = v_x.id), 'pending', 'el plato sigue vigente');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_o.id and status = 'void'),
+                          1, 'una fila anulada');
+    perform pg_temp.igual((select sum(quantity) from restaurant_order_items where order_id = v_o.id and status = 'void'),
+                          1::numeric, 'anulada de 1');
+    perform pg_temp.igual((select returned_quantity from sale_items where sale_id = v_a.id), 1::numeric, 'devuelto en la primera');
+    perform pg_temp.igual((select returned_quantity from sale_items where sale_id = v_b.id), 0::numeric, 'nada en la segunda');
+    perform pg_temp.igual(pg_temp.pagado(v_o.id, v_x.id), 1::numeric, 'pagado del plato: el de la segunda');
+    perform pg_temp.igual(pg_temp.falta(v_o.id), 0::numeric, 'no falta nada');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'la cuenta sigue cobrada');
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform devolver_articulos(v_b.id, pg_temp.devolucion(v_b.id, v_x.id, 1), 'none', 'Prueba');
+    reset role;
+    perform pg_temp.igual((select status from restaurant_order_items where id = v_x.id), 'void', 'el plato, anulado entero');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = v_o.id and status = 'void'),
+                          2, 'dos anulados');
+    perform pg_temp.igual((select sum(quantity) from restaurant_order_items where order_id = v_o.id and status = 'void'),
+                          2::numeric, 'anulados por 2');
+    perform pg_temp.igual(pg_temp.pagado(v_o.id, v_x.id), 0::numeric, 'pagado del plato al final');
+    insert into rst_resultado values ('W3 plato en dos facturas', null);
+  exception when others then
+    insert into rst_resultado values ('W3 plato en dos facturas', sqlerrm);
+  end;
+end $$;
+
+-- W4. Reporte de cocina (25-jun, sin otros datos ese día; como los R*, como dueño de las
+--     tablas): en la Barra R, una cuenta con un Plato del día (Moro, Res) ×2 a 350 y un
+--     Jugo W ×1 a 100, cobrada en una venta de 800. El administrador devuelve 1 plato y el
+--     jugo. Más vendidos da el plato con cantidad 1 y vendido 350 (el precio de 1); el jugo,
+--     en 0, no sale. Las opciones cuentan 1 plato y la mesa vende lo neto (800 − 450) con
+--     1 plato.
+select pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+insert into products (id, company_id, branch_id, category_id, name, price, cost, stock, tracks_stock) values
+  ('00000000-0000-0000-0000-00000000f9f1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1',
+   '00000000-0000-0000-0000-00000000f1c2', 'Jugo W', 100, 0, 0, false);
+insert into restaurant_orders (id, company_id, branch_id, number, business_date, order_type, place_id, status, created_at, paid_at) values
+  ('00000000-0000-0000-0000-00000000f901', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1',
+   1, '2026-06-25', 'table', '00000000-0000-0000-0000-00000000f8a1', 'paid', '2026-06-25 12:00-04', '2026-06-25 12:30-04');
+insert into restaurant_order_items (id, company_id, order_id, branch_id, product_id, name, quantity, unit_price, options,
+                                    status, created_at, sent_at, ready_at, delivered_at, cancelled_at) values
+  ('00000000-0000-0000-0000-00000000f9b1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f901',
+   '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f101', 'Plato del día (Moro, Res)', 2, 350,
+   jsonb_build_array(pg_temp.opcion('00000000-0000-0000-0000-00000000f183', 'Arroz', 'Moro', 0),
+                     pg_temp.opcion('00000000-0000-0000-0000-00000000f8f2', 'Carne', 'Res', 50)),
+   'delivered', '2026-06-25 12:02-04', null, null, '2026-06-25 12:20-04', null),
+  ('00000000-0000-0000-0000-00000000f9b2', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f901',
+   '00000000-0000-0000-0000-00000000f1b1', '00000000-0000-0000-0000-00000000f9f1', 'Jugo W', 1, 100, '[]'::jsonb,
+   'delivered', '2026-06-25 12:02-04', null, null, '2026-06-25 12:20-04', null);
+insert into sales (id, company_id, branch_id, restaurant_order_id, subtotal, itbis_amount, propina_legal, total,
+                   payment_method, payment_status, amount_paid, ncf_type, ncf_requested, created_at, cancelled_at) values
+  ('00000000-0000-0000-0000-00000000f9d1', '00000000-0000-0000-0000-00000000f1a0', '00000000-0000-0000-0000-00000000f1b1',
+   '00000000-0000-0000-0000-00000000f901', 800, 0, 0, 800, 'cash', 'paid', 800, 'consumer', false,
+   '2026-06-25 12:30-04', null);
+insert into sale_items (sale_id, company_id, product_id, product_name, quantity, price, custom_price, itbis, unit, restaurant_item_id)
+select '00000000-0000-0000-0000-00000000f9d1', '00000000-0000-0000-0000-00000000f1a0', it.product_id, it.name, it.quantity,
+       p.price, it.unit_price, false, 'und', it.id
+  from restaurant_order_items it
+  join products p on p.id = it.product_id
+ where it.order_id = '00000000-0000-0000-0000-00000000f901';
+select set_config('request.jwt.claims', '', true);
+
+do $$
+declare
+  v jsonb;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform devolver_articulos('00000000-0000-0000-0000-00000000f9d1',
+      pg_temp.devolucion('00000000-0000-0000-0000-00000000f9d1', '00000000-0000-0000-0000-00000000f9b1', 1)
+      || pg_temp.devolucion('00000000-0000-0000-0000-00000000f9d1', '00000000-0000-0000-0000-00000000f9b2', 1),
+      'none', 'Prueba');
+    v := pg_temp.reporte(null, '2026-06-25');
+    reset role;
+    perform pg_temp.igual((select returned_subtotal from sales where id = '00000000-0000-0000-0000-00000000f9d1'),
+                          450::numeric, 'lo devuelto de la venta');
+    perform pg_temp.igual(v -> 'platos', '[
+      {"productId": "00000000-0000-0000-0000-00000000f101", "nombre": "Plato del día", "sucursal": "Principal", "cantidad": 1, "vendido": 350}
+    ]'::jsonb, 'más vendidos');
+    perform pg_temp.igual(v -> 'opciones', '[
+      {"grupo": "Carne", "nombre": "Res", "cantidad": 1, "extra": 50},
+      {"grupo": "Arroz", "nombre": "Moro", "cantidad": 1, "extra": 0}
+    ]'::jsonb, 'opciones');
+    perform pg_temp.igual(v -> 'mesas', '[
+      {"placeId": "00000000-0000-0000-0000-00000000f8a1", "nombre": "Barra R", "zona": null, "sucursal": "Principal",
+       "cuentas": 1, "platos": 1, "vendido": 350, "minutosPromedio": 30}
+    ]'::jsonb, 'por mesa');
+    insert into rst_resultado values ('W4 cocina en neto', null);
+  exception when others then
+    insert into rst_resultado values ('W4 cocina en neto', sqlerrm);
+  end;
+end $$;
+
+-- W5. Anular sigue igual: con una parte cobrada (un Plato de un Plato y otro Plato), el
+--     plato cobrado no se anula, ni siquiera el administrador (que tiene restaurant-void):
+--     el mensaje de siempre. Anular el otro (pendiente) cierra la cuenta.
+do $$
+declare
+  v_o restaurant_orders;
+  v_x restaurant_order_items;
+  v_y restaurant_order_items;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    v_o := pg_temp.cuenta();
+    v_x := pg_temp.plato(v_o.id, 1);
+    v_y := pg_temp.plato(v_o.id, 1);
+    perform restaurante_preparar_parte(v_o.id, pg_temp.parte(v_x.id, 1));
+    perform pg_temp.venta(v_o.id, pg_temp.lineas_parte(pg_temp.parte(v_x.id, 1)));
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'open', 'falta el otro plato');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f1');
+    perform pg_temp.debe_fallar(format('select restaurante_anular_plato(%L, %L)', v_x.id, 'Se acabó'),
+                                '%Ya se cobró una parte de este plato%');
+    perform pg_temp.igual((select status from restaurant_order_items where id = v_x.id), 'pending', 'el plato sigue');
+
+    perform pg_temp.como('00000000-0000-0000-0000-00000000f1f2');
+    perform restaurante_anular_plato(v_y.id, '');
+    perform pg_temp.igual((select status from restaurant_orders where id = v_o.id), 'paid', 'se cerró sola');
+    reset role;
+    insert into rst_resultado values ('W5 anular sigue igual', null);
+  exception when others then
+    insert into rst_resultado values ('W5 anular sigue igual', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from rst_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from rst_resultado) <> 62 then
-    raise exception 'corrieron % casos de 62', (select count(*) from rst_resultado);
+  if (select count(*) from rst_resultado) <> 67 then
+    raise exception 'corrieron % casos de 67', (select count(*) from rst_resultado);
   end if;
 end $$;
 

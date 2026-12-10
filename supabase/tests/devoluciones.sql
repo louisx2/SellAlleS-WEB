@@ -10,7 +10,8 @@
 --
 -- E1–E4: la estructura (Task 1). V1–V16: devolver artículos (Task 2): la nota, lo
 -- que queda, los centavos entre notas (V6, V15, V16), el comprobante, el dinero y el
--- inventario.
+-- inventario. K1–K2: los reportes de la base en neto (Task 3): el consolidado de hoy y
+-- su ganancia.
 
 select set_config('request.jwt.claims', '{"sub":"92381752-13b2-4f43-8b09-612647754599","role":"authenticated"}', true);
 
@@ -693,12 +694,81 @@ begin
   end;
 end $$;
 
+-- ============================================================================
+-- K1–K2: reportes de la base en neto (Task 3)
+-- ============================================================================
+
+-- Lo de hoy de la sucursal demo (…0b1) en el consolidado, como lo ve el admin de la demo.
+create function pg_temp.tablero() returns table (revenue numeric, subtotal_revenue numeric, cogs numeric, sales_count bigint)
+language sql as $$
+  select d.revenue, d.subtotal_revenue, d.cogs, d.sales_count
+    from get_consolidated_dashboard(current_date, current_date) d
+   where d.branch_id = '00000000-0000-0000-0000-0000000000b1'
+$$;
+
+-- K1. Consolidado: devolver 1 de 3 camisas (590) baja las ventas de hoy exactamente el
+-- total de la nota. La venta sigue contando como venta.
+do $$
+declare s uuid; r jsonb; a record; d record;
+begin
+  begin
+    perform pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b1', 'Camisa prueba', 3, 500, true)), 1500, 270, 1770);
+    perform pg_temp.e32(s);
+    select * into a from pg_temp.tablero();
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'transfer');
+    select * into d from pg_temp.tablero();
+    perform pg_temp.igual((r->>'total')::numeric, 590::numeric, 'total de la nota');
+    perform pg_temp.igual(a.revenue - d.revenue, (r->>'total')::numeric, 'las ventas bajan el total de la nota');
+    perform pg_temp.igual(d.sales_count, a.sales_count, 'la venta sigue contando');
+    insert into dev_resultado values ('K1 consolidado en neto', null);
+  exception when others then
+    insert into dev_resultado values ('K1 consolidado en neto', sqlerrm);
+  end;
+end $$;
+
+-- K2. Ganancia: la misma devolución baja el ingreso (subtotal_revenue) el subtotal de la
+-- nota y el costo (cogs) el costo guardado en la línea × lo devuelto. Una línea rápida
+-- sin costo no cuenta en la ganancia: devolverla no la mueve.
+do $$
+declare s uuid; r jsonb; a record; d record; v_costo numeric;
+begin
+  begin
+    perform pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b1', 'Camisa prueba', 3, 500, true)), 1500, 270, 1770);
+    perform pg_temp.e32(s);
+    v_costo := (select cost from sale_items where sale_id = s);
+    perform pg_temp.igual(v_costo > 0, true, 'la línea guarda su costo');
+    select * into a from pg_temp.tablero();
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'transfer');
+    select * into d from pg_temp.tablero();
+    perform pg_temp.igual(a.subtotal_revenue - d.subtotal_revenue,
+                          (select subtotal from credit_notes where id = (r->>'credit_note_id')::uuid), 'ingreso: el subtotal de la nota');
+    perform pg_temp.igual(a.cogs - d.cogs, v_costo * 1, 'costo: el de la línea × 1');
+
+    -- Línea rápida sin costo: 2 × 100, se devuelve 1.
+    s := pg_temp.vender(jsonb_build_array(jsonb_build_object('product_name', 'Varios prueba', 'quantity', 2, 'price', 100,
+                                                             'itbis', false, 'is_quick', true, 'unit', 'und')),
+                        200, 0, 200, 'card');
+    perform pg_temp.e32(s);
+    select * into a from pg_temp.tablero();
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'card');
+    select * into d from pg_temp.tablero();
+    perform pg_temp.igual((r->>'total')::numeric, 100::numeric, 'nota de la línea rápida');
+    perform pg_temp.igual(d.subtotal_revenue, a.subtotal_revenue, 'la línea rápida sin costo no mueve el ingreso');
+    perform pg_temp.igual(d.cogs, a.cogs, 'ni el costo');
+    insert into dev_resultado values ('K2 ganancia en neto', null);
+  exception when others then
+    insert into dev_resultado values ('K2 ganancia en neto', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from dev_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from dev_resultado) <> 20 then raise exception 'corrieron % casos de 20', (select count(*) from dev_resultado); end if;
+  if (select count(*) from dev_resultado) <> 22 then raise exception 'corrieron % casos de 22', (select count(*) from dev_resultado); end if;
 end $$;
 
 select 'ok';
