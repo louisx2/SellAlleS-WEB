@@ -40,8 +40,14 @@ $$;
 --    ni 10 % encima, entre lo que suman las líneas (1 si no hay diferencia).
 --    Cada devolución de una línea vale lo que sube el total redondeado de lo devuelto
 --    de esa línea: así lo devuelto en varias veces suma lo mismo que de una sola.
---    La devolución que deja la venta en cero es lo que falta de la factura, y los
---    centavos sueltos van en su última línea (como la nota de recuperación).
+--
+--    Los totales de la nota van por diferencia acumulada, para que los centavos no se
+--    arrastren de una nota a otra: nota = (lo devuelto después de esta) − (lo devuelto
+--    antes, lo guardado en sales.returned_*). Lo devuelto después son los totales de
+--    las líneas acumuladas, o los de la factura si la venta queda en cero. Así todas
+--    las notas suman exacto la factura. Como cada nota redondea aparte, sus líneas
+--    pueden dar 1 centavo distinto de sus totales: ese centavo se ajusta en una línea
+--    (la última gravada, como la nota de recuperación), sin tocar los totales.
 -- -----------------------------------------------------------------------------
 create function public._devolucion_calcular(p_sale public.sales, p_lineas jsonb)
 returns jsonb
@@ -58,17 +64,21 @@ declare
   v_l         record;
   v_precio    numeric;
   v_monto     numeric;
-  v_lineas    jsonb := '[]'::jsonb;  -- [{"bruto", "itbis"}] para _totales_nota
-  v_items     jsonb := '[]'::jsonb;  -- las líneas de la nota
+  v_lineas    jsonb := '[]'::jsonb;  -- [{"bruto", "itbis"}] de la nota, para _totales_nota
+  v_items     jsonb := '[]'::jsonb;  -- las líneas de la nota (mismo orden que v_lineas)
+  v_acum      jsonb;                 -- [{"bruto", "itbis"}] de todo lo devuelto después de esta
   v_en_cero   boolean;
-  v_ultima    int;
+  v_obj       int;                   -- línea de la nota que lleva el ajuste de centavos
   v_delta     numeric;
+  v_err       numeric;
+  v_mejor     numeric;
+  v_mejor_err numeric;
   v_prueba    jsonb;
   t           record;
-  o_sub       numeric;
-  o_itbis     numeric;
-  o_prop      numeric;
-  o_total     numeric;
+  n_sub       numeric;
+  n_itbis     numeric;
+  n_prop      numeric;
+  n_total     numeric;
 begin
   -- Vacía.
   if p_lineas is null or jsonb_typeof(p_lineas) <> 'array' or jsonb_array_length(p_lineas) = 0 then
@@ -143,7 +153,7 @@ begin
     v_factor := v_base / v_suma;
   end if;
 
-  -- Las líneas de la nota, en el orden pedido.
+  -- Las líneas de la nota, en el orden de las líneas de la venta (por id).
   for v_l in
     select si.id, si.product_name, si.returned_quantity,
            (p->>'cant')::numeric as devuelto,
@@ -153,7 +163,7 @@ begin
       from jsonb_array_elements(v_pedidas) p
       join sale_items si on si.id = (p->>'id')::uuid
       left join products pr on pr.id = si.product_id
-     order by (p->>'pos')::int
+     order by si.id
   loop
     v_precio := v_l.precio * v_factor;
     v_monto := round(v_precio * (v_l.returned_quantity + v_l.devuelto), 2)
@@ -178,40 +188,79 @@ begin
                                where (p->>'id')::uuid = si.id), 0) > 0)
     into v_en_cero;
 
-  if not v_en_cero then
-    select * into t from _totales_nota(v_lineas, v_incluido, v_con_prop, v_prop_incl);
-    return jsonb_build_object(
-      'items', v_items,
-      'subtotal', round(t.subtotal, 2), 'itbis_amount', round(t.itbis, 2),
-      'propina_legal', round(t.propina, 2), 'total', round(t.total, 2),
-      'venta_en_cero', false);
+  -- Lo devuelto después de esta nota. Queda en cero: los totales de la factura. Si no,
+  -- los de las líneas acumuladas (cada línea con algo devuelto, por lo que vale todo
+  -- lo devuelto de ella).
+  if v_en_cero then
+    n_sub   := p_sale.subtotal;
+    n_itbis := p_sale.itbis_amount;
+    n_prop  := coalesce(p_sale.propina_legal, 0);
+    n_total := p_sale.total;
+  else
+    select coalesce(jsonb_agg(jsonb_build_object(
+             'bruto', round(coalesce(si.custom_price, si.price) * v_factor * (si.returned_quantity + x.r), 2),
+             'itbis', coalesce(si.itbis, false))), '[]'::jsonb)
+      into v_acum
+      from sale_items si
+      cross join lateral (
+        select coalesce((select (p->>'cant')::numeric from jsonb_array_elements(v_pedidas) p
+                          where (p->>'id')::uuid = si.id), 0) as r) x
+     where si.sale_id = p_sale.id
+       and si.returned_quantity + x.r > 0;
+    select * into t from _totales_nota(v_acum, v_incluido, v_con_prop, v_prop_incl);
+    n_sub   := round(t.subtotal, 2);
+    n_itbis := round(t.itbis, 2);
+    n_prop  := round(t.propina, 2);
+    n_total := round(t.total, 2);
   end if;
 
-  -- Queda en cero: la nota es lo que falta de la factura. Se busca el ajuste de la
-  -- última línea con el que la nota cuadra (±1 centavo) con lo que falta.
-  o_sub   := p_sale.subtotal - p_sale.returned_subtotal;
-  o_itbis := p_sale.itbis_amount - p_sale.returned_itbis;
-  o_prop  := coalesce(p_sale.propina_legal, 0) - p_sale.returned_propina;
-  o_total := p_sale.total - p_sale.returned_total;
-  v_ultima := jsonb_array_length(v_lineas) - 1;
+  -- La nota: lo de después menos lo devuelto antes.
+  n_sub   := n_sub   - p_sale.returned_subtotal;
+  n_itbis := n_itbis - p_sale.returned_itbis;
+  n_prop  := n_prop  - p_sale.returned_propina;
+  n_total := n_total - p_sale.returned_total;
+
+  -- El centavo de diferencia entre las líneas de la nota y sus totales va en una línea:
+  -- la última gravada con monto, o si no hay, la última con monto. Se queda el ajuste
+  -- que mejor cuadra (en empate, el primero de la lista); los totales no se tocan.
+  select z.idx into v_obj
+    from (select (x.o - 1)::int as idx, (x.l->>'bruto')::numeric as bruto, (x.l->>'itbis')::boolean as itbis
+            from jsonb_array_elements(v_lineas) with ordinality x(l, o)) z
+   where z.bruto > 0
+   order by z.itbis desc, z.idx desc
+   limit 1;
 
   foreach v_delta in array array[0, -0.01, 0.01, -0.02, 0.02]::numeric[] loop
-    v_monto := (v_lineas->v_ultima->>'bruto')::numeric + v_delta;
-    -- Un ajuste no deja la línea en cero ni en negativo.
-    continue when v_delta <> 0 and v_monto <= 0;
-    v_prueba := jsonb_set(v_lineas, array[v_ultima::text, 'bruto'], to_jsonb(v_monto));
+    if v_obj is null then
+      -- Sin línea con monto no hay qué ajustar: solo se mira la nota como está.
+      exit when v_delta <> 0;
+      v_prueba := v_lineas;
+    else
+      v_monto := (v_lineas->v_obj->>'bruto')::numeric + v_delta;
+      -- Un ajuste no deja la línea en cero ni en negativo.
+      continue when v_monto <= 0;
+      v_prueba := jsonb_set(v_lineas, array[v_obj::text, 'bruto'], to_jsonb(v_monto));
+    end if;
     select * into t from _totales_nota(v_prueba, v_incluido, v_con_prop, v_prop_incl);
-    if abs(t.itbis - o_itbis) <= 0.01 and abs(t.propina - o_prop) <= 0.01 and abs(t.total - o_total) <= 0.01 then
-      v_items := jsonb_set(v_items, array[v_ultima::text, 'precio'], to_jsonb(v_monto));
-      return jsonb_build_object(
-        'items', v_items,
-        'subtotal', round(o_sub, 2), 'itbis_amount', round(o_itbis, 2),
-        'propina_legal', round(o_prop, 2), 'total', round(o_total, 2),
-        'venta_en_cero', true);
+    v_err := greatest(abs(t.itbis - n_itbis), abs(t.propina - n_prop), abs(t.total - n_total));
+    if v_mejor_err is null or v_err < v_mejor_err then
+      v_mejor_err := v_err;
+      v_mejor := v_delta;
     end if;
   end loop;
 
-  raise exception 'No se pudo cuadrar la nota con la factura. Escríbenos a soporte.';
+  if v_mejor_err is null or v_mejor_err > 0.01 then
+    raise exception 'No se pudo cuadrar la nota con la factura. Escríbenos a soporte.';
+  end if;
+  if v_obj is not null and v_mejor <> 0 then
+    v_items := jsonb_set(v_items, array[v_obj::text, 'precio'],
+                         to_jsonb((v_lineas->v_obj->>'bruto')::numeric + v_mejor));
+  end if;
+
+  return jsonb_build_object(
+    'items', v_items,
+    'subtotal', n_sub, 'itbis_amount', n_itbis, 'propina_legal', n_prop, 'total', n_total,
+    'venta_en_cero', v_en_cero);
 end $$;
 
 -- Helper interno: sin grant para nadie (lo llaman las dos RPC de abajo).

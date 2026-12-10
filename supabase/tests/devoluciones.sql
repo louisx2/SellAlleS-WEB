@@ -8,8 +8,9 @@
 -- detiene con la lista. Datos con UUID fijos (…f4XX) en la empresa demo (e-CF activo
 -- en TesteCF), sucursal Principal (…0b1).
 --
--- E1–E4: la estructura (Task 1). V1–V14: devolver artículos (Task 2): la nota, lo
--- que queda, los centavos de la última nota, el comprobante, el dinero y el inventario.
+-- E1–E4: la estructura (Task 1). V1–V16: devolver artículos (Task 2): la nota, lo
+-- que queda, los centavos entre notas (V6, V15, V16), el comprobante, el dinero y el
+-- inventario.
 
 select set_config('request.jwt.claims', '{"sub":"92381752-13b2-4f43-8b09-612647754599","role":"authenticated"}', true);
 
@@ -247,6 +248,28 @@ end $$;
 create function pg_temp.stock(p_product uuid) returns numeric
 language sql as $$ select stock from products where id = p_product $$;
 
+-- La nota cuadra con sus propias líneas (lo que revisa el e-CF): sus totales de
+-- _totales_nota, con la regla de la venta, quedan a ±1 centavo de lo guardado.
+create function pg_temp.nota_cuadra(p_note uuid) returns void
+language plpgsql as $$
+declare n credit_notes%rowtype; s sales%rowtype; v_suma numeric; t record;
+begin
+  select * into n from credit_notes where id = p_note;
+  select * into s from sales where id = n.sale_id;
+  select coalesce(sum(quantity * coalesce(custom_price, price)), 0) into v_suma from sale_items where sale_id = s.id;
+  select * into t from _totales_nota(
+    (select jsonb_agg(jsonb_build_object('bruto', (i->>'precio')::numeric * (i->>'cantidad')::numeric,
+                                         'itbis', (i->>'itbis')::boolean))
+       from jsonb_array_elements(n.items) i),
+    s.itbis_included, s.propina_legal > 0,
+    s.itbis_included and s.propina_legal > 0 and abs(v_suma - s.total) <= 0.01);
+  if abs(t.itbis - n.itbis_amount) > 0.01 or abs(t.propina - coalesce(n.propina_legal, 0)) > 0.01
+     or abs(t.total - n.total) > 0.01 then
+    raise exception 'la nota % no cuadra con sus líneas: dan ITBIS %, propina %, total %; guarda %, %, %',
+      n.ncf, t.itbis, t.propina, t.total, n.itbis_amount, n.propina_legal, n.total;
+  end if;
+end $$;
+
 -- V1. Parcial con e-CF aceptado: 1 de 3 camisas, ITBIS aparte, por transferencia.
 do $$
 declare s uuid; e32 text; r jsonb; n credit_notes%rowtype; v_stock numeric;
@@ -389,6 +412,9 @@ begin
     perform pg_temp.igual((select row(total, itbis_amount, propina_legal)::text from credit_notes where id = (r3->>'credit_note_id')::uuid),
                           row(127.98, 17.99, 10.00)::text, 'nota 3');
     perform pg_temp.igual((select sum(total) from credit_notes where sale_id = s), 383.96::numeric, 'suma de las notas');
+    perform pg_temp.nota_cuadra((r1->>'credit_note_id')::uuid);
+    perform pg_temp.nota_cuadra((r2->>'credit_note_id')::uuid);
+    perform pg_temp.nota_cuadra((r3->>'credit_note_id')::uuid);
     perform pg_temp.igual((r3->>'venta_en_cero')::boolean, true, 'queda en cero');
     perform pg_temp.igual((select row(returned_total, returned_subtotal, returned_itbis, returned_propina)::text from sales where id = s),
                           row(383.96, 299.97, 53.99, 30.00)::text, 'devuelto de la venta');
@@ -619,12 +645,60 @@ begin
   end;
 end $$;
 
+-- V15. Siete devoluciones de una en una (7 × 102.75 con ITBIS aparte): los centavos
+-- no se arrastran, cada nota cuadra con sus líneas y todas suman la factura exacta.
+do $$
+declare s uuid; r jsonb; i int;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato prueba', 7, 102.75, true)),
+                        719.25, 129.47, 848.72, 'card');
+    perform pg_temp.e32(s);
+    for i in 1..7 loop
+      r := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'card');
+      perform pg_temp.nota_cuadra((r->>'credit_note_id')::uuid);
+    end loop;
+    perform pg_temp.igual((r->>'venta_en_cero')::boolean, true, 'queda en cero');
+    perform pg_temp.igual((select count(*)::int from credit_notes where sale_id = s), 7, 'siete notas');
+    perform pg_temp.igual((select sum(total) from credit_notes where sale_id = s), 848.72::numeric, 'suma de los totales');
+    perform pg_temp.igual((select sum(itbis_amount) from credit_notes where sale_id = s), 129.47::numeric, 'suma del ITBIS');
+    insert into dev_resultado values ('V15 siete de una en una', null);
+  exception when others then
+    insert into dev_resultado values ('V15 siete de una en una', sqlerrm);
+  end;
+end $$;
+
+-- V16. ITBIS y 10 % incluidos en el precio, devueltos en dos veces.
+do $$
+declare s uuid; r1 jsonb; r2 jsonb;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato prueba', 2, 128, true)),
+                        200, 36, 256, 'card');
+    -- create_sale_with_items solo acepta el 10 % en ventas de un pedido del restaurante.
+    update sales set itbis_included = true, propina_legal = 20 where id = s;
+    perform pg_temp.e32(s);
+    r1 := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'card');
+    r2 := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'card');
+    perform pg_temp.igual((select row(total, itbis_amount, propina_legal)::text from credit_notes where id = (r1->>'credit_note_id')::uuid),
+                          row(128.00, 18.00, 10.00)::text, 'nota 1');
+    perform pg_temp.nota_cuadra((r1->>'credit_note_id')::uuid);
+    perform pg_temp.nota_cuadra((r2->>'credit_note_id')::uuid);
+    perform pg_temp.igual((r2->>'venta_en_cero')::boolean, true, 'queda en cero');
+    perform pg_temp.igual((select row(sum(total), sum(itbis_amount), sum(propina_legal))::text from credit_notes where sale_id = s),
+                          row(256.00, 36.00, 20.00)::text, 'suma de las notas');
+    insert into dev_resultado values ('V16 10 % incluido en dos veces', null);
+  exception when others then
+    insert into dev_resultado values ('V16 10 % incluido en dos veces', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from dev_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from dev_resultado) <> 18 then raise exception 'corrieron % casos de 18', (select count(*) from dev_resultado); end if;
+  if (select count(*) from dev_resultado) <> 20 then raise exception 'corrieron % casos de 20', (select count(*) from dev_resultado); end if;
 end $$;
 
 select 'ok';
