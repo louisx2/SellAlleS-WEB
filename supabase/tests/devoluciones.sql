@@ -7,6 +7,9 @@
 -- Cada caso corre en su propio bloque y anota si pasó; al final, si alguno falló, se
 -- detiene con la lista. Datos con UUID fijos (…f4XX) en la empresa demo (e-CF activo
 -- en TesteCF), sucursal Principal (…0b1).
+--
+-- E1–E4: la estructura (Task 1). V1–V14: devolver artículos (Task 2): la nota, lo
+-- que queda, los centavos de la última nota, el comprobante, el dinero y el inventario.
 
 select set_config('request.jwt.claims', '{"sub":"92381752-13b2-4f43-8b09-612647754599","role":"authenticated"}', true);
 
@@ -166,12 +169,462 @@ begin
   end;
 end $$;
 
+-- ============================================================================
+-- V1–V14: devolver artículos (Task 2)
+-- ============================================================================
+
+-- Productos de prueba: Camisa 500 con ITBIS (stock 10), Libra 120 exenta (stock 20),
+-- Plato 99.99 con ITBIS (sin existencias), Galletas con su Paquete de 12 (stock 30).
+insert into products (id, company_id, branch_id, name, price, cost, stock, itbis, unit, tracks_stock) values
+  ('00000000-0000-0000-0000-00000000f4b1', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 'Camisa prueba', 500, 300, 10, true, 'und', true),
+  ('00000000-0000-0000-0000-00000000f4b2', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 'Libra prueba', 120, 80, 20, false, 'lb', true),
+  ('00000000-0000-0000-0000-00000000f4b3', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 'Plato prueba', 99.99, 40, 0, true, 'und', false),
+  ('00000000-0000-0000-0000-00000000f4b4', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 'Galletas prueba', 15, 10, 30, false, 'und', true);
+insert into product_presentations (id, product_id, name, units, price) values
+  ('00000000-0000-0000-0000-00000000f4b5', '00000000-0000-0000-0000-00000000f4b4', 'Paquete', 12, 160);
+-- Serie B: una secuencia B04 propia de la prueba (la demo solo tiene las electrónicas).
+insert into ncf_sequences (company_id, tipo, prefix, range_from, range_to, current_val, active, electronica)
+values ('00000000-0000-0000-0000-0000000000aa', 'nota_credito', 'B04', 1, 100, 1, true, false);
+-- El cajero cc56c633 entra a la demo (sin permiso de administrador).
+insert into profile_companies (profile_id, company_id, role)
+select 'cc56c633-4b6c-4a8e-a7e8-6ee3a1934566', '00000000-0000-0000-0000-0000000000aa', 'cashier'
+ where not exists (select 1 from profile_companies where profile_id = 'cc56c633-4b6c-4a8e-a7e8-6ee3a1934566' and company_id = '00000000-0000-0000-0000-0000000000aa');
+update profiles set company_id = '00000000-0000-0000-0000-0000000000aa' where id = 'cc56c633-4b6c-4a8e-a7e8-6ee3a1934566';
+
+-- Ventas que un caso deja para otro (V1 → V2 y V4).
+create temp table dev_venta (caso text primary key, id uuid);
+
+-- Una línea de venta.
+create function pg_temp.art(p_product uuid, p_nombre text, p_cant numeric, p_precio numeric, p_itbis boolean,
+                            p_custom numeric default null) returns jsonb
+language sql as $$
+  select jsonb_build_object('product_id', p_product, 'product_name', p_nombre, 'quantity', p_cant,
+                            'price', p_precio, 'custom_price', p_custom, 'itbis', p_itbis, 'unit', 'und')
+$$;
+
+-- Venta de la sucursal demo con las líneas y los montos dados. p_metodo 'credit' = a crédito.
+create function pg_temp.vender(p_items jsonb, p_subtotal numeric, p_itbis numeric, p_total numeric,
+                               p_metodo text default 'cash') returns uuid
+language plpgsql as $$
+declare v_id uuid;
+begin
+  select s.id into v_id from create_sale_with_items(
+    jsonb_build_object(
+      'branch_id', '00000000-0000-0000-0000-0000000000b1', 'customer_id', '00000000-0000-0000-0000-00000000f4a1',
+      'subtotal', p_subtotal, 'itbis_amount', p_itbis, 'total', p_total, 'itbis_included', false,
+      'payment_method', p_metodo,
+      'payment_status', case when p_metodo = 'credit' then 'credit' else 'paid' end,
+      'amount_paid', case when p_metodo = 'credit' then 0 else p_total end, 'ncf_requested', false),
+    p_items) s;
+  return v_id;
+end $$;
+
+-- Deja la E32 que la venta recibió sola en el estado dado (aceptado si no se dice).
+create function pg_temp.e32(p_sale uuid, p_estado text default 'aceptado') returns text
+language plpgsql as $$
+declare v_ncf text;
+begin
+  select ncf into v_ncf from sales where id = p_sale;
+  delete from ecf_documentos where sale_id = p_sale;
+  perform pg_temp.ecf_de(p_sale, v_ncf, p_estado);
+  return v_ncf;
+end $$;
+
+-- [{sale_item_id, quantity}] con la línea n de la venta (por id) y la cantidad dada.
+create function pg_temp.linea_de(p_sale uuid, p_cant numeric, p_n int default 1) returns jsonb
+language sql as $$
+  select jsonb_build_array(jsonb_build_object('sale_item_id', id, 'quantity', p_cant))
+    from sale_items where sale_id = p_sale order by id offset p_n - 1 limit 1
+$$;
+
+-- Devolver con motivo de prueba.
+create function pg_temp.devolver(p_sale uuid, p_lineas jsonb, p_metodo text default null, p_motivo text default 'Prueba')
+returns jsonb language plpgsql as $$
+begin
+  return devolver_articulos(p_sale, p_lineas, p_metodo, p_motivo);
+end $$;
+
+create function pg_temp.stock(p_product uuid) returns numeric
+language sql as $$ select stock from products where id = p_product $$;
+
+-- V1. Parcial con e-CF aceptado: 1 de 3 camisas, ITBIS aparte, por transferencia.
+do $$
+declare s uuid; e32 text; r jsonb; n credit_notes%rowtype; v_stock numeric;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b1', 'Camisa prueba', 3, 500, true)), 1500, 270, 1770);
+    e32 := pg_temp.e32(s);
+    v_stock := pg_temp.stock('00000000-0000-0000-0000-00000000f4b1');
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'transfer');
+    select * into n from credit_notes where id = (r->>'credit_note_id')::uuid;
+    perform pg_temp.igual(n.kind, 'devolucion', 'tipo de la nota');
+    perform pg_temp.igual(n.total, 590::numeric, 'total de la nota');
+    perform pg_temp.igual(n.itbis_amount, 90::numeric, 'ITBIS de la nota');
+    perform pg_temp.igual(n.subtotal, 500::numeric, 'subtotal de la nota');
+    perform pg_temp.igual(n.propina_legal, 0::numeric, 'propina de la nota');
+    perform pg_temp.igual(n.ncf like 'E34%', true, 'E34 asignada');
+    perform pg_temp.igual(n.ncf_modified, e32, 'NCF que modifica');
+    perform pg_temp.igual(n.refund_method, 'transfer', 'método');
+    perform pg_temp.igual(n.reason, 'Prueba', 'motivo');
+    perform pg_temp.igual(jsonb_array_length(n.items), 1, 'una línea');
+    perform pg_temp.igual((n.items->0->>'precio')::numeric, 500::numeric, 'precio de la línea');
+    perform pg_temp.igual(n.items->0->>'nombre', 'Camisa prueba × 1', 'nombre de la línea');
+    perform pg_temp.igual((n.items->0->>'cantidad')::numeric, 1::numeric, 'cantidad de la línea');
+    perform pg_temp.igual((n.items->0->>'itbis')::boolean, true, 'línea gravada');
+    perform pg_temp.igual((select row(tipo_ecf, estado)::text from ecf_documentos where credit_note_id = n.id),
+                          row(34, 'por_enviar')::text, 'E34 encolada');
+    perform pg_temp.igual((select returned_quantity from sale_items where sale_id = s), 1::numeric, 'devuelto de la línea');
+    perform pg_temp.igual((select returned_total from sales where id = s), 590::numeric, 'devuelto de la venta');
+    perform pg_temp.igual((select cancelled_at from sales where id = s), null::timestamptz, 'la venta sigue viva');
+    perform pg_temp.igual(pg_temp.stock('00000000-0000-0000-0000-00000000f4b1'), v_stock + 1, 'stock');
+    perform pg_temp.igual((r->>'venta_en_cero')::boolean, false, 'no queda en cero');
+    perform pg_temp.igual((r->>'total')::numeric, 590::numeric, 'total devuelto por la RPC');
+    insert into dev_venta values ('V1', s);
+    insert into dev_resultado values ('V1 parcial con e-CF', null);
+  exception when others then
+    insert into dev_resultado values ('V1 parcial con e-CF', sqlerrm);
+  end;
+end $$;
+
+-- V2. Lo que queda: las otras 2 camisas de V1 dejan la venta en cero.
+do $$
+declare s uuid; r jsonb;
+begin
+  begin
+    s := (select id from dev_venta where caso = 'V1');
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 2), 'card');
+    perform pg_temp.igual((r->>'total')::numeric, 1180::numeric, 'total de la segunda nota');
+    perform pg_temp.igual((r->>'venta_en_cero')::boolean, true, 'queda en cero');
+    perform pg_temp.igual((select sum(total) from credit_notes where sale_id = s), 1770::numeric, 'suma de las notas');
+    perform pg_temp.igual((select returned_quantity from sale_items where sale_id = s), 3::numeric, 'devuelto de la línea');
+    perform pg_temp.igual((select row(returned_total, returned_subtotal, returned_itbis, returned_propina)::text from sales where id = s),
+                          row(1770.00, 1500.00, 270.00, 0.00)::text, 'devuelto de la venta');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 0.01))', s, s),
+                                '%pasa de lo que queda por devolver%');
+    insert into dev_resultado values ('V2 lo que queda', null);
+  exception when others then
+    insert into dev_resultado values ('V2 lo que queda', sqlerrm);
+  end;
+end $$;
+
+-- V3. Todo de una vez: la nota es la factura entera y la venta sigue viva.
+do $$
+declare s uuid; r jsonb;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b1', 'Camisa prueba', 1, 500, true)), 500, 90, 590);
+    perform pg_temp.e32(s);
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'card');
+    perform pg_temp.igual((r->>'total')::numeric, 590::numeric, 'total de la nota');
+    perform pg_temp.igual((r->>'venta_en_cero')::boolean, true, 'queda en cero');
+    perform pg_temp.igual((select cancelled_at from sales where id = s), null::timestamptz, 'la venta sigue viva');
+    insert into dev_resultado values ('V3 todo de una vez', null);
+  exception when others then
+    insert into dev_resultado values ('V3 todo de una vez', sqlerrm);
+  end;
+end $$;
+
+-- V4. Anular: no con devoluciones; sin ellas, como hoy; y lo anulado no se devuelve.
+do $$
+declare s uuid; r jsonb;
+begin
+  begin
+    s := (select id from dev_venta where caso = 'V1');
+    perform pg_temp.debe_fallar(format('select annul_sale(%L, ''prueba'', ''card'')', s), '%Esta venta tiene devoluciones%');
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b1', 'Camisa prueba', 1, 500, true)), 500, 90, 590);
+    perform pg_temp.e32(s);
+    r := annul_sale(s, 'prueba', 'card');
+    perform pg_temp.igual((r->>'total')::numeric, 590::numeric, 'total de la anulación');
+    perform pg_temp.igual((select kind from credit_notes where sale_id = s), 'anulacion', 'nota de anulación');
+    perform pg_temp.igual((select cancelled_at is not null from sales where id = s), true, 'venta anulada');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 1))', s, s), '%está anulada%');
+    insert into dev_resultado values ('V4 anular', null);
+  exception when others then
+    insert into dev_resultado values ('V4 anular', sqlerrm);
+  end;
+end $$;
+
+-- V5. Precio puesto a mano y decimales: 2.5 libras a 100.
+do $$
+declare s uuid; r jsonb; v_stock numeric;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b2', 'Libra prueba', 2.5, 120, false, 100)), 250, 0, 250);
+    perform pg_temp.e32(s);
+    v_stock := pg_temp.stock('00000000-0000-0000-0000-00000000f4b2');
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1.25), 'card');
+    perform pg_temp.igual((r->>'total')::numeric, 125::numeric, 'total de la nota');
+    perform pg_temp.igual((select items->0->>'nombre' from credit_notes where id = (r->>'credit_note_id')::uuid),
+                          'Libra prueba × 1.25', 'nombre de la línea');
+    perform pg_temp.igual(pg_temp.stock('00000000-0000-0000-0000-00000000f4b2'), v_stock + 1.25, 'stock');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 0.333))', s, s), '%2 decimales%');
+    insert into dev_resultado values ('V5 precio a mano', null);
+  exception when others then
+    insert into dev_resultado values ('V5 precio a mano', sqlerrm);
+  end;
+end $$;
+
+-- V6. Tres devoluciones con 10 % aparte: la última hereda los centavos sueltos.
+do $$
+declare s uuid; r1 jsonb; r2 jsonb; r3 jsonb;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(
+           pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato prueba', 1, 99.99, true),
+           pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato prueba', 1, 99.99, true),
+           pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato prueba', 1, 99.99, true)),
+         299.97, 53.99, 383.96, 'card');
+    -- create_sale_with_items solo acepta el 10 % en ventas de un pedido del restaurante.
+    update sales set propina_legal = 30 where id = s;
+    perform pg_temp.igual((select row(subtotal, itbis_amount, propina_legal, total)::text from sales where id = s),
+                          row(299.97, 53.99, 30.00, 383.96)::text, 'la venta');
+    perform pg_temp.e32(s);
+    r1 := pg_temp.devolver(s, pg_temp.linea_de(s, 1, 1), 'card');
+    r2 := pg_temp.devolver(s, pg_temp.linea_de(s, 1, 2), 'card');
+    r3 := pg_temp.devolver(s, pg_temp.linea_de(s, 1, 3), 'card');
+    perform pg_temp.igual((select row(total, itbis_amount, propina_legal)::text from credit_notes where id = (r1->>'credit_note_id')::uuid),
+                          row(127.99, 18.00, 10.00)::text, 'nota 1');
+    perform pg_temp.igual((select row(total, itbis_amount, propina_legal)::text from credit_notes where id = (r2->>'credit_note_id')::uuid),
+                          row(127.99, 18.00, 10.00)::text, 'nota 2');
+    perform pg_temp.igual((select row(total, itbis_amount, propina_legal)::text from credit_notes where id = (r3->>'credit_note_id')::uuid),
+                          row(127.98, 17.99, 10.00)::text, 'nota 3');
+    perform pg_temp.igual((select sum(total) from credit_notes where sale_id = s), 383.96::numeric, 'suma de las notas');
+    perform pg_temp.igual((r3->>'venta_en_cero')::boolean, true, 'queda en cero');
+    perform pg_temp.igual((select row(returned_total, returned_subtotal, returned_itbis, returned_propina)::text from sales where id = s),
+                          row(383.96, 299.97, 53.99, 30.00)::text, 'devuelto de la venta');
+    insert into dev_resultado values ('V6 tres notas con 10 %', null);
+  exception when others then
+    insert into dev_resultado values ('V6 tres notas con 10 %', sqlerrm);
+  end;
+end $$;
+
+-- V7. Serie B: la nota sale de la secuencia B04 y no va a la DGII.
+do $$
+declare s uuid; r jsonb; n credit_notes%rowtype;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b2', 'Libra prueba', 1, 120, false)), 120, 0, 120);
+    perform pg_temp.con_ncf(s, 'B0200000901');
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'card');
+    select * into n from credit_notes where id = (r->>'credit_note_id')::uuid;
+    perform pg_temp.igual(n.ncf, 'B0400000001', 'B04 asignado');
+    perform pg_temp.igual(n.ncf_modified, 'B0200000901', 'NCF que modifica');
+    perform pg_temp.igual((select count(*)::int from ecf_documentos where credit_note_id = n.id), 0, 'sin e-CF');
+    insert into dev_resultado values ('V7 serie B', null);
+  exception when others then
+    insert into dev_resultado values ('V7 serie B', sqlerrm);
+  end;
+end $$;
+
+-- V8. Sin comprobante: la nota va sin número y lo devuelto queda anotado igual.
+do $$
+declare s uuid; r jsonb; n credit_notes%rowtype;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b2', 'Libra prueba', 1, 120, false)), 120, 0, 120);
+    perform pg_temp.con_ncf(s, null);
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'card');
+    select * into n from credit_notes where id = (r->>'credit_note_id')::uuid;
+    perform pg_temp.igual(n.ncf, null::text, 'sin número');
+    perform pg_temp.igual(n.ncf_modified, null::text, 'sin NCF que modifica');
+    perform pg_temp.igual(n.total, 120::numeric, 'total de la nota');
+    perform pg_temp.igual((select returned_quantity from sale_items where sale_id = s), 1::numeric, 'devuelto de la línea');
+    perform pg_temp.igual((select returned_total from sales where id = s), 120::numeric, 'devuelto de la venta');
+    insert into dev_resultado values ('V8 sin comprobante', null);
+  exception when others then
+    insert into dev_resultado values ('V8 sin comprobante', sqlerrm);
+  end;
+end $$;
+
+-- V9. Estado del e-CF de la factura: sin enviar o rechazada, no se devuelve.
+do $$
+declare s uuid;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b1', 'Camisa prueba', 1, 500, true)), 500, 90, 590);
+    perform pg_temp.e32(s, 'por_enviar');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 1))', s, s), '%todavía sin enviar%');
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b1', 'Camisa prueba', 1, 500, true)), 500, 90, 590);
+    perform pg_temp.e32(s, 'rechazado');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 1))', s, s),
+                                '%La DGII rechazó la factura de esta venta%');
+    insert into dev_resultado values ('V9 estado del e-CF', null);
+  exception when others then
+    insert into dev_resultado values ('V9 estado del e-CF', sqlerrm);
+  end;
+end $$;
+
+-- V10. Lo que no se devuelve por aquí.
+do $$
+declare s uuid; c uuid; m uuid;
+begin
+  begin
+    c := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b2', 'Libra prueba', 1, 120, false)), 120, 0, 120, 'credit');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 1))', c, c), '%ventas de contado%');
+
+    -- Una moto vendida de contado.
+    update company_modules set enabled = true
+     where company_id = '00000000-0000-0000-0000-0000000000aa' and module_key = 'motoprestamos';
+    insert into products (id, company_id, branch_id, name, price, cost, stock, is_vehicle) values
+      ('00000000-0000-0000-0000-00000000f4b6', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 'Moto prueba devolución', 95000, 70000, 0, true);
+    insert into vehicles (id, company_id, branch_id, origin, product_id, brand, model, chassis, cost) values
+      ('00000000-0000-0000-0000-00000000f4b7', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1',
+       'inventario', '00000000-0000-0000-0000-00000000f4b6', 'Honda', 'XR', 'DEV-1', 70000);
+    m := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b6', 'Moto prueba devolución', 1, 95000, false)
+                                          || jsonb_build_object('vehicle_id', '00000000-0000-0000-0000-00000000f4b7')),
+                        95000, 0, 95000, 'card');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 1))', m, m), '%vehículos%');
+    update company_modules set enabled = false
+     where company_id = '00000000-0000-0000-0000-0000000000aa' and module_key = 'motoprestamos';
+
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b2', 'Libra prueba', 1, 120, false)), 120, 0, 120, 'card');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 1))', s, m), '%no encontrado en esta venta%');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, ''[]''::jsonb)', s), '%al menos un artículo%');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 1), ''card'', ''  '')', s, s),
+                                '%motivo de la devolución%');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 1), ''bitcoin'')', s, s),
+                                'Método de devolución no válido.');
+    insert into dev_resultado values ('V10 lo que no se devuelve', null);
+  exception when others then
+    insert into dev_resultado values ('V10 lo que no se devuelve', sqlerrm);
+  end;
+end $$;
+
+-- V11. Permisos.
+do $$
+declare s uuid; v_msg text; v_rol text := current_user;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b2', 'Libra prueba', 1, 120, false)), 120, 0, 120, 'card');
+    perform pg_temp.como('cc56c633-4b6c-4a8e-a7e8-6ee3a1934566');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 1))', s, s), '%Solo un administrador%');
+    perform pg_temp.debe_fallar(format('select devolucion_vista_previa(%L, pg_temp.linea_de(%L, 1))', s, s), '%Solo un administrador%');
+    perform pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
+
+    -- Como anon (y de vuelta al rol de la corrida).
+    execute 'set local role anon';
+    begin
+      perform devolver_articulos(s, '[]'::jsonb, null, 'Prueba');
+      v_msg := 'anon pudo llamarla';
+    exception when others then
+      v_msg := sqlerrm;
+    end;
+    execute format('set local role %I', v_rol);
+    perform pg_temp.igual(v_msg like '%permission denied for function%', true, 'anon: ' || v_msg);
+
+    perform pg_temp.igual((select proacl::text not like '%anon=%' and prosecdef and proconfig = array['search_path=public']
+                             from pg_proc where oid = 'public.devolver_articulos(uuid,jsonb,text,text)'::regprocedure),
+                          true, 'devolver_articulos: acl, security definer y search_path');
+    perform pg_temp.igual((select proacl::text not like '%anon=%' and prosecdef and proconfig = array['search_path=public']
+                             from pg_proc where oid = 'public.devolucion_vista_previa(uuid,jsonb)'::regprocedure),
+                          true, 'devolucion_vista_previa: acl, security definer y search_path');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public.devolver_articulos(uuid,jsonb,text,text)', 'execute'), true, 'authenticated devuelve');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public.devolucion_vista_previa(uuid,jsonb)', 'execute'), true, 'authenticated mira');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public._devolucion_calcular(public.sales,jsonb)', 'execute'), false, 'authenticated y el cálculo');
+    perform pg_temp.igual(has_function_privilege('anon', 'public._devolucion_calcular(public.sales,jsonb)', 'execute'), false, 'anon y el cálculo');
+    insert into dev_resultado values ('V11 permisos', null);
+  exception when others then
+    insert into dev_resultado values ('V11 permisos', sqlerrm);
+  end;
+end $$;
+
+-- V12. Vista previa: los mismos números, sin escribir nada.
+do $$
+declare s uuid; r jsonb; v_notas int;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b1', 'Camisa prueba', 3, 500, true)), 1500, 270, 1770);
+    perform pg_temp.e32(s);
+    v_notas := (select count(*)::int from credit_notes);
+    r := devolucion_vista_previa(s, pg_temp.linea_de(s, 1));
+    perform pg_temp.igual((r->>'total')::numeric, 590::numeric, 'total');
+    perform pg_temp.igual((r->>'itbis_amount')::numeric, 90::numeric, 'ITBIS');
+    perform pg_temp.igual(r->'items'->0->>'nombre', 'Camisa prueba × 1', 'nombre de la línea');
+    perform pg_temp.igual((select count(*)::int from credit_notes), v_notas, 'no crea notas');
+    perform pg_temp.igual((select returned_quantity from sale_items where sale_id = s), 0::numeric, 'no anota lo devuelto');
+    perform pg_temp.igual((select returned_total from sales where id = s), 0::numeric, 'no anota el dinero');
+    insert into dev_resultado values ('V12 vista previa', null);
+  exception when others then
+    insert into dev_resultado values ('V12 vista previa', sqlerrm);
+  end;
+end $$;
+
+-- V13. El dinero: en efectivo sale de la caja abierta; «Sin devolución» no la toca.
+-- La caja de la sucursal demo está apagada: se enciende aquí, con una sesión de prueba.
+do $$
+declare s uuid; r jsonb; v_mov int;
+begin
+  begin
+    update branches set caja_enabled = true where id = '00000000-0000-0000-0000-0000000000b1';
+    update caja_sessions set status = 'closed'
+     where branch_id = '00000000-0000-0000-0000-0000000000b1' and status = 'open';
+    insert into caja_sessions (id, company_id, branch_id, opening_amount)
+    values ('00000000-0000-0000-0000-00000000f4c1', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 1000);
+
+    -- Efectivo (el método de la venta, sin decirlo).
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b1', 'Camisa prueba', 1, 500, true)), 500, 90, 590);
+    perform pg_temp.e32(s);
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1));
+    perform pg_temp.igual(r->>'refund_method', 'cash', 'método por omisión');
+    perform pg_temp.igual((select row(type, amount, reason)::text from caja_movements where session_id = '00000000-0000-0000-0000-00000000f4c1'),
+                          row('out', 590.00, 'Devolución · NC ' || (r->>'ncf'))::text, 'salida de la caja');
+    perform pg_temp.igual((r->>'ncf') like 'E34%', true, 'NC con E34');
+
+    -- Efectivo sin comprobante.
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b2', 'Libra prueba', 1, 120, false)), 120, 0, 120);
+    perform pg_temp.con_ncf(s, null);
+    perform pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'cash');
+    perform pg_temp.igual((select reason from caja_movements where session_id = '00000000-0000-0000-0000-00000000f4c1' and amount = 120),
+                          'Devolución de artículos', 'salida sin número');
+
+    -- Sin devolución.
+    v_mov := (select count(*)::int from caja_movements where session_id = '00000000-0000-0000-0000-00000000f4c1');
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b1', 'Camisa prueba', 1, 500, true)), 500, 90, 590);
+    perform pg_temp.e32(s);
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'none');
+    perform pg_temp.igual((select refund_method from credit_notes where id = (r->>'credit_note_id')::uuid), 'none', 'nota sin devolución');
+    perform pg_temp.igual((select count(*)::int from caja_movements where session_id = '00000000-0000-0000-0000-00000000f4c1'), v_mov, 'sin movimiento');
+
+    -- Caja cerrada: el efectivo no sale.
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b2', 'Libra prueba', 1, 120, false)), 120, 0, 120);
+    perform pg_temp.con_ncf(s, null);
+    update caja_sessions set status = 'closed' where id = '00000000-0000-0000-0000-00000000f4c1';
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 1), ''cash'')', s, s),
+                                '%Abre caja antes de devolver efectivo%');
+
+    update branches set caja_enabled = false where id = '00000000-0000-0000-0000-0000000000b1';
+    insert into dev_resultado values ('V13 dinero', null);
+  exception when others then
+    insert into dev_resultado values ('V13 dinero', sqlerrm);
+  end;
+end $$;
+
+-- V14. Presentación: devolver 1 paquete repone 12 unidades.
+do $$
+declare s uuid; r jsonb; v_stock numeric;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b4', 'Galletas prueba', 2, 160, false)
+                                          || jsonb_build_object('presentation_id', '00000000-0000-0000-0000-00000000f4b5', 'units_per', 12)),
+                        320, 0, 320, 'card');
+    perform pg_temp.igual((select units_per from sale_items where sale_id = s), 12::numeric, 'línea por paquete');
+    perform pg_temp.e32(s);
+    v_stock := pg_temp.stock('00000000-0000-0000-0000-00000000f4b4');
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'card');
+    perform pg_temp.igual(pg_temp.stock('00000000-0000-0000-0000-00000000f4b4'), v_stock + 12, 'stock');
+    perform pg_temp.igual((r->>'total')::numeric, 160::numeric, 'total de la nota');
+    insert into dev_resultado values ('V14 presentación', null);
+  exception when others then
+    insert into dev_resultado values ('V14 presentación', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from dev_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from dev_resultado) <> 4 then raise exception 'corrieron % casos de 4', (select count(*) from dev_resultado); end if;
+  if (select count(*) from dev_resultado) <> 18 then raise exception 'corrieron % casos de 18', (select count(*) from dev_resultado); end if;
 end $$;
 
 select 'ok';
