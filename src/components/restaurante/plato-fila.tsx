@@ -32,12 +32,15 @@ type Props = {
   pagado?: number;
   onEntregar: (item: RestaurantOrderItem) => void;
   onAnular: (item: RestaurantOrderItem) => void;
+  /** Devolver un plato ya cobrado (solo quien puede devolver). El pedido solo lo pasa
+   *  si el plato tiene algo pagado; con esto puesto el botón es «Devolver» en vez de «Anular plato». */
+  onDevolver?: (item: RestaurantOrderItem) => void;
 };
 
 /** Una cantidad como la escribe la gente: 2, 0.5, 1.33. */
 const cantidad = (n: number) => n.toLocaleString('es-DO', { maximumFractionDigits: 3 });
 
-export function PlatoFila({ item, canDeliver, canVoid, busy, pagado = 0, onEntregar, onAnular }: Props) {
+export function PlatoFila({ item, canDeliver, canVoid, busy, pagado = 0, onEntregar, onAnular, onDevolver }: Props) {
   const anulado = item.status === 'void';
   const total = Math.round(item.quantity * item.unitPrice * 100) / 100;
   const porEnviar = item.status === 'pending';
@@ -74,7 +77,12 @@ export function PlatoFila({ item, canDeliver, canVoid, busy, pagado = 0, onEntre
           {canDeliver && item.status === 'ready' && (
             <Button size="sm" className="h-8" disabled={busy} onClick={() => onEntregar(item)}>Entregar</Button>
           )}
-          {canVoid && !anulado && (
+          {onDevolver && !anulado && (
+            <Button size="sm" variant="ghost" className="h-8 text-destructive hover:text-destructive" disabled={busy} onClick={() => onDevolver(item)}>
+              Devolver
+            </Button>
+          )}
+          {canVoid && !anulado && !onDevolver && (
             <Button size="sm" variant="ghost" className="h-8 text-destructive hover:text-destructive" disabled={busy} onClick={() => onAnular(item)}>
               {porEnviar ? 'Quitar' : 'Anular plato'}
             </Button>

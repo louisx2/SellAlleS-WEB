@@ -12,12 +12,12 @@ type PlatoMinimo = Pick<RestaurantOrderItem, 'id' | 'status' | 'quantity'>;
 
 const milesimas = (n: number) => Math.round(n * 1000);
 
-/** Lo cobrado por plato en las ventas vivas, en orden de aparición. */
+/** Lo cobrado por plato en las ventas vivas (menos lo devuelto), en orden de aparición. */
 export function pagadoPorPlato(ventas: VentaConLineas[]): Map<string, number> {
   const acc = new Map<string, number>();
   for (const v of ventas) {
     if (v.cancelled) continue;
-    for (const l of v.lineas ?? []) acc.set(l.itemId, (acc.get(l.itemId) ?? 0) + milesimas(l.quantity));
+    for (const l of v.lineas ?? []) acc.set(l.itemId, (acc.get(l.itemId) ?? 0) + milesimas(l.quantity) - milesimas(l.returnedQuantity ?? 0));
   }
   return new Map([...acc].map(([id, m]) => [id, m / 1000]));
 }

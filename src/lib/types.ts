@@ -1532,7 +1532,10 @@ export type RestaurantOrderSale = {
   createdAt: Date;
   cancelled: boolean;
   totals?: { subtotal: number; itbisAmount: number; propinaLegal: number; total: number };
-  lineas?: { itemId: string; quantity: number }[];
+  /** Comprobante de la venta (null: sin comprobante). Solo viene con `PEDIDO_CON_VENTAS`. */
+  ncf?: string | null;
+  /** `saleItemId` es la línea de la venta; `returnedQuantity`, lo ya devuelto de ella. */
+  lineas?: { itemId: string; quantity: number; saleItemId?: string; returnedQuantity?: number }[];
 };
 
 export type RestaurantOrder = {

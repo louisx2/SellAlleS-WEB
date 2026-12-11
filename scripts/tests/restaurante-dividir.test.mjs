@@ -25,6 +25,16 @@ test('pagado y falta cuentan solo las ventas vivas', () => {
   assert.equal(hayPartesCobradas([anulada([]), viva([])]), true);
 });
 
+test('pagadoPorPlato resta lo devuelto', () => {
+  const ventas = [
+    viva([{ itemId: 'a', quantity: 1, returnedQuantity: 1 }]),
+    viva([{ itemId: 'a', quantity: 1 }]),
+  ];
+  assert.deepEqual([...pagadoPorPlato(ventas)], [['a', 1]]);
+  // Sin devoluciones da lo mismo de siempre.
+  assert.deepEqual([...pagadoPorPlato([viva([{ itemId: 'a', quantity: 2 }])])], [['a', 2]]);
+});
+
 test('sumaDeVentas suma solo las vivas', () => {
   assert.deepEqual(sumaDeVentas([viva([], 399.5), anulada([], 100), viva([], 399)]),
     { subtotal: 798.5, itbisAmount: 0, propinaLegal: 0, total: 798.5 });

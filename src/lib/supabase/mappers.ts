@@ -1362,7 +1362,7 @@ export const rowToRestaurantStaff = (r: any): RestaurantStaff => ({
 /** El pedido con sus ventas, sus montos y sus líneas de platos: lo que hace falta para
  *  saber lo pagado y lo que falta de cada plato. */
 export const PEDIDO_CON_VENTAS =
-  '*, sales(id, created_at, cancelled_at, subtotal, itbis_amount, propina_legal, total, sale_items(restaurant_item_id, quantity))';
+  '*, sales(id, ncf, created_at, cancelled_at, subtotal, itbis_amount, propina_legal, total, sale_items(id, restaurant_item_id, quantity, returned_quantity))';
 
 /** `sales` llega de un embed inverso (restaurant_orders → sales) y sale en `ventas`, por
  *  fecha y con las anuladas: una venta por parte cobrada. Los montos (`totals`) vienen si
@@ -1375,13 +1375,17 @@ export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
     id: s.id,
     createdAt: new Date(s.created_at),
     cancelled: !!s.cancelled_at,
+    ncf: s.ncf ?? null,
     totals: s.total != null ? {
       subtotal: Number(s.subtotal), itbisAmount: Number(s.itbis_amount),
       propinaLegal: Number(s.propina_legal ?? 0), total: Number(s.total),
     } : undefined,
     lineas: Array.isArray(s.sale_items)
       ? s.sale_items.filter((i: any) => i.restaurant_item_id)
-        .map((i: any) => ({ itemId: i.restaurant_item_id as string, quantity: Number(i.quantity) }))
+        .map((i: any) => ({
+          itemId: i.restaurant_item_id as string, quantity: Number(i.quantity),
+          saleItemId: i.id as string | undefined, returnedQuantity: Number(i.returned_quantity ?? 0),
+        }))
       : undefined,
   }));
   return {
