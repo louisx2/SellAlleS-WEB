@@ -125,7 +125,9 @@ function SalesContent() {
     // comprobante rechazado ya no cuenta; su nota rechazada sí (la misma regla que el aviso).
     if (soloProblemasEcf) {
       filtered = filtered.filter(sale =>
-        ventaConProblemaEcf(sale.ecf?.estado, !!sale.cancelledAt, sale.notaCredito?.ecf?.estado));
+        ventaConProblemaEcf(sale.ecf?.estado, !!sale.cancelledAt, sale.notaCredito?.ecf?.estado)
+        // Una devolución con su E34 en problemas también cuenta (la misma regla de la nota).
+        || (sale.devoluciones ?? []).some(d => ventaConProblemaEcf(undefined, false, d.ecf?.estado)));
     }
 
     // La venta del ID buscado, si la lista no la tenía (es de antes del tope o

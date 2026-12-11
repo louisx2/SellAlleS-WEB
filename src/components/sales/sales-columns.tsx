@@ -107,9 +107,16 @@ export const salesColumns: ColumnDef<Sale>[] = [
     accessorKey: 'total',
     header: 'Total',
     cell: ({ row }) => (
-      <span className={cn(row.original.cancelledAt && 'line-through text-muted-foreground')}>
-        {formatCurrency(row.getValue('total'))}
-      </span>
+      <>
+        <span className={cn(row.original.cancelledAt && 'line-through text-muted-foreground')}>
+          {formatCurrency(row.getValue('total'))}
+        </span>
+        {(row.original.returnedTotal ?? 0) > 0 && (
+          <span className="block text-xs text-muted-foreground">
+            Devuelto {formatCurrency(row.original.returnedTotal ?? 0)}
+          </span>
+        )}
+      </>
     ),
   },
   {

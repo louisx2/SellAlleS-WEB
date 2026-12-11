@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Ban, CalendarClock, FileText, Landmark, ListChecks, MoreHorizontal, Receipt } from 'lucide-react';
+import { Ban, CalendarClock, FileText, Landmark, ListChecks, MoreHorizontal, Receipt, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -20,6 +20,8 @@ import { ReceiptDialog } from '@/components/pos/receipt-dialog';
 import { FinancingStatementDialog } from '@/components/financing/financing-statement-dialog';
 import { PaymentPlanDialog } from '@/components/financing/payment-plan-dialog';
 import { AnnulSaleDialog } from './annul-sale-dialog';
+import { DevolverArticulosDialog } from './devolver-articulos-dialog';
+import { puedeDevolver } from '@/lib/devolucion';
 
 interface SalesActionsProps {
   sale: Sale;
@@ -33,6 +35,7 @@ export function SalesActions({ sale }: SalesActionsProps) {
   const canViewFinancing = usePermission('financing', 'view');
   const { appUser } = useAuth();
   const [annulOpen, setAnnulOpen] = useState(false);
+  const [devolverOpen, setDevolverOpen] = useState(false);
   const [documento, setDocumento] = useState<Documento | null>(null);
 
   // Cualquier venta vigente se puede anular (la base exige administrador). Una
@@ -40,6 +43,9 @@ export function SalesActions({ sale }: SalesActionsProps) {
   // se anulen esos abonos.
   // Una venta recuperada no se anula (la base lo rechaza).
   const canAnnul = canDelete && !appUser?.bloqueo && !sale.cancelledAt && !sale.recoveredAt;
+
+  // Devolver artículos lo ve quien ve «Anular venta» (la base exige administrador).
+  const canReturn = canAnnul && puedeDevolver(sale);
 
   const esFinanciamiento = sale.paymentMethod === 'financing' || !!sale.financingDetails;
   // A una venta anulada no se le manda nada: el estado le diría al cliente que
@@ -101,9 +107,19 @@ export function SalesActions({ sale }: SalesActionsProps) {
             </>
           )}
 
-          {canAnnul && (
+          {canReturn && (
             <>
               <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setDevolverOpen(true)}>
+                <Undo2 className="mr-2 h-4 w-4" />
+                <span>Devolver artículos</span>
+              </DropdownMenuItem>
+            </>
+          )}
+
+          {canAnnul && (
+            <>
+              {!canReturn && <DropdownMenuSeparator />}
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive"
                 onSelect={() => setAnnulOpen(true)}
@@ -115,6 +131,10 @@ export function SalesActions({ sale }: SalesActionsProps) {
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {canReturn && devolverOpen && (
+        <DevolverArticulosDialog sale={sale} open={devolverOpen} onOpenChange={setDevolverOpen} />
+      )}
 
       {canAnnul && (
         <AnnulSaleDialog sale={sale} open={annulOpen} onOpenChange={setAnnulOpen} />

@@ -6,7 +6,7 @@ import { useReactToPrint } from 'react-to-print';
 import { useSales } from '@/context/sales-provider';
 import { useAuth } from '@/context/auth-provider';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, Loader2, RefreshCw, FilePlus2, QrCode, ShieldCheck, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Loader2, RefreshCw, FilePlus2, QrCode, ShieldCheck, RotateCcw, Undo2 } from 'lucide-react';
 import { usePermission } from '@/hooks/use-permission';
 import { useModules } from '@/context/modules-provider';
 import Link from 'next/link';
@@ -36,6 +36,8 @@ import { useRecuperaciones } from '@/hooks/use-recuperaciones';
 import { useVenta } from '@/hooks/use-venta';
 import { accionesDeRecuperacion } from '@/lib/motos-recuperacion';
 import { vehicleLabel } from '@/lib/motos';
+import { DevolverArticulosDialog } from '@/components/sales/devolver-articulos-dialog';
+import { puedeDevolver } from '@/lib/devolucion';
 import { RecuperarVentaDialog } from '@/components/motos/recuperacion/recuperar-venta-dialog';
 
 // Todo el documento menos `request_json` (la copia de lo enviado, solo para soporte).
@@ -111,6 +113,7 @@ export default function SaleReceiptClient() {
   const [motoVendida, setMotoVendida] = useState<Vehicle | null>(null);
   const [motoRecuperada, setMotoRecuperada] = useState<string | null>(null);
   const [recuperar, setRecuperar] = useState(false);
+  const [devolverOpen, setDevolverOpen] = useState(false);
   const { recuperarVenta, emitirNotaDeCredito } = useRecuperaciones(undefined, { enabled: false });
   const recuperada = !!baseSale?.recoveredAt;
 
@@ -271,6 +274,10 @@ export default function SaleReceiptClient() {
   // Una venta anulada con el comprobante rechazado ya no tiene nada que resolver.
   const ecfPorResolver = !!ecf && cuentaComoProblemaEcf(ecf.estado, !!sale.cancelledAt);
 
+  // Mismo permiso que «Anular venta»: administrador, y sin el modo solo facturación.
+  const verDevolver = !!(appUser?.isCompanyAdmin || appUser?.isSuperAdmin) && !appUser?.bloqueo && puedeDevolver(sale);
+  const devoluciones = sale.devoluciones ?? [];
+
   const ventaAbierta = !sale.cancelledAt && (sale.paymentStatus === 'credit' || sale.paymentStatus === 'in_financing');
   const verRecuperar = !!motoVendida
     && accionesDeRecuperacion(motoVendida, { abierta: ventaAbierta }, undefined, esAdmin, false).includes('recuperar_venta');
@@ -317,6 +324,12 @@ export default function SaleReceiptClient() {
             {/* Motopréstamos: contrato de venta condicional de la moto vendida a plazo. */}
             {(sale.paymentMethod === 'credit' || sale.paymentMethod === 'financing') && !sale.cancelledAt && (
               <ContratoBoton tipo="venta" id={sale.id} verificar />
+            )}
+            {verDevolver && (
+              <Button variant="outline" onClick={() => setDevolverOpen(true)}>
+                <Undo2 className="mr-2 h-4 w-4" />
+                Devolver artículos
+              </Button>
             )}
             {verRecuperar && (
               <Button variant="outline" onClick={() => setRecuperar(true)}>
@@ -419,6 +432,42 @@ export default function SaleReceiptClient() {
           )}
         </div>
       )}
+      {devoluciones.length > 0 && (
+        <div className="mb-4 space-y-3 print:hidden">
+          <h2 className="text-sm font-semibold">Devoluciones</h2>
+          {devoluciones.map((d) => (
+            <div key={d.id} className="space-y-2">
+              <div className="rounded-md border p-3 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    {d.createdAt ? d.createdAt.toLocaleDateString('es-DO') : ''}
+                  </span>
+                  <span className="font-semibold">{formatCurrency(d.total)}</span>
+                </div>
+                {d.ncf && <p className="font-mono text-xs">{d.ncf}</p>}
+                {d.items && d.items.length > 0 && (
+                  <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
+                    {d.items.map((it, i) => (
+                      <li key={i}>{it.devuelto} × {it.nombre}</li>
+                    ))}
+                  </ul>
+                )}
+                {d.reason && <p className="mt-2 text-xs text-muted-foreground">{d.reason}</p>}
+              </div>
+              {d.ecf && (
+                <NotaCreditoEcf nota={d} factura={ecf} puedeAdministrar={puedeAdministrarEcf} onCambio={reload} />
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {sale.items.some((i) => (i.returnedQuantity ?? 0) > 0) && (
+        <ul className="mb-4 space-y-0.5 text-xs text-muted-foreground print:hidden">
+          {sale.items.filter((i) => (i.returnedQuantity ?? 0) > 0).map((i) => (
+            <li key={i.cartItemId}>{i.product.name}: {i.returnedQuantity} de {i.quantity} devuelto</li>
+          ))}
+        </ul>
+      )}
       <Card className="print:shadow-none print:border-none">
         <CardHeader className="print:hidden" />
         <CardContent>
@@ -484,6 +533,9 @@ export default function SaleReceiptClient() {
           <ReceiptBarcode sale={sale} className="mt-2" />
         </div>
       </div>
+      {verDevolver && devolverOpen && (
+        <DevolverArticulosDialog sale={sale} open={devolverOpen} onOpenChange={setDevolverOpen} />
+      )}
       {motoVendida && (
         <RecuperarVentaDialog
           nombre={vehicleLabel(motoVendida)}

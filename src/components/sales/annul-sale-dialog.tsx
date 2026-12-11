@@ -62,6 +62,9 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
   // la venta se anula sin nota de crédito.
   const avisoNota = avisoNotaAlAnular(sale.ncf, sale.ecf?.estado);
 
+  // Con devoluciones la venta ya no se anula entera: se devuelve lo que queda.
+  const conDevoluciones = !!sale.devoluciones?.length;
+
   const handleAnnul = async () => {
     setSaving(true);
     try {
@@ -124,6 +127,11 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
         </DialogHeader>
 
         <div className="space-y-4">
+          {conDevoluciones && (
+            <div role="alert" className="rounded-md border border-destructive/50 bg-destructive/5 p-3 text-sm text-destructive">
+              Esta venta tiene devoluciones. Devuelve lo que queda en vez de anularla.
+            </div>
+          )}
           <div className="rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-sm text-amber-800 dark:text-amber-300">
             El inventario de los productos vendidos será repuesto.
             {isCredit && (
@@ -196,7 +204,7 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="button" variant="destructive" onClick={handleAnnul} disabled={saving}>
+          <Button type="button" variant="destructive" onClick={handleAnnul} disabled={saving || conDevoluciones}>
             {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Ban className="mr-2 h-4 w-4" />}
             Anular venta
           </Button>
