@@ -136,11 +136,12 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
       itbis_amount: number | string;
       created_at: string;
       kind: string | null;
+      propina_legal: number | string | null;
       items: Array<{ nombre: string; cantidad: number | string; precio: number | string; itbis: boolean; servicio: boolean }> | null;
     }>(
       admin
         .from('credit_notes')
-        .select('sale_id, ncf_modified, total, itbis_amount, created_at, kind, items')
+        .select('sale_id, ncf_modified, total, itbis_amount, created_at, kind, propina_legal, items')
         .eq('id', origen.credit_note_id)
         .limit(1),
       'la nota de crédito',
@@ -165,8 +166,9 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
       itbis_amount: numero(n.itbis_amount),
       encfOriginal,
     };
-    // La nota de una venta recuperada (4B) corrige montos con sus propias líneas.
-    if (n.kind === 'recuperacion' && Array.isArray(n.items) && n.items.length > 0) {
+    // La nota de una venta recuperada (4B) o de una devolución (4C) va con sus propias
+    // líneas; la de devolución lleva además su propio 10 %.
+    if ((n.kind === 'recuperacion' || n.kind === 'devolucion') && Array.isArray(n.items) && n.items.length > 0) {
       nota.codigoModificacion = 3;
       nota.lineas = n.items.map((it) => ({
         nombre: it.nombre,
@@ -175,6 +177,7 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
         itbis: it.itbis === true,
         servicio: it.servicio === true,
       }));
+      nota.propina_legal = numero(n.propina_legal ?? 0);
     }
   }
   if (!ventaId) throw new ErrorDatosEcf('El documento no está enlazado a una venta.');

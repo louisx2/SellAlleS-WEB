@@ -84,6 +84,8 @@ export interface EntradaDatos {
     encfOriginal: string;
     lineas?: LineaEcf[];
     codigoModificacion?: 1 | 3;
+    /** credit_notes.propina_legal: el 10 % de una nota de devolución. Sin ella o en 0, la nota no lleva propina. */
+    propina_legal?: number;
   };
 }
 
@@ -167,15 +169,17 @@ export function datosEcf(e: EntradaDatos): DatosEcf {
     if (e.nota.lineas && e.nota.lineas.length > 0) d.lineas = e.nota.lineas;
   }
 
-  // La propina legal de la venta. La nota que anula la venta entera la lleva igual
-  // (credit_notes no tiene columna de propina, pero su total la incluye); la de una
-  // venta recuperada va con sus propias líneas y sin propina. Si el 10 % venía
-  // dentro del precio se deduce de la venta: sus líneas y su total.
-  const propina = propinaDeLaFila(e.venta.propina_legal);
+  // La propina legal. La venta y la nota que anula la venta entera llevan la de la
+  // venta (credit_notes no la guarda, pero su total la incluye). La nota de una venta
+  // recuperada va con sus líneas y sin propina. La de una devolución va con sus líneas
+  // y con su propia propina (nota.propina_legal), si tiene. Si el 10 % venía dentro del
+  // precio, se mira con las líneas y el total de la venta, igual que en la venta.
   const lineasPropias = esNota && !!e.nota?.lineas && e.nota.lineas.length > 0;
-  if (propina > 0 && !lineasPropias) {
+  const propinaNota = lineasPropias ? propinaDeLaFila(e.nota?.propina_legal) : 0;
+  const propina = lineasPropias ? propinaNota : propinaDeLaFila(e.venta.propina_legal);
+  if (propina > 0) {
     d.propinaLegal = propina;
-    d.propinaIncluida = propinaIncluidaEnLineas(e.lineas, {
+    d.propinaIncluida = propinaIncluidaEnLineas(lineasPropias ? e.lineas : d.lineas, {
       itbisIncluido: d.itbisIncluido,
       propinaLegal: propina,
       total: e.venta.total,
