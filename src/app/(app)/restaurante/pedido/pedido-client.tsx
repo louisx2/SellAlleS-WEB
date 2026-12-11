@@ -599,7 +599,9 @@ export default function PedidoClient() {
 
           {cobrado && puedeOperar && !pendiente && hayEnviados && (
             <p className="text-xs text-muted-foreground">
-              Para anular platos de un pedido cobrado, anula la venta en Movimientos y vuelve a abrirlo.
+              {puedeDevolver
+                ? 'Para quitar un plato ya cobrado, usa «Devolver» en ese plato: se devuelve de su factura y el plato queda anulado.'
+                : 'Un plato ya cobrado solo lo devuelve un administrador, con «Devolver».'}
             </p>
           )}
 

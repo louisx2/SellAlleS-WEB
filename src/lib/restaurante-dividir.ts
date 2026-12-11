@@ -42,14 +42,17 @@ export function faltaAlgo(items: PlatoMinimo[], ventas: VentaConLineas[]): boole
 export const hayPartesCobradas = (ventas: Pick<RestaurantOrderSale, 'cancelled'>[]): boolean =>
   ventas.some((v) => !v.cancelled);
 
-/** Suma de los montos de las ventas vivas, a 2 decimales. */
-export function sumaDeVentas(ventas: Pick<RestaurantOrderSale, 'cancelled' | 'totals'>[]) {
+/** Suma de los montos de las ventas vivas menos lo devuelto de ellas, a 2 decimales. */
+export function sumaDeVentas(ventas: Pick<RestaurantOrderSale, 'cancelled' | 'totals' | 'devuelto'>[]) {
   let subtotal = 0, itbisAmount = 0, propinaLegal = 0, total = 0;
   const c = (n: number) => Math.round(n * 100);
   for (const v of ventas) {
     if (v.cancelled || !v.totals) continue;
-    subtotal += c(v.totals.subtotal); itbisAmount += c(v.totals.itbisAmount);
-    propinaLegal += c(v.totals.propinaLegal); total += c(v.totals.total);
+    const d = v.devuelto;
+    subtotal += c(v.totals.subtotal) - c(d?.subtotal ?? 0);
+    itbisAmount += c(v.totals.itbisAmount) - c(d?.itbisAmount ?? 0);
+    propinaLegal += c(v.totals.propinaLegal) - c(d?.propinaLegal ?? 0);
+    total += c(v.totals.total) - c(d?.total ?? 0);
   }
   return { subtotal: subtotal / 100, itbisAmount: itbisAmount / 100, propinaLegal: propinaLegal / 100, total: total / 100 };
 }

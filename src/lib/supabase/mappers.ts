@@ -1359,10 +1359,12 @@ export const rowToRestaurantStaff = (r: any): RestaurantStaff => ({
   profileId: r.profile_id ?? null, isActive: r.is_active !== false, position: Number(r.position ?? 0),
 });
 
-/** El pedido con sus ventas, sus montos y sus líneas de platos: lo que hace falta para
- *  saber lo pagado y lo que falta de cada plato. */
+/** El pedido con sus ventas, sus montos (y lo devuelto de ellos) y sus líneas de platos:
+ *  lo que hace falta para saber lo pagado y lo que falta de cada plato. */
 export const PEDIDO_CON_VENTAS =
-  '*, sales(id, ncf, created_at, cancelled_at, subtotal, itbis_amount, propina_legal, total, sale_items(id, restaurant_item_id, quantity, returned_quantity))';
+  '*, sales(id, ncf, created_at, cancelled_at, subtotal, itbis_amount, propina_legal, total, ' +
+  'returned_total, returned_subtotal, returned_itbis, returned_propina, ' +
+  'sale_items(id, restaurant_item_id, quantity, returned_quantity))';
 
 /** `sales` llega de un embed inverso (restaurant_orders → sales) y sale en `ventas`, por
  *  fecha y con las anuladas: una venta por parte cobrada. Los montos (`totals`) vienen si
@@ -1379,6 +1381,11 @@ export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
     totals: s.total != null ? {
       subtotal: Number(s.subtotal), itbisAmount: Number(s.itbis_amount),
       propinaLegal: Number(s.propina_legal ?? 0), total: Number(s.total),
+    } : undefined,
+    // Lo devuelto de la venta (4C), que `sumaDeVentas` resta de `totals`.
+    devuelto: s.total != null ? {
+      subtotal: Number(s.returned_subtotal ?? 0), itbisAmount: Number(s.returned_itbis ?? 0),
+      propinaLegal: Number(s.returned_propina ?? 0), total: Number(s.returned_total ?? 0),
     } : undefined,
     lineas: Array.isArray(s.sale_items)
       ? s.sale_items.filter((i: any) => i.restaurant_item_id)

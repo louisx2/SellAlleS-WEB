@@ -1532,6 +1532,8 @@ export type RestaurantOrderSale = {
   createdAt: Date;
   cancelled: boolean;
   totals?: { subtotal: number; itbisAmount: number; propinaLegal: number; total: number };
+  /** Lo devuelto de esa venta (4C), en los mismos montos que `totals`; viene con ellos. */
+  devuelto?: { subtotal: number; itbisAmount: number; propinaLegal: number; total: number };
   /** Comprobante de la venta (null: sin comprobante). Solo viene con `PEDIDO_CON_VENTAS`. */
   ncf?: string | null;
   /** `saleItemId` es la línea de la venta; `returnedQuantity`, lo ya devuelto de ella. */
