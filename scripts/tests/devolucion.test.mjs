@@ -140,3 +140,16 @@ test('comisión sobre lo neto', () => {
   // Sin neto, la comisión saldría sobre lo devuelto también.
   assert.equal(comisionDeVenta(v), 75);
 });
+
+test('ventaNeta es idempotente', () => {
+  const v = venta({
+    items: [linea('Camisa', 3, { returnedQuantity: 1 })],
+    total: 1770, subtotal: 1500, itbisAmount: 270,
+    returnedTotal: 590, returnedSubtotal: 500, returnedItbis: 90,
+  });
+  const una = ventaNeta(v);
+  assert.deepEqual(ventaNeta(una), una);
+  assert.equal(ventaNeta(una).total, 1180);
+  // La original no se toca.
+  assert.equal(v.returnedTotal, 590);
+});

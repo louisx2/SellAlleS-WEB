@@ -59,6 +59,11 @@ export function ventaNeta(sale: Sale): Sale {
     propinaLegal: sale.propinaLegal == null && !sale.returnedPropina
       ? sale.propinaLegal
       : aDinero((sale.propinaLegal ?? 0) - (sale.returnedPropina ?? 0)),
+    // Ya está descontado: en 0 para que otro ventaNeta no reste lo devuelto dos veces.
+    ...(sale.returnedTotal != null ? { returnedTotal: 0 } : {}),
+    ...(sale.returnedSubtotal != null ? { returnedSubtotal: 0 } : {}),
+    ...(sale.returnedItbis != null ? { returnedItbis: 0 } : {}),
+    ...(sale.returnedPropina != null ? { returnedPropina: 0 } : {}),
   };
 }
 

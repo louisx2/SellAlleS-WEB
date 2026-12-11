@@ -179,14 +179,16 @@ export default function SalesSummaryReportPage() {
   }, [desdeIso, hastaIso, selectedBranch]);
 
   // Las anuladas no cuentan como ingreso, pero sí se informan aparte.
-  // Las que cuentan van sin lo devuelto.
-  const ventas = React.useMemo(() => todas.filter((s) => !s.cancelledAt).map(ventaNeta), [todas]);
+  // `ventas` son las originales (listas, recibos); `ventasNetas` van sin lo devuelto
+  // y alimentan las cifras y los gráficos.
+  const ventas = React.useMemo(() => todas.filter((s) => !s.cancelledAt), [todas]);
+  const ventasNetas = React.useMemo(() => ventas.map(ventaNeta), [ventas]);
   const anuladas = React.useMemo(() => todas.filter((s) => s.cancelledAt), [todas]);
 
   const kpis = React.useMemo(() => {
     let ingresos = 0, itbis = 0, propina = 0, subtotal = 0, articulos = 0, descuentos = 0;
     const clientes = new Set<string>();
-    ventas.forEach((s) => {
+    ventasNetas.forEach((s) => {
       ingresos += s.total;
       itbis += s.itbisAmount;
       propina += s.propinaLegal ?? 0;
@@ -205,16 +207,16 @@ export default function SalesSummaryReportPage() {
     return {
       ingresos, itbis, propina, subtotal, articulos, descuentos,
       clientes: clientes.size,
-      ventas: ventas.length,
-      ticket: ventas.length > 0 ? ingresos / ventas.length : 0,
+      ventas: ventasNetas.length,
+      ticket: ventasNetas.length > 0 ? ingresos / ventasNetas.length : 0,
       anuladas: anuladas.length,
       montoAnulado: anuladas.reduce((a, s) => a + s.total, 0),
     };
-  }, [ventas, anuladas]);
+  }, [ventasNetas, anuladas]);
 
   const porDia = React.useMemo(() => {
     const map = new Map<string, number>();
-    ventas.forEach((s) => {
+    ventasNetas.forEach((s) => {
       const clave = format(s.createdAt, 'yyyy-MM-dd');
       map.set(clave, (map.get(clave) ?? 0) + s.total);
     });
@@ -224,11 +226,11 @@ export default function SalesSummaryReportPage() {
         name: format(new Date(`${clave}T12:00:00`), 'd LLL', { locale: es }),
         total,
       }));
-  }, [ventas]);
+  }, [ventasNetas]);
 
   const porMetodo = React.useMemo(() => {
     const map = new Map<string, { ventas: number; monto: number }>();
-    ventas.forEach((s) => {
+    ventasNetas.forEach((s) => {
       const m = s.paymentMethod ?? '';
       const acc = map.get(m) ?? { ventas: 0, monto: 0 };
       map.set(m, { ventas: acc.ventas + 1, monto: acc.monto + s.total });
@@ -236,11 +238,11 @@ export default function SalesSummaryReportPage() {
     return METHODS
       .map((m) => ({ metodo: m, ...(map.get(m) ?? { ventas: 0, monto: 0 }) }))
       .filter((f) => f.ventas > 0);
-  }, [ventas]);
+  }, [ventasNetas]);
 
   const porEstado = React.useMemo(() => {
     const map = new Map<string, { ventas: number; monto: number }>();
-    ventas.forEach((s) => {
+    ventasNetas.forEach((s) => {
       const e = estadoDe(s) ?? '';
       const acc = map.get(e) ?? { ventas: 0, monto: 0 };
       map.set(e, { ventas: acc.ventas + 1, monto: acc.monto + s.total });
@@ -248,11 +250,11 @@ export default function SalesSummaryReportPage() {
     return Object.keys(STATUS_LABEL)
       .map((e) => ({ estado: e, ...(map.get(e) ?? { ventas: 0, monto: 0 }) }))
       .filter((f) => f.ventas > 0);
-  }, [ventas]);
+  }, [ventasNetas]);
 
   const porSucursal = React.useMemo(() => {
     const map = new Map<string, { ventas: number; monto: number }>();
-    ventas.forEach((s) => {
+    ventasNetas.forEach((s) => {
       const b = s.branchId || 'Sin sucursal';
       const acc = map.get(b) ?? { ventas: 0, monto: 0 };
       map.set(b, { ventas: acc.ventas + 1, monto: acc.monto + s.total });
@@ -260,7 +262,7 @@ export default function SalesSummaryReportPage() {
     return Array.from(map.entries())
       .map(([sucursal, d]) => ({ sucursal, ...d }))
       .sort((a, b) => b.monto - a.monto);
-  }, [ventas]);
+  }, [ventasNetas]);
 
   const pct = (monto: number) => (kpis.ingresos > 0 ? (monto / kpis.ingresos) * 100 : 0);
 

@@ -49,16 +49,18 @@ export default function DateRangeReportPage() {
     completas: true,
     refrescarCon: sales,
   });
-  // Las anuladas no cuentan como ingreso; las demás, sin lo que se devolvió.
-  const reportData = React.useMemo<Sale[]>(() => ventas.filter((s) => !s.cancelledAt).map(ventaNeta), [ventas]);
+  // `reportData` son las ventas originales (la tabla, el recibo y las acciones salen
+  // como la factura); `ventasNetas` van sin lo devuelto y dan las cifras y el CSV.
+  const reportData = React.useMemo<Sale[]>(() => ventas.filter((s) => !s.cancelledAt), [ventas]);
+  const ventasNetas = React.useMemo<Sale[]>(() => reportData.map(ventaNeta), [reportData]);
 
   const handleGenerateReport = () => {
     if (date?.from && date.to) setRangoGenerado({ from: date.from, to: date.to });
   };
 
-  const totalRevenue = reportData.reduce((acc, sale) => acc + sale.total, 0);
+  const totalRevenue = ventasNetas.reduce((acc, sale) => acc + sale.total, 0);
   // El 10 % de ley va dentro del total: se dice cuánto es, porque es del personal.
-  const totalPropina = reportData.reduce((acc, sale) => acc + (sale.propinaLegal ?? 0), 0);
+  const totalPropina = ventasNetas.reduce((acc, sale) => acc + (sale.propinaLegal ?? 0), 0);
   const totalSalesCount = reportData.length;
 
   return (
@@ -67,7 +69,7 @@ export default function DateRangeReportPage() {
         {showResults && (
           <ExportButton
             filename="ingresos_por_fecha"
-            rows={loading || error ? [] : reportData}
+            rows={loading || error ? [] : ventasNetas}
             columns={[
               { header: 'Fecha', value: (s) => new Date(s.createdAt).toLocaleString('es-DO') },
               { header: 'Sucursal', value: (s) => s.branchId },
