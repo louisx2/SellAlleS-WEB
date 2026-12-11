@@ -2,6 +2,9 @@
 -- venta, protección de lo devuelto y el cálculo de los totales de la nota.
 -- No toca create_sale_with_items ni ningún trigger que ya exista.
 
+-- Los ALTER de sales, sale_items y credit_notes desisten en vez de frenar cada venta del POS.
+set local lock_timeout = '5s';
+
 -- 1. Columnas nuevas (nacen en 0, sin backfill).
 alter table public.sale_items add column returned_quantity numeric(12,3) not null default 0;
 alter table public.sales

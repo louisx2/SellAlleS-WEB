@@ -110,6 +110,9 @@ revoke all on function public._restaurante_devolver_plato(uuid, numeric, text) f
 -- -----------------------------------------------------------------------------
 -- 2. devolver_articulos: igual que en 20261210110000_devolver_articulos.sql, más el
 --    paso 9b (lo devuelto de cada plato del Restaurante, después de anotarlo en la venta).
+--
+--    OJO: devolver_articulos está copiada en 20261210110000_devolver_articulos.sql (esa
+--    copia es esta sin el paso 9b). Todo cambio va en las dos copias, igual.
 -- -----------------------------------------------------------------------------
 create or replace function public.devolver_articulos(p_sale_id uuid, p_lineas jsonb,
                                           p_refund_method text default null,

@@ -8,9 +8,9 @@
 -- detiene con la lista. Datos con UUID fijos (…f4XX) en la empresa demo (e-CF activo
 -- en TesteCF), sucursal Principal (…0b1).
 --
--- E1–E4: la estructura (Task 1). V1–V16: devolver artículos (Task 2): la nota, lo
--- que queda, los centavos entre notas (V6, V15, V16), el comprobante, el dinero y el
--- inventario. K1–K2: los reportes de la base en neto (Task 3): el consolidado de hoy y
+-- E1–E4: la estructura (Task 1). V1–V17: devolver artículos (Task 2): la nota, lo
+-- que queda, los centavos entre notas (V6, V15, V16), los decimales (V5, V17), el
+-- comprobante, el dinero y el inventario. K1–K2: los reportes de la base en neto (Task 3): el consolidado de hoy y
 -- su ganancia.
 
 select set_config('request.jwt.claims', '{"sub":"92381752-13b2-4f43-8b09-612647754599","role":"authenticated"}', true);
@@ -172,7 +172,7 @@ begin
 end $$;
 
 -- ============================================================================
--- V1–V14: devolver artículos (Task 2)
+-- V1–V17: devolver artículos (Task 2)
 -- ============================================================================
 
 -- Productos de prueba: Camisa 500 con ITBIS (stock 10), Libra 120 exenta (stock 20),
@@ -381,7 +381,8 @@ begin
     perform pg_temp.igual((select items->0->>'nombre' from credit_notes where id = (r->>'credit_note_id')::uuid),
                           'Libra prueba × 1.25', 'nombre de la línea');
     perform pg_temp.igual(pg_temp.stock('00000000-0000-0000-0000-00000000f4b2'), v_stock + 1.25, 'stock');
-    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 0.333))', s, s), '%2 decimales%');
+    -- Hasta 3 decimales (la escala de la cantidad); con 4 no.
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 0.3333))', s, s), 'La cantidad lleva hasta 3 decimales.');
     insert into dev_resultado values ('V5 precio a mano', null);
   exception when others then
     insert into dev_resultado values ('V5 precio a mano', sqlerrm);
@@ -694,6 +695,35 @@ begin
   end;
 end $$;
 
+-- V17. Tres decimales: 1.125 libras se devuelven de una vez y la línea queda en cero
+-- (la DGII no ve la cantidad: la línea de la nota va con cantidad 1). Con 4 decimales no.
+do $$
+declare s uuid; r jsonb; n credit_notes%rowtype; v_stock numeric;
+begin
+  begin
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b2', 'Libra prueba', 1.125, 120, false)), 135, 0, 135, 'card');
+    perform pg_temp.e32(s);
+    v_stock := pg_temp.stock('00000000-0000-0000-0000-00000000f4b2');
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, pg_temp.linea_de(%L, 0.5625))', s, s), 'La cantidad lleva hasta 3 decimales.');
+    perform pg_temp.debe_fallar(format('select devolucion_vista_previa(%L, pg_temp.linea_de(%L, 0.5625))', s, s), 'La cantidad lleva hasta 3 decimales.');
+    perform pg_temp.igual((devolucion_vista_previa(s, pg_temp.linea_de(s, 1.125))->>'total')::numeric, 135::numeric, 'vista previa');
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1.125), 'card');
+    select * into n from credit_notes where id = (r->>'credit_note_id')::uuid;
+    perform pg_temp.igual(n.total, 135::numeric, 'total de la nota');
+    perform pg_temp.igual(n.items->0->>'nombre', 'Libra prueba × 1.125', 'nombre de la línea');
+    perform pg_temp.igual((n.items->0->>'cantidad')::numeric, 1::numeric, 'cantidad de la línea');
+    perform pg_temp.igual((n.items->0->>'devuelto')::numeric, 1.125::numeric, 'devuelto en la nota');
+    perform pg_temp.igual((select quantity - returned_quantity from sale_items where sale_id = s), 0::numeric, 'la línea queda en cero');
+    perform pg_temp.igual((r->>'venta_en_cero')::boolean, true, 'queda en cero');
+    perform pg_temp.igual((select returned_total from sales where id = s), 135::numeric, 'devuelto de la venta');
+    perform pg_temp.igual(pg_temp.stock('00000000-0000-0000-0000-00000000f4b2'), v_stock + 1.125, 'stock');
+    perform pg_temp.nota_cuadra(n.id);
+    insert into dev_resultado values ('V17 tres decimales', null);
+  exception when others then
+    insert into dev_resultado values ('V17 tres decimales', sqlerrm);
+  end;
+end $$;
+
 -- ============================================================================
 -- K1–K2: reportes de la base en neto (Task 3)
 -- ============================================================================
@@ -768,7 +798,7 @@ declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from dev_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from dev_resultado) <> 22 then raise exception 'corrieron % casos de 22', (select count(*) from dev_resultado); end if;
+  if (select count(*) from dev_resultado) <> 23 then raise exception 'corrieron % casos de 23', (select count(*) from dev_resultado); end if;
 end $$;
 
 select 'ok';

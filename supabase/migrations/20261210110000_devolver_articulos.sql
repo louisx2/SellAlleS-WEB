@@ -114,14 +114,16 @@ begin
     raise exception 'Los vehículos y los artículos del taller no se devuelven por aquí.';
   end if;
 
-  -- Cantidad mayor que cero, con 2 decimales como mucho.
+  -- Cantidad mayor que cero, con 3 decimales como mucho (la escala de
+  -- sale_items.quantity). La DGII no ve esta cantidad: la línea de la nota va con
+  -- cantidad 1 y el monto de lo devuelto, así que lo vendido por libra se devuelve entero.
   if exists (select 1 from jsonb_array_elements(v_pedidas) p
               where coalesce((p->>'cant')::numeric, 0) <= 0) then
     raise exception 'La cantidad a devolver tiene que ser mayor que cero.';
   end if;
   if exists (select 1 from jsonb_array_elements(v_pedidas) p
-              where (p->>'cant')::numeric <> round((p->>'cant')::numeric, 2)) then
-    raise exception 'La DGII acepta 2 decimales en la cantidad.';
+              where (p->>'cant')::numeric <> round((p->>'cant')::numeric, 3)) then
+    raise exception 'La cantidad lleva hasta 3 decimales.';
   end if;
 
   -- No más de lo que queda de la línea.
@@ -300,6 +302,9 @@ grant execute on function public.devolucion_vista_previa(uuid, jsonb) to authent
 -- -----------------------------------------------------------------------------
 -- 3. Devolver artículos: la nota de crédito parcial de una venta de contado.
 --    p_refund_method: cash | card | transfer | none (por omisión, el de la venta).
+--
+--    OJO: devolver_articulos está copiada en 20261210120000_devoluciones_restaurante_reportes.sql
+--    (esta copia más el paso 9b, el del Restaurante). Todo cambio va en las dos copias, igual.
 -- -----------------------------------------------------------------------------
 create function public.devolver_articulos(p_sale_id uuid, p_lineas jsonb,
                                           p_refund_method text default null,
