@@ -120,15 +120,16 @@ const diasCalendario = (desde: Date, hasta: Date) =>
 
 /**
  * ITBIS que rebaja una nota de crédito en el reporte de impuestos. La nota de una
- * venta recuperada emitida más de 30 días después de la factura no lo rebaja (por
- * eso su E34 sale con IndicadorNotaCredito 1). Las anulaciones siguen como hasta hoy,
- * y sin la fecha de la venta no hay cómo saberlo: rebaja.
+ * venta recuperada (Motopréstamos 4B) o de una devolución (4C) emitida más de 30 días
+ * después de la factura no lo rebaja (por eso su E34 sale con IndicadorNotaCredito 1).
+ * Las anulaciones siguen como hasta hoy, y sin la fecha de la venta no hay cómo
+ * saberlo: rebaja.
  */
 export function itbisQueRebajaLaNota(
   nota: { kind?: string; itbisAmount: number; createdAt: Date },
   fechaVenta?: Date,
 ): number {
-  if (nota.kind !== 'recuperacion' || !fechaVenta) return nota.itbisAmount;
+  if ((nota.kind !== 'recuperacion' && nota.kind !== 'devolucion') || !fechaVenta) return nota.itbisAmount;
   return diasCalendario(fechaVenta, nota.createdAt) > DIAS_NOTA_REBAJA_ITBIS ? 0 : nota.itbisAmount;
 }
 

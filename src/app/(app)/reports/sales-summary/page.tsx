@@ -184,6 +184,9 @@ export default function SalesSummaryReportPage() {
   const ventas = React.useMemo(() => todas.filter((s) => !s.cancelledAt), [todas]);
   const ventasNetas = React.useMemo(() => ventas.map(ventaNeta), [ventas]);
   const anuladas = React.useMemo(() => todas.filter((s) => s.cancelledAt), [todas]);
+  // El CSV también va en neto. Las anuladas siguen en él (columna «Anulada»): una
+  // venta anulada no tiene devoluciones, así que ventaNeta la deja igual.
+  const todasNetas = React.useMemo(() => todas.map(ventaNeta), [todas]);
 
   const kpis = React.useMemo(() => {
     let ingresos = 0, itbis = 0, propina = 0, subtotal = 0, articulos = 0, descuentos = 0;
@@ -319,7 +322,7 @@ export default function SalesSummaryReportPage() {
 
           <ExportButton
             filename="resumen_ventas"
-            rows={todas}
+            rows={todasNetas}
             columns={[
               { header: 'Fecha', value: (s) => s.createdAt.toLocaleString('es-DO') },
               { header: 'Sucursal', value: (s) => s.branchId },

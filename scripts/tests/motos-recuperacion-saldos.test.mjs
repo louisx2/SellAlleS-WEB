@@ -76,3 +76,13 @@ test('ITBIS que rebaja la nota: la de recuperación con más de 30 días no reba
   // Las anulaciones siguen como hasta hoy.
   assert.equal(itbisQueRebajaLaNota({ kind: 'anulacion', itbisAmount: 18, createdAt: new Date('2026-07-01T15:00:00Z') }, venta), 18);
 });
+
+test('ITBIS que rebaja la nota: la de devolución (4C) sigue la misma regla de los 30 días', () => {
+  const nota = (creada) => ({ kind: 'devolucion', itbisAmount: 90, createdAt: new Date(creada) });
+  const venta = new Date('2026-04-01T15:00:00Z');
+  // A los 30 días todavía rebaja; a los 31 ya no.
+  assert.equal(itbisQueRebajaLaNota(nota('2026-05-01T15:00:00Z'), venta), 90);
+  assert.equal(itbisQueRebajaLaNota(nota('2026-05-02T15:00:00Z'), venta), 0);
+  // Sin la fecha de la venta: rebaja.
+  assert.equal(itbisQueRebajaLaNota(nota('2026-07-01T15:00:00Z'), undefined), 90);
+});
