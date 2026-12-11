@@ -371,6 +371,7 @@ export default function SaleReceiptClient() {
       {sale.notaCredito?.ecf && (sale.cancelledAt || sale.recoveredAt) && (
         <NotaCreditoEcf
           nota={sale.notaCredito}
+          tipo={sale.notaCredito.kind ?? (sale.recoveredAt ? 'recuperacion' : 'anulacion')}
           factura={ecf}
           puedeAdministrar={puedeAdministrarEcf}
           onCambio={reload}
@@ -455,7 +456,7 @@ export default function SaleReceiptClient() {
                 {d.reason && <p className="mt-2 text-xs text-muted-foreground">{d.reason}</p>}
               </div>
               {d.ecf && (
-                <NotaCreditoEcf nota={d} factura={ecf} puedeAdministrar={puedeAdministrarEcf} onCambio={reload} />
+                <NotaCreditoEcf nota={d} tipo="devolucion" factura={ecf} puedeAdministrar={puedeAdministrarEcf} onCambio={reload} />
               )}
             </div>
           ))}

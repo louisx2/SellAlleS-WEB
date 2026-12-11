@@ -1,15 +1,19 @@
 'use client';
 
-// La nota de crédito electrónica (E34) de una venta anulada o recuperada, en el
-// detalle de la venta: su estado en la DGII, por qué espera o qué falló, y cómo
-// resolverla (Reemitir si la DGII la rechazó; Reintentar si no se pudo armar o no
-// había cupo; Anular número si la DGII rechazó la factura que anula, así que la
-// nota nunca va a salir). Antes no se veía en ningún lado: la venta ya estaba
+// La nota de crédito electrónica (E34) de una venta anulada o recuperada, o de una
+// devolución, en el detalle de la venta: su estado en la DGII, por qué espera o qué
+// falló, y cómo resolverla (Reemitir si la DGII la rechazó; Reintentar si no se pudo
+// armar o no había cupo; Anular número si la DGII rechazó la factura que anula, así
+// que la nota nunca va a salir). Antes no se veía en ningún lado: la venta ya estaba
 // anulada, así que el aviso de arriba contaba una nota que nadie encontraba.
 //
-// La nota no sale mientras la DGII no acepte la factura que anula (si sale antes,
+// La nota no sale mientras la DGII no acepte la factura que modifica (si sale antes,
 // la rechaza con el código 614): eso lo decide la base (ecf_nota_puede_salir) y
 // aquí solo se explica.
+//
+// La de una devolución nunca ofrece Anular número: la venta sigue viva, así que con
+// la factura rechazada se reemite la factura y la nota se reintenta contra la nueva
+// (ver pistaNotaCredito).
 
 import { useCallback, useEffect, useState } from 'react';
 import { Ban, FilePlus2, Loader2, RefreshCw } from 'lucide-react';
@@ -28,6 +32,7 @@ import {
   ecfConProblema, notaEsperaFactura, pistaNotaCredito, puedeAnularNumeroNota, puedeReemitirNota, puedeReintentarNota,
   sinNombreDelProveedor,
 } from '@/lib/ecf';
+import type { TipoNotaCredito } from '@/lib/ecf';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { EcfDocumento, NotaCreditoDeVenta } from '@/lib/types';
 
@@ -38,7 +43,9 @@ type Accion = 'reintentar' | 'reemitir' | 'anular';
 
 interface Props {
   nota: NotaCreditoDeVenta;
-  /** El e-CF vigente de la venta: la factura que la nota anula. */
+  /** De qué es la nota: decide los textos y si se ofrece Anular número (nunca en una devolución). */
+  tipo: TipoNotaCredito;
+  /** El e-CF vigente de la venta: la factura que la nota anula o modifica. */
   factura?: EcfDocumento;
   /** Reintentar, Reemitir y Anular número los resuelve el administrador (la base lo exige). */
   puedeAdministrar: boolean;
@@ -46,7 +53,7 @@ interface Props {
   onCambio?: () => void | Promise<void>;
 }
 
-export function NotaCreditoEcf({ nota, factura, puedeAdministrar, onCambio }: Props) {
+export function NotaCreditoEcf({ nota, tipo, factura, puedeAdministrar, onCambio }: Props) {
   const { toast } = useToast();
   // El estado se lee fresco al abrir y tras cada acción: el de la lista puede tener minutos.
   const [fresca, setFresca] = useState<EcfDocumento | undefined>(undefined);
@@ -84,10 +91,12 @@ export function NotaCreditoEcf({ nota, factura, puedeAdministrar, onCambio }: Pr
   if (!doc) return null;
 
   const laFactura = `la factura${factura?.encf ? ` ${factura.encf}` : ''}`;
+  const devolucion = tipo === 'devolucion';
 
   // Anular el número: lo pide la Edge Function ecf-anular, que contesta en el
   // momento lo que dijo la DGII.
   const anular = async () => {
+    if (devolucion) return;
     setAccion('anular');
     try {
       const r = await anularNumeroDeNota(nota.id);
@@ -149,10 +158,10 @@ export function NotaCreditoEcf({ nota, factura, puedeAdministrar, onCambio }: Pr
   };
 
   const conProblema = ecfConProblema(doc.estado);
-  const pista = pistaNotaCredito(doc, factura);
+  const pista = pistaNotaCredito(doc, factura, tipo);
   const verReemitir = puedeAdministrar && puedeReemitirNota(doc, factura?.estado);
   const verReintentar = puedeAdministrar && puedeReintentarNota(doc, factura?.estado);
-  const verAnular = puedeAdministrar && puedeAnularNumeroNota(doc, factura?.estado);
+  const verAnular = puedeAdministrar && puedeAnularNumeroNota(doc, factura?.estado, tipo);
 
   return (
     <div
@@ -169,7 +178,7 @@ export function NotaCreditoEcf({ nota, factura, puedeAdministrar, onCambio }: Pr
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
         Por {formatCurrency(nota.total)}
-        {factura?.encf ? <> · anula <span className="font-mono">{factura.encf}</span></> : null}
+        {factura?.encf ? <> · {devolucion ? 'modifica' : 'anula'} <span className="font-mono">{factura.encf}</span></> : null}
       </p>
       {pista && <p className="mt-2 text-xs text-muted-foreground">{pista}</p>}
       {doc.mensajesDgii.length > 0 && (
@@ -222,8 +231,9 @@ export function NotaCreditoEcf({ nota, factura, puedeAdministrar, onCambio }: Pr
               <AlertDialogTitle>¿Anular el número {doc.encf} en la DGII?</AlertDialogTitle>
               <AlertDialogDescription>
                 La DGII rechazó {laFactura}, así que esta nota de crédito nunca se va a enviar. Se le avisa a la
-                DGII que el número {doc.encf} no se usará. La venta sigue anulada como está. Esta acción no se
-                puede deshacer.
+                DGII que el número {doc.encf} no se usará.
+                {tipo === 'anulacion' ? ' La venta sigue anulada como está.' : ''}
+                {' '}Esta acción no se puede deshacer.
               </AlertDialogDescription>
             </AlertDialogHeader>
           ) : (

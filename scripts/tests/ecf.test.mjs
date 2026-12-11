@@ -539,6 +539,40 @@ test('puedeAnularNumeroNota: solo la nota con error cuya factura rechazó la DGI
   // Y en ese caso no se ofrece reintentar ni reemitir: no saldría nunca.
   assert.equal(puedeReintentarNota(nota('error_datos'), 'rechazado'), false);
   assert.equal(puedeReemitirNota(nota('error_datos'), 'rechazado'), false);
+  // La de anulación y la de recuperación, igual que sin tipo.
+  assert.equal(puedeAnularNumeroNota(nota('error_datos'), 'rechazado', 'anulacion'), true);
+  assert.equal(puedeAnularNumeroNota(nota('error_datos'), 'rechazado', 'recuperacion'), true);
+});
+
+test('nota de devolución con la factura rechazada: se reemite la factura, nunca se anula el número', () => {
+  const nota = (estado) => doc({ tipoEcf: 34, encf: 'E340000000020', estado });
+  const factura = (estado, encf = 'E320000000040') => ({ encf, estado });
+  // Nunca se ofrece anular el número de una devolución.
+  assert.equal(puedeAnularNumeroNota(nota('error_datos'), 'rechazado', 'devolucion'), false);
+  // Factura rechazada: el camino es reemitirla y reintentar la nota, no anularla.
+  const conFacturaRechazada = pistaNotaCredito(nota('error_datos'), factura('rechazado'), 'devolucion');
+  assert.match(conFacturaRechazada, /^La DGII rechazó la factura E320000000040, que es la que esta nota modifica/);
+  assert.match(conFacturaRechazada, /Reemite la factura y luego pulsa Reintentar en esta nota/);
+  assert.doesNotMatch(conFacturaRechazada, /Anula su número|anula:/);
+  // Ya reemitida (la vigente es la nueva, aún en la DGII): Reintentar, y sale sola al aceptarla.
+  assert.equal(puedeReintentarNota(nota('error_datos'), 'por_enviar'), true);
+  assert.equal(
+    pistaNotaCredito(nota('error_datos'), factura('por_enviar', 'E320000000041'), 'devolucion'),
+    'Esta nota no se envió. Pulsa Reintentar: se envía sola cuando la DGII acepte la factura E320000000041.',
+  );
+  assert.equal(pistaNotaCredito(nota('error_datos'), factura('aceptado', 'E320000000041'), 'devolucion'),
+    'Esta nota no se envió. Pulsa Reintentar para enviarla.');
+  // Nota y factura rechazadas: reemitir la factura y después la nota.
+  assert.match(pistaNotaCredito(nota('rechazado'), factura('rechazado'), 'devolucion'), /Reemite la factura y después esta nota/);
+  assert.doesNotMatch(pistaNotaCredito(nota('rechazado'), factura('rechazado'), 'devolucion'), /no hace falta otra nota/);
+  // Lo demás, como cualquier nota.
+  assert.equal(
+    pistaNotaCredito(nota('por_enviar'), factura('recibido'), 'devolucion'),
+    pistaNotaCredito(nota('por_enviar'), factura('recibido')),
+  );
+  // La de anulación no cambia.
+  assert.match(pistaNotaCredito(nota('error_datos'), factura('rechazado'), 'anulacion'), /Anula su número ante la DGII/);
+  assert.match(pistaNotaCredito(nota('error_datos'), factura('aceptado'), 'anulacion'), /se reintenta/);
 });
 
 test('avisoPruebaSinMarca: dice qué falta para que la conexión quede marcada', () => {
