@@ -28,6 +28,7 @@ import { rowToSale } from '@/lib/supabase/mappers';
 import { fetchAllRows } from '@/lib/supabase/paginate';
 import { lineBaseQty } from '@/lib/presentations';
 import type { Sale } from '@/lib/types';
+import { ventaNeta } from '@/lib/devolucion';
 import { ExportButton } from '@/components/reports/export-button';
 
 const METHOD_LABEL: Record<string, string> = {
@@ -178,7 +179,8 @@ export default function SalesSummaryReportPage() {
   }, [desdeIso, hastaIso, selectedBranch]);
 
   // Las anuladas no cuentan como ingreso, pero sí se informan aparte.
-  const ventas = React.useMemo(() => todas.filter((s) => !s.cancelledAt), [todas]);
+  // Las que cuentan van sin lo devuelto.
+  const ventas = React.useMemo(() => todas.filter((s) => !s.cancelledAt).map(ventaNeta), [todas]);
   const anuladas = React.useMemo(() => todas.filter((s) => s.cancelledAt), [todas]);
 
   const kpis = React.useMemo(() => {

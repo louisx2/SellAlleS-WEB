@@ -28,6 +28,7 @@ type FilaRapida = {
   id: string;
   product_name: string;
   quantity: number | string;
+  returned_quantity?: number | string | null;
   price: number | string;
   custom_price: number | string | null;
   cost: number | string | null;
@@ -46,7 +47,9 @@ type FilaRapida = {
 // Lo que se cobró por unidad: manda el precio puesto a mano en la venta, igual
 // que en el resto de los reportes (`customPrice ?? price`).
 const precioUnitario = (f: FilaRapida) => Number(f.custom_price ?? f.price);
-const totalDeLinea = (f: FilaRapida) => Number(f.quantity) * precioUnitario(f);
+// Lo que queda de la línea: la cantidad menos lo devuelto (en milésimas, como la base).
+const cantidadNeta = (f: FilaRapida) => Math.round((Number(f.quantity) - Number(f.returned_quantity ?? 0)) * 1000) / 1000;
+const totalDeLinea = (f: FilaRapida) => cantidadNeta(f) * precioUnitario(f);
 const costoDeLinea = (f: FilaRapida) => (f.cost != null ? Number(f.cost) : null);
 // Igual que el recibo y el nombre del PDF de la factura: el NCF si lo hay, y si
 // no los primeros 8 caracteres del id.
@@ -99,7 +102,7 @@ export default function VentasRapidasPage() {
         const data = await fetchAllRows<FilaRapida>((desdePag, hastaPag) => {
           let q = supabase
             .from('sale_items')
-            .select('id, product_name, quantity, price, custom_price, cost, itbis, sales!inner(id, ncf, created_at, user_name, branch_id, itbis_included, cancelled_at)')
+            .select('id, product_name, quantity, returned_quantity, price, custom_price, cost, itbis, sales!inner(id, ncf, created_at, user_name, branch_id, itbis_included, cancelled_at)')
             .eq('is_quick', true)
             .is('sales.cancelled_at', null)
             .gte('sales.created_at', desdeIso)
@@ -112,7 +115,8 @@ export default function VentasRapidasPage() {
         // De la venta más reciente a la más vieja. Se ordena aquí y no en la
         // consulta porque la paginación necesita una columna estable (`id`).
         data.sort((a, b) => new Date(b.sales.created_at).getTime() - new Date(a.sales.created_at).getTime());
-        setFilas(data);
+        // Las líneas devueltas por completo ya no cuentan como vendidas.
+        setFilas(data.filter((f) => cantidadNeta(f) > 0));
       } catch {
         if (cancelado) return;
         setFilas([]);
@@ -147,7 +151,7 @@ export default function VentasRapidasPage() {
 
   const resumen = React.useMemo(() => {
     const lineas: QuickReportLine[] = visibles.map((f) => ({
-      quantity: Number(f.quantity),
+      quantity: cantidadNeta(f),
       price: Number(f.price),
       customPrice: f.custom_price != null ? Number(f.custom_price) : null,
       cost: costoDeLinea(f),
@@ -172,7 +176,7 @@ export default function VentasRapidasPage() {
       { header: 'Usuario', value: (f: FilaRapida) => f.sales.user_name ?? '' },
       { header: 'Sucursal', value: (f: FilaRapida) => (f.sales.branch_id ? sucursales.get(f.sales.branch_id) ?? '' : '') },
       { header: 'Descripción', value: (f: FilaRapida) => f.product_name },
-      { header: 'Cantidad', value: (f: FilaRapida) => Number(f.quantity) },
+      { header: 'Cantidad', value: (f: FilaRapida) => cantidadNeta(f) },
       { header: 'Precio', value: (f: FilaRapida) => precioUnitario(f) },
       // Vacío y no "—" para que Excel lo lea como número faltante, no como texto.
       { header: 'Costo', value: (f: FilaRapida) => costoDeLinea(f) ?? '' },
@@ -314,7 +318,7 @@ export default function VentasRapidasPage() {
         <CardHeader>
           <CardTitle className="text-base">Detalle</CardTitle>
           <CardDescription>
-            Cada línea es un artículo vendido fuera del inventario. Las ventas anuladas no aparecen.
+            Cada línea es un artículo vendido fuera del inventario. Las ventas anuladas no aparecen, y cada línea va sin lo que se devolvió.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -362,7 +366,7 @@ export default function VentasRapidasPage() {
                           </TableCell>
                         )}
                         <TableCell className="text-xs max-w-[240px]">{f.product_name}</TableCell>
-                        <TableCell className="text-right text-xs">{formatQty(Number(f.quantity))}</TableCell>
+                        <TableCell className="text-right text-xs">{formatQty(cantidadNeta(f))}</TableCell>
                         <TableCell className="text-right text-xs">{formatCurrency(precioUnitario(f))}</TableCell>
                         <TableCell className="text-right text-xs text-muted-foreground">
                           {costo != null ? formatCurrency(costo) : '—'}

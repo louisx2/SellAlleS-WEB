@@ -12,6 +12,7 @@ import {
   separarNotas,
   propinaDeLaNota,
 } from '../../src/lib/devolucion.ts';
+import { comisionDeVenta } from '../../src/lib/comisiones.ts';
 
 const UUID = '4b9aeeca-1111-4222-8333-444455556666';
 
@@ -127,4 +128,15 @@ test('verDevolverArticulos', () => {
   assert.equal(verDevolverArticulos({ isCompanyAdmin: true, bloqueo: { motivo: 'x' } }, venta()), false);
   assert.equal(verDevolverArticulos(null, venta()), false);
   assert.equal(verDevolverArticulos({ isCompanyAdmin: true }, venta({ cancelledAt: new Date() })), false);
+});
+
+test('comisión sobre lo neto', () => {
+  const v = venta({
+    total: 1770, subtotal: 1500, itbisAmount: 270, commissionRate: 5,
+    returnedTotal: 590, returnedSubtotal: 500, returnedItbis: 90,
+  });
+  // Lo que queda: 1180 con 180 de ITBIS, o sea 1000 sin ITBIS al 5 %.
+  assert.equal(comisionDeVenta(ventaNeta(v)), 50);
+  // Sin neto, la comisión saldría sobre lo devuelto también.
+  assert.equal(comisionDeVenta(v), 75);
 });

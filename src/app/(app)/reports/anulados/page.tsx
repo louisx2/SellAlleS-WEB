@@ -48,8 +48,9 @@ type FilaNota = {
   reason: string | null;
   user_name: string | null;
   created_at: string;
-  // 'recuperacion': nota parcial de una venta recuperada (Motopréstamos 4B). Se lista
-  // marcada, pero no es una anulación: no cuenta en los totales.
+  // 'recuperacion': nota parcial de una venta recuperada (Motopréstamos 4B).
+  // 'devolucion': nota parcial de una devolución de artículos (4C). Las dos se listan
+  // marcadas, pero no son anulaciones: no cuentan en los totales de anulado.
   kind: string | null;
   customers: { name: string | null } | null;
   sales: { created_at: string; user_name: string | null } | null;
@@ -125,7 +126,15 @@ export default function AnuladosPage() {
     let monto = 0;
     let devuelto = 0;
     let sinDevolucion = 0;
+    let devoluciones = 0;
+    let montoDevoluciones = 0;
     notas.forEach((n) => {
+      // Las devoluciones de artículos cuentan aparte de las anulaciones.
+      if (n.kind === 'devolucion') {
+        devoluciones += 1;
+        montoDevoluciones += Number(n.total ?? 0);
+        return;
+      }
       if (n.kind === 'recuperacion') return;
       const t = Number(n.total ?? 0);
       anuladas += 1;
@@ -133,7 +142,7 @@ export default function AnuladosPage() {
       if (n.refund_method === 'none') sinDevolucion += t;
       else devuelto += t;
     });
-    return { anuladas, monto, devuelto, sinDevolucion };
+    return { anuladas, monto, devuelto, sinDevolucion, devoluciones, montoDevoluciones };
   }, [notas]);
 
   const columnasCsv = React.useMemo(
@@ -148,7 +157,7 @@ export default function AnuladosPage() {
       { header: 'Motivo', value: (n: FilaNota) => n.reason ?? '' },
       { header: 'Facturó', value: (n: FilaNota) => n.sales?.user_name ?? '' },
       { header: 'Anuló', value: (n: FilaNota) => n.user_name ?? '' },
-      { header: 'Tipo', value: (n: FilaNota) => (n.kind === 'recuperacion' ? 'Recuperación' : 'Anulación') },
+      { header: 'Tipo', value: (n: FilaNota) => (n.kind === 'recuperacion' ? 'Recuperación' : n.kind === 'devolucion' ? 'Devolución' : 'Anulación') },
       { header: 'NC', value: (n: FilaNota) => n.ncf ?? '' },
       { header: 'NCF anulado', value: (n: FilaNota) => n.ncf_modified ?? '' },
     ],
@@ -296,6 +305,9 @@ export default function AnuladosPage() {
                         {n.kind === 'recuperacion' && (
                           <div className="mt-0.5 inline-block rounded border border-orange-700 px-1 text-orange-700">Recuperación</div>
                         )}
+                        {n.kind === 'devolucion' && (
+                          <div className="mt-0.5 inline-block rounded border border-blue-700 px-1 text-blue-700">Devolución</div>
+                        )}
                       </TableCell>
                       {esAdmin && selectedBranch === 'all' && (
                         <TableCell className="text-xs">
@@ -333,6 +345,14 @@ export default function AnuladosPage() {
                     </TableCell>
                     <TableCell className="text-right font-bold">{formatCurrency(totales.monto)}</TableCell>
                   </TableRow>
+                  {totales.devoluciones > 0 && (
+                    <TableRow>
+                      <TableCell colSpan={esAdmin && selectedBranch === 'all' ? 7 : 6} className="font-bold">
+                        Total devuelto en artículos ({totales.devoluciones})
+                      </TableCell>
+                      <TableCell className="text-right font-bold">{formatCurrency(totales.montoDevoluciones)}</TableCell>
+                    </TableRow>
+                  )}
                 </TableFooter>
               </Table>
             </div>

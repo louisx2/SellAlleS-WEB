@@ -26,7 +26,7 @@ export function useClientesEstrella(): Set<string> {
     const desde = haceDias(DIAS_ESTRELLA).toISOString();
     fetchAllRows((ini, fin) => supabase
       .from('sales')
-      .select('id, customer_id, total, created_at, cancelled_at, customers(name)')
+      .select('id, customer_id, total, returned_total, created_at, cancelled_at, customers(name)')
       .eq('branch_id', branchId)
       .gte('created_at', desde)
       .order('created_at', { ascending: false })

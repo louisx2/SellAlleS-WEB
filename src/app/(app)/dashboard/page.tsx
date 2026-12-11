@@ -18,6 +18,7 @@ import { useBranches } from '@/context/branch-provider';
 import { useAuth } from '@/context/auth-provider';
 import { supabase } from '@/lib/supabase/client';
 import { fetchAllRows } from '@/lib/supabase/paginate';
+import { ventaNeta } from '@/lib/devolucion';
 import {
   loadDashboardConfig, saveDashboardConfig, defaultDashboardConfig, type DashboardConfig,
 } from '@/lib/dashboard-config';
@@ -69,8 +70,8 @@ export default function DashboardPage() {
   const { branches: allBranches } = useBranches();
   const { appUser } = useAuth();
   const isAdmin = appUser?.role === 'admin';
-  // Las ventas anuladas no cuentan como ingreso en el panel.
-  const allSales = useMemo(() => allSalesRaw.filter((s) => !s.cancelledAt), [allSalesRaw]);
+  // Las anuladas no cuentan como ingreso; las demás, sin lo que se devolvió.
+  const allSales = useMemo(() => allSalesRaw.filter((s) => !s.cancelledAt).map(ventaNeta), [allSalesRaw]);
 
   const [selectedBranch, setSelectedBranch] = useState('all');
   const [config, setConfig] = useState<DashboardConfig>(defaultDashboardConfig());

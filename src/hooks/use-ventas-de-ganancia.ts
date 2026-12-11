@@ -12,6 +12,7 @@ import {
   ABONO_COBRADO_SELECT, rowToAbonoCobrado, repartoDeAbono, type AbonoCobrado,
 } from '@/lib/ganancia-realizada';
 import type { Sale } from '@/lib/types';
+import { ventaNeta } from '@/lib/devolucion';
 
 /**
  * Lo que hace falta para la ganancia según se cobra de un rango, en la sucursal
@@ -112,11 +113,11 @@ export function useVentasDeGanancia(rango: DateRange | undefined) {
     return () => { cancelado = true; };
   }, [faltanKey, activeBranchId, provider]);
 
-  // Las tres juntas, sin repetir. Las anuladas no cuentan como ingreso ni como costo.
+  // Las tres juntas, sin repetir. Las anuladas no cuentan como ingreso ni como costo; las demás van sin lo devuelto.
   const ventas = useMemo(() => {
     const porId = new Map<string, Sale>();
     for (const s of [...ventasAbonadas, ...abiertasPropias, ...ventasDelRango]) porId.set(s.id, s);
-    return Array.from(porId.values()).filter((s) => !s.cancelledAt);
+    return Array.from(porId.values()).filter((s) => !s.cancelledAt).map(ventaNeta);
   }, [ventasAbonadas, abiertasPropias, ventasDelRango]);
 
   return { ventas, abonos, enRango, cargando, error: errorRango ?? errorAbonadas };

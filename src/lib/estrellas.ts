@@ -5,6 +5,7 @@
 // reportes (con las ventas del rango pedidas a la base), el dashboard y la
 // lista de clientes (con las que ya tiene el provider).
 import type { Sale } from '@/lib/types';
+import { ventaNeta } from '@/lib/devolucion';
 import { isUuid } from '@/lib/utils';
 import { roundQty } from '@/lib/units';
 import { topProductKey } from '@/lib/quick-sales';
@@ -38,7 +39,8 @@ export type ProductoEstrella = {
 
 export type OrdenProductos = 'ingresos' | 'cantidad';
 
-const vigentes = (sales: Sale[]) => sales.filter((s) => !s.cancelledAt);
+// Sin las anuladas, y cada venta sin lo que se devolvió.
+const vigentes = (sales: Sale[]) => sales.filter((s) => !s.cancelledAt).map(ventaNeta);
 
 /**
  * Clientes ordenados por lo que compraron. El Cliente Genérico (id '0' o venta

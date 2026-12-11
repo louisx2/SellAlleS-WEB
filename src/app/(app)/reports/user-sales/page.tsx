@@ -38,12 +38,14 @@ type FilaVenta = {
   user_email: string | null;
   branch_id: string | null;
   total: number | null;
+  returned_total: number | null;
   payment_method: string | null;
   cancelled_at: string | null;
   // `presentation_name` y `units_per` dicen si la línea se vendió por paquete o caja
   // (como en `rowToLinePresentation`); sin nombre es una línea suelta.
   sale_items: {
     quantity: number | null;
+    returned_quantity: number | null;
     price: number | null;
     custom_price: number | null;
     presentation_name: string | null;
@@ -110,7 +112,7 @@ export default function UserSalesReportPage() {
       setLoading(true);
       let q = supabase
         .from('sales')
-        .select('user_id,user_name,user_email,branch_id,total,payment_method,cancelled_at,sale_items(quantity,price,custom_price,presentation_name,units_per)')
+        .select('user_id,user_name,user_email,branch_id,total,returned_total,payment_method,cancelled_at,sale_items(quantity,returned_quantity,price,custom_price,presentation_name,units_per)')
         .gte('created_at', desdeIso)
         .lte('created_at', hastaIso);
       if (selectedBranch !== 'all') q = q.eq('branch_id', selectedBranch);
@@ -154,12 +156,15 @@ export default function UserSalesReportPage() {
         acc.anuladas += 1;
         acc.montoAnulado += Number(v.total ?? 0);
       } else {
+        // Cuenta lo neto: el total y las cantidades sin lo que se devolvió.
+        const neto = Number(v.total ?? 0) - Number(v.returned_total ?? 0);
         acc.ventas += 1;
-        acc.ingresos += Number(v.total ?? 0);
+        acc.ingresos += neto;
         const metodo = v.payment_method ?? '';
-        if (metodo in acc.porMetodo) acc.porMetodo[metodo] += Number(v.total ?? 0);
+        if (metodo in acc.porMetodo) acc.porMetodo[metodo] += neto;
         (v.sale_items ?? []).forEach((it) => {
-          const qty = Number(it.quantity ?? 0);
+          const qty = Math.round((Number(it.quantity ?? 0) - Number(it.returned_quantity ?? 0)) * 1000) / 1000;
+          if (qty <= 0) return;
           // Artículos en unidades base (2 paquetes de 12 son 24); el descuento de abajo
           // es dinero por presentación y sigue multiplicando la cantidad de la línea.
           acc.articulos += lineBaseQty({

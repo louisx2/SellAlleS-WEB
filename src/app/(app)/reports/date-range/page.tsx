@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/popover';
 import { PageHeader } from '@/components/page-header';
 import type { Sale } from '@/lib/types';
+import { ventaNeta } from '@/lib/devolucion';
 import { SalesDataTable } from '@/components/sales/sales-data-table';
 import { salesColumns } from '@/components/sales/sales-columns';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -48,8 +49,8 @@ export default function DateRangeReportPage() {
     completas: true,
     refrescarCon: sales,
   });
-  // Las ventas anuladas no cuentan como ingreso.
-  const reportData = React.useMemo<Sale[]>(() => ventas.filter((s) => !s.cancelledAt), [ventas]);
+  // Las anuladas no cuentan como ingreso; las demás, sin lo que se devolvió.
+  const reportData = React.useMemo<Sale[]>(() => ventas.filter((s) => !s.cancelledAt).map(ventaNeta), [ventas]);
 
   const handleGenerateReport = () => {
     if (date?.from && date.to) setRangoGenerado({ from: date.from, to: date.to });
