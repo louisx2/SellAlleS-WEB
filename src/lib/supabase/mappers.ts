@@ -1,5 +1,6 @@
 import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
+import { separarNotas, propinaDeLaNota } from '@/lib/devolucion';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
 import { normalizeUnitCode, DEFAULT_UNIT_CODE } from '@/lib/units';
 import { normalizarCamposCliente } from '@/lib/datos-cliente';
@@ -425,6 +426,8 @@ export const companyProfileToRow = (p: Partial<CompanyProfile>) => ({
 const rowToCartItem = (i: any): CartItem => ({
   cartItemId: i.id,
   quantity: Number(i.quantity),
+  // Columna nueva (4C): si aún no llega, cuenta como nada devuelto.
+  returnedQuantity: Number(i.returned_quantity ?? 0),
   customPrice: i.custom_price != null ? Number(i.custom_price) : undefined,
   // Costo real de esta venta. null (ventas viejas, anteriores a la columna) se
   // deja en undefined para distinguirlo de un costo que de verdad era 0.
@@ -593,11 +596,25 @@ export const rowToSale = (r: any): Sale => ({
   // El embed trae todos los documentos de la venta (el rechazado y el que lo
   // reemplazó): solo cuenta el vigente.
   ecf: documentoVigente((r.ecf_documentos ?? []).map(rowToEcfDocumento)),
-  notaCredito: rowToNotaCreditoDeVenta(r.credit_notes),
+  ...rowToNotasDeVenta(r.credit_notes),
+  returnedTotal: Number(r.returned_total ?? 0),
+  returnedSubtotal: Number(r.returned_subtotal ?? 0),
+  returnedItbis: Number(r.returned_itbis ?? 0),
+  returnedPropina: Number(r.returned_propina ?? 0),
 });
 
-// La nota de crédito embebida en la venta (credit_notes.sale_id es único: PostgREST
-// la entrega como objeto, pero se acepta también como lista). Con su E34 vigente.
+// Las notas de crédito embebidas en la venta: la «entera» (anulación o
+// recuperación, solo una) va en `notaCredito` y las devoluciones parciales en
+// `devoluciones`. PostgREST las entrega como lista; también se acepta un objeto.
+const rowToNotasDeVenta = (embed: any): Pick<Sale, 'notaCredito' | 'devoluciones'> => {
+  const { entera, devoluciones } = separarNotas<any>(embed);
+  return {
+    notaCredito: rowToNotaCreditoDeVenta(entera),
+    devoluciones: devoluciones.map(rowToNotaCreditoDeVenta).filter((n): n is NotaCreditoDeVenta => !!n),
+  };
+};
+
+// Una nota embebida en la venta, con su E34 vigente.
 export const rowToNotaCreditoDeVenta = (embed: any): NotaCreditoDeVenta | undefined => {
   const n = Array.isArray(embed) ? embed[0] : embed;
   if (!n?.id) return undefined;
@@ -606,6 +623,13 @@ export const rowToNotaCreditoDeVenta = (embed: any): NotaCreditoDeVenta | undefi
     ncf: n.ncf ?? undefined,
     total: Number(n.total ?? 0),
     ecf: documentoVigente((n.ecf_documentos ?? []).map(rowToEcfDocumento)),
+    kind: n.kind === 'recuperacion' ? 'recuperacion' : n.kind === 'devolucion' ? 'devolucion' : 'anulacion',
+    createdAt: n.created_at ? new Date(n.created_at) : undefined,
+    reason: n.reason ?? undefined,
+    refundMethod: n.refund_method ?? undefined,
+    items: Array.isArray(n.items)
+      ? n.items.map((x: any) => ({ nombre: String(x.nombre ?? ''), precio: Number(x.precio ?? 0), devuelto: Number(x.devuelto ?? 0) }))
+      : undefined,
   };
 };
 
@@ -636,10 +660,10 @@ export const rowToCreditNote = (r: any): CreditNote => ({
   reason: r.reason ?? undefined,
   userName: r.user_name ?? undefined,
   createdAt: new Date(r.created_at),
-  kind: r.kind === 'recuperacion' ? 'recuperacion' : 'anulacion',
+  kind: r.kind === 'recuperacion' ? 'recuperacion' : r.kind === 'devolucion' ? 'devolucion' : 'anulacion',
   saleCreatedAt: r.sales?.created_at ? new Date(r.sales.created_at) : undefined,
-  // La nota de una venta recuperada es parcial y no lleva propina.
-  propinaLegal: r.sales?.propina_legal == null ? undefined : r.kind === 'recuperacion' ? 0 : Number(r.sales.propina_legal),
+  // Anulación: la de la venta; recuperación: 0; devolución: la suya.
+  propinaLegal: propinaDeLaNota(r),
 });
 
 // branchUuid ya resuelto por el provider (nombre → uuid).

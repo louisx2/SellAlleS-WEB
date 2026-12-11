@@ -50,9 +50,36 @@ interface SalesContextType {
    * queda, lo pendiente se rehace. Solo admin. Deja el rastro en `refinancings`.
    */
   refinanceFinancing: (input: RefinanceFinancingInput) => Promise<RefinanceFinancingResult>;
+  /**
+   * Devuelve parte de lo vendido en una venta de contado: nota de crédito
+   * parcial (E34 si la venta lleva e-CF), inventario y caja. Solo admin.
+   */
+  devolverArticulos: (saleId: string, lineas: LineaDevolucion[], refundMethod: RefundMethod, motivo: string) => Promise<DevolverArticulosResult>;
+  /** Lo que daría la devolución, sin guardar nada. */
+  vistaPreviaDevolucion: (saleId: string, lineas: LineaDevolucion[]) => Promise<VistaPreviaDevolucion>;
   reload: () => Promise<void>;
   loading: boolean;
 }
+
+export type LineaDevolucion = { saleItemId: string; quantity: number };
+
+export type DevolverArticulosResult = {
+  creditNoteId: string;
+  ncf?: string;
+  total: number;
+  ecf?: EcfDocumento;
+};
+
+export type VistaPreviaDevolucion = {
+  total: number;
+  itbisAmount: number;
+  propinaLegal: number;
+  /** true si con esto la venta queda sin nada. */
+  ventaEnCero: boolean;
+};
+
+const lineasARpc = (lineas: LineaDevolucion[]) =>
+  lineas.map((l) => ({ sale_item_id: l.saleItemId, quantity: l.quantity }));
 
 export type RefinanceFinancingInput = {
   saleId: string;
@@ -140,7 +167,7 @@ const ECF_EMBED = 'id, tipo_ecf, encf, estado, security_code, qr_url, signed_at,
 export const SALE_SELECT =
   '*, sale_items(*), customers(*), branches(name), financing_installments(*), ' +
   `ecf_documentos!ecf_documentos_sale_id_fkey(${ECF_EMBED}), ` +
-  `credit_notes!credit_notes_sale_id_fkey(id, ncf, total, ecf_documentos!ecf_documentos_credit_note_id_fkey(${ECF_EMBED}))`;
+  `credit_notes!credit_notes_sale_id_fkey(id, ncf, total, kind, created_at, reason, refund_method, items, ecf_documentos!ecf_documentos_credit_note_id_fkey(${ECF_EMBED}))`;
 
 /**
  * Una venta por su id, con lo mismo que trae el provider. Para abrir una que ya
@@ -401,6 +428,43 @@ export function SalesProvider({ children }: { children: ReactNode }) {
     };
   };
 
+  // La devolución (nota parcial, inventario, caja) ocurre en una transacción de
+  // la base. Si la venta lleva e-CF, la nota es un E34 y se firma igual que en
+  // la anulación; si no alcanza a salir, la devolución ya está hecha.
+  const devolverArticulos = async (saleId: string, lineas: LineaDevolucion[], refundMethod: RefundMethod, motivo: string): Promise<DevolverArticulosResult> => {
+    const { data, error } = await supabase.rpc('devolver_articulos', {
+      p_sale_id: saleId,
+      p_lineas: lineasARpc(lineas),
+      p_refund_method: refundMethod,
+      p_motivo: motivo,
+    });
+    if (error) throw error;
+    let ecf: EcfDocumento | undefined;
+    if (tipoDeEncf(data.ncf) === 34) ecf = (await emitirEcf({ creditNoteId: data.credit_note_id })) ?? undefined;
+    await load();
+    return {
+      creditNoteId: data.credit_note_id,
+      ncf: data.ncf ?? undefined,
+      total: Number(data.total ?? 0),
+      ecf,
+    };
+  };
+
+  // Para mostrar cuánto se devuelve antes de confirmar: no escribe nada.
+  const vistaPreviaDevolucion = async (saleId: string, lineas: LineaDevolucion[]): Promise<VistaPreviaDevolucion> => {
+    const { data, error } = await supabase.rpc('devolucion_vista_previa', {
+      p_sale_id: saleId,
+      p_lineas: lineasARpc(lineas),
+    });
+    if (error) throw error;
+    return {
+      total: Number(data.total ?? 0),
+      itbisAmount: Number(data.itbis_amount ?? 0),
+      propinaLegal: Number(data.propina_legal ?? 0),
+      ventaEnCero: !!data.venta_en_cero,
+    };
+  };
+
   // Repreciar un plan toca la venta, sus cuotas, la bitácora y el balance del
   // cliente: todo en la misma transacción de la base. Aquí solo se recarga, y
   // todo, porque el financiamiento puede ser de otra sucursal del pool.
@@ -474,7 +538,7 @@ export function SalesProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <SalesContext.Provider value={{ sales, financingSales, addSale, paySale, payCustomerDebt, voidPayment, annulSale, amendFinancing, rescheduleInstallments, refinanceFinancing, reload: reloadAll, loading }}>
+    <SalesContext.Provider value={{ sales, financingSales, addSale, paySale, payCustomerDebt, voidPayment, annulSale, devolverArticulos, vistaPreviaDevolucion, amendFinancing, rescheduleInstallments, refinanceFinancing, reload: reloadAll, loading }}>
       {children}
     </SalesContext.Provider>
   );

@@ -1,0 +1,82 @@
+// Devolución parcial de una venta de contado (4C). Funciones puras: sin base y
+// sin imports de valor, para que las pruebas de Node las carguen tal cual.
+import type { CartItem, Sale } from '@/lib/types';
+
+// Igual que isUuid de utils.ts; se copia aquí para no arrastrar imports.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Las cantidades llevan hasta 3 decimales: se restan en milésimas enteras.
+const aMilesimas = (n: number) => Math.round(n * 1000);
+const aDinero = (n: number) => Math.round(n * 100) / 100;
+
+/** Lo que queda por devolver de una línea (cantidad − lo ya devuelto). */
+export function porDevolver(item: { quantity: number; returnedQuantity?: number }): number {
+  return Math.max(0, aMilesimas(item.quantity) - aMilesimas(item.returnedQuantity ?? 0)) / 1000;
+}
+
+/** Vehículos y artículos del taller no se devuelven por aquí. */
+export function esDevolvible(item: CartItem): boolean {
+  return !item.vehicleId && !item.serviceItemId && porDevolver(item) > 0;
+}
+
+/**
+ * Se puede devolver si es de contado, sigue viva, tiene algo devolvible y ya
+ * está en la base (una venta hecha sin conexión se devuelve al sincronizarse).
+ */
+export function puedeDevolver(sale: Sale): boolean {
+  const contado = sale.paymentMethod === 'cash' || sale.paymentMethod === 'card' || sale.paymentMethod === 'transfer';
+  return contado
+    && !sale.cancelledAt
+    && !sale.recoveredAt
+    && UUID_RE.test(sale.id)
+    && sale.items.some(esDevolvible);
+}
+
+/** La venta con lo devuelto ya descontado. No toca la original. */
+export function ventaNeta(sale: Sale): Sale {
+  const items = sale.items
+    .map((i) => ({ ...i, quantity: porDevolver(i), returnedQuantity: undefined }))
+    .filter((i) => i.quantity > 0)
+    .map(({ returnedQuantity: _r, ...resto }) => resto as CartItem);
+  return {
+    ...sale,
+    items,
+    total: aDinero(sale.total - (sale.returnedTotal ?? 0)),
+    subtotal: aDinero(sale.subtotal - (sale.returnedSubtotal ?? 0)),
+    itbisAmount: aDinero(sale.itbisAmount - (sale.returnedItbis ?? 0)),
+    propinaLegal: sale.propinaLegal == null && !sale.returnedPropina
+      ? sale.propinaLegal
+      : aDinero((sale.propinaLegal ?? 0) - (sale.returnedPropina ?? 0)),
+  };
+}
+
+/**
+ * Separa las notas de crédito que trae una venta: la «entera» (anulación o
+ * recuperación, solo hay una) y las devoluciones, de la más vieja a la más
+ * nueva. Acepta un objeto o una lista, sobre las filas tal como vienen.
+ */
+export function separarNotas<T extends { kind?: string | null }>(
+  embed: T | T[] | null | undefined,
+): { entera?: T; devoluciones: T[] } {
+  const filas = (Array.isArray(embed) ? embed : [embed]).filter((n): n is T => !!n);
+  const fecha = (n: T) => String((n as { created_at?: unknown }).created_at ?? '');
+  const devoluciones = filas
+    .filter((n) => n.kind === 'devolucion')
+    .sort((a, b) => fecha(a).localeCompare(fecha(b)));
+  const entera = filas.find((n) => n.kind !== 'devolucion');
+  return { entera, devoluciones };
+}
+
+/**
+ * La propina que lleva una nota. Una devolución trae la suya; las otras la
+ * toman de la venta: undefined si no se leyó con ella, 0 en la recuperación.
+ */
+export function propinaDeLaNota(fila: {
+  kind?: string | null;
+  propina_legal?: unknown;
+  sales?: { propina_legal?: unknown } | null;
+}): number | undefined {
+  if (fila.kind === 'devolucion') return Number(fila.propina_legal ?? 0);
+  if (fila.sales?.propina_legal == null) return undefined;
+  return fila.kind === 'recuperacion' ? 0 : Number(fila.sales.propina_legal);
+}
