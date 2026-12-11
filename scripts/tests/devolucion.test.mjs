@@ -11,6 +11,8 @@ import {
   ventaNeta,
   separarNotas,
   propinaDeLaNota,
+  cantidadEscrita,
+  bajoLoQueQueda,
 } from '../../src/lib/devolucion.ts';
 import { comisionDeVenta } from '../../src/lib/comisiones.ts';
 
@@ -152,4 +154,39 @@ test('ventaNeta es idempotente', () => {
   assert.equal(ventaNeta(una).total, 1180);
   // La original no se toca.
   assert.equal(v.returnedTotal, 590);
+});
+
+test('cantidadEscrita: hasta 3 decimales (lo de más se corta) y nunca más de lo que queda', () => {
+  assert.equal(cantidadEscrita('1.125', 1.125), 1.125);
+  assert.equal(cantidadEscrita('0.333', 2), 0.333);
+  // Más de 3 decimales: se corta, no se redondea hacia arriba.
+  assert.equal(cantidadEscrita('0.3339', 2), 0.333);
+  assert.equal(cantidadEscrita('1.12599', 5), 1.125);
+  // Lo que en coma flotante queda un pelo por debajo no pierde una milésima.
+  assert.equal(cantidadEscrita('1.005', 5), 1.005);
+  assert.equal(cantidadEscrita('4.35', 5), 4.35);
+  // El tope es lo que queda, con sus 3 decimales: una línea por libra llega a cero.
+  assert.equal(cantidadEscrita('2', 1.125), 1.125);
+  assert.equal(cantidadEscrita('1.1259', porDevolver({ quantity: 2.5, returnedQuantity: 1.375 })), 1.125);
+  assert.equal(cantidadEscrita('3', 0), 0);
+  // Lo que no es una cantidad.
+  assert.equal(cantidadEscrita('', 3), null);
+  assert.equal(cantidadEscrita('abc', 3), null);
+  assert.equal(cantidadEscrita('-1', 3), null);
+});
+
+test('bajoLoQueQueda: tras un error sin respuesta, ¿se guardó la devolución?', () => {
+  const antes = venta({ items: [linea('Camisa', 3, { returnedQuantity: 0 }), linea('Libra', 1.125)] });
+  const pedidas = [{ saleItemId: 'l-Camisa' }];
+  // Se guardó: de la camisa queda menos.
+  const despues = venta({ items: [linea('Camisa', 3, { returnedQuantity: 1 }), linea('Libra', 1.125)] });
+  assert.equal(bajoLoQueQueda(antes, despues, pedidas), true);
+  // No se guardó: queda lo mismo.
+  assert.equal(bajoLoQueQueda(antes, antes, pedidas), false);
+  // Que baje otra línea que no se pidió no cuenta.
+  const otra = venta({ items: [linea('Camisa', 3), linea('Libra', 1.125, { returnedQuantity: 0.5 })] });
+  assert.equal(bajoLoQueQueda(antes, otra, pedidas), false);
+  // Una milésima también cuenta.
+  const porLibra = venta({ items: [linea('Camisa', 3), linea('Libra', 1.125, { returnedQuantity: 0.001 })] });
+  assert.equal(bajoLoQueQueda(antes, porLibra, [{ saleItemId: 'l-Libra' }]), true);
 });

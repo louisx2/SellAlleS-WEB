@@ -14,6 +14,35 @@ export function porDevolver(item: { quantity: number; returnedQuantity?: number 
   return Math.max(0, aMilesimas(item.quantity) - aMilesimas(item.returnedQuantity ?? 0)) / 1000;
 }
 
+/**
+ * La cantidad escrita en «Devolver artículos»: hasta 3 decimales, como la cantidad de
+ * la línea (lo de más se corta, no se redondea hacia arriba), y nunca más de `tope`
+ * (lo que queda por devolver). null si no es un número válido.
+ */
+export function cantidadEscrita(valor: string, tope: number): number | null {
+  const n = Number(valor);
+  if (valor.trim() === '' || !Number.isFinite(n) || n < 0) return null;
+  // El 1e-6 evita que 1.005 (1004.999… milésimas en coma flotante) se corte a 1.004.
+  return Math.min(Math.floor(n * 1000 + 1e-6), aMilesimas(tope)) / 1000;
+}
+
+/**
+ * Después de un error sin respuesta clara (la red, una respuesta perdida): ¿bajó lo
+ * que queda de alguna de las líneas pedidas entre `antes` y `despues`? Si bajó, la
+ * devolución pudo guardarse y lo mismo no se vuelve a mandar.
+ */
+export function bajoLoQueQueda(
+  antes: Pick<Sale, 'items'>,
+  despues: Pick<Sale, 'items'>,
+  pedidas: { saleItemId: string }[],
+): boolean {
+  const queda = (s: Pick<Sale, 'items'>, id: string) => {
+    const linea = s.items.find((i) => i.cartItemId === id);
+    return linea ? aMilesimas(porDevolver(linea)) : 0;
+  };
+  return pedidas.some((l) => queda(despues, l.saleItemId) < queda(antes, l.saleItemId));
+}
+
 /** Vehículos y artículos del taller no se devuelven por aquí. */
 export function esDevolvible(item: CartItem): boolean {
   return !item.vehicleId && !item.serviceItemId && porDevolver(item) > 0;

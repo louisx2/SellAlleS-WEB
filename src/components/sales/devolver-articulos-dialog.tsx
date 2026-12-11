@@ -13,11 +13,11 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { useSales } from '@/context/sales-provider';
-import type { LineaDevolucion, VistaPreviaDevolucion } from '@/context/sales-provider';
+import { fetchSale, useSales } from '@/context/sales-provider';
+import type { DevolverArticulosResult, LineaDevolucion, VistaPreviaDevolucion } from '@/context/sales-provider';
 import { useProducts } from '@/context/product-provider';
 import { formatCurrency } from '@/lib/utils';
-import { esDevolvible, porDevolver } from '@/lib/devolucion';
+import { bajoLoQueQueda, cantidadEscrita, esDevolvible, porDevolver } from '@/lib/devolucion';
 import { notaEsperaFactura, tipoDeEncf } from '@/lib/ecf';
 import type { RefundMethod, Sale } from '@/lib/types';
 
@@ -36,17 +36,25 @@ const METHOD_LABEL: Record<RefundMethod, string> = {
   none: 'Sin devolución',
 };
 
-const aDosDecimales = (n: number) => Math.round(n * 100) / 100;
+// Un rechazo escrito por la base (raise exception): la devolución no se hizo y su
+// texto ya es el que se le muestra a la persona.
+const ERROR_DE_LA_BASE = 'P0001';
+
+const AVISO_SIN_RESPUESTA = 'No supimos si la devolución se guardó. Revisa lo que queda antes de volver a intentar.';
 
 // Devolución de algunos artículos de una venta de contado: la base repone el
 // inventario, emite la nota de crédito por lo devuelto y, si la devolución es en
 // efectivo, lo descuenta de la caja. Aquí se eligen las líneas y se confirma.
 export function DevolverArticulosDialog({ sale, open, onOpenChange, preseleccion }: DevolverArticulosDialogProps) {
-  const { devolverArticulos, vistaPreviaDevolucion } = useSales();
+  const { devolverArticulos, vistaPreviaDevolucion, reload: reloadSales } = useSales();
   const { reload: reloadProducts } = useProducts();
   const { toast } = useToast();
 
-  const lineas = useMemo(() => sale.items.filter(esDevolvible), [sale.items]);
+  // La venta leída de la base después de un error sin respuesta: lo que queda de
+  // verdad. Mientras no haga falta, la que llega de la pantalla que abrió el diálogo.
+  const [ventaFresca, setVentaFresca] = useState<Sale | null>(null);
+  const venta = ventaFresca ?? sale;
+  const lineas = useMemo(() => venta.items.filter(esDevolvible), [venta.items]);
   const [cantidades, setCantidades] = useState<Record<string, string>>({});
   const [motivo, setMotivo] = useState('');
   const [refundMethod, setRefundMethod] = useState<RefundMethod>(
@@ -56,6 +64,11 @@ export function DevolverArticulosDialog({ sale, open, onOpenChange, preseleccion
   const [error, setError] = useState<string | null>(null);
   const [vista, setVista] = useState<VistaPreviaDevolucion | null>(null);
   const [calculando, setCalculando] = useState(false);
+  // Tras un error sin respuesta: el aviso, si se está revisando la venta, y un contador
+  // para volver a pedir la vista previa aunque las cantidades no cambien.
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [revisando, setRevisando] = useState(false);
+  const [revision, setRevision] = useState(0);
 
   // Al abrir se parte de cero, o de la línea que trae la pantalla que lo abrió.
   useEffect(() => {
@@ -63,14 +76,16 @@ export function DevolverArticulosDialog({ sale, open, onOpenChange, preseleccion
     const inicial: Record<string, string> = {};
     if (preseleccion) {
       const linea = sale.items.find((i) => i.cartItemId === preseleccion.saleItemId);
-      if (linea) {
-        inicial[linea.cartItemId] = String(Math.min(aDosDecimales(preseleccion.quantity), porDevolver(linea)));
-      }
+      const cantidad = linea ? cantidadEscrita(String(preseleccion.quantity), porDevolver(linea)) : null;
+      if (linea && cantidad) inicial[linea.cartItemId] = String(cantidad);
     }
     setCantidades(inicial);
     setMotivo('');
     setError(null);
     setVista(null);
+    setVentaFresca(null);
+    setAviso(null);
+    setRevisando(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -101,28 +116,76 @@ export function DevolverArticulosDialog({ sale, open, onOpenChange, preseleccion
     }, 300);
     return () => { cancelado = true; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clave, open, sale.id]);
+  }, [clave, open, sale.id, revision]);
 
   const cambiarCantidad = (id: string, tope: number, valor: string) => {
     if (valor === '') { setCantidades((c) => ({ ...c, [id]: '' })); return; }
-    let n = Number(valor);
-    if (!Number.isFinite(n) || n < 0) return;
-    // Hasta 2 decimales, y nunca más de lo que queda.
-    const [, dec = ''] = valor.split('.');
-    if (dec.length > 2) n = Math.floor(n * 100) / 100;
-    if (n > tope) n = tope;
-    setCantidades((c) => ({ ...c, [id]: dec.length <= 2 && n === Number(valor) ? valor : String(n) }));
+    // Hasta 3 decimales (lo de más se corta), y nunca más de lo que queda.
+    const n = cantidadEscrita(valor, tope);
+    if (n === null) return;
+    // Lo escrito se deja tal cual mientras sea esa misma cantidad («1.», «0.50»).
+    setCantidades((c) => ({ ...c, [id]: n === Number(valor) ? valor : String(n) }));
+  };
+
+  // Error sin respuesta de la base (la red, una respuesta perdida): la devolución pudo
+  // guardarse igual. Antes de dejar intentar otra vez se lee la venta de la base. Si lo
+  // que queda de lo pedido bajó, se borran las cantidades (no se manda lo mismo dos
+  // veces); si no, se ajustan a lo que queda y se vuelve a pedir la vista previa.
+  const revisarTrasError = async (antes: Sale, pedidas: LineaDevolucion[]) => {
+    setRevisando(true);
+    setAviso(AVISO_SIN_RESPUESTA);
+    // Sin vista previa el botón no se arma hasta que llegue una nueva, ya con lo que queda.
+    setVista(null);
+    try {
+      await reloadSales().catch(() => undefined);
+      const fresca = await fetchSale(sale.id);
+      if (!fresca) throw new Error('Venta no encontrada.');
+      setVentaFresca(fresca);
+      if (bajoLoQueQueda(antes, fresca, pedidas)) {
+        setCantidades({});
+        setAviso('Lo que queda de la venta ya bajó: puede que la devolución sí se guardara. Revisa lo que queda antes de devolver más.');
+      } else {
+        const queda = new Map(fresca.items.map((i) => [i.cartItemId, porDevolver(i)]));
+        setCantidades((c) => Object.fromEntries(Object.entries(c).map(([id, v]) => {
+          const n = v === '' ? null : cantidadEscrita(v, queda.get(id) ?? 0);
+          return [id, n ? (n === Number(v) ? v : String(n)) : ''];
+        })));
+      }
+    } catch {
+      // Sin poder mirar la venta no se deja nada armado: se escribe de nuevo al revisarla.
+      setCantidades({});
+    } finally {
+      setRevision((n) => n + 1);
+      setRevisando(false);
+    }
   };
 
   const motivoVacio = motivo.trim() === '';
-  const puedeConfirmar = elegidas.length > 0 && !motivoVacio && !!vista && !calculando && !saving;
+  const puedeConfirmar = elegidas.length > 0 && !motivoVacio && !!vista && !calculando && !saving && !revisando;
+  // Con devoluciones la venta ya no se anula entera (annul_sale lo impide).
+  const conDevoluciones = !!venta.devoluciones?.length;
 
   const handleDevolver = async () => {
+    const antes = venta;
+    const pedidas = elegidas;
     setSaving(true);
     setError(null);
+    setAviso(null);
     try {
-      const result = await devolverArticulos(sale.id, elegidas, refundMethod, motivo.trim());
-      await reloadProducts();
+      let result: DevolverArticulosResult;
+      try {
+        result = await devolverArticulos(sale.id, pedidas, refundMethod, motivo.trim());
+      } catch (e: any) {
+        if (e?.code === ERROR_DE_LA_BASE) {
+          // El texto de la base ya es el que se le muestra a la persona.
+          setError(e?.message ?? 'Inténtalo de nuevo.');
+        } else {
+          await revisarTrasError(antes, pedidas);
+        }
+        return;
+      }
+      // La devolución ya está hecha: si el inventario no se recarga ahora, lo hace la próxima vez.
+      await reloadProducts().catch(() => undefined);
       const sinDevolucion = refundMethod === 'none';
       const notaElectronica = tipoDeEncf(result.ncf) === 34;
       const notaPorEnviar = !result.ecf || result.ecf.estado === 'por_enviar' || result.ecf.estado === 'enviando';
@@ -139,9 +202,6 @@ export function DevolverArticulosDialog({ sale, open, onOpenChange, preseleccion
           + (sinDevolucion ? ' No se devolvió dinero.' : ''),
       });
       onOpenChange(false);
-    } catch (e: any) {
-      // El texto de la base ya es el que se le muestra a la persona.
-      setError(e?.message ?? 'Inténtalo de nuevo.');
     } finally {
       setSaving(false);
     }
@@ -176,12 +236,12 @@ export function DevolverArticulosDialog({ sale, open, onOpenChange, preseleccion
                     inputMode="decimal"
                     min={0}
                     max={queda}
-                    step={0.01}
+                    step={0.001}
                     placeholder="0"
                     className="w-24 text-right"
                     value={cantidades[l.cartItemId] ?? ''}
                     onChange={(e) => cambiarCantidad(l.cartItemId, queda, e.target.value)}
-                    disabled={saving}
+                    disabled={saving || revisando}
                   />
                 </div>
               );
@@ -217,13 +277,21 @@ export function DevolverArticulosDialog({ sale, open, onOpenChange, preseleccion
             )}
           </div>
 
+          {aviso && (
+            <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+              {aviso}
+            </div>
+          )}
+
           {error && (
             <div role="alert" className="rounded-md border border-destructive/50 bg-destructive/5 p-3 text-sm text-destructive">
               {error}
             </div>
           )}
 
-          <p className="text-xs text-muted-foreground">Si la venta fue un error, usa Anular venta.</p>
+          {!conDevoluciones && (
+            <p className="text-xs text-muted-foreground">Si la venta fue un error, usa Anular venta.</p>
+          )}
         </div>
 
         <DialogFooter>
@@ -231,7 +299,7 @@ export function DevolverArticulosDialog({ sale, open, onOpenChange, preseleccion
             Cancelar
           </Button>
           <Button type="button" onClick={handleDevolver} disabled={!puedeConfirmar}>
-            {saving || calculando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Undo2 className="mr-2 h-4 w-4" />}
+            {saving || calculando || revisando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Undo2 className="mr-2 h-4 w-4" />}
             {vista ? `Devolver ${formatCurrency(vista.total)}` : 'Devolver'}
           </Button>
         </DialogFooter>
