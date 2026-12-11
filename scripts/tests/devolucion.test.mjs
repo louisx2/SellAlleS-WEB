@@ -7,6 +7,7 @@ import {
   porDevolver,
   esDevolvible,
   puedeDevolver,
+  verDevolverArticulos,
   ventaNeta,
   separarNotas,
   propinaDeLaNota,
@@ -117,4 +118,13 @@ test('propinaDeLaNota de una devolución usa su propia propina', () => {
   assert.equal(propinaDeLaNota({ kind: 'recuperacion', sales: { propina_legal: 30 } }), 0);
   assert.equal(propinaDeLaNota({ kind: 'anulacion', sales: { propina_legal: null } }), undefined);
   assert.equal(propinaDeLaNota({ kind: 'anulacion', sales: null }), undefined);
+});
+
+test('verDevolverArticulos', () => {
+  assert.equal(verDevolverArticulos({ isCompanyAdmin: true }, venta()), true);
+  assert.equal(verDevolverArticulos({ isSuperAdmin: true }, venta()), true);
+  assert.equal(verDevolverArticulos({ isCompanyAdmin: false, isSuperAdmin: false }, venta()), false);
+  assert.equal(verDevolverArticulos({ isCompanyAdmin: true, bloqueo: { motivo: 'x' } }, venta()), false);
+  assert.equal(verDevolverArticulos(null, venta()), false);
+  assert.equal(verDevolverArticulos({ isCompanyAdmin: true }, venta({ cancelledAt: new Date() })), false);
 });

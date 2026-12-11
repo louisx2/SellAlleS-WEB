@@ -21,7 +21,7 @@ import { FinancingStatementDialog } from '@/components/financing/financing-state
 import { PaymentPlanDialog } from '@/components/financing/payment-plan-dialog';
 import { AnnulSaleDialog } from './annul-sale-dialog';
 import { DevolverArticulosDialog } from './devolver-articulos-dialog';
-import { puedeDevolver } from '@/lib/devolucion';
+import { verDevolverArticulos } from '@/lib/devolucion';
 
 interface SalesActionsProps {
   sale: Sale;
@@ -45,7 +45,7 @@ export function SalesActions({ sale }: SalesActionsProps) {
   const canAnnul = canDelete && !appUser?.bloqueo && !sale.cancelledAt && !sale.recoveredAt;
 
   // Devolver artículos lo ve quien ve «Anular venta» (la base exige administrador).
-  const canReturn = canAnnul && puedeDevolver(sale);
+  const canReturn = verDevolverArticulos(appUser, sale);
 
   const esFinanciamiento = sale.paymentMethod === 'financing' || !!sale.financingDetails;
   // A una venta anulada no se le manda nada: el estado le diría al cliente que
@@ -132,7 +132,7 @@ export function SalesActions({ sale }: SalesActionsProps) {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {canReturn && devolverOpen && (
+      {devolverOpen && (
         <DevolverArticulosDialog sale={sale} open={devolverOpen} onOpenChange={setDevolverOpen} />
       )}
 

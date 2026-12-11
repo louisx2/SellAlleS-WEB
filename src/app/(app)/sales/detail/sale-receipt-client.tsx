@@ -37,7 +37,7 @@ import { useVenta } from '@/hooks/use-venta';
 import { accionesDeRecuperacion } from '@/lib/motos-recuperacion';
 import { vehicleLabel } from '@/lib/motos';
 import { DevolverArticulosDialog } from '@/components/sales/devolver-articulos-dialog';
-import { puedeDevolver } from '@/lib/devolucion';
+import { verDevolverArticulos } from '@/lib/devolucion';
 import { RecuperarVentaDialog } from '@/components/motos/recuperacion/recuperar-venta-dialog';
 
 // Todo el documento menos `request_json` (la copia de lo enviado, solo para soporte).
@@ -275,7 +275,7 @@ export default function SaleReceiptClient() {
   const ecfPorResolver = !!ecf && cuentaComoProblemaEcf(ecf.estado, !!sale.cancelledAt);
 
   // Mismo permiso que «Anular venta»: administrador, y sin el modo solo facturación.
-  const verDevolver = !!(appUser?.isCompanyAdmin || appUser?.isSuperAdmin) && !appUser?.bloqueo && puedeDevolver(sale);
+  const verDevolver = verDevolverArticulos(appUser, sale);
   const devoluciones = sale.devoluciones ?? [];
 
   const ventaAbierta = !sale.cancelledAt && (sale.paymentStatus === 'credit' || sale.paymentStatus === 'in_financing');
@@ -533,7 +533,7 @@ export default function SaleReceiptClient() {
           <ReceiptBarcode sale={sale} className="mt-2" />
         </div>
       </div>
-      {verDevolver && devolverOpen && (
+      {devolverOpen && (
         <DevolverArticulosDialog sale={sale} open={devolverOpen} onOpenChange={setDevolverOpen} />
       )}
       {motoVendida && (

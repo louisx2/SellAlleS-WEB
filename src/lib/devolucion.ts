@@ -32,6 +32,18 @@ export function puedeDevolver(sale: Sale): boolean {
     && sale.items.some(esDevolvible);
 }
 
+/**
+ * ¿Se le ofrece «Devolver artículos» a este usuario en esta venta? La base pide
+ * administrador de empresa o super admin; el modo bloqueado no devuelve. Un solo
+ * criterio para Movimientos, el detalle y la pantalla del restaurante.
+ */
+export function verDevolverArticulos(
+  user: { isCompanyAdmin?: boolean; isSuperAdmin?: boolean; bloqueo?: unknown } | null | undefined,
+  sale: Sale,
+): boolean {
+  return !!user && (!!user.isCompanyAdmin || !!user.isSuperAdmin) && !user.bloqueo && puedeDevolver(sale);
+}
+
 /** La venta con lo devuelto ya descontado. No toca la original. */
 export function ventaNeta(sale: Sale): Sale {
   const items = sale.items
