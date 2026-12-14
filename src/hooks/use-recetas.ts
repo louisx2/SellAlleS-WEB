@@ -9,20 +9,25 @@ import type { LineaReceta } from '@/lib/recetas';
 export type LineaDeReceta = LineaReceta & { nombre: string; unidad: string; costo: number; archivado: boolean };
 export type DestinoReceta = { productId: string } | { optionId: string };
 
-/** Receta de un plato o de una opción, en el orden en que se guardó. */
+/** Receta de un plato o de una opción, en el orden en que se guardó. Con `null` no lee
+ *  nada (quien la usa pasa null con su diálogo cerrado). `loading` es true desde el primer
+ *  render con un destino nuevo (o tras `reload`) hasta que llega la respuesta. */
 export function useReceta(destino: DestinoReceta | null) {
   const productId = destino && 'productId' in destino ? destino.productId : null;
   const optionId = destino && 'optionId' in destino ? destino.optionId : null;
   const [lineas, setLineas] = useState<LineaDeReceta[]>([]);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
+  // Qué lectura está pedida y cuál ya respondió.
+  const pedida = productId ? `p:${productId}:${version}` : optionId ? `o:${optionId}:${version}` : null;
+  const [respondida, setRespondida] = useState<string | null>(null);
+  const loading = pedida !== null && respondida !== pedida;
 
   useEffect(() => {
-    if (!productId && !optionId) { setLineas([]); setError(null); setLoading(false); return; }
+    if (!productId && !optionId) { setLineas([]); setError(null); setRespondida(null); return; }
+    const esta = productId ? `p:${productId}:${version}` : `o:${optionId}:${version}`;
     let cancelado = false;
-    setLoading(true);
     setError(null);
     (async () => {
       let q = supabase
@@ -32,7 +37,7 @@ export function useReceta(destino: DestinoReceta | null) {
       q = productId ? q.eq('product_id', productId) : q.eq('option_id', optionId as string);
       const { data, error: err } = await q.order('position', { ascending: true });
       if (cancelado) return;
-      if (err) { setError(err.message); setLoading(false); return; }
+      if (err) { setError(err.message); setRespondida(esta); return; }
       setLineas((data ?? []).map((r: any) => ({
         ingredienteId: r.ingredient_id as string,
         cantidad: Number(r.quantity),
@@ -41,8 +46,8 @@ export function useReceta(destino: DestinoReceta | null) {
         costo: Number(r.ingredient?.cost ?? 0),
         archivado: !!r.ingredient?.archived_at,
       })));
-      setLoading(false);
-    })().catch((e: any) => { if (!cancelado) { setError(e?.message ?? 'No se pudo leer la receta.'); setLoading(false); } });
+      setRespondida(esta);
+    })().catch((e: any) => { if (!cancelado) { setError(e?.message ?? 'No se pudo leer la receta.'); setRespondida(esta); } });
     return () => { cancelado = true; };
   }, [productId, optionId, version]);
 

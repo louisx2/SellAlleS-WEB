@@ -96,7 +96,14 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
   const showVehicle = isModuleEnabled('motoprestamos') || !!product?.isVehicle;
 
   const isEditMode = !!product;
-  const receta = useReceta(product ? { productId: product.id } : null);
+  // Soporta uso como wrapper con trigger propio (children) o como diálogo
+  // controlado desde fuera (open/onOpenChange), p. ej. desde un menú de acciones.
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = openProp ?? uncontrolledOpen;
+  const setOpen = onOpenChangeProp ?? setUncontrolledOpen;
+  // La receta se lee solo con la ficha abierta: cada fila del Inventario monta su propio
+  // diálogo (cerrado), y leerla por fila era una consulta por artículo para todos.
+  const receta = useReceta(open && product ? { productId: product.id } : null);
   const tieneReceta = isEditMode && receta.lineas.length > 0;
   const costoReceta = costoDeReceta(receta.lineas.map((l) => ({ cantidad: l.cantidad, costo: l.costo })));
   const [quitandoReceta, setQuitandoReceta] = useState(false);
@@ -115,11 +122,6 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
   const [enOtras, setEnOtras] = useState<ExistingElsewhere[]>([]);
   const [pendiente, setPendiente] = useState<Omit<Product, 'id'> | null>(null);
   const [comprobando, setComprobando] = useState(false);
-  // Soporta uso como wrapper con trigger propio (children) o como diálogo
-  // controlado desde fuera (open/onOpenChange), p. ej. desde un menú de acciones.
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
-  const open = openProp ?? uncontrolledOpen;
-  const setOpen = onOpenChangeProp ?? setUncontrolledOpen;
   const [supplierId, setSupplierId] = useState<string>(product?.supplierId || '');
   const [categoryId, setCategoryId] = useState<string>(product?.categoryId || '');
   const [locationId, setLocationId] = useState<string>(product?.locationId || '');
@@ -134,10 +136,24 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
     product?.wholesaleMinQuantity != null ? formatQty(product.wholesaleMinQuantity) : ''
   );
   const allowsDecimals = unitAllowsDecimals(unit);
+  // Las existencias tal como se cargaron en la ficha. Un ingrediente vendido con «Vender
+  // igual» las tiene en negativo, o con decimales aunque se cuente por unidad: si al editar
+  // no se tocan, no se validan, el campo no las frena y no se mandan (la base conserva las
+  // suyas, también si una venta las movió con la ficha abierta). Si se tocan, las reglas
+  // de siempre.
+  const [stockCargado] = useState<string>(product ? formatQty(product.stock) : '');
+  const stockTocado = !isEditMode || stockInput !== stockCargado;
+  const stockFueraDeRango = (() => {
+    const v = parseQtyInput(stockCargado);
+    return Number.isFinite(v) && (v < 0 || (!allowsDecimals && !Number.isInteger(v)));
+  })();
+  const soltarStock = !stockTocado && stockFueraDeRango;
   // Platos preparados, servicios y tarifas: se venden siempre y no llevan
   // existencias, así que el formulario esconde stock, unidad y mayoreo.
   const [tracksStock, setTracksStock] = useState(product?.tracksStock ?? true);
-  const rastrea = tracksStock && !tieneReceta;
+  // Mientras se lee la receta (al abrir), lo guardado en el artículo: un plato con receta
+  // lo tiene apagado, así que ni enseña ni manda existencias propias.
+  const rastrea = (isEditMode && receta.loading ? (product?.tracksStock ?? true) : tracksStock) && !tieneReceta;
   // Motopréstamos: cada unidad se ingresa con su chasis y la base calcula las
   // existencias, así que el formulario no las pide.
   const [isVehicle, setIsVehicle] = useState(product?.isVehicle ?? false);
@@ -461,11 +477,12 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
       return;
     }
     if (rastrea && !isVehicle) {
-      if (!Number.isFinite(stockValue) || stockValue < 0) {
+      // Sin tocar, las existencias no se validan ni se mandan (ver stockCargado).
+      if (stockTocado && (!Number.isFinite(stockValue) || stockValue < 0)) {
         toast({ title: 'Existencias inválidas', description: 'Escribe una cantidad válida mayor o igual que cero.', variant: 'destructive' });
         return;
       }
-      if (!allowsDecimals && !Number.isInteger(stockValue)) {
+      if (stockTocado && !allowsDecimals && !Number.isInteger(stockValue)) {
         toast({ title: 'Cantidad inválida', description: `«${unitLabel}» solo admite cantidades enteras.`, variant: 'destructive' });
         return;
       }
@@ -514,8 +531,11 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
       price: parseFloat(formData.get('price') as string),
       cost: parseFloat(formData.get('cost') as string),
       itbis: formData.get('itbis') === 'on',
-      // Un vehículo no manda existencias (productToRow las omite): las cuenta la base.
-      stock: isVehicle ? (product?.stock ?? 0) : rastrea ? normalizeQty(stockValue, unit) : 0,
+      // Un vehículo no manda existencias (productToRow las omite): las cuenta la base. Sin
+      // tocarlas al editar tampoco se mandan (guardar las quita); aquí van las de la ficha.
+      stock: isVehicle ? (product?.stock ?? 0)
+        : rastrea ? (stockTocado ? normalizeQty(stockValue, unit) : (product?.stock ?? 0))
+        : 0,
       unit: rastrea && !isVehicle ? unit : DEFAULT_UNIT_CODE,
       tracksStock: rastrea || isVehicle,
       ...(showVehicle ? { isVehicle } : {}),
@@ -541,10 +561,11 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
       }
     }
 
-    await guardar(productData);
+    await guardar(productData, rastrea && !isVehicle && !stockTocado);
   };
 
-  const guardar = async (productData: Omit<Product, 'id'>) => {
+  // `sinExistencias`: al editar, las existencias no se tocaron y no se mandan.
+  const guardar = async (productData: Omit<Product, 'id'>, sinExistencias = false) => {
     // El producto tal como quedó guardado (con su id), para las presentaciones.
     let saved: Product;
     try {
@@ -556,7 +577,7 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
         // formulario, y productToRow manda como null todo lo ausente. Sin esto,
         // editar el precio borraba la fecha de ingreso del artículo.
         saved = { ...existing, ...productData, id: existing.id };
-        await updateProduct(saved);
+        await updateProduct(saved, { sinExistencias });
       } else {
         saved = await addProduct(productData);
         setCreated(saved);
@@ -845,7 +866,9 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
                   no descuentan inventario y nunca aparecen agotados.
                 </p>
               </div>
-              <Switch checked={rastrea || isVehicle} disabled={isVehicle || tieneReceta || !!receta.error} onCheckedChange={setTracksStock} />
+              {/* Quieto mientras se lee la receta: hasta saber si la tiene, rastrea sigue a lo
+                  guardado en el artículo (un plato con receta lo tiene apagado). */}
+              <Switch checked={rastrea || isVehicle} disabled={isVehicle || tieneReceta || !!receta.error || receta.loading} onCheckedChange={setTracksStock} />
             </div>
 
             {receta.error && (
@@ -898,8 +921,10 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
                 id="stock"
                 name="stock"
                 type="number"
-                min="0"
-                step={allowsDecimals ? '0.001' : '1'}
+                // Cargadas en negativo o con decimales en una unidad contable y sin tocar:
+                // el navegador no frena el guardado por ellas.
+                min={soltarStock ? undefined : '0'}
+                step={soltarStock ? 'any' : allowsDecimals ? '0.001' : '1'}
                 value={stockInput}
                 onChange={(e) => setStockInput(e.target.value)}
                 required

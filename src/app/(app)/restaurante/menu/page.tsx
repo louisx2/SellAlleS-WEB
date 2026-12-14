@@ -15,6 +15,7 @@ import { useProducts } from '@/context/product-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
 import { useFaltantes, useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
+import { useRecetasDeSucursal } from '@/hooks/use-recetas';
 import { supabase } from '@/lib/supabase/client';
 import { marcarAgotado } from '@/lib/restaurante-api';
 import { fechaDeNegocio } from '@/lib/restaurante';
@@ -32,6 +33,8 @@ export default function RestauranteMenuPage() {
   const { items, loading, reload } = useMenuDeHoy(branchId);
   const config = useRestauranteConfig(branchId);
   const falta = useFaltantes(branchId);
+  // Los ingredientes de las recetas de la empresa (sin recetas, ninguno: todo como antes).
+  const { ingredientes } = useRecetasDeSucursal();
   const { products } = useProducts();
   const [categorias, setCategorias] = useState<Map<string, string>>(new Map());
   const [editando, setEditando] = useState<string | null>(null);
@@ -144,7 +147,14 @@ export default function RestauranteMenuPage() {
                           {falta.platos.has(p.product.id) && (
                             <div className="mt-0.5 text-xs font-medium text-amber-700">Falta {falta.platos.get(p.product.id)}</div>
                           )}
-                          {p.product.tracksStock && (
+                          {p.product.tracksStock && (ingredientes.has(p.product.id) || falta.platos.has(p.product.id)) ? (
+                            // Un ingrediente de alguna receta no se agota: si no alcanza, al
+                            // pedirlo se pregunta (y al lado sale «Falta …»). Tampoco puede
+                            // dejar de manejar existencias mientras sea ingrediente.
+                            <div className="mt-1 text-xs text-amber-700">
+                              Lleva inventario: {p.product.stock} en existencia. Es ingrediente de una receta: si no alcanza, al pedirlo se pregunta si vender igual.
+                            </div>
+                          ) : p.product.tracksStock && (
                             <div className={`mt-1 text-xs ${p.product.stock > 0 ? 'text-amber-700' : 'font-medium text-red-700'}`}>
                               Lleva inventario: {p.product.stock} en existencia.
                               {p.product.stock > 0 ? ' Al acabarse no se podrá pedir.' : ' No se puede pedir.'}

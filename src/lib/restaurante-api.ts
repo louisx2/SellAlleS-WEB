@@ -63,7 +63,9 @@ export const agregarPlato = (a: AgregarPlato): Promise<RpcResult<RestaurantOrder
     p_option_ids: a.optionIds ?? [],
     p_note: a.note ?? null,
     p_hold: a.hold ?? false,
-    p_vender_igual: a.venderIgual ?? false,
+    // Solo cuando es true (como en aceptarSolicitudQr): sin él la llamada es la de 6
+    // argumentos y funciona también con la base de antes de las recetas.
+    ...(a.venderIgual ? { p_vender_igual: true } : {}),
   }, rowToRestaurantOrderItem);
 
 /** Devuelve cuántos platos salieron a cocina. */

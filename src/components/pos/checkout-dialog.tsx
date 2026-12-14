@@ -43,6 +43,8 @@ import { RncDelComprador } from './rnc-del-comprador';
 import { reinicioAlCambiarCliente, montoAlCambiarTotal } from '@/lib/checkout-reinicio';
 import { Loader2 } from 'lucide-react';
 import { useVendedores } from '@/hooks/use-vendedores';
+import { vaPorRecetas } from '@/lib/recetas';
+import { useRecetasDelPos } from './vender-igual-carrito';
 import { SelectorVendedor } from './selector-vendedor';
 
 interface CheckoutDialogProps {
@@ -166,9 +168,13 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   const lineasConDecimalesDeMas = ecfActiva
     ? (activeCart?.items ?? []).filter((item) => cantidadExcedeDecimalesEcf(item.quantity))
     : [];
+  // Un plato con receta o un ingrediente no lleva el tope viejo de existencias (la venta
+  // nunca se cae por ingredientes): redondear su línea no la frena por ellas.
+  const recetasDelPos = useRecetasDelPos();
   const redondearCantidades = () => {
     for (const item of lineasConDecimalesDeMas) {
-      updateQuantity(item.cartItemId, redondearCantidadEcf(item.quantity));
+      updateQuantity(item.cartItemId, redondearCantidadEcf(item.quantity),
+        vaPorRecetas(item.product.id, recetasDelPos) ? { comparada: true } : undefined);
     }
   };
 
