@@ -54,3 +54,11 @@ test('la nota de crédito de una venta con propina la lleva igual', () => {
   assert.equal(fila[PROPINA], '35.00');
   assert.equal(suma(fila, 7, 16), suma(fila, 16, 23));
 });
+
+test('una nota de devolución lleva su propia propina en la casilla 16', () => {
+  const v = venta({ propinaLegal: 35, total: 448, amountPaid: 448 });
+  const n = nota({ kind: 'devolucion', subtotal: 100, itbisAmount: 18, propinaLegal: 10, total: 128 });
+  const filas = classify607([v], [n]).rows.map((r) => r.fields);
+  const fila = filas.find((f) => f[2] === 'B0400000003');
+  assert.equal(fila[PROPINA], '10.00');
+});

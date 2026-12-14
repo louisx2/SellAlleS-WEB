@@ -25,9 +25,41 @@ test('pagado y falta cuentan solo las ventas vivas', () => {
   assert.equal(hayPartesCobradas([anulada([]), viva([])]), true);
 });
 
+test('pagadoPorPlato resta lo devuelto', () => {
+  const ventas = [
+    viva([{ itemId: 'a', quantity: 1, returnedQuantity: 1 }]),
+    viva([{ itemId: 'a', quantity: 1 }]),
+  ];
+  assert.deepEqual([...pagadoPorPlato(ventas)], [['a', 1]]);
+  // Sin devoluciones da lo mismo de siempre.
+  assert.deepEqual([...pagadoPorPlato([viva([{ itemId: 'a', quantity: 2 }])])], [['a', 2]]);
+});
+
 test('sumaDeVentas suma solo las vivas', () => {
   assert.deepEqual(sumaDeVentas([viva([], 399.5), anulada([], 100), viva([], 399)]),
     { subtotal: 798.5, itbisAmount: 0, propinaLegal: 0, total: 798.5 });
+});
+
+test('sumaDeVentas resta lo devuelto de cada venta viva', () => {
+  const conTodo = (total, itbis, propina, devuelto) => ({
+    cancelled: false, lineas: [],
+    totals: { subtotal: total - itbis - propina, itbisAmount: itbis, propinaLegal: propina, total },
+    devuelto,
+  });
+  // Plato A (100) cobrado en la parte 1 y devuelto; plato B (100) en la parte 2.
+  const parte1 = conTodo(129.99, 18, 10, { subtotal: 101.99, itbisAmount: 18, propinaLegal: 10, total: 129.99 });
+  const parte2 = conTodo(129.99, 18, 10, { subtotal: 0, itbisAmount: 0, propinaLegal: 0, total: 0 });
+  assert.deepEqual(sumaDeVentas([parte1]), { subtotal: 0, itbisAmount: 0, propinaLegal: 0, total: 0 });
+  assert.deepEqual(sumaDeVentas([parte1, parte2]), { subtotal: 101.99, itbisAmount: 18, propinaLegal: 10, total: 129.99 });
+  // Una parte a medias: 1 de 3 a 100 devuelto.
+  const aMedias = conTodo(300, 0, 0, { subtotal: 100, itbisAmount: 0, propinaLegal: 0, total: 100 });
+  assert.deepEqual(sumaDeVentas([aMedias]), { subtotal: 200, itbisAmount: 0, propinaLegal: 0, total: 200 });
+  // Lo devuelto de una venta anulada no cuenta (la venta ya no cuenta).
+  assert.deepEqual(sumaDeVentas([{ ...aMedias, cancelled: true }]), { subtotal: 0, itbisAmount: 0, propinaLegal: 0, total: 0 });
+  // Sin devoluciones (devuelto en 0 o sin el campo), lo mismo de siempre.
+  const sinDevolver = conTodo(300, 0, 0, { subtotal: 0, itbisAmount: 0, propinaLegal: 0, total: 0 });
+  assert.deepEqual(sumaDeVentas([sinDevolver]), sumaDeVentas([{ ...sinDevolver, devuelto: undefined }]));
+  assert.deepEqual(sumaDeVentas([sinDevolver]), { subtotal: 300, itbisAmount: 0, propinaLegal: 0, total: 300 });
 });
 
 test('parteIgual: casi iguales, la última cuadra', () => {

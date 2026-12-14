@@ -38,8 +38,11 @@ import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
 import { DividirDialog } from '@/components/restaurante/dividir-dialog';
 import { ElegirOpciones } from '@/components/restaurante/elegir-opciones';
 import { PlatoFila } from '@/components/restaurante/plato-fila';
+import { DevolverArticulosDialog } from '@/components/sales/devolver-articulos-dialog';
+import { fetchSale, useSales } from '@/context/sales-provider';
+import { porDevolver, verDevolverArticulos } from '@/lib/devolucion';
 import { SELECT_CLASS } from '@/components/restaurante/nuevo-pedido-dialog';
-import type { RestaurantOrder, RestaurantOrderItem } from '@/lib/types';
+import type { RestaurantOrder, RestaurantOrderItem, Sale } from '@/lib/types';
 
 const ENVIADO = new Set(['in_kitchen', 'ready', 'delivered']);
 const TODAS = '__todas__';
@@ -50,6 +53,7 @@ export default function PedidoClient() {
   const id = params.get('id') ?? '';
   const { appUser } = useAuth();
   const { toast } = useToast();
+  const { sales: ventasCargadas } = useSales();
   const canView = usePermission('restaurant', 'view');
   const canEdit = usePermission('restaurant', 'edit');
   const canVoidSent = usePermission('restaurant-void', 'edit');
@@ -289,6 +293,39 @@ export default function PedidoClient() {
     toast({ title: 'Plato anulado' });
   };
 
+  // Devolver un plato ya cobrado: se abre «Devolver artículos» en la factura donde
+  // está; si está en varias, primero se elige cuál. La base anula o parte el plato.
+  type OpcionDevolver = { sale: Sale; saleItemId: string; quedan: number };
+  const [eligiendo, setEligiendo] = useState<{ plato: RestaurantOrderItem; opciones: OpcionDevolver[] } | null>(null);
+  const [devolviendo, setDevolviendo] = useState<{ sale: Sale; saleItemId: string; quedan: number } | null>(null);
+  const puedeDevolver = !!appUser && (!!appUser.isCompanyAdmin || !!appUser.isSuperAdmin) && !appUser.bloqueo;
+  const pedirDevolver = async (item: RestaurantOrderItem) => {
+    const candidatas = ventas.filter((v) => !v.cancelled)
+      .flatMap((v) => (v.lineas ?? [])
+        .filter((l) => l.itemId === item.id && l.saleItemId && porDevolver(l) > 0)
+        .map((l) => ({ ventaId: v.id, saleItemId: l.saleItemId as string })));
+    setBusy(true);
+    try {
+      const opciones: OpcionDevolver[] = [];
+      for (const c of candidatas) {
+        const sale = ventasCargadas.find((x) => x.id === c.ventaId) ?? await fetchSale(c.ventaId);
+        const linea = sale?.items.find((i) => i.cartItemId === c.saleItemId);
+        if (sale && linea && verDevolverArticulos(appUser, sale) && porDevolver(linea) > 0) {
+          opciones.push({ sale, saleItemId: c.saleItemId, quedan: porDevolver(linea) });
+        }
+      }
+      if (opciones.length === 0) {
+        fail('No se puede devolver este plato', 'Solo se devuelve de ventas de contado que sigan vivas.');
+      } else if (opciones.length === 1) {
+        setDevolviendo(opciones[0]);
+      } else {
+        setEligiendo({ plato: item, opciones });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // Mover de mesa (las mesas con otra cuenta abierta no se pueden elegir).
   const [moviendo, setMoviendo] = useState(false);
   const [nuevaMesa, setNuevaMesa] = useState('');
@@ -493,6 +530,7 @@ export default function PedidoClient() {
                 pagado={pagadoCompleto ? 0 : pagadoDe.get(it.id) ?? 0}
                 onEntregar={(i) => void entregarPlatos([i.id])}
                 onAnular={(i) => void pedirAnular(i)}
+                onDevolver={puedeDevolver && (pagadoDe.get(it.id) ?? 0) > 0 ? (i) => void pedirDevolver(i) : undefined}
               />
             ))}
           </div>
@@ -561,7 +599,9 @@ export default function PedidoClient() {
 
           {cobrado && puedeOperar && !pendiente && hayEnviados && (
             <p className="text-xs text-muted-foreground">
-              Para anular platos de un pedido cobrado, anula la venta en Movimientos y vuelve a abrirlo.
+              {puedeDevolver
+                ? 'Para quitar un plato ya cobrado, usa «Devolver» en ese plato: se devuelve de su factura y el plato queda anulado.'
+                : 'Un plato ya cobrado solo lo devuelve un administrador, con «Devolver».'}
             </p>
           )}
 
@@ -754,6 +794,44 @@ export default function PedidoClient() {
           ajustes={ajustes}
           busy={busy}
           onCobrar={(parte) => cobrar(parte)}
+        />
+      )}
+
+      {/* ¿De cuál factura se devuelve el plato? */}
+      <Dialog open={!!eligiendo} onOpenChange={(o) => !o && setEligiendo(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>¿De cuál factura?</DialogTitle>
+            <DialogDescription>
+              {eligiendo ? `«${eligiendo.plato.name}» se cobró en más de una factura.` : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            {eligiendo?.opciones.map((o) => (
+              <Button
+                key={o.sale.id}
+                variant="outline"
+                className="h-auto w-full justify-between gap-3 py-2"
+                onClick={() => { setDevolviendo(o); setEligiendo(null); }}
+              >
+                <span>{o.sale.ncf || 'Sin comprobante'}</span>
+                <span className="text-xs text-muted-foreground">Quedan {o.quedan.toLocaleString('es-DO', { maximumFractionDigits: 3 })}</span>
+              </Button>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEligiendo(null)}>Cerrar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Devolver el plato: el diálogo de la venta, con el plato ya puesto */}
+      {devolviendo && (
+        <DevolverArticulosDialog
+          sale={devolviendo.sale}
+          open
+          onOpenChange={(o) => { if (!o) { setDevolviendo(null); void load(); } }}
+          preseleccion={{ saleItemId: devolviendo.saleItemId, quantity: devolviendo.quedan }}
         />
       )}
 

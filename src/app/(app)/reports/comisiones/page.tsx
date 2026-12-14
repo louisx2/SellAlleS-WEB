@@ -22,6 +22,7 @@ import { supabase } from '@/lib/supabase/client';
 import { formatCurrency } from '@/lib/utils';
 import { baseComisionable, comisionDeVenta, excluirComisionDeCamarero, formatPorcentaje } from '@/lib/comisiones';
 import type { Sale } from '@/lib/types';
+import { ventaNeta } from '@/lib/devolucion';
 
 type Fila = {
   clave: string;
@@ -80,8 +81,9 @@ export default function ComisionesReportPage() {
   // Mientras se averigua, se espera: mostrar la comisión sin descontar y luego bajarla confunde.
   const esperandoPedidos = conRestaurante && !!clavePedidos && ventasDeCamarero?.clave !== clavePedidos;
   const loading = cargandoVentas || esperandoPedidos;
+  // La comisión se saca de lo neto: lo devuelto no comisiona.
   const ventas = React.useMemo(
-    () => (ventasDeCamarero && conRestaurante ? excluirComisionDeCamarero(ventasDelPeriodo, ventasDeCamarero.ids) : ventasDelPeriodo),
+    () => (ventasDeCamarero && conRestaurante ? excluirComisionDeCamarero(ventasDelPeriodo, ventasDeCamarero.ids) : ventasDelPeriodo).map(ventaNeta),
     [ventasDelPeriodo, ventasDeCamarero, conRestaurante],
   );
   const { vendedores, loading: cargandoVendedores, recargar: recargarVendedores } = useVendedores(true);

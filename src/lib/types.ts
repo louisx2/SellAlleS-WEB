@@ -354,6 +354,9 @@ export type CartItem = {
   // Plato de un pedido del restaurante (restaurant_order_items.id). Su cantidad
   // viene del pedido y no cambia en el POS; la base exige todos los platos, una vez.
   restaurantItemId?: string;
+  // Cuánto de esta línea ya se devolvió (devolución parcial). Lo que queda es
+  // quantity − returnedQuantity. Ausente = nada devuelto.
+  returnedQuantity?: number;
 };
 
 export type Cart = {
@@ -582,6 +585,13 @@ export type Sale = {
   // La nota de crédito de la venta (anulada, o recuperada en Motopréstamos 4B).
   // Su `ecf` es el E34 vigente: sin él la nota es B04 o no llevó comprobante.
   notaCredito?: NotaCreditoDeVenta;
+  // Lo devuelto en devoluciones parciales (suma de sus notas). Ausente = nada.
+  returnedTotal?: number;
+  returnedSubtotal?: number;
+  returnedItbis?: number;
+  returnedPropina?: number;
+  // Las notas de devolución parcial, de la más vieja a la más nueva.
+  devoluciones?: NotaCreditoDeVenta[];
 };
 
 export type NotaCreditoDeVenta = {
@@ -589,6 +599,12 @@ export type NotaCreditoDeVenta = {
   ncf?: string;
   total: number;
   ecf?: EcfDocumento;
+  kind?: 'anulacion' | 'recuperacion' | 'devolucion';
+  createdAt?: Date;
+  reason?: string;
+  refundMethod?: RefundMethod;
+  // Lo que se devolvió en esta nota (solo las de devolución lo traen).
+  items?: { nombre: string; precio: number; devuelto: number }[];
 };
 
 // NCF anulado sin efecto (Formato 608): comprobante quemado por deterioro,
@@ -623,7 +639,7 @@ export type CreditNote = {
   createdAt: Date;
   // 'recuperacion': la nota parcial de una venta recuperada (Motopréstamos 4B), por lo
   // no cobrado; no anula la venta. Las de antes son todas 'anulacion'.
-  kind: 'anulacion' | 'recuperacion';
+  kind: 'anulacion' | 'recuperacion' | 'devolucion';
   // Fecha de la venta que modifica, cuando se lee con ella (reporte de impuestos).
   saleCreatedAt?: Date;
   // Propina legal de la venta que anula, cuando se lee con ella (607): ya va en `total`.
@@ -1516,7 +1532,12 @@ export type RestaurantOrderSale = {
   createdAt: Date;
   cancelled: boolean;
   totals?: { subtotal: number; itbisAmount: number; propinaLegal: number; total: number };
-  lineas?: { itemId: string; quantity: number }[];
+  /** Lo devuelto de esa venta (4C), en los mismos montos que `totals`; viene con ellos. */
+  devuelto?: { subtotal: number; itbisAmount: number; propinaLegal: number; total: number };
+  /** Comprobante de la venta (null: sin comprobante). Solo viene con `PEDIDO_CON_VENTAS`. */
+  ncf?: string | null;
+  /** `saleItemId` es la línea de la venta; `returnedQuantity`, lo ya devuelto de ella. */
+  lineas?: { itemId: string; quantity: number; saleItemId?: string; returnedQuantity?: number }[];
 };
 
 export type RestaurantOrder = {

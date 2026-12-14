@@ -1325,6 +1325,63 @@ test('datosEcf: la nota de una recuperación va con sus líneas y sin propina', 
   assert.equal('MontoImpuestoAdicional' in armado.json.ECF.Encabezado.Totales, false);
 });
 
+// Notas de devolución (4C): líneas propias, su propia propina y el código 3.
+const lineaDevuelta = (precio) => [{ nombre: 'Plato prueba × 1', cantidad: 1, precio, itbis: true, servicio: false }];
+const notaDevolucion = (over = {}) => ({
+  created_at: '2026-11-05T16:00:00Z', total: 127.99, itbis_amount: 18, encfOriginal: ENCF,
+  lineas: lineaDevuelta(99.99), codigoModificacion: 3, propina_legal: 10,
+  ...over,
+});
+const entradaDevolucion = (nota, over = {}) =>
+  entrada({
+    tipo: 34,
+    encf: 'E340000000003',
+    venta: ventaConPropina({ total: 384, itbis_amount: 54, propina_legal: 30 }),
+    lineas: [{ ...PLATO[0], precio: 300 }],
+    nota,
+    ...over,
+  });
+
+test('datosEcf: la nota de devolución con 10 % lleva su propia propina', () => {
+  const nota = notaDevolucion();
+  const d = datosEcf(entradaDevolucion(nota));
+  assert.equal(d.propinaLegal, 10);
+  assert.equal(d.propinaIncluida, false);
+  assert.deepEqual(d.lineas, nota.lineas);
+  assert.equal(d.referencia.codigoModificacion, 3);
+});
+
+test('datosEcf: la nota de devolución sin 10 % no lleva propina', () => {
+  for (const propina_legal of [undefined, 0]) {
+    const d = datosEcf(entradaDevolucion(notaDevolucion({ propina_legal, total: 117.99 })));
+    assert.equal(d.propinaLegal, undefined);
+    assert.equal('propinaIncluida' in d, false);
+  }
+});
+
+test('datosEcf: la última nota de devolución cuadra con ±1 centavo', () => {
+  // Totales guardados 127.98 / 17.99; las líneas dan 127.99 / 18.00.
+  const d = datosEcf(entradaDevolucion(notaDevolucion({ total: 127.98, itbis_amount: 17.99 })));
+  const armado = armarEcf(d);
+  assert.equal(armado.ok, true, armado.ok ? '' : armado.error);
+});
+
+test('datosEcf: la nota de devolución con ITBIS y 10 % incluidos', () => {
+  const d = datosEcf(
+    entrada({
+      tipo: 34,
+      encf: 'E340000000003',
+      venta: ventaConPropina({ itbis_included: true, total: 384, itbis_amount: 54, propina_legal: 30 }),
+      lineas: [{ ...PLATO[0], precio: 384 }],
+      nota: notaDevolucion({ lineas: lineaDevuelta(128), total: 128, itbis_amount: 18 }),
+    }),
+  );
+  assert.equal(d.propinaLegal, 10);
+  assert.equal(d.propinaIncluida, true);
+  const armado = armarEcf(d);
+  assert.equal(armado.ok, true, armado.ok ? '' : armado.error);
+});
+
 test('vencimientoDeSecuencia busca el prefijo y el rango que contienen el número', () => {
   const secuencias = [
     { prefix: 'E31', range_from: 1, range_to: 1000, expires_at: '2027-12-31' },

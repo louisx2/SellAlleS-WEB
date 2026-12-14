@@ -81,9 +81,10 @@ export default function TaxesReportPage() {
     const salesRevenue = periodSales.reduce((a, s) => a + s.total, 0);
     const propina = periodSales.reduce((a, s) => a + (s.propinaLegal ?? 0), 0);
     const taxable = periodSales.filter((s) => s.itbisAmount > 0).length;
-    // La nota de una venta recuperada con más de 30 días no rebaja el ITBIS.
+    // La nota de una venta recuperada o de una devolución con más de 30 días no rebaja el ITBIS.
     const notesItbis = periodNotes.reduce((a, n) => a + itbisQueRebajaLaNota(n, n.saleCreatedAt), 0);
     const sinRebaja = periodNotes.filter((n) => n.itbisAmount > 0 && itbisQueRebajaLaNota(n, n.saleCreatedAt) === 0);
+    const tiposSinRebaja = new Set(sinRebaja.map((n) => n.kind));
     return {
       salesRevenue,
       propina,
@@ -91,6 +92,10 @@ export default function TaxesReportPage() {
       // ITBIS cobrado neto (operaciones − devoluciones): la parte "output" de la IT-1.
       outputItbis: salesItbis - notesItbis,
       notasSinRebaja: sinRebaja.length,
+      // «de recuperación», «de devolución» o, si hay de las dos, «de recuperación o devolución».
+      tipoSinRebaja: tiposSinRebaja.size > 1
+        ? 'de recuperación o devolución'
+        : tiposSinRebaja.has('devolucion') ? 'de devolución' : 'de recuperación',
       itbisSinRebaja: sinRebaja.reduce((a, n) => a + n.itbisAmount, 0),
     };
   }, [periodSales, periodNotes]);
@@ -162,7 +167,7 @@ export default function TaxesReportPage() {
               <p className="text-xs text-muted-foreground">Operaciones menos notas de crédito del mes</p>
               {stats.notasSinRebaja > 0 && (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {stats.notasSinRebaja} {stats.notasSinRebaja === 1 ? 'nota de recuperación' : 'notas de recuperación'} con más de 30 días
+                  {stats.notasSinRebaja} {stats.notasSinRebaja === 1 ? 'nota' : 'notas'} {stats.tipoSinRebaja} con más de 30 días
                   no {stats.notasSinRebaja === 1 ? 'rebaja' : 'rebajan'} ITBIS ({formatCurrency(stats.itbisSinRebaja)}).
                 </p>
               )}

@@ -13,7 +13,7 @@ type FilaPedido = {
   commission_rate: number | null;
   restaurant_staff: { name: string } | null;
   sales: {
-    subtotal: number; total: number; itbis_amount: number; propina_legal: number; cancelled_at: string | null; created_at: string;
+    subtotal: number; total: number; itbis_amount: number; propina_legal: number; returned_total: number | null; returned_subtotal: number | null; returned_itbis: number | null; returned_propina: number | null; cancelled_at: string | null; created_at: string;
   }[] | null;
 };
 
@@ -45,7 +45,7 @@ export function usePedidosCobrados(rango: DateRange | undefined, branchId: strin
     fetchAllRows<FilaPedido>((ini, fin) => {
       let q = supabase
         .from('restaurant_orders')
-        .select('id, staff_id, commission_rate, restaurant_staff(name), sales(subtotal, total, itbis_amount, propina_legal, cancelled_at, created_at)')
+        .select('id, staff_id, commission_rate, restaurant_staff(name), sales(subtotal, total, itbis_amount, propina_legal, returned_total, returned_subtotal, returned_itbis, returned_propina, cancelled_at, created_at)')
         .eq('status', 'paid')
         .gte('paid_at', desdeIso)
         .lte('paid_at', hastaIso)
@@ -69,9 +69,12 @@ export function usePedidosCobrados(rango: DateRange | undefined, branchId: strin
       // Una cuenta puede cobrarse en varias partes: es un solo pedido con la suma de las vivas.
       const mapeadas = ventas.map((v) => ({
         cancelled: !!v.cancelled_at,
+        // Lo devuelto se resta: el camarero cobra comisión de lo que se quedó.
         totals: {
-          subtotal: Number(v.subtotal ?? 0), itbisAmount: Number(v.itbis_amount),
-          propinaLegal: Number(v.propina_legal ?? 0), total: Number(v.total),
+          subtotal: Number(v.subtotal ?? 0) - Number(v.returned_subtotal ?? 0),
+          itbisAmount: Number(v.itbis_amount) - Number(v.returned_itbis ?? 0),
+          propinaLegal: Number(v.propina_legal ?? 0) - Number(v.returned_propina ?? 0),
+          total: Number(v.total) - Number(v.returned_total ?? 0),
         },
       }));
       const suma = sumaDeVentas(mapeadas);

@@ -143,26 +143,46 @@ export function puedeReintentarNota(nota: EcfDocumento, estadoFactura: EcfEstado
   return puedeReintentar(nota) && estadoFactura !== 'rechazado';
 }
 
+/** De qué es la nota de crédito: la anulación de la venta, la recuperación (4B) o una devolución (4C). */
+export type TipoNotaCredito = 'anulacion' | 'recuperacion' | 'devolucion';
+
 /**
  * ¿Se puede anular ante la DGII el número de esta nota? Solo el de una nota que
  * nunca va a salir porque la DGII rechazó la factura que anula. La base pone las
  * demás condiciones (que nunca se haya enviado, que no haya otra en curso):
  * `ecf_preparar_anulacion_nota`.
+ *
+ * Nunca el de una devolución: la venta sigue viva, así que su factura se reemite y
+ * la nota sale contra la nueva. Anular su número dejaría la devolución sin E34 para
+ * siempre (Reintentar y Reemitir no aceptan una nota anulada), con el dinero y la
+ * mercancía ya movidos.
  */
-export function puedeAnularNumeroNota(nota: EcfDocumento, estadoFactura: EcfEstado | null | undefined): boolean {
-  return nota.estado === 'error_datos' && estadoFactura === 'rechazado';
+export function puedeAnularNumeroNota(
+  nota: EcfDocumento,
+  estadoFactura: EcfEstado | null | undefined,
+  tipo?: TipoNotaCredito,
+): boolean {
+  return tipo !== 'devolucion' && nota.estado === 'error_datos' && estadoFactura === 'rechazado';
 }
 
 /**
  * Qué pasa con la nota de crédito electrónica, para quien la ve en el detalle de
  * la venta. Vacío cuando no hay nada que explicar (ya está en la DGII o aceptada).
+ *
+ * La de una devolución (`tipo` 'devolucion') no se cierra anulando su número: la
+ * venta sigue viva, así que con la factura rechazada se reemite la factura y la
+ * nota se reintenta (o se reemite, si la DGII la rechazó). `ecf-emitir` la arma
+ * contra el e-CF vigente de la venta, que tras reemitir es la factura nueva, y el
+ * cron la manda sola cuando la DGII acepte esa factura (`ecf_nota_puede_salir`).
  */
 export function pistaNotaCredito(
   nota: EcfDocumento,
   factura: { encf?: string | null; estado?: EcfEstado | null } | null | undefined,
+  tipo?: TipoNotaCredito,
 ): string {
   const laFactura = factura?.encf ? `la factura ${factura.encf}` : 'la factura';
   const facturaRechazada = factura?.estado === 'rechazado';
+  const devolucion = tipo === 'devolucion';
   switch (nota.estado) {
     case 'por_enviar':
     case 'enviando':
@@ -170,11 +190,26 @@ export function pistaNotaCredito(
         ? `Espera a que la DGII acepte ${laFactura}: si sale antes, la DGII la rechaza. Se envía sola en cuanto la acepte.`
         : '';
     case 'rechazado':
-      if (facturaRechazada) return `La DGII rechazó esta nota y también ${laFactura}: no hace falta otra nota de crédito.`;
+      if (facturaRechazada) {
+        return devolucion
+          ? `La DGII rechazó esta nota y también ${laFactura}. Reemite la factura y después esta nota: ` +
+            'la nueva se envía sola cuando la DGII acepte la factura nueva.'
+          : `La DGII rechazó esta nota y también ${laFactura}: no hace falta otra nota de crédito.`;
+      }
       return notaEsperaFactura(factura?.estado)
         ? `La DGII rechazó esta nota. Al reemitirla sale con un E34 nuevo, cuando la DGII acepte ${laFactura}.`
         : 'La DGII rechazó esta nota. Al reemitirla sale con un E34 nuevo.';
     case 'error_datos':
+      if (devolucion) {
+        if (facturaRechazada) {
+          return `La DGII rechazó ${laFactura}, que es la que esta nota modifica: la nota no se envía todavía. ` +
+            'Reemite la factura y luego pulsa Reintentar en esta nota: se envía sola cuando la DGII acepte la factura nueva.';
+        }
+        // Lo normal: la factura ya se reemitió y la nota quedó parada desde el rechazo.
+        return notaEsperaFactura(factura?.estado)
+          ? `Esta nota no se envió. Pulsa Reintentar: se envía sola cuando la DGII acepte ${laFactura}.`
+          : 'Esta nota no se envió. Pulsa Reintentar para enviarla.';
+      }
       return facturaRechazada
         ? `La DGII rechazó ${laFactura}, que es la que esta nota anula: la nota no se envía. ` +
           `Anula su número ante la DGII para cerrar el caso.`
