@@ -30,8 +30,8 @@ const CANTIDAD_OK = /^\d+(\.\d{1,3})?$/;
 
 export function RecetaDialog({ open, onOpenChange, branchId, destino, titulo, platoId, onSaved }: Props) {
   const { toast } = useToast();
-  const { products } = useProducts();
-  const { lineas, loading } = useReceta(open ? destino : null);
+  const { products, reload: recargarProductos } = useProducts();
+  const { lineas, loading, error: errorCarga } = useReceta(open ? destino : null);
   const [filas, setFilas] = useState<Fila[]>([]);
   const [busqueda, setBusqueda] = useState('');
   const [busy, setBusy] = useState(false);
@@ -75,6 +75,7 @@ export function RecetaDialog({ open, onOpenChange, branchId, destino, titulo, pl
     const r = await guardarReceta(destino, quitar ? [] : filas.map((f) => ({ ingredienteId: f.ingredienteId, cantidad: Number(f.cantidad) })));
     setBusy(false);
     if (!r.ok) { setError(r.error); return; }
+    void recargarProductos();
     toast({ title: quitar ? 'Receta quitada' : 'Receta guardada' });
     onSaved?.();
     onOpenChange(false);
@@ -125,11 +126,11 @@ export function RecetaDialog({ open, onOpenChange, branchId, destino, titulo, pl
         </div>
 
         <p className="text-sm font-medium">Costo según receta: {formatCurrency(costo)}</p>
-        {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+        {(error || errorCarga) && <p role="alert" className="text-sm font-medium text-destructive">{error || `No se pudo leer la receta: ${errorCarga}`}</p>}
 
         <DialogFooter className="gap-2 sm:justify-between">
-          <Button variant="outline" className="text-destructive" disabled={busy || (lineas.length === 0 && filas.length === 0)} onClick={() => guardar(true)}>Quitar receta</Button>
-          <Button disabled={busy || filas.length === 0} onClick={() => guardar(false)}>Guardar receta</Button>
+          <Button variant="outline" className="text-destructive" disabled={busy || !!errorCarga || (lineas.length === 0 && filas.length === 0)} onClick={() => guardar(true)}>Quitar receta</Button>
+          <Button disabled={busy || !!errorCarga || filas.length === 0} onClick={() => guardar(false)}>Guardar receta</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

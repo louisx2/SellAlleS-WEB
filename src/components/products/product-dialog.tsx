@@ -137,6 +137,7 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
   // Platos preparados, servicios y tarifas: se venden siempre y no llevan
   // existencias, así que el formulario esconde stock, unidad y mayoreo.
   const [tracksStock, setTracksStock] = useState(product?.tracksStock ?? true);
+  const rastrea = tracksStock && !tieneReceta;
   // Motopréstamos: cada unidad se ingresa con su chasis y la base calcula las
   // existencias, así que el formulario no las pide.
   const [isVehicle, setIsVehicle] = useState(product?.isVehicle ?? false);
@@ -459,7 +460,7 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
       toast({ title: 'Todavía no se puede marcar como vehículo', description: noVehiculo, variant: 'destructive' });
       return;
     }
-    if (tracksStock && !isVehicle) {
+    if (rastrea && !isVehicle) {
       if (!Number.isFinite(stockValue) || stockValue < 0) {
         toast({ title: 'Existencias inválidas', description: 'Escribe una cantidad válida mayor o igual que cero.', variant: 'destructive' });
         return;
@@ -492,7 +493,7 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
     }
     const presentationError = validateDrafts(drafts, {
       productName: ((formData.get('name') as string) ?? '').trim(),
-      decimals: tracksStock && allowsDecimals,
+      decimals: rastrea && allowsDecimals,
       soldLoose: effectiveSoldLoose,
       takenCodes: buildTakenCodes(
         products, selfId, (formData.get('code') as string) ?? '', (formData.get('name') as string) ?? '',
@@ -514,14 +515,14 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
       cost: parseFloat(formData.get('cost') as string),
       itbis: formData.get('itbis') === 'on',
       // Un vehículo no manda existencias (productToRow las omite): las cuenta la base.
-      stock: isVehicle ? (product?.stock ?? 0) : tracksStock ? normalizeQty(stockValue, unit) : 0,
-      unit: tracksStock && !isVehicle ? unit : DEFAULT_UNIT_CODE,
-      tracksStock: tracksStock || isVehicle,
+      stock: isVehicle ? (product?.stock ?? 0) : rastrea ? normalizeQty(stockValue, unit) : 0,
+      unit: rastrea && !isVehicle ? unit : DEFAULT_UNIT_CODE,
+      tracksStock: rastrea || isVehicle,
       ...(showVehicle ? { isVehicle } : {}),
       ...(showEsServicio ? { esServicio: formData.get('esServicio') === 'on' } : {}),
       locationId: (locationId && locationId !== 'none') ? locationId : undefined,
-      wholesalePrice: tracksStock && !isVehicle && formData.get('wholesalePrice') ? parseFloat(formData.get('wholesalePrice') as string) : undefined,
-      wholesaleMinQuantity: !tracksStock || isVehicle || minQtyValue === undefined ? undefined : normalizeQty(minQtyValue, unit),
+      wholesalePrice: rastrea && !isVehicle && formData.get('wholesalePrice') ? parseFloat(formData.get('wholesalePrice') as string) : undefined,
+      wholesaleMinQuantity: !rastrea || isVehicle || minQtyValue === undefined ? undefined : normalizeQty(minQtyValue, unit),
       image: imageUrl.trim() || 'placeholder',
     };
 
@@ -844,8 +845,12 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
                   no descuentan inventario y nunca aparecen agotados.
                 </p>
               </div>
-              <Switch checked={tracksStock && !tieneReceta || isVehicle} disabled={isVehicle || tieneReceta} onCheckedChange={setTracksStock} />
+              <Switch checked={rastrea || isVehicle} disabled={isVehicle || tieneReceta || !!receta.error} onCheckedChange={setTracksStock} />
             </div>
+
+            {receta.error && (
+              <p role="alert" className="text-sm font-medium text-destructive md:col-span-2">No se pudo leer la receta de este artículo: {receta.error}</p>
+            )}
 
             {tieneReceta && (
               <div className="space-y-2 rounded-lg border p-3 md:col-span-2">
@@ -885,7 +890,7 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
               </div>
             )}
 
-            {tracksStock && !isVehicle && (
+            {rastrea && !isVehicle && (
             <>
             <div className="flex flex-col gap-2">
               <Label htmlFor="stock">Existencias ({getUnit(unit).short})</Label>
@@ -961,7 +966,7 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
               </Select>
             </div>
 
-            {tracksStock && !isVehicle && (
+            {rastrea && !isVehicle && (
               <>
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="wholesalePrice">Precio Mayoreo</Label>
@@ -990,7 +995,7 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
 
             <div className={isVehicle ? 'hidden' : 'md:col-span-2'}>
               <PresentationsEditor
-                unit={tracksStock ? unit : DEFAULT_UNIT_CODE}
+                unit={rastrea ? unit : DEFAULT_UNIT_CODE}
                 cost={parseFloat(costInput)}
                 factorItbis={factor}
                 tasaItbisEncima={tasaItbisEncima}
