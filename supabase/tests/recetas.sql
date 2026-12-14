@@ -14,6 +14,9 @@
 -- venta del POS, nunca se cae, ingrediente vendido solo, orden de las líneas, opciones y
 -- cuenta por partes, anular con la receta cambiada, devolver en cocina, listo o sin
 -- pedido, opción con receta en un plato sin ella, sin recetas como hoy, y permisos.
+-- T1–T8: el Restaurante pregunta si vender igual, marca lo que falta y reporta el consumo
+-- (Task 3): agregar un plato, pedidos abiertos, ingrediente suelto, QR, faltantes, menú del
+-- QR, reporte de consumo y firmas.
 
 select set_config('request.jwt.claims', '{"sub":"92381752-13b2-4f43-8b09-612647754599","role":"authenticated"}', true);
 
@@ -68,10 +71,14 @@ insert into product_options (id, company_id, group_id, name, price_delta, positi
   ('00000000-0000-0000-0000-00000000f5d1', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-00000000f5c1', 'Pollo', 0, 0),
   ('00000000-0000-0000-0000-00000000f5d2', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-00000000f5c1', 'Res', 0, 1);
 
--- Estado de partida de cada caso: sin recetas, existencias y costos de la lista.
+-- Estado de partida de cada caso: sin recetas, existencias y costos de la lista, y sin los
+-- pedidos que casos anteriores dejaron abiertos (nacen con el now() de esta transacción):
+-- lo que usan los pedidos abiertos cuenta al preguntar y en los faltantes.
 create function pg_temp.reiniciar() returns void language plpgsql as $$
 begin
   perform pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
+  update restaurant_orders set status = 'cancelled'
+   where company_id = '00000000-0000-0000-0000-0000000000aa' and status = 'open' and created_at = now();
   delete from recipe_items where company_id = '00000000-0000-0000-0000-0000000000aa';
   update products set tracks_stock = true, cost = 0, stock = 0 where id = '00000000-0000-0000-0000-00000000f501';
   update products set tracks_stock = true, cost = 30, stock = 10 where id = '00000000-0000-0000-0000-00000000f502';
@@ -633,10 +640,261 @@ begin
   end;
 end $$;
 
+-- =============================================================================
+-- T1–T8: el Restaurante pregunta si vender igual, marca lo que falta y reporta (Task 3).
+-- =============================================================================
+
+-- El Refresco (ingrediente del Combo) y el artículo normal entran al menú de la Principal,
+-- y una mesa para el QR.
+insert into restaurant_menu_items (company_id, branch_id, product_id) values
+  ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-00000000f505'),
+  ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-00000000f507');
+insert into restaurant_places (id, company_id, branch_id, name) values
+  ('00000000-0000-0000-0000-00000000f5e1', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 'Mesa prueba 4D');
+
+-- Debe fallar con el mensaje exacto y la pista 'vender_igual' (la que lee la app para
+-- preguntar «¿Vender igual?»).
+create function pg_temp.pregunta(p_sql text, p_msg text) returns void
+language plpgsql as $$
+declare v_hint text;
+begin
+  begin
+    execute p_sql;
+  exception when others then
+    get stacked diagnostics v_hint = pg_exception_hint;
+    if sqlerrm is distinct from p_msg or v_hint is distinct from 'vender_igual' then
+      raise exception 'falló con otro mensaje: % [pista %] (esperaba % [pista vender_igual])', sqlerrm, v_hint, p_msg;
+    end if;
+    return;
+  end;
+  raise exception 'no preguntó: %', p_sql;
+end $$;
+
+-- Lo que falta según restaurante_faltantes en la Principal, solo de los artículos de prueba
+-- («plato|opción|ingrediente», sin « prueba 4D»). En plpgsql: sin la migración de la Task 3
+-- la función no existe y el archivo tiene que cargar igual.
+create function pg_temp.faltantes() returns text language plpgsql as $$
+begin
+  return (
+    select string_agg(format('%s|%s|%s', replace(p.name, ' prueba 4D', ''), coalesce(o.name, '-'),
+                             replace(f.ingrediente, ' prueba 4D', '')), ', ' order by p.name, o.name nulls first)
+      from restaurante_faltantes('00000000-0000-0000-0000-0000000000b1') f
+      join products p on p.id = f.product_id
+      left join product_options o on o.id = f.option_id
+     where p.name like '% prueba 4D');
+end $$;
+
+-- T1. Con 1 de Arroz, 2 platos (1.5) preguntan y no queda el plato; con vender igual entra
+--     y el Arroz no baja (baja al cobrar).
+do $$
+declare o uuid;
+begin
+  begin
+    perform pg_temp.recetas();
+    update products set stock = 1 where id = '00000000-0000-0000-0000-00000000f502';
+    o := pg_temp.pedido();
+    perform pg_temp.pregunta(format('select pg_temp.plato(%L, ''f501'', 2, ''f5d1'')', o),
+      'Se acabó «Arroz prueba 4D»: quedan 1 lb y se necesitan 1.5 lb.');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = o), 0, 'no quedó el plato');
+    perform restaurante_agregar_plato(o, '00000000-0000-0000-0000-00000000f501', 2, array['00000000-0000-0000-0000-00000000f5d1'::uuid],
+                                      null, false, p_vender_igual => true);
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = o), 1, 'con vender igual entra');
+    perform pg_temp.igual(pg_temp.existencia('f502'), 1::numeric, 'el Arroz no baja al pedir');
+    insert into rec_resultado values ('T1 pregunta', null);
+  exception when others then
+    insert into rec_resultado values ('T1 pregunta', sqlerrm);
+  end;
+end $$;
+
+-- T2. Con 2 de Arroz y un pedido abierto con 2 platos sin cobrar (1.5), 1 plato en otro
+--     pedido pregunta con lo que queda (0.5).
+do $$
+declare o1 uuid; o2 uuid;
+begin
+  begin
+    perform pg_temp.recetas();
+    update products set stock = 2 where id = '00000000-0000-0000-0000-00000000f502';
+    o1 := pg_temp.pedido();
+    perform pg_temp.plato(o1, 'f501', 2, 'f5d1');
+    o2 := pg_temp.pedido();
+    perform pg_temp.pregunta(format('select pg_temp.plato(%L, ''f501'', 1, ''f5d1'')', o2),
+      'Se acabó «Arroz prueba 4D»: quedan 0.5 lb y se necesitan 0.75 lb.');
+    insert into rec_resultado values ('T2 pedidos abiertos', null);
+  exception when others then
+    insert into rec_resultado values ('T2 pedidos abiertos', sqlerrm);
+  end;
+end $$;
+
+-- T3. El Refresco (ingrediente) en 0 se pide solo: pregunta, no «no hay hoy»; con vender
+--     igual entra. El artículo normal en 0 falla como hoy.
+do $$
+declare o uuid;
+begin
+  begin
+    perform pg_temp.recetas();
+    update products set stock = 0 where id = '00000000-0000-0000-0000-00000000f505';
+    o := pg_temp.pedido();
+    perform pg_temp.pregunta(format('select restaurante_agregar_plato(%L, ''00000000-0000-0000-0000-00000000f505'', 1, ''{}'', null, false)', o),
+      'Se acabó «Refresco prueba 4D»: quedan 0 und y se necesitan 1 und.');
+    perform pg_temp.debe_fallar(format('select restaurante_agregar_plato(%L, ''00000000-0000-0000-0000-00000000f507'', 1, ''{}'', null, false)', o),
+      '«Normal prueba 4D» no hay hoy (sin existencia).');
+    perform pg_temp.debe_fallar(format('select restaurante_agregar_plato(%L, ''00000000-0000-0000-0000-00000000f507'', 1, ''{}'', null, false, true)', o),
+      '«Normal prueba 4D» no hay hoy (sin existencia).');
+    perform restaurante_agregar_plato(o, '00000000-0000-0000-0000-00000000f505', 1, '{}', null, false, p_vender_igual => true);
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = o), 1, 'el Refresco entra');
+    insert into rec_resultado values ('T3 ingrediente suelto', null);
+  exception when others then
+    insert into rec_resultado values ('T3 ingrediente suelto', sqlerrm);
+  end;
+end $$;
+
+-- T4. Una solicitud del QR con 2 platos (uno con Pollo, otro con Res) y 1 de Arroz: el
+--     primero entra y el segundo ya no alcanza (quedan 0.25), así que aceptar pregunta, no
+--     queda cuenta y la solicitud sigue pendiente; con vender igual queda aceptada.
+do $$
+declare o uuid;
+begin
+  begin
+    perform pg_temp.recetas();
+    update products set stock = 1 where id = '00000000-0000-0000-0000-00000000f502';
+    insert into restaurant_qr_requests (id, company_id, branch_id, place_id, kind, lines, device) values
+      ('00000000-0000-0000-0000-00000000f5e2', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1',
+       '00000000-0000-0000-0000-00000000f5e1', 'order',
+       '[{"productId":"00000000-0000-0000-0000-00000000f501","cantidad":1,"opciones":["00000000-0000-0000-0000-00000000f5d1"],"nota":null,"nombre":"Plato prueba 4D (Pollo)"},
+         {"productId":"00000000-0000-0000-0000-00000000f501","cantidad":1,"opciones":["00000000-0000-0000-0000-00000000f5d2"],"nota":null,"nombre":"Plato prueba 4D (Res)"}]'::jsonb,
+       'dispositivo-prueba-4d');
+    set local role authenticated;
+    perform pg_temp.pregunta($q$select restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f5e2')$q$,
+      'Se acabó «Arroz prueba 4D»: quedan 0.25 lb y se necesitan 0.75 lb.');
+    reset role;
+    perform pg_temp.igual((select status from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f5e2'), 'pending', 'sigue pendiente');
+    perform pg_temp.igual((select count(*)::int from restaurant_orders where place_id = '00000000-0000-0000-0000-00000000f5e1'), 0, 'no quedó cuenta');
+    set local role authenticated;
+    o := restaurante_qr_aceptar('00000000-0000-0000-0000-00000000f5e2', p_vender_igual => true);
+    reset role;
+    perform pg_temp.igual((select status from restaurant_qr_requests where id = '00000000-0000-0000-0000-00000000f5e2'), 'accepted', 'aceptada');
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = o), 2, 'los dos platos');
+    insert into rec_resultado values ('T4 QR', null);
+  exception when others then
+    reset role;
+    insert into rec_resultado values ('T4 QR', sqlerrm);
+  end;
+end $$;
+
+-- T5. Faltantes con Arroz en 0.5, Res en 0.1 y Refresco en 0: el plato (Arroz), su opción
+--     Res (Res) y el Refresco suelto. Con todo en existencia, nada.
+do $$
+begin
+  begin
+    perform pg_temp.recetas();
+    set local role authenticated;
+    perform pg_temp.igual(pg_temp.faltantes(), null::text, 'con existencia no falta nada');
+    reset role;
+    update products set stock = 0.5 where id = '00000000-0000-0000-0000-00000000f502';
+    update products set stock = 0.1 where id = '00000000-0000-0000-0000-00000000f504';
+    update products set stock = 0 where id = '00000000-0000-0000-0000-00000000f505';
+    set local role authenticated;
+    perform pg_temp.igual(pg_temp.faltantes(), 'Plato|-|Arroz, Plato|Res|Res, Refresco|-|Refresco', 'faltantes');
+    reset role;
+    insert into rec_resultado values ('T5 faltantes', null);
+  exception when others then
+    reset role;
+    insert into rec_resultado values ('T5 faltantes', sqlerrm);
+  end;
+end $$;
+
+-- T6. El menú del QR sigue mostrando el Refresco (ingrediente) en 0; el artículo normal en
+--     0 no sale, como hoy.
+do $$
+begin
+  begin
+    perform pg_temp.recetas();
+    update products set stock = 0 where id in ('00000000-0000-0000-0000-00000000f505', '00000000-0000-0000-0000-00000000f507');
+    perform pg_temp.igual((select count(*)::int from _restaurante_qr_platos_hoy('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000aa')
+                            where pid = '00000000-0000-0000-0000-00000000f505'), 1, 'el Refresco sigue');
+    perform pg_temp.igual((select count(*)::int from _restaurante_qr_platos_hoy('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000aa')
+                            where pid = '00000000-0000-0000-0000-00000000f507'), 0, 'el normal no sale');
+    insert into rec_resultado values ('T6 menú del QR', null);
+  exception when others then
+    insert into rec_resultado values ('T6 menú del QR', sqlerrm);
+  end;
+end $$;
+
+-- T7. Reporte de consumo en un rango con solo las ventas del caso: tres ventas de 1 plato;
+--     una se queda, otra se anula y la tercera (plato del pedido en cocina) se devuelve
+--     entera. Arroz: usado 0.75, costo 22.5 y la existencia de products.
+do $$
+declare s1 uuid; s2 uuid; s3 uuid; o uuid; x uuid; v_r record; v_n int;
+begin
+  begin
+    perform pg_temp.recetas();
+    s1 := pg_temp.vender(pg_temp.art('f501', 1));
+    s2 := pg_temp.vender(pg_temp.art('f501', 1));
+    perform pg_temp.sin_comprobante(s2);
+    perform annul_sale(s2, 'Prueba recetas', 'none');
+    o := pg_temp.pedido();
+    x := pg_temp.plato(o, 'f501', 1, 'f5d1');
+    perform restaurante_enviar_a_cocina(o, false);
+    s3 := pg_temp.vender(pg_temp.linea_plato(x, 1), o);
+    perform pg_temp.sin_comprobante(s3);
+    perform pg_temp.devolver(s3, pg_temp.dev(s3, 'f501', 1));
+    update sales set created_at = '2001-01-01 12:00:00-04' where id in (s1, s2, s3);
+    set local role authenticated;
+    select count(*)::int into v_n
+      from reporte_consumo_ingredientes('00000000-0000-0000-0000-0000000000b1', '2001-01-01 00:00:00-04', '2001-01-02 00:00:00-04');
+    select * into v_r
+      from reporte_consumo_ingredientes('00000000-0000-0000-0000-0000000000b1', '2001-01-01 00:00:00-04', '2001-01-02 00:00:00-04')
+     where ingredient_id = '00000000-0000-0000-0000-00000000f502';
+    reset role;
+    perform pg_temp.igual(v_n, 2, 'Arroz y Pollo');
+    perform pg_temp.igual(v_r.nombre, 'Arroz prueba 4D', 'nombre');
+    perform pg_temp.igual(v_r.unidad, 'lb', 'unidad');
+    perform pg_temp.igual(v_r.usado, 0.75::numeric, 'usado');
+    perform pg_temp.igual(v_r.costo, 22.5::numeric, 'costo');
+    perform pg_temp.igual(v_r.existencia, pg_temp.existencia('f502'), 'existencia');
+    perform pg_temp.igual(v_r.existencia, 9.25::numeric, 'existencia (9.25)');
+    insert into rec_resultado values ('T7 reporte de consumo', null);
+  exception when others then
+    reset role;
+    insert into rec_resultado values ('T7 reporte de consumo', sqlerrm);
+  end;
+end $$;
+
+-- T8. Una sola versión de cada función; la llamada vieja (6 argumentos con nombre) entra; y
+--     los permisos de las RPC.
+do $$
+declare o uuid;
+begin
+  begin
+    perform pg_temp.recetas();
+    perform pg_temp.igual((select count(*)::int from pg_proc where proname = 'restaurante_agregar_plato' and pronamespace = 'public'::regnamespace), 1, 'una agregar_plato');
+    perform pg_temp.igual((select count(*)::int from pg_proc where proname = 'restaurante_qr_aceptar' and pronamespace = 'public'::regnamespace), 1, 'una qr_aceptar');
+    o := pg_temp.pedido();
+    set local role authenticated;
+    perform restaurante_agregar_plato(p_order_id => o, p_product_id => '00000000-0000-0000-0000-00000000f501', p_quantity => 1,
+                                      p_option_ids => array['00000000-0000-0000-0000-00000000f5d1'::uuid], p_note => null, p_hold => false);
+    reset role;
+    perform pg_temp.igual((select count(*)::int from restaurant_order_items where order_id = o), 1, 'la llamada vieja entra');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public.restaurante_agregar_plato(uuid,uuid,numeric,uuid[],text,boolean,boolean)', 'execute'), true, 'agregar: authenticated');
+    perform pg_temp.igual(has_function_privilege('anon', 'public.restaurante_agregar_plato(uuid,uuid,numeric,uuid[],text,boolean,boolean)', 'execute'), false, 'agregar: anon');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public.restaurante_qr_aceptar(uuid,uuid,boolean)', 'execute'), true, 'qr_aceptar: authenticated');
+    perform pg_temp.igual(has_function_privilege('anon', 'public.restaurante_qr_aceptar(uuid,uuid,boolean)', 'execute'), false, 'qr_aceptar: anon');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public.restaurante_faltantes(uuid)', 'execute'), true, 'faltantes: authenticated');
+    perform pg_temp.igual(has_function_privilege('anon', 'public.restaurante_faltantes(uuid)', 'execute'), false, 'faltantes: anon');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public.reporte_consumo_ingredientes(uuid,timestamptz,timestamptz)', 'execute'), true, 'reporte: authenticated');
+    perform pg_temp.igual(has_function_privilege('anon', 'public.reporte_consumo_ingredientes(uuid,timestamptz,timestamptz)', 'execute'), false, 'reporte: anon');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public._receta_en_pedidos(uuid)', 'execute'), false, 'el helper no se llama desde fuera');
+    insert into rec_resultado values ('T8 firmas y permisos', null);
+  exception when others then
+    reset role;
+    insert into rec_resultado values ('T8 firmas y permisos', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from rec_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from rec_resultado) <> 18 then raise exception 'corrieron % casos de 18', (select count(*) from rec_resultado); end if;
+  if (select count(*) from rec_resultado) <> 26 then raise exception 'corrieron % casos de 26', (select count(*) from rec_resultado); end if;
 end $$;
