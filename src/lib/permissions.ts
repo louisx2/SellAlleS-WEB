@@ -122,6 +122,7 @@ export const REPORT_ITEMS: { slug: string; label: string }[] = [
   { slug: 'ventas-rapidas', label: 'Ventas Rápidas' },
   { slug: 'camareros', label: 'Camareros (ventas y comisión)' },
   { slug: 'cocina', label: 'Cocina (tiempos, más vendidos, mesas)' },
+  { slug: 'ingredientes', label: 'Consumo de ingredientes (restaurante)' },
   { slug: 'platos-anulados', label: 'Platos anulados (restaurante)' },
   { slug: 'propina-legal', label: 'Propina legal (10 %)' },
 ];

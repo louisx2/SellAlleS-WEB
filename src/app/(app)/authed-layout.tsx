@@ -380,7 +380,7 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
     if (slug === 'comisiones' && !isModuleEnabled('commissions')) return false;
     // El de servicios, solo con el módulo encendido.
     if (slug === 'taller' && !isModuleEnabled('services')) return false;
-    if ((slug === 'camareros' || slug === 'cocina' || slug === 'platos-anulados' || slug === 'propina-legal') && !isModuleEnabled('restaurant')) return false;
+    if ((slug === 'camareros' || slug === 'cocina' || slug === 'ingredientes' || slug === 'platos-anulados' || slug === 'propina-legal') && !isModuleEnabled('restaurant')) return false;
     if ((slug === 'vehiculos' || slug === 'cobranza' || slug === 'cuadres' || slug === 'recuperaciones') && !isModuleEnabled('motoprestamos')) return false;
     return isReportVisible(effectivePermissions, slug);
   });
