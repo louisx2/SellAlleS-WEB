@@ -24,6 +24,7 @@ import { useCanQuickSell } from '@/hooks/use-can-quick-sell';
 import { usePiezasOcultasEnPos } from '@/components/taller/use-piezas-ocultas';
 import { QuickSaleDialog } from './quick-sale-dialog';
 import { useAgregarAlCarrito } from './vender-igual-carrito';
+import { useRecetasDeSucursal } from '@/hooks/use-recetas';
 import {
   BarcodeScannerDialog,
   puedeEscanearConCamara,
@@ -53,7 +54,11 @@ export function ProductSearch() {
   );
   const { saleCompletionCount, activeCart } = useCart();
   // Como `addItem`, pero un plato con receta o un ingrediente pregunta si no alcanza.
-  const agregar = useAgregarAlCarrito();
+  // Un ingrediente no se esconde ni se frena por existencias: llega a `agregar`, que
+  // pregunta «¿Vender igual?». Los demás artículos, como siempre.
+  const recetas = useRecetasDeSucursal();
+  const { ingredientes } = recetas;
+  const agregar = useAgregarAlCarrito(recetas);
   const { toast } = useToast();
   const { appUser, setInventoryView } = useAuth();
   const inventoryView = appUser?.inventoryView ?? 'grid';
@@ -86,7 +91,7 @@ export function ProductSearch() {
     // ingrediente, el aviso es la pregunta que queda abierta.
     if (presentation) {
       const items = activeCart?.items ?? [];
-      if (maxAddable(producto, items, presentation.units) < 1) {
+      if (!ingredientes.has(producto.id) && maxAddable(producto, items, presentation.units) < 1) {
         const unidad = getUnit(producto.unit);
         const restante = roundQty(producto.stock - baseQtyInCart(producto.id, items));
         return {
@@ -101,19 +106,20 @@ export function ProductSearch() {
     // El código del producto mismo vende una unidad suelta: si no se vende suelto,
     // no entra nada (el mismo texto que da el carrito y la base).
     if (!isSoldLoose(producto)) return { ok: false, mensaje: `«${producto.name}» no se vende suelto.` };
-    if (producto.tracksStock && producto.stock <= 0) {
+    if (!ingredientes.has(producto.id) && producto.tracksStock && producto.stock <= 0) {
       return { ok: false, mensaje: `${producto.name} no tiene existencias` };
     }
     const pregunta = agregar(producto);
     if (pregunta) return { ok: false, mensaje: pregunta };
     return { ok: true, mensaje: `${producto.name} agregado` };
-  }, [buscarPorCodigo, agregar, activeCart]);
+  }, [buscarPorCodigo, agregar, activeCart, ingredientes]);
 
   const filteredProducts = useMemo(() => {
-    // Los productos sin inventario (platos, servicios) siempre están a la venta.
+    // Los productos sin inventario (platos, servicios) siempre están a la venta, y
+    // también un ingrediente sin existencias: al agregarlo se pregunta.
     // `isSellable` cubre además al que no se vende suelto: tiene que alcanzar para
     // la presentación más chica, no basta con que haya una unidad.
-    const productsInStock = allProducts.filter(isSellable);
+    const productsInStock = allProducts.filter((p) => ingredientes.has(p.id) || isSellable(p));
     const term = searchTerm.trim().toLowerCase();
     if (!term) {
       // When search is empty, show all products.
@@ -133,7 +139,7 @@ export function ProductSearch() {
     return productsInStock.filter(product =>
       product.name.toLowerCase().includes(term)
     );
-  }, [searchTerm, allProducts, searchMode, scannerMode]);
+  }, [searchTerm, allProducts, searchMode, scannerMode, ingredientes]);
 
   useEffect(() => {
     if (saleCompletionCount > prevSaleCompletionCount.current) {
@@ -352,7 +358,7 @@ export function ProductSearch() {
       </div>
 
       <div className="flex-grow overflow-y-auto">
-        <ProductGrid products={filteredProducts} view={inventoryView} agregar={agregar} />
+        <ProductGrid products={filteredProducts} view={inventoryView} agregar={agregar} ingredientes={ingredientes} />
       </div>
 
       {puedeVentaRapida && (

@@ -3,7 +3,7 @@
 import { useCallback } from 'react';
 import { useCart } from '@/context/cart-provider';
 import { useProducts } from '@/context/product-provider';
-import { useRecetasDeSucursal } from '@/hooks/use-recetas';
+import type { RecetasDeSucursal } from '@/hooks/use-recetas';
 import { VenderIgualDialog } from '@/components/restaurante/vender-igual-dialog';
 import { faltante, mensajeFaltante, usoDelCarrito, type Existencia } from '@/lib/recetas';
 import { isSoldLoose, lineBaseQty } from '@/lib/presentations';
@@ -15,11 +15,12 @@ export type Agregar = (product: Product, quantity?: number, presentation?: Produ
  *  ingrediente, se compara con lo que queda menos lo que ya usa el carrito: si no
  *  alcanza, el store pide «¿Vender igual?»; si alcanza, entra sin tope de existencias.
  *  Los demás artículos van por `addItem` como siempre (sin recetas, nada cambia).
- *  Devuelve el texto de la pregunta, o null si fue directo al carrito. */
-export function useAgregarAlCarrito(): Agregar {
+ *  Devuelve el texto de la pregunta, o null si fue directo al carrito. Las recetas
+ *  llegan de `useRecetasDeSucursal()` de quien lo usa: así el POS las carga una vez y
+ *  también sabe qué artículos son ingredientes (no se esconden ni se frenan). */
+export function useAgregarAlCarrito({ recetas, ingredientes }: RecetasDeSucursal): Agregar {
   const { addItem, pedirVenderIgual, activeCart } = useCart();
   const { products } = useProducts();
-  const { recetas, ingredientes } = useRecetasDeSucursal();
 
   return useCallback((product, quantity = 1, presentation) => {
     // Sin receta y sin ser ingrediente, o lo que `addItem` rechaza igual (no se vende
