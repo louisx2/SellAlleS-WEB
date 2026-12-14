@@ -97,6 +97,15 @@ Louis habla de resultados, no de cómo se construye; la elección del enfoque es
   Así nunca descuenta dos veces, y un ingrediente nunca tiene receta (no hay subrecetas).
 - Un plato sin receta sigue como hoy: no baja nada. Si solo sus opciones tienen receta,
   baja solo lo de las opciones.
+- **Un ingrediente también se puede vender solo** (el refresco que va en un combo y se
+  vende aparte). Desde que está en alguna receta, sigue la regla de los ingredientes
+  también cuando se vende solo: si no alcanza, se pregunta, y la venta no se cae. Al
+  compararlo cuenta lo que usan los pedidos abiertos, solo y dentro de recetas. Así una
+  venta con el combo y el refresco nunca falla por el orden de las líneas.
+- **Las recetas funcionan siempre**, esté el módulo Restaurante encendido o no: son datos
+  del artículo. La ficha del producto en Inventario muestra la receta y deja quitarla, para
+  que nunca quede una receta escondida descontando. Un artículo puede tener receta aunque
+  no esté en el menú de hoy.
 
 **Dónde se edita.**
 - En **Restaurante → Menú**: un botón «Receta» junto a «Opciones» en cada plato. En el
@@ -135,8 +144,8 @@ Louis habla de resultados, no de cómo se construye; la elección del enfoque es
 **Anular y devolver.**
 - **Anular la venta devuelve los ingredientes:** justo lo que guardó la copia, aunque la
   receta haya cambiado después.
-- **Devolver un plato** (4C) **no devuelve sus ingredientes:** ya se cocinó. Cuentan como
-  usados en el reporte. Los artículos que no son platos vuelven como hoy.
+- **Devolver un plato** (4C): **pendiente de Louis** (ver «Pregunta abierta»). Los
+  artículos que no son platos vuelven como hoy.
 - Anular un plato del pedido antes de cobrar no toca nada: todavía no se había descontado.
 
 **Costo.**
@@ -147,6 +156,10 @@ Louis habla de resultados, no de cómo se construye; la elección del enfoque es
   los costos de ese momento. Queda congelado en la venta, como hoy.
 - Plato sin receta propia pero con opciones con receta: su costo a mano más el de las
   opciones.
+- **Ganancias no cambia de regla:** resta el costo de lo devuelto, como hoy. Si los
+  ingredientes de un plato devuelto no vuelven, esa pérdida se ve en el reporte de consumo,
+  no en Ganancias. Meterla en Ganancias obliga a rehacer tres funciones vivas del dashboard
+  y de Ganancias; queda para más adelante si hace falta.
 
 **Reporte «Consumo de ingredientes»** (en Restaurante, junto al reporte de cocina).
 - Período y sucursal.
@@ -158,6 +171,17 @@ Louis habla de resultados, no de cómo se construye; la elección del enfoque es
 **Archivar o borrar un ingrediente.**
 - Un ingrediente archivado sigue en la receta y sigue bajando. El editor de recetas lo
   marca «archivado» para que lo cambien.
+
+## Pregunta abierta (para Louis)
+
+**¿Al devolver un plato vuelven sus ingredientes?** El caso que originó la 4C es «el
+cliente pagó al pedir y se acabó el chivo»: ese plato nunca se cocinó.
+- **A. Nunca vuelven.** Lo más simple, pero el chivo que no se usó queda como gastado y el
+  reporte avisa una pérdida que no hubo.
+- **B. Vuelven si el plato no estaba listo ni entregado** (según la cocina); si ya estaba
+  listo o entregado, no vuelven. Sin pedido (venta directa en el POS), no vuelven.
+- **C. Se pregunta** en el diálogo de devolver: «¿Vuelven los ingredientes?», ya marcado
+  según la regla B.
 
 ## Restricciones
 
