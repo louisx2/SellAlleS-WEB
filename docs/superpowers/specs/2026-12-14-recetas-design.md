@@ -28,6 +28,8 @@ elija el cliente (Res o Pollo), así que las opciones también llevan receta.
   vendido.
 - **Cuando un ingrediente no alcanza:** el sistema dice que se acabó y **pregunta si vender
   igual** (decisión de Louis).
+- **Devolver un plato que no se llegó a hacer** devuelve sus ingredientes (decisión de
+  Louis).
 - **Anular la venta** devuelve justo lo que se descontó.
 - **Costo del plato** sacado de la receta, para que Ganancias muestre la ganancia real.
 - **Reporte «Consumo de ingredientes»:** cuánto se gastó de cada uno en un período.
@@ -80,6 +82,8 @@ Louis habla de resultados, no de cómo se construye; la elección del enfoque es
 - **Hacer la 4D** (eligió las cuatro de la entrega 4 el 2026-12-07; «Dale» el 2026-12-14).
 - **Cuando falta un ingrediente** (2026-12-14): «Que diga que se acabó pero preguntar si
   vender igual».
+- **Al devolver un plato** (2026-12-14, opción B): sus ingredientes **vuelven si el plato
+  no estaba listo ni entregado** en la cocina. Si ya estaba listo o entregado, no vuelven.
 
 ### Llamadas mías (corregibles)
 
@@ -144,8 +148,15 @@ Louis habla de resultados, no de cómo se construye; la elección del enfoque es
 **Anular y devolver.**
 - **Anular la venta devuelve los ingredientes:** justo lo que guardó la copia, aunque la
   receta haya cambiado después.
-- **Devolver un plato** (4C): **pendiente de Louis** (ver «Pregunta abierta»). Los
-  artículos que no son platos vuelven como hoy.
+- **Devolver un plato** (4C), regla de Louis:
+  - **Vuelven** sus ingredientes si el plato del pedido no estaba listo ni entregado
+    (pendiente, retenido o en cocina). Es el caso «pagó al pedir y se acabó el chivo».
+  - **No vuelven** si ya estaba listo o entregado: se cocinó. Cuentan como usados en el
+    reporte.
+  - **Venta sin pedido** (directa en el POS): no vuelven.
+  - Vuelve la parte de lo devuelto (2 de 3 platos → dos tercios de lo descontado). La copia
+    lleva la cuenta de lo que volvió, y la última devolución deja la cuenta exacta.
+  - Los artículos que no son platos vuelven como hoy.
 - Anular un plato del pedido antes de cobrar no toca nada: todavía no se había descontado.
 
 **Costo.**
@@ -165,23 +176,11 @@ Louis habla de resultados, no de cómo se construye; la elección del enfoque es
 - Período y sucursal.
 - Por ingrediente: cuánto se usó (con su unidad), cuánto costó y cuánto queda. Lo que
   quedó en negativo, en rojo.
-- Sale de las copias de las ventas no anuladas. Las devoluciones de platos cuentan como
-  usado.
+- Sale de las copias de las ventas no anuladas, menos lo que volvió en devoluciones.
 
 **Archivar o borrar un ingrediente.**
 - Un ingrediente archivado sigue en la receta y sigue bajando. El editor de recetas lo
   marca «archivado» para que lo cambien.
-
-## Pregunta abierta (para Louis)
-
-**¿Al devolver un plato vuelven sus ingredientes?** El caso que originó la 4C es «el
-cliente pagó al pedir y se acabó el chivo»: ese plato nunca se cocinó.
-- **A. Nunca vuelven.** Lo más simple, pero el chivo que no se usó queda como gastado y el
-  reporte avisa una pérdida que no hubo.
-- **B. Vuelven si el plato no estaba listo ni entregado** (según la cocina); si ya estaba
-  listo o entregado, no vuelven. Sin pedido (venta directa en el POS), no vuelven.
-- **C. Se pregunta** en el diálogo de devolver: «¿Vuelven los ingredientes?», ya marcado
-  según la regla B.
 
 ## Restricciones
 
