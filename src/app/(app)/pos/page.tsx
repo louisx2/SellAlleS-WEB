@@ -3,7 +3,7 @@
 import { ProductSearch } from '@/components/pos/product-search';
 import { CartDisplay } from '@/components/pos/cart-display';
 import { VehiclePickerHost } from '@/components/motos/vehicle-picker-dialog';
-import { VenderIgualCarrito } from '@/components/pos/vender-igual-carrito';
+import { RecetasDelPos, VenderIgualCarrito } from '@/components/pos/vender-igual-carrito';
 import { CartProvider } from '@/context/cart-provider';
 import { Sheet, SheetContent, SheetTrigger, SheetClose } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
@@ -73,7 +73,10 @@ function PosPageContent() {
 export default function PosPage() {
     return (
       <CartProvider>
+        {/* Las recetas se cargan una vez para todo el POS (grilla, búsqueda y carrito). */}
+        <RecetasDelPos>
           <PosPageContent />
+        </RecetasDelPos>
       </CartProvider>
     )
 }

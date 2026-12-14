@@ -10,16 +10,11 @@ import {
   baseQtyInCart, buttonLabel, isSoldLoose, maxAddable, presentationLabel, presentationsOf,
 } from '@/lib/presentations';
 import { PlusCircle } from 'lucide-react';
-import type { Agregar } from './vender-igual-carrito';
+import { useAgregarAlCarrito, useRecetasDelPos } from './vender-igual-carrito';
 
 interface ProductGridProps {
   products: Product[];
   view: 'list' | 'grid';
-  // `useAgregarAlCarrito` de ProductSearch: una sola carga de recetas para los dos.
-  agregar: Agregar;
-  // Artículos que son ingredientes de alguna receta: sus botones no se apagan por
-  // existencias; `agregar` pregunta «¿Vender igual?» si no alcanza.
-  ingredientes: Set<string>;
 }
 
 // Un producto sin inventario (plato preparado, servicio) nunca se agota.
@@ -119,9 +114,13 @@ function AddButtons({
   );
 }
 
-export function ProductGrid({ products, view, agregar, ingredientes }: ProductGridProps) {
+export function ProductGrid({ products, view }: ProductGridProps) {
   const { activeCart } = useCart();
   const items = activeCart?.items ?? [];
+  // Como `addItem`, pero un plato con receta o un ingrediente pregunta si no alcanza.
+  const agregar = useAgregarAlCarrito();
+  // Un ingrediente de alguna receta no se apaga por existencias: `agregar` pregunta.
+  const { ingredientes } = useRecetasDelPos();
   // El botón se apaga sin existencias, salvo en un ingrediente (se pregunta al agregar).
   const sinBoton = (product: Product) => !ingredientes.has(product.id) && isSoldOut(product);
 

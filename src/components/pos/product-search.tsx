@@ -23,8 +23,7 @@ import { useAuth } from '@/context/auth-provider';
 import { useCanQuickSell } from '@/hooks/use-can-quick-sell';
 import { usePiezasOcultasEnPos } from '@/components/taller/use-piezas-ocultas';
 import { QuickSaleDialog } from './quick-sale-dialog';
-import { useAgregarAlCarrito } from './vender-igual-carrito';
-import { useRecetasDeSucursal } from '@/hooks/use-recetas';
+import { useAgregarAlCarrito, useRecetasDelPos } from './vender-igual-carrito';
 import {
   BarcodeScannerDialog,
   puedeEscanearConCamara,
@@ -56,9 +55,8 @@ export function ProductSearch() {
   // Como `addItem`, pero un plato con receta o un ingrediente pregunta si no alcanza.
   // Un ingrediente no se esconde ni se frena por existencias: llega a `agregar`, que
   // pregunta «¿Vender igual?». Los demás artículos, como siempre.
-  const recetas = useRecetasDeSucursal();
-  const { ingredientes } = recetas;
-  const agregar = useAgregarAlCarrito(recetas);
+  const { ingredientes } = useRecetasDelPos();
+  const agregar = useAgregarAlCarrito();
   const { toast } = useToast();
   const { appUser, setInventoryView } = useAuth();
   const inventoryView = appUser?.inventoryView ?? 'grid';
@@ -358,7 +356,7 @@ export function ProductSearch() {
       </div>
 
       <div className="flex-grow overflow-y-auto">
-        <ProductGrid products={filteredProducts} view={inventoryView} agregar={agregar} ingredientes={ingredientes} />
+        <ProductGrid products={filteredProducts} view={inventoryView} />
       </div>
 
       {puedeVentaRapida && (

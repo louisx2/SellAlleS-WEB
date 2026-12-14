@@ -13,6 +13,7 @@ import { formatQty, getUnit, parseQtyInput, qtyInputRegex, unitAllowsDecimals } 
 import { useToast } from '@/hooks/use-toast';
 import { Separator } from '../ui/separator';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { useCambiarCantidad } from './vender-igual-carrito';
 
 
 interface PriceEditorProps {
@@ -22,7 +23,9 @@ interface PriceEditorProps {
 const quickDiscountPercentages = [5, 10, 15, 25];
 
 export function PriceEditor({ cartItem }: PriceEditorProps) {
-  const { setCustomPrice, removeItem, updateQuantity, activeCart } = useCart();
+  const { setCustomPrice, removeItem, activeCart } = useCart();
+  // Un plato con receta o un ingrediente pregunta «¿Vender igual?» si se sube y no alcanza.
+  const cambiarCantidad = useCambiarCantidad();
   const { toast } = useToast();
   const [newPrice, setNewPrice] = useState<string | number>('');
   const [newQuantity, setNewQuantity] = useState<string | number>('');
@@ -95,8 +98,8 @@ export function PriceEditor({ cartItem }: PriceEditorProps) {
       return;
     }
 
-    // Update quantity
-    updateQuantity(cartItem.cartItemId, quantityValue);
+    // Update quantity (si hay que preguntar, el aumento se aplica al contestar)
+    cambiarCantidad(cartItem.cartItemId, quantityValue);
 
     // Update price
     const priceToSet = priceValue === cartItem.product.price ? undefined : priceValue;

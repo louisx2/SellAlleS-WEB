@@ -42,13 +42,16 @@ interface CartState {
   venderIgualPara: VenderIgualPara | null;
 }
 
-/** Lo que se quiso agregar y no alcanza, con el texto de la pregunta. */
-export type VenderIgualPara = {
-  product: Product;
-  quantity: number;
-  presentation?: ProductPresentation;
-  mensaje: string;
-};
+/** Lo que no alcanza, con el texto de la pregunta: un artículo que se quiso agregar,
+ *  o el aumento de cantidad de una línea (se suma a lo que tenga al contestar). */
+export type VenderIgualPara =
+  | { product: Product; quantity: number; presentation?: ProductPresentation; mensaje: string }
+  | { cartItemId: string; aumento: number; mensaje: string };
+
+/** Ya comparado con las recetas (ver useAgregarAlCarrito / useCambiarCantidad):
+ *  `comparada` = alcanza o baja, sin tope de existencias; `sinTope` = el cajero dijo
+ *  «Vender igual»: sin tope y la línea queda marcada. */
+export type OpcionesDeTope = { sinTope?: boolean; comparada?: boolean };
 
 interface CartActions {
   // `quantity` es para quien agrega varias unidades de una vez (alta desde Venta
@@ -56,10 +59,9 @@ interface CartActions {
   // por paquete/caja: `quantity` cuenta presentaciones, no unidades base. Un producto
   // que no se vende suelto (`soldLoose === false`) se rechaza si llega sin presentación
   // (código escaneado o botón viejo): si no, el cobro fallaría recién al final.
-  // Con `sinTope` (plato con receta o ingrediente ya comparado, ver
-  // useAgregarAlCarrito) no hay tope de existencias y la línea lo recuerda.
+  // `opciones` (plato con receta o ingrediente ya comparado): ver OpcionesDeTope.
   addItem: (
-    product: Product, quantity?: number, presentation?: ProductPresentation, opciones?: { sinTope?: boolean },
+    product: Product, quantity?: number, presentation?: ProductPresentation, opciones?: OpcionesDeTope,
   ) => void;
   addQuickItem: (input: QuickItemInput) => void;
   // Una moto con su chasis: línea propia, cantidad 1, precio de la unidad si tiene.
@@ -68,7 +70,7 @@ interface CartActions {
   pedirVenderIgual: (x: VenderIgualPara) => void;
   cerrarVenderIgual: () => void;
   removeItem: (cartItemId: string) => void;
-  updateQuantity: (cartItemId: string, quantity: number) => void;
+  updateQuantity: (cartItemId: string, quantity: number, opciones?: OpcionesDeTope) => void;
   setCustomPrice: (cartItemId: string, price: number | undefined) => void;
   clearCart: () => void;
   completeSale: () => void;
@@ -160,6 +162,7 @@ const cartStore = create<CartStore>()(
         // termina en el selector de chasis.
         if (product.isVehicle) return { vehiclePickFor: product };
         const sinTope = opciones?.sinTope === true;
+        const sinLimite = sinTope || opciones?.comparada === true;
         const newCarts = state.carts.map(cart => {
           if (cart.id === state.activeCartId) {
             if (!presentation && !isSoldLoose(product)) {
@@ -173,9 +176,9 @@ const cartStore = create<CartStore>()(
             const units = presentation?.units ?? 1;
             // Los productos sin inventario (platos preparados, servicios) se venden
             // siempre (Infinity). Suelto: lo que queda exacto, fracciones incluidas.
-            // Con presentación: presentaciones enteras que todavía caben. Sin tope,
-            // los ingredientes ya se compararon antes de llegar aquí.
-            const room = sinTope ? Infinity : maxAddable(product, cart.items, units);
+            // Con presentación: presentaciones enteras que todavía caben. Un plato con
+            // receta o un ingrediente ya se comparó con las recetas antes de llegar aquí.
+            const room = sinLimite ? Infinity : maxAddable(product, cart.items, units);
             if (room <= 0) {
               if (presentation) {
                 const restante = roundQty(product.stock - baseQtyInCart(product.id, cart.items));
@@ -287,7 +290,7 @@ const cartStore = create<CartStore>()(
 
       // Normaliza aquí, no en la UI: así cualquier origen de la cantidad (input
       // del carrito, botones ±, editor de precio) queda cubierto por igual.
-      updateQuantity: (cartItemId, quantity) => set(state => {
+      updateQuantity: (cartItemId, quantity, opciones) => set(state => {
         const carts = state.carts.map(cart => {
           if (cart.id === state.activeCartId) {
             const itemToUpdate = cart.items.find(item => item.cartItemId === cartItemId);
@@ -321,8 +324,9 @@ const cartStore = create<CartStore>()(
               + lineBaseQty({ quantity: qty, presentation: itemToUpdate.presentation });
             // roundQty sobre la SUMA: sin él, 1.7 + 0.3 da 2.0000000000000004 y
             // dispararía un falso "stock insuficiente" contra un stock de 2.
-            // Una línea sin tope (plato con receta, ingrediente, plato de un pedido) no se frena.
-            if (!itemToUpdate.sinTope && itemToUpdate.product.tracksStock
+            // Ya comparada con las recetas, o aceptada con «Vender igual»: no se frena.
+            const sinLimite = opciones?.sinTope || opciones?.comparada || itemToUpdate.sinTope;
+            if (!sinLimite && itemToUpdate.product.tracksStock
                 && roundQty(baseQtyAfter) > itemToUpdate.product.stock) {
               set({ toast: `Solo hay ${formatQuantity(itemToUpdate.product.stock, itemToUpdate.product.unit)} de ${itemToUpdate.product.name}.` });
               setTimeout(() => set({ toast: null }), 3000);
@@ -331,7 +335,9 @@ const cartStore = create<CartStore>()(
             return {
               ...cart,
               items: cart.items.map(item =>
-                item.cartItemId === cartItemId ? { ...item, quantity: qty } : item
+                item.cartItemId === cartItemId
+                  ? { ...item, quantity: qty, ...(opciones?.sinTope ? { sinTope: true } : {}) }
+                  : item
               ),
             };
           }

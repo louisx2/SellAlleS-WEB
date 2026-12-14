@@ -85,3 +85,61 @@ export function faltantesDelMenu(
   }
   return { platos, opciones };
 }
+
+// ---------- El carrito del POS ----------
+
+/** Lo que el POS sabe de las recetas de la sucursal: las de plato (por producto), todos
+ *  los ingredientes (también los de las opciones) y la existencia de cada artículo que
+ *  maneja existencias (undefined si no). */
+export type RecetasDelCarrito = {
+  recetas: Map<string, LineaReceta[]>;
+  ingredientes: Set<string>;
+  existencia: (id: string) => Existencia | undefined;
+};
+
+/** Qué hacer al poner un artículo en el carrito o cambiarle la cantidad:
+ *  - `normal`: no es plato con receta ni ingrediente; el camino de siempre, con su tope;
+ *  - `libre`: alcanza (o baja): sin el tope de existencias del POS;
+ *  - `preguntar`: no alcanza; «¿Vender igual?» con este mensaje. */
+export type DecisionDelCarrito =
+  | { accion: 'normal' }
+  | { accion: 'libre' }
+  | { accion: 'preguntar'; mensaje: string };
+
+/** Una línea del carrito en unidades base (sin piezas de un caso ni motos). */
+export type LineaEnUso = { productId: string; cantidadBase: number };
+
+/** ¿Es un plato con receta o un ingrediente? Lo decide la receta, no la línea. */
+export function vaPorRecetas(productId: string, r: Pick<RecetasDelCarrito, 'recetas' | 'ingredientes'>): boolean {
+  return r.recetas.has(productId) || r.ingredientes.has(productId);
+}
+
+function comparar(productId: string, cantidadBase: number, carrito: LineaEnUso[], r: RecetasDelCarrito): DecisionDelCarrito {
+  const necesita = usoDelCarrito([{ productId, cantidadBase }], r.recetas, r.ingredientes);
+  const existencias = new Map<string, Existencia>();
+  for (const id of necesita.keys()) {
+    const ex = r.existencia(id);
+    if (ex) existencias.set(id, ex);
+  }
+  const f = faltante(necesita, existencias, usoDelCarrito(carrito, r.recetas, r.ingredientes));
+  return f ? { accion: 'preguntar', mensaje: mensajeFaltante(f) } : { accion: 'libre' };
+}
+
+/** Poner `cantidadBase` de un artículo en un carrito que ya tiene `carrito`. */
+export function decidirAlAgregar(
+  productId: string, cantidadBase: number, carrito: LineaEnUso[], r: RecetasDelCarrito,
+): DecisionDelCarrito {
+  if (!vaPorRecetas(productId, r)) return { accion: 'normal' };
+  return comparar(productId, cantidadBase, carrito, r);
+}
+
+/** Cambiar una línea (que está en `carrito`) a `cantidadBaseNueva`. Bajar nunca pregunta;
+ *  una línea ya aceptada con «Vender igual» (`sinTope`) tampoco; subir compara el aumento. */
+export function decidirAlCambiar(
+  linea: LineaEnUso & { sinTope?: boolean }, cantidadBaseNueva: number, carrito: LineaEnUso[], r: RecetasDelCarrito,
+): DecisionDelCarrito {
+  if (!vaPorRecetas(linea.productId, r)) return { accion: 'normal' };
+  const aumento = r3(cantidadBaseNueva - linea.cantidadBase);
+  if (linea.sinTope || !(aumento > 0)) return { accion: 'libre' };
+  return comparar(linea.productId, aumento, carrito, r);
+}

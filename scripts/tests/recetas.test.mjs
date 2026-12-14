@@ -9,6 +9,8 @@ import {
   mensajeFaltante,
   costoDeReceta,
   faltantesDelMenu,
+  decidirAlAgregar,
+  decidirAlCambiar,
 } from '../../src/lib/recetas.ts';
 
 test('mensajeFaltante usa el texto exacto', () => {
@@ -76,4 +78,86 @@ test('faltantesDelMenu separa platos y opciones', () => {
   assert.equal(r.opciones.get('o1'), 'Pollo');
   assert.equal(r.platos.size, 1);
   assert.equal(r.opciones.size, 1);
+});
+
+// ---------- El carrito del POS: plato con receta o ingrediente (regla R10) ----------
+
+const ex = (nombre, stock, unidad = 'und') => ({ nombre, unidad, stock });
+// Lo que el POS sabe de la sucursal: recetas de plato, ingredientes y existencias.
+const pos = (recetas, ingredientes, existencias) => ({
+  recetas: new Map(recetas),
+  ingredientes: new Set(ingredientes),
+  existencia: (id) => existencias.get(id),
+});
+const combo = (stockRefresco) =>
+  pos([['combo', [{ ingredienteId: 'ref', cantidad: 1 }]]], ['ref'], new Map([['ref', ex('Refresco', stockRefresco)]]));
+const plato = (stockArroz) =>
+  pos([['plato', [{ ingredienteId: 'arroz', cantidad: 0.75 }]]], ['arroz'], new Map([['arroz', ex('Arroz', stockArroz, 'lb')]]));
+const NORMAL = { accion: 'normal' };
+const LIBRE = { accion: 'libre' };
+const preguntar = (mensaje) => ({ accion: 'preguntar', mensaje });
+
+test('carrito: sin recetas en la sucursal, el camino de siempre', () => {
+  const sin = pos([], [], new Map([['x', ex('X', 0)]]));
+  assert.deepEqual(decidirAlAgregar('x', 5, [{ productId: 'x', cantidadBase: 100 }], sin), NORMAL);
+  assert.deepEqual(decidirAlCambiar({ productId: 'x', cantidadBase: 1 }, 50, [{ productId: 'x', cantidadBase: 1 }], sin), NORMAL);
+  // Con recetas en la sucursal, un artículo que no es plato con receta ni ingrediente tampoco cambia.
+  const r = plato(0.5);
+  assert.deepEqual(decidirAlAgregar('otro', 1, [], r), NORMAL);
+  assert.deepEqual(decidirAlCambiar({ productId: 'otro', cantidadBase: 1 }, 9, [{ productId: 'otro', cantidadBase: 1 }], r), NORMAL);
+});
+
+test('carrito: plato con receta al que no le alcanza pregunta con el texto exacto', () => {
+  assert.deepEqual(decidirAlAgregar('plato', 1, [], plato(0.5)),
+    preguntar('Se acabó «Arroz»: quedan 0.5 lb y se necesitan 0.75 lb.'));
+  // Si alcanza, entra sin el tope de existencias del POS.
+  assert.deepEqual(decidirAlAgregar('plato', 1, [], plato(0.75)), LIBRE);
+  // Lo que ya usa el carrito cuenta: 2 platos (1.5 lb) y queda 2 lb.
+  assert.deepEqual(decidirAlAgregar('plato', 1, [{ productId: 'plato', cantidadBase: 2 }], plato(2)),
+    preguntar('Se acabó «Arroz»: quedan 0.5 lb y se necesitan 0.75 lb.'));
+});
+
+test('carrito: un ingrediente vendido solo sin existencias pregunta', () => {
+  assert.deepEqual(decidirAlAgregar('ref', 1, [], combo(0)),
+    preguntar('Se acabó «Refresco»: quedan 0 und y se necesitan 1 und.'));
+  // Un paquete de 12 cuando quedan 5.
+  assert.deepEqual(decidirAlAgregar('ref', 12, [], combo(5)),
+    preguntar('Se acabó «Refresco»: quedan 5 und y se necesitan 12 und.'));
+  assert.deepEqual(decidirAlAgregar('ref', 1, [], combo(1)), LIBRE);
+});
+
+test('carrito: combo y refresco con 1 refresco, el segundo pregunta en cualquier orden', () => {
+  const r = combo(1);
+  const msg = preguntar('Se acabó «Refresco»: quedan 0 und y se necesitan 1 und.');
+  assert.deepEqual(decidirAlAgregar('combo', 1, [], r), LIBRE);
+  assert.deepEqual(decidirAlAgregar('ref', 1, [{ productId: 'combo', cantidadBase: 1 }], r), msg);
+  assert.deepEqual(decidirAlAgregar('ref', 1, [], r), LIBRE);
+  assert.deepEqual(decidirAlAgregar('combo', 1, [{ productId: 'ref', cantidadBase: 1 }], r), msg);
+});
+
+test('carrito: subir la cantidad sin que alcance pregunta por el aumento', () => {
+  const linea = { productId: 'ref', cantidadBase: 10 };
+  assert.deepEqual(decidirAlCambiar(linea, 15, [linea], combo(10)),
+    preguntar('Se acabó «Refresco»: quedan 0 und y se necesitan 5 und.'));
+  const platos = { productId: 'plato', cantidadBase: 2 };
+  assert.deepEqual(decidirAlCambiar(platos, 3, [platos], plato(2)),
+    preguntar('Se acabó «Arroz»: quedan 0.5 lb y se necesitan 0.75 lb.'));
+  // Si alcanza, se aplica sin el tope del POS.
+  const cinco = { productId: 'ref', cantidadBase: 5 };
+  assert.deepEqual(decidirAlCambiar(cinco, 10, [cinco], combo(10)), LIBRE);
+});
+
+test('carrito: bajar la cantidad nunca pregunta', () => {
+  const linea = { productId: 'ref', cantidadBase: 15 };
+  assert.deepEqual(decidirAlCambiar(linea, 12, [linea], combo(10)), LIBRE);
+  assert.deepEqual(decidirAlCambiar(linea, 15, [linea], combo(10)), LIBRE);
+  const platos = { productId: 'plato', cantidadBase: 3 };
+  assert.deepEqual(decidirAlCambiar(platos, 1, [platos], plato(0)), LIBRE);
+});
+
+test('carrito: una línea ya aceptada con «Vender igual» no vuelve a preguntar', () => {
+  const linea = { productId: 'ref', cantidadBase: 2, sinTope: true };
+  assert.deepEqual(decidirAlCambiar(linea, 5, [linea], combo(1)), LIBRE);
+  const platos = { productId: 'plato', cantidadBase: 1, sinTope: true };
+  assert.deepEqual(decidirAlCambiar(platos, 4, [platos], plato(0)), LIBRE);
 });

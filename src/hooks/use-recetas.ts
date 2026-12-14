@@ -55,8 +55,9 @@ const SIN_RECETAS: RecetasDeSucursal = { recetas: new Map(), ingredientes: new S
 
 /** Para el POS: las recetas de plato de la empresa (por producto) y todos los
  *  ingredientes, también los de las opciones. Una consulta al montar, sin embed hacia
- *  products (no hace falta la FK). Si falla, queda vacío y el POS sigue como sin
- *  recetas: la venta nunca se cae por ingredientes, solo no se pregunta. */
+ *  products (no hace falta la FK), filtrada por la empresa (un super admin ve todas por
+ *  RLS). Si falla, queda vacío y el POS sigue como sin recetas: la venta nunca se cae
+ *  por ingredientes, solo no se pregunta. */
 export function useRecetasDeSucursal(): RecetasDeSucursal {
   const { appUser } = useAuth();
   const companyId = appUser?.companyId;
@@ -68,7 +69,8 @@ export function useRecetasDeSucursal(): RecetasDeSucursal {
     let cancelado = false;
     // Por páginas: PostgREST corta en 1,000 filas sin avisar.
     fetchAllRows<{ product_id: string | null; ingredient_id: string; quantity: number | string }>((desde, hasta) =>
-      supabase.from('recipe_items').select('product_id, ingredient_id, quantity').order('id').range(desde, hasta))
+      supabase.from('recipe_items').select('product_id, ingredient_id, quantity')
+        .eq('company_id', companyId).order('id').range(desde, hasta))
       .then((filas) => {
         if (cancelado || filas.length === 0) return;
         const recetas = new Map<string, LineaReceta[]>();
