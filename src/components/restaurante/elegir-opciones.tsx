@@ -21,9 +21,11 @@ type Props = {
   cantidadMaxima?: number;
   /** Tope de caracteres de la nota (undefined = sin tope: las pantallas del personal). */
   notaMaxima?: number;
+  /** Opción → ingrediente que falta: sale «falta X» en ámbar, pero se puede elegir. */
+  faltantes?: Map<string, string>;
 };
 
-export function ElegirOpciones({ groups, hoy, basePrice, onConfirm, permitirRetener = true, cantidadMaxima, notaMaxima }: Props) {
+export function ElegirOpciones({ groups, hoy, basePrice, onConfirm, permitirRetener = true, cantidadMaxima, notaMaxima, faltantes }: Props) {
   const [ids, setIds] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const [quantity, setQuantity] = useState(1);
@@ -80,6 +82,7 @@ export function ElegirOpciones({ groups, hoy, basePrice, onConfirm, permitirRete
                     />
                     <span className={`flex-1 ${agotada ? 'line-through' : ''}`}>{o.name}</span>
                     {agotada && <span className="text-xs text-muted-foreground">No hay hoy</span>}
+                    {!agotada && faltantes?.has(o.id) && <span className="text-xs font-medium text-amber-700">falta {faltantes.get(o.id)}</span>}
                     {o.priceDelta > 0 && <span className="text-xs text-muted-foreground">+{formatCurrency(o.priceDelta)}</span>}
                   </label>
                 );

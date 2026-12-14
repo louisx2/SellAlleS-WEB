@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { VenderIgualDialog } from '@/components/restaurante/vender-igual-dialog';
 import { SELECT_CLASS } from '@/components/restaurante/nuevo-pedido-dialog';
 import { useSonido } from '@/hooks/use-sonido';
 import { useToast } from '@/hooks/use-toast';
@@ -46,6 +47,8 @@ export function SolicitudesQr({
   // Aceptar que abre la cuenta: en la misma fila se elige quién atiende la mesa (sin diálogo encima).
   const [eligiendo, setEligiendo] = useState<string | null>(null);
   const [camarero, setCamarero] = useState(SIN_CAMARERO);
+  // Un ingrediente no alcanza: se pregunta «¿Vender igual?» y se repite con el mismo camarero.
+  const [vender, setVender] = useState<{ id: string; staffId: string | null; mensaje: string } | null>(null);
 
   // Suena solo por solicitudes que no estaban en la carga anterior de esta sucursal:
   // la primera carga de cada sucursal solo toma la foto de partida.
@@ -68,13 +71,18 @@ export function SolicitudesQr({
 
   if (solicitudes.length === 0) return null;
 
-  const correr = async (id: string, accion: () => Promise<RpcResult<unknown>>, fallo: string): Promise<boolean> => {
+  const correr = async (
+    id: string, accion: () => Promise<RpcResult<unknown>>, fallo: string, alPreguntar?: (mensaje: string) => void,
+  ): Promise<boolean> => {
     if (enCurso.has(id)) return false;
     setEnCurso((e) => new Set(e).add(id));
     let ok = false;
     try {
       const r = await accion();
-      if (!r.ok) toast({ title: fallo, description: r.error, variant: 'destructive' });
+      if (!r.ok) {
+        if (r.preguntar && alPreguntar) alPreguntar(r.error);
+        else toast({ title: fallo, description: r.error, variant: 'destructive' });
+      }
       ok = r.ok;
     } finally {
       await reload();
@@ -101,12 +109,23 @@ export function SolicitudesQr({
       return;
     }
     const staffId = eligiendo === s.id ? elegido || null : null;
-    const ok = await correr(s.id, () => aceptarSolicitudQr(s.id, staffId), 'No se pudo aceptar');
+    const ok = await correr(s.id, () => aceptarSolicitudQr(s.id, staffId), 'No se pudo aceptar',
+      (mensaje) => setVender({ id: s.id, staffId, mensaje }));
     // Si falla, la pregunta queda abierta (como el motivo al rechazar).
     if (ok) setEligiendo((e) => (e === s.id ? null : e));
   };
 
+  const venderIgual = async () => {
+    const v = vender;
+    setVender(null);
+    if (!v) return;
+    const ok = await correr(v.id, () => aceptarSolicitudQr(v.id, v.staffId, true), 'No se pudo aceptar');
+    if (ok) setEligiendo((e) => (e === v.id ? null : e));
+  };
+
   return (
+    <>
+    <VenderIgualDialog mensaje={vender?.mensaje ?? null} onCancel={() => setVender(null)} onVender={() => void venderIgual()} />
     <Card className="border-amber-400">
       <CardContent className="space-y-2 p-3 sm:p-4">
         <div className="flex items-center gap-2">
@@ -216,5 +235,6 @@ export function SolicitudesQr({
         </ul>
       </CardContent>
     </Card>
+    </>
   );
 }

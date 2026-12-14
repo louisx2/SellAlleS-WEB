@@ -14,7 +14,7 @@ import { useAuth } from '@/context/auth-provider';
 import { useProducts } from '@/context/product-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
-import { useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
+import { useFaltantes, useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
 import { supabase } from '@/lib/supabase/client';
 import { marcarAgotado } from '@/lib/restaurante-api';
 import { fechaDeNegocio } from '@/lib/restaurante';
@@ -31,6 +31,7 @@ export default function RestauranteMenuPage() {
   const canConfig = usePermission('restaurant-config', 'edit');
   const { items, loading, reload } = useMenuDeHoy(branchId);
   const config = useRestauranteConfig(branchId);
+  const falta = useFaltantes(branchId);
   const { products } = useProducts();
   const [categorias, setCategorias] = useState<Map<string, string>>(new Map());
   const [editando, setEditando] = useState<string | null>(null);
@@ -140,6 +141,9 @@ export default function RestauranteMenuPage() {
                             {agotado && ' · Agotado hasta mañana'}
                             {p.groups.length > 0 && ` · ${p.groups.length} ${p.groups.length === 1 ? 'grupo' : 'grupos'} de opciones`}
                           </div>
+                          {falta.platos.has(p.product.id) && (
+                            <div className="mt-0.5 text-xs font-medium text-amber-700">Falta {falta.platos.get(p.product.id)}</div>
+                          )}
                           {p.product.tracksStock && (
                             <div className={`mt-1 text-xs ${p.product.stock > 0 ? 'text-amber-700' : 'font-medium text-red-700'}`}>
                               Lleva inventario: {p.product.stock} en existencia.
