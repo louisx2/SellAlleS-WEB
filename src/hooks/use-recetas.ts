@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
+import { fetchAllRows } from '@/lib/supabase/paginate';
+import { useAuth } from '@/context/auth-provider';
 import type { LineaReceta } from '@/lib/recetas';
 
 export type LineaDeReceta = LineaReceta & { nombre: string; unidad: string; costo: number; archivado: boolean };
@@ -45,4 +47,44 @@ export function useReceta(destino: DestinoReceta | null) {
   }, [productId, optionId, version]);
 
   return { lineas, loading, error, reload };
+}
+
+export type RecetasDeSucursal = { recetas: Map<string, LineaReceta[]>; ingredientes: Set<string> };
+
+const SIN_RECETAS: RecetasDeSucursal = { recetas: new Map(), ingredientes: new Set() };
+
+/** Para el POS: las recetas de plato de la empresa (por producto) y todos los
+ *  ingredientes, también los de las opciones. Una consulta al montar, sin embed hacia
+ *  products (no hace falta la FK). Si falla, queda vacío y el POS sigue como sin
+ *  recetas: la venta nunca se cae por ingredientes, solo no se pregunta. */
+export function useRecetasDeSucursal(): RecetasDeSucursal {
+  const { appUser } = useAuth();
+  const companyId = appUser?.companyId;
+  const [estado, setEstado] = useState<RecetasDeSucursal>(SIN_RECETAS);
+
+  useEffect(() => {
+    setEstado(SIN_RECETAS);
+    if (!companyId) return;
+    let cancelado = false;
+    // Por páginas: PostgREST corta en 1,000 filas sin avisar.
+    fetchAllRows<{ product_id: string | null; ingredient_id: string; quantity: number | string }>((desde, hasta) =>
+      supabase.from('recipe_items').select('product_id, ingredient_id, quantity').order('id').range(desde, hasta))
+      .then((filas) => {
+        if (cancelado || filas.length === 0) return;
+        const recetas = new Map<string, LineaReceta[]>();
+        const ingredientes = new Set<string>();
+        for (const f of filas) {
+          ingredientes.add(f.ingredient_id);
+          if (!f.product_id) continue; // línea de una opción: solo cuenta como ingrediente
+          const lineas = recetas.get(f.product_id) ?? [];
+          lineas.push({ ingredienteId: f.ingredient_id, cantidad: Number(f.quantity) });
+          recetas.set(f.product_id, lineas);
+        }
+        setEstado({ recetas, ingredientes });
+      })
+      .catch(() => { /* sin recetas: el POS sigue como hoy */ });
+    return () => { cancelado = true; };
+  }, [companyId]);
+
+  return estado;
 }

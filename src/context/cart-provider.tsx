@@ -38,7 +38,17 @@ interface CartState {
   toast: string | null;
   // Artículo-vehículo que se quiso agregar: el POS abre el selector de chasis.
   vehiclePickFor: Product | null;
+  // Plato o ingrediente al que le falta un ingrediente: el POS pregunta «¿Vender igual?».
+  venderIgualPara: VenderIgualPara | null;
 }
+
+/** Lo que se quiso agregar y no alcanza, con el texto de la pregunta. */
+export type VenderIgualPara = {
+  product: Product;
+  quantity: number;
+  presentation?: ProductPresentation;
+  mensaje: string;
+};
 
 interface CartActions {
   // `quantity` es para quien agrega varias unidades de una vez (alta desde Venta
@@ -46,11 +56,17 @@ interface CartActions {
   // por paquete/caja: `quantity` cuenta presentaciones, no unidades base. Un producto
   // que no se vende suelto (`soldLoose === false`) se rechaza si llega sin presentación
   // (código escaneado o botón viejo): si no, el cobro fallaría recién al final.
-  addItem: (product: Product, quantity?: number, presentation?: ProductPresentation) => void;
+  // Con `sinTope` (plato con receta o ingrediente ya comparado, ver
+  // useAgregarAlCarrito) no hay tope de existencias y la línea lo recuerda.
+  addItem: (
+    product: Product, quantity?: number, presentation?: ProductPresentation, opciones?: { sinTope?: boolean },
+  ) => void;
   addQuickItem: (input: QuickItemInput) => void;
   // Una moto con su chasis: línea propia, cantidad 1, precio de la unidad si tiene.
   addVehicleItem: (product: Product, vehicle: Vehicle) => void;
   closeVehiclePick: () => void;
+  pedirVenderIgual: (x: VenderIgualPara) => void;
+  cerrarVenderIgual: () => void;
   removeItem: (cartItemId: string) => void;
   updateQuantity: (cartItemId: string, quantity: number) => void;
   setCustomPrice: (cartItemId: string, price: number | undefined) => void;
@@ -127,6 +143,7 @@ const cartStore = create<CartStore>()(
       saleCompletionCount: 0,
       toast: null,
       vehiclePickFor: null,
+      venderIgualPara: null,
 
       // Initializer
       _init: () => {
@@ -138,10 +155,11 @@ const cartStore = create<CartStore>()(
       },
 
       // Actions
-      addItem: (product, quantity = 1, presentation) => set(state => {
+      addItem: (product, quantity = 1, presentation, opciones) => set(state => {
         // Un vehículo no entra suelto: cualquier vía (tarjeta, búsqueda, código)
         // termina en el selector de chasis.
         if (product.isVehicle) return { vehiclePickFor: product };
+        const sinTope = opciones?.sinTope === true;
         const newCarts = state.carts.map(cart => {
           if (cart.id === state.activeCartId) {
             if (!presentation && !isSoldLoose(product)) {
@@ -155,8 +173,9 @@ const cartStore = create<CartStore>()(
             const units = presentation?.units ?? 1;
             // Los productos sin inventario (platos preparados, servicios) se venden
             // siempre (Infinity). Suelto: lo que queda exacto, fracciones incluidas.
-            // Con presentación: presentaciones enteras que todavía caben.
-            const room = maxAddable(product, cart.items, units);
+            // Con presentación: presentaciones enteras que todavía caben. Sin tope,
+            // los ingredientes ya se compararon antes de llegar aquí.
+            const room = sinTope ? Infinity : maxAddable(product, cart.items, units);
             if (room <= 0) {
               if (presentation) {
                 const restante = roundQty(product.stock - baseQtyInCart(product.id, cart.items));
@@ -190,7 +209,9 @@ const cartStore = create<CartStore>()(
               return {
                 ...cart,
                 items: cart.items.map(item =>
-                  item.cartItemId === existingItem.cartItemId ? { ...item, quantity: roundQty(item.quantity + toAdd) } : item
+                  item.cartItemId === existingItem.cartItemId
+                    ? { ...item, quantity: roundQty(item.quantity + toAdd), ...(sinTope ? { sinTope: true } : {}) }
+                    : item
                 ),
               };
             }
@@ -201,6 +222,7 @@ const cartStore = create<CartStore>()(
                 product: lineProduct(product, presentation),
                 quantity: toAdd,
                 ...(presentation ? { presentation: toLinePresentation(presentation) } : {}),
+                ...(sinTope ? { sinTope: true } : {}),
             };
             return { ...cart, items: [...cart.items, newCartItem] };
           }
@@ -227,6 +249,9 @@ const cartStore = create<CartStore>()(
       })),
 
       closeVehiclePick: () => set({ vehiclePickFor: null }),
+
+      pedirVenderIgual: (x) => set({ venderIgualPara: x }),
+      cerrarVenderIgual: () => set({ venderIgualPara: null }),
 
       // Siempre línea nueva: `addItem` fusiona por `product.id`, y los artículos
       // rápidos comparten el id vacío, así que dos distintos se juntarían.
@@ -296,7 +321,8 @@ const cartStore = create<CartStore>()(
               + lineBaseQty({ quantity: qty, presentation: itemToUpdate.presentation });
             // roundQty sobre la SUMA: sin él, 1.7 + 0.3 da 2.0000000000000004 y
             // dispararía un falso "stock insuficiente" contra un stock de 2.
-            if (itemToUpdate.product.tracksStock
+            // Una línea sin tope (plato con receta, ingrediente, plato de un pedido) no se frena.
+            if (!itemToUpdate.sinTope && itemToUpdate.product.tracksStock
                 && roundQty(baseQtyAfter) > itemToUpdate.product.stock) {
               set({ toast: `Solo hay ${formatQuantity(itemToUpdate.product.stock, itemToUpdate.product.unit)} de ${itemToUpdate.product.name}.` });
               setTimeout(() => set({ toast: null }), 3000);
@@ -447,8 +473,8 @@ const cartStore = create<CartStore>()(
     }),
     {
       name: 'sellalles-cart-storage', // name of the item in the storage (must be unique)
-      // El selector de chasis abierto no sobrevive a una recarga.
-      partialize: (s) => ({ ...s, vehiclePickFor: null }),
+      // El selector de chasis y la pregunta «¿Vender igual?» no sobreviven a una recarga.
+      partialize: (s) => ({ ...s, vehiclePickFor: null, venderIgualPara: null }),
       storage: createJSONStorage(() => localStorage), // (optional) by default, 'localStorage' is used
       onRehydrateStorage: (state) => {
         // This is called when the storage is rehydrated
@@ -471,7 +497,7 @@ const cartStore = create<CartStore>()(
 // que el carrito de una empresa nunca se filtre a otra en el mismo navegador.
 export function resetCartStore(): void {
   const newCart = createNewCart();
-  cartStore.setState({ carts: [newCart], activeCartId: newCart.id, saleCompletionCount: 0, toast: null });
+  cartStore.setState({ carts: [newCart], activeCartId: newCart.id, saleCompletionCount: 0, toast: null, venderIgualPara: null });
 }
 
 // Carga una cotización como carrito activo. Función a nivel de módulo para

@@ -23,6 +23,7 @@ import { useAuth } from '@/context/auth-provider';
 import { useCanQuickSell } from '@/hooks/use-can-quick-sell';
 import { usePiezasOcultasEnPos } from '@/components/taller/use-piezas-ocultas';
 import { QuickSaleDialog } from './quick-sale-dialog';
+import { useAgregarAlCarrito } from './vender-igual-carrito';
 import {
   BarcodeScannerDialog,
   puedeEscanearConCamara,
@@ -50,7 +51,9 @@ export function ProductSearch() {
     () => (ubicacionOculta ? catalogo.filter((p) => p.locationId !== ubicacionOculta) : catalogo),
     [catalogo, ubicacionOculta],
   );
-  const { addItem, saleCompletionCount, activeCart } = useCart();
+  const { saleCompletionCount, activeCart } = useCart();
+  // Como `addItem`, pero un plato con receta o un ingrediente pregunta si no alcanza.
+  const agregar = useAgregarAlCarrito();
   const { toast } = useToast();
   const { appUser, setInventoryView } = useAuth();
   const inventoryView = appUser?.inventoryView ?? 'grid';
@@ -79,7 +82,8 @@ export function ProductSearch() {
     if ('ambiguous' in encontrado) return { ok: false, mensaje: duplicateCodeMessage(codigo) };
     const { product: producto, presentation } = encontrado;
     // `addItem` también frena por existencias, pero en silencio: con la cámara
-    // en la cara hace falta decir por qué no entró al carrito.
+    // en la cara hace falta decir por qué no entró al carrito. Si falta un
+    // ingrediente, el aviso es la pregunta que queda abierta.
     if (presentation) {
       const items = activeCart?.items ?? [];
       if (maxAddable(producto, items, presentation.units) < 1) {
@@ -90,7 +94,8 @@ export function ProductSearch() {
           mensaje: `No alcanza para 1 ${presentationLabel(presentation, unidad.short)} de ${producto.name} (quedan ${formatQuantity(restante, producto.unit)}).`,
         };
       }
-      addItem(producto, 1, presentation);
+      const pregunta = agregar(producto, 1, presentation);
+      if (pregunta) return { ok: false, mensaje: pregunta };
       return { ok: true, mensaje: `${producto.name} · ${presentationLabel(presentation, getUnit(producto.unit).short)} agregado` };
     }
     // El código del producto mismo vende una unidad suelta: si no se vende suelto,
@@ -99,9 +104,10 @@ export function ProductSearch() {
     if (producto.tracksStock && producto.stock <= 0) {
       return { ok: false, mensaje: `${producto.name} no tiene existencias` };
     }
-    addItem(producto);
+    const pregunta = agregar(producto);
+    if (pregunta) return { ok: false, mensaje: pregunta };
     return { ok: true, mensaje: `${producto.name} agregado` };
-  }, [buscarPorCodigo, addItem, activeCart]);
+  }, [buscarPorCodigo, agregar, activeCart]);
 
   const filteredProducts = useMemo(() => {
     // Los productos sin inventario (platos, servicios) siempre están a la venta.
@@ -155,16 +161,17 @@ export function ProductSearch() {
 
   // Lo tecleado (o escaneado con el lector de mano) ya es un código: con el de una
   // presentación entra esa presentación; el del producto mismo entra suelto (y
-  // `addItem` lo rechaza, con aviso, si no se vende suelto). Un código repetido en la
-  // sucursal no agrega nada. En los dos casos la caja queda limpia para el siguiente.
+  // `addItem`, al que llega por `agregar`, lo rechaza con aviso si no se vende suelto).
+  // Un código repetido en la sucursal no agrega nada. En los dos casos la caja queda
+  // limpia para el siguiente.
   const agregarPorCodigo = useCallback((codigo: string, encontrado: CodeMatch | AmbiguousCode) => {
     if ('ambiguous' in encontrado) {
       toast({ title: 'Código repetido', description: duplicateCodeMessage(codigo), variant: 'destructive' });
     } else {
-      addItem(encontrado.product, 1, encontrado.presentation);
+      agregar(encontrado.product, 1, encontrado.presentation);
     }
     setSearchTerm('');
-  }, [addItem, toast]);
+  }, [agregar, toast]);
 
   // La espera en curso de un código que es el comienzo de otro más largo: el temporizador,
   // lo tecleado y lo que encontró. Enter solo puede cerrar esta espera.
@@ -345,7 +352,7 @@ export function ProductSearch() {
       </div>
 
       <div className="flex-grow overflow-y-auto">
-        <ProductGrid products={filteredProducts} view={inventoryView} />
+        <ProductGrid products={filteredProducts} view={inventoryView} agregar={agregar} />
       </div>
 
       {puedeVentaRapida && (

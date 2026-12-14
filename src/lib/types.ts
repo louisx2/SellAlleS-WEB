@@ -357,6 +357,10 @@ export type CartItem = {
   // Cuánto de esta línea ya se devolvió (devolución parcial). Lo que queda es
   // quantity − returnedQuantity. Ausente = nada devuelto.
   returnedQuantity?: number;
+  // Sin tope de existencias en el carrito: un plato con receta o un ingrediente que
+  // ya se comparó (o se aceptó con «Vender igual»), o un plato de un pedido. Ni al
+  // cambiar la cantidad ni al cobrar lo frena el stock del POS. Ausente = con tope.
+  sinTope?: boolean;
 };
 
 export type Cart = {

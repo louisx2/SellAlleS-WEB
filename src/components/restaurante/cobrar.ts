@@ -115,6 +115,9 @@ export async function abrirCobroDelPedido(orderId: string, parte?: LineaDeParte[
       quantity: cantidades.get(plato.id)!,
       ...precioDelPedido(unitPrice, producto),
       restaurantItemId: plato.id,
+      // Ya se aceptó en el pedido (con «¿Vender igual?» si faltaba algo): el POS no lo
+      // vuelve a frenar. La base sigue cuidando los artículos que no son ingredientes.
+      sinTope: true,
     };
   });
 

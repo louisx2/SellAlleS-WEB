@@ -54,9 +54,11 @@ const priceSuffix = (item: CartItem) =>
 
 // Lo que se pide del producto en unidades base, sumando todas sus líneas (2 paquetes
 // + 7 sueltas) contra el stock, que también está en unidades base.
-// Una pieza de un caso del taller ya salió del inventario: no se compara.
+// Una pieza de un caso del taller ya salió del inventario: no se compara. Una línea
+// sin tope (plato con receta, ingrediente ya preguntado, plato de un pedido) tampoco.
 const exceedsStock = (item: CartItem, items: CartItem[]) =>
   !item.serviceItemId
+  && !item.sinTope
   && item.product.tracksStock && roundQty(baseQtyInCart(item.product.id, items)) > item.product.stock;
 
 function CartItemImage({ image, alt }: { image?: string | null, alt: string }) {

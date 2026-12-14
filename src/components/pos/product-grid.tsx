@@ -10,10 +10,13 @@ import {
   baseQtyInCart, buttonLabel, isSoldLoose, maxAddable, presentationLabel, presentationsOf,
 } from '@/lib/presentations';
 import { PlusCircle } from 'lucide-react';
+import type { Agregar } from './vender-igual-carrito';
 
 interface ProductGridProps {
   products: Product[];
   view: 'list' | 'grid';
+  // `useAgregarAlCarrito` de ProductSearch: una sola carga de recetas para los dos.
+  agregar: Agregar;
 }
 
 // Un producto sin inventario (plato preparado, servicio) nunca se agota.
@@ -111,13 +114,13 @@ function AddButtons({
   );
 }
 
-export function ProductGrid({ products, view }: ProductGridProps) {
-  const { addItem, activeCart } = useCart();
+export function ProductGrid({ products, view, agregar }: ProductGridProps) {
+  const { activeCart } = useCart();
   const items = activeCart?.items ?? [];
 
   const handleAddToCart = (product: Product, presentation?: ProductPresentation) => {
-    if (presentation) addItem(product, 1, presentation);
-    else addItem(product);
+    if (presentation) agregar(product, 1, presentation);
+    else agregar(product);
   };
 
   if (products.length === 0) {
