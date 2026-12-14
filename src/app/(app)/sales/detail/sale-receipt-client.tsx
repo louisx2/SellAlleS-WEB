@@ -448,8 +448,9 @@ export default function SaleReceiptClient() {
                 {d.ncf && <p className="font-mono text-xs">{d.ncf}</p>}
                 {d.items && d.items.length > 0 && (
                   <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
+                    {/* El nombre ya trae la cantidad («Producto × 2»): así va en la nota. */}
                     {d.items.map((it, i) => (
-                      <li key={i}>{it.devuelto} × {it.nombre}</li>
+                      <li key={i}>{it.nombre}</li>
                     ))}
                   </ul>
                 )}
