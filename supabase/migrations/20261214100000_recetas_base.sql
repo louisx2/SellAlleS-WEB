@@ -1,6 +1,10 @@
 -- 4D · Recetas: la receta de un plato (o de una opción del plato) y su costo.
 -- La receta solo se escribe por guardar_receta. No toca ninguna función viva.
 
+-- Crea FK hacia products y product_options y triggers en products: si una venta tiene
+-- products tomada, se espera 5 s como mucho y falla sin tocar nada.
+set local lock_timeout = '5s';
+
 -- 1. Tabla. Sin claves únicas compuestas: dos columnas con FK a products en una
 -- clave primaria o única harían que PostgREST la tome por tabla puente (embeds en 300).
 create table public.recipe_items (
@@ -17,6 +21,9 @@ create table public.recipe_items (
 create index recipe_items_product_idx on public.recipe_items(product_id);
 create index recipe_items_option_idx on public.recipe_items(option_id);
 create index recipe_items_ingredient_idx on public.recipe_items(ingredient_id);
+-- «¿La empresa tiene alguna receta?»: el candado de las ventas (Task 2), la salida
+-- temprana de restaurante_faltantes y la carga del POS.
+create index recipe_items_company_idx on public.recipe_items(company_id);
 
 comment on table public.recipe_items is
   'Líneas de la receta de un plato (product_id) o de una opción del plato (option_id): cada una es un ingrediente y su cantidad. Solo las escribe guardar_receta.';
@@ -77,6 +84,12 @@ begin
   if p_lineas is null or jsonb_typeof(p_lineas) <> 'array' then
     raise exception 'Artículo no encontrado.';
   end if;
+
+  -- El candado de las recetas de la empresa (el mismo que toman las ventas, anular y
+  -- devolver; ver la migración de la Task 2), antes de leer nada que se compruebe: dos
+  -- guardados a la vez van uno detrás de otro, así no puede quedar «P lleva X» y a la vez
+  -- «X tiene receta» por guardarlos al mismo tiempo.
+  perform pg_advisory_xact_lock(hashtextextended('recetas:' || v_plato.company_id::text, 0));
 
   -- Un guardado a la vez por plato.
   perform 1 from public.products where id = v_plato.id for update;

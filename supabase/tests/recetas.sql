@@ -10,13 +10,15 @@
 --
 -- R1–R7: la receta en la base (Task 1): guardar, validaciones, opciones, protección,
 -- costo al día, permisos y que no haya claves puente.
--- S1–S11: al vender bajan los ingredientes; anular y devolver los reponen (Task 2):
+-- S1–S15: al vender bajan los ingredientes; anular y devolver los reponen (Task 2):
 -- venta del POS, nunca se cae, ingrediente vendido solo, orden de las líneas, opciones y
 -- cuenta por partes, anular con la receta cambiada, devolver en cocina, listo o sin
--- pedido, opción con receta en un plato sin ella, sin recetas como hoy, y permisos.
--- T1–T8: el Restaurante pregunta si vender igual, marca lo que falta y reporta el consumo
+-- pedido, opción con receta en un plato sin ella, sin recetas como hoy, permisos, el
+-- candado de las recetas (S12, corre antes que todo), presentación de 2, devolver en tres
+-- partes y cuenta por partes devuelta en cocina.
+-- T1–T10: el Restaurante pregunta si vender igual, marca lo que falta y reporta el consumo
 -- (Task 3): agregar un plato, pedidos abiertos, ingrediente suelto, QR, faltantes, menú del
--- QR, reporte de consumo y firmas.
+-- QR, reporte de consumo, firmas, recetas de opciones en los pedidos abiertos y otra empresa.
 
 select set_config('request.jwt.claims', '{"sub":"92381752-13b2-4f43-8b09-612647754599","role":"authenticated"}', true);
 
@@ -96,6 +98,136 @@ language plpgsql as $$ begin perform guardar_receta(p_plato, p_opcion, p_lineas)
 create function pg_temp.lin(p_ing text, p_cant numeric) returns jsonb language sql as $$
   select jsonb_build_object('ingredient_id', '00000000-0000-0000-0000-00000000' || p_ing, 'quantity', p_cant)
 $$;
+
+-- Ventas de la Principal de la demo, en efectivo y sin pedir comprobante (las usan S12, que
+-- corre antes que todo, y S1–S15). Con el e-CF activo cada venta nace con su documento
+-- por_enviar y así no se anula ni se devuelve: sin_comprobante lo borra (como con_ncf de
+-- devoluciones.sql).
+create function pg_temp.existencia(p text) returns numeric language sql as $$
+  select stock from products where id = ('00000000-0000-0000-0000-00000000' || p)::uuid
+$$;
+
+-- Una línea del POS: el artículo …p, a su precio.
+create function pg_temp.art(p text, p_cant numeric) returns jsonb language sql as $$
+  select jsonb_build_array(jsonb_build_object('product_id', id, 'product_name', name, 'quantity', p_cant,
+                                              'price', price, 'itbis', false, 'unit', unit))
+    from products where id = ('00000000-0000-0000-0000-00000000' || p)::uuid
+$$;
+
+-- Una venta de la Principal con las líneas dadas (total = su suma, en efectivo); con
+-- p_order, el cobro de ese pedido.
+create function pg_temp.vender(p_items jsonb, p_order uuid default null) returns uuid
+language plpgsql as $$
+declare v_t numeric; v_id uuid;
+begin
+  select coalesce(sum((x ->> 'quantity')::numeric * coalesce((x ->> 'custom_price')::numeric, (x ->> 'price')::numeric)), 0)
+    into v_t from jsonb_array_elements(p_items) x;
+  select s.id into v_id from create_sale_with_items(
+    jsonb_build_object('branch_id', '00000000-0000-0000-0000-0000000000b1', 'subtotal', v_t, 'itbis_amount', 0, 'total', v_t,
+                       'itbis_included', false, 'payment_method', 'cash', 'payment_status', 'paid', 'amount_paid', v_t,
+                       'ncf_requested', false, 'restaurant_order_id', p_order),
+    p_items) s;
+  return v_id;
+end $$;
+
+create function pg_temp.sin_comprobante(p_sale uuid) returns void language plpgsql as $$
+begin
+  delete from ecf_documentos where sale_id = p_sale;
+  perform set_config('sellalles.reemitiendo_ecf', 'on', true);
+  update sales set ncf = null where id = p_sale;
+  perform set_config('sellalles.reemitiendo_ecf', '', true);
+end $$;
+
+-- Devolver sin dinero de vuelta; [{sale_item_id, quantity}] de la línea de la venta con …p.
+create function pg_temp.devolver(p_sale uuid, p_lineas jsonb) returns jsonb language sql as $$
+  select devolver_articulos(p_sale, p_lineas, 'none', 'Prueba recetas')
+$$;
+create function pg_temp.dev(p_sale uuid, p text, p_qty numeric) returns jsonb language sql as $$
+  select jsonb_build_array(jsonb_build_object('sale_item_id', si.id, 'quantity', p_qty))
+    from sale_items si
+   where si.sale_id = p_sale and si.product_id = ('00000000-0000-0000-0000-00000000' || p)::uuid
+$$;
+
+-- ¿Esta transacción tiene el candado de las recetas de la demo? pg_advisory_xact_lock con
+-- una llave bigint sale en pg_locks partida: classid = sus 32 bits altos, objid = los 32
+-- bajos, objsubid = 1.
+create function pg_temp.candado() returns boolean language sql as $$
+  select exists (
+    select 1 from pg_locks l
+     where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.granted and l.objsubid = 1
+       and l.database = (select d.oid from pg_database d where d.datname = current_database())
+       and ((l.classid::text::bigint << 32) | l.objid::text::bigint)
+           = hashtextextended('recetas:00000000-0000-0000-0000-0000000000aa', 0))
+$$;
+
+-- S12. El candado de las recetas de la empresa. Corre antes que todo: el candado dura hasta
+--      el final de la transacción, y desde R1 (guardar_receta lo toma) ya no se podría ver
+--      si un camino lo toma o no. Sin recetas en la empresa, vender no lo toma. Con una
+--      receta en la empresa lo toman vender un artículo normal (no solo un plato), anular,
+--      devolver y guardar_receta; cada uno en un bloque que se deshace al final, que suelta
+--      el candado (así cada uno se comprueba solo).
+do $$
+declare
+  s uuid;
+  v_venta boolean; v_anular boolean; v_devolver boolean; v_guardar boolean;
+begin
+  begin
+    perform pg_temp.reiniciar();
+    update products set stock = 5 where id = '00000000-0000-0000-0000-00000000f507';
+    perform pg_temp.igual(pg_temp.candado(), false, 'al empezar');
+    s := pg_temp.vender(pg_temp.art('f507', 1));
+    perform pg_temp.sin_comprobante(s);
+    perform pg_temp.igual(pg_temp.candado(), false, 'venta sin recetas en la empresa');
+
+    begin
+      insert into recipe_items (company_id, product_id, ingredient_id, quantity) values
+        ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-00000000f501', '00000000-0000-0000-0000-00000000f502', 1);
+      perform pg_temp.vender(pg_temp.art('f507', 1));
+      v_venta := pg_temp.candado();
+      raise exception 'deshacer';
+    exception when others then
+      if sqlerrm is distinct from 'deshacer' then raise; end if;
+    end;
+    perform pg_temp.igual(pg_temp.candado(), false, 'deshacer el bloque lo suelta');
+
+    begin
+      insert into recipe_items (company_id, product_id, ingredient_id, quantity) values
+        ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-00000000f501', '00000000-0000-0000-0000-00000000f502', 1);
+      perform annul_sale(s, 'Prueba recetas', 'none');
+      v_anular := pg_temp.candado();
+      raise exception 'deshacer';
+    exception when others then
+      if sqlerrm is distinct from 'deshacer' then raise; end if;
+    end;
+
+    begin
+      insert into recipe_items (company_id, product_id, ingredient_id, quantity) values
+        ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-00000000f501', '00000000-0000-0000-0000-00000000f502', 1);
+      perform pg_temp.devolver(s, pg_temp.dev(s, 'f507', 1));
+      v_devolver := pg_temp.candado();
+      raise exception 'deshacer';
+    exception when others then
+      if sqlerrm is distinct from 'deshacer' then raise; end if;
+    end;
+
+    begin
+      perform pg_temp.receta('00000000-0000-0000-0000-00000000f501', null, jsonb_build_array(pg_temp.lin('f502', 1)));
+      v_guardar := pg_temp.candado();
+      raise exception 'deshacer';
+    exception when others then
+      if sqlerrm is distinct from 'deshacer' then raise; end if;
+    end;
+
+    perform pg_temp.igual(v_venta, true, 'vender un artículo normal con recetas en la empresa');
+    perform pg_temp.igual(v_anular, true, 'anular');
+    perform pg_temp.igual(v_devolver, true, 'devolver');
+    perform pg_temp.igual(v_guardar, true, 'guardar_receta');
+    perform pg_temp.igual(pg_temp.candado(), false, 'al terminar');
+    insert into rec_resultado values ('S12 candado de las recetas', null);
+  exception when others then
+    insert into rec_resultado values ('S12 candado de las recetas', sqlerrm);
+  end;
+end $$;
 
 -- R1. Guardar la receta del plato.
 do $$
@@ -224,8 +356,9 @@ begin
     perform pg_temp.receta(v_p::uuid, null, jsonb_build_array(pg_temp.lin('f502', 1)));
     set local role authenticated;
     perform pg_temp.debe_fallar($q$insert into recipe_items (company_id, product_id, ingredient_id, quantity)
-      values ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-00000000f501', '00000000-0000-0000-0000-00000000f503', 1)$q$, '%');
-    perform pg_temp.debe_fallar($q$delete from recipe_items$q$, '%');
+      values ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-00000000f501', '00000000-0000-0000-0000-00000000f503', 1)$q$,
+      'permission denied for table recipe_items');
+    perform pg_temp.debe_fallar($q$delete from recipe_items$q$, 'permission denied for table recipe_items');
     reset role;
     perform pg_temp.igual(has_function_privilege('anon', 'public.guardar_receta(uuid,uuid,jsonb)', 'execute'), false, 'anon no ejecuta');
     perform pg_temp.igual(has_function_privilege('authenticated', 'public.guardar_receta(uuid,uuid,jsonb)', 'execute'), true, 'authenticated sí');
@@ -255,12 +388,10 @@ end $$;
 -- S1–S11: al vender bajan los ingredientes; anular y devolver los reponen (Task 2).
 -- =============================================================================
 
--- Ventas de la Principal de la demo, en efectivo y sin pedir comprobante. Con el e-CF
--- activo cada venta nace con su documento por_enviar y así no se anula ni se devuelve:
--- sin_comprobante lo borra (como con_ncf de devoluciones.sql). Los pedidos son de
--- mostrador (la Principal cobra al final; el 10 % es solo en mesa), por las RPC de
--- restaurante.sql. El Plato y el Plato B (sin receta propia, costo 80, con su opción
--- «Con pollo») entran al menú de la Principal.
+-- Las ventas son las de arriba (pg_temp.vender). Los pedidos son de mostrador (la
+-- Principal cobra al final; el 10 % es solo en mesa), por las RPC de restaurante.sql. El
+-- Plato y el Plato B (sin receta propia, costo 80, con su opción «Con pollo») entran al
+-- menú de la Principal.
 insert into products (id, company_id, branch_id, name, price, cost, stock, unit, tracks_stock) values
   ('00000000-0000-0000-0000-00000000f509', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 'Plato B prueba 4D', 200, 80, 0, 'und', false);
 insert into product_option_groups (id, company_id, product_id, name, min_select, max_select, position) values
@@ -281,41 +412,6 @@ begin
   perform pg_temp.receta('00000000-0000-0000-0000-00000000f506', null, jsonb_build_array(pg_temp.lin('f505', 1)));
 end $$;
 
-create function pg_temp.existencia(p text) returns numeric language sql as $$
-  select stock from products where id = ('00000000-0000-0000-0000-00000000' || p)::uuid
-$$;
-
--- Una línea del POS: el artículo …p, a su precio.
-create function pg_temp.art(p text, p_cant numeric) returns jsonb language sql as $$
-  select jsonb_build_array(jsonb_build_object('product_id', id, 'product_name', name, 'quantity', p_cant,
-                                              'price', price, 'itbis', false, 'unit', unit))
-    from products where id = ('00000000-0000-0000-0000-00000000' || p)::uuid
-$$;
-
--- Una venta de la Principal con las líneas dadas (total = su suma, en efectivo); con
--- p_order, el cobro de ese pedido.
-create function pg_temp.vender(p_items jsonb, p_order uuid default null) returns uuid
-language plpgsql as $$
-declare v_t numeric; v_id uuid;
-begin
-  select coalesce(sum((x ->> 'quantity')::numeric * coalesce((x ->> 'custom_price')::numeric, (x ->> 'price')::numeric)), 0)
-    into v_t from jsonb_array_elements(p_items) x;
-  select s.id into v_id from create_sale_with_items(
-    jsonb_build_object('branch_id', '00000000-0000-0000-0000-0000000000b1', 'subtotal', v_t, 'itbis_amount', 0, 'total', v_t,
-                       'itbis_included', false, 'payment_method', 'cash', 'payment_status', 'paid', 'amount_paid', v_t,
-                       'ncf_requested', false, 'restaurant_order_id', p_order),
-    p_items) s;
-  return v_id;
-end $$;
-
-create function pg_temp.sin_comprobante(p_sale uuid) returns void language plpgsql as $$
-begin
-  delete from ecf_documentos where sale_id = p_sale;
-  perform set_config('sellalles.reemitiendo_ecf', 'on', true);
-  update sales set ncf = null where id = p_sale;
-  perform set_config('sellalles.reemitiendo_ecf', '', true);
-end $$;
-
 -- Un pedido de mostrador de la Principal, y un plato (…p con su opción …o).
 create function pg_temp.pedido() returns uuid language sql as $$
   select (restaurante_abrir_pedido('00000000-0000-0000-0000-0000000000b1', 'counter', null, null, null, null)).id
@@ -334,16 +430,6 @@ create function pg_temp.linea_plato(p_item uuid, p_qty numeric) returns jsonb la
     from restaurant_order_items it
     join products p on p.id = it.product_id
    where it.id = p_item
-$$;
-
--- Devolver sin dinero de vuelta; [{sale_item_id, quantity}] de la línea de la venta con …p.
-create function pg_temp.devolver(p_sale uuid, p_lineas jsonb) returns jsonb language sql as $$
-  select devolver_articulos(p_sale, p_lineas, 'none', 'Prueba recetas')
-$$;
-create function pg_temp.dev(p_sale uuid, p text, p_qty numeric) returns jsonb language sql as $$
-  select jsonb_build_array(jsonb_build_object('sale_item_id', si.id, 'quantity', p_qty))
-    from sale_items si
-   where si.sale_id = p_sale and si.product_id = ('00000000-0000-0000-0000-00000000' || p)::uuid
 $$;
 
 create function pg_temp.costo(p_sale uuid, p text) returns numeric language sql as $$
@@ -640,6 +726,107 @@ begin
   end;
 end $$;
 
+-- (S12, el candado de las recetas, está arriba: corre antes que todo.)
+
+-- S13. El Plato vendido en una presentación de 2 (units_per 2): baja lo de 2 platos (Arroz
+--      1.5, Pollo 0.662) y la línea cuesta 2 × 62.22 = 124.44.
+do $$
+declare s uuid;
+begin
+  begin
+    perform pg_temp.recetas();
+    insert into product_presentations (id, company_id, branch_id, product_id, name, units, price) values
+      ('00000000-0000-0000-0000-00000000f5f1', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1',
+       '00000000-0000-0000-0000-00000000f501', 'Doble prueba 4D', 2, 480);
+    s := pg_temp.vender(jsonb_build_array(jsonb_build_object(
+           'product_id', '00000000-0000-0000-0000-00000000f501', 'product_name', 'Plato prueba 4D', 'quantity', 1,
+           'price', 480, 'itbis', false, 'unit', 'und',
+           'presentation_id', '00000000-0000-0000-0000-00000000f5f1', 'units_per', 2)));
+    perform pg_temp.igual((select units_per from sale_items where sale_id = s), 2::numeric, 'units_per de la línea');
+    perform pg_temp.igual(pg_temp.existencia('f502'), 8.5::numeric, 'Arroz');
+    perform pg_temp.igual(pg_temp.existencia('f503'), 4.338::numeric, 'Pollo');
+    perform pg_temp.igual(pg_temp.costo(s, 'f501'), 124.44::numeric, 'costo de la línea');
+    perform pg_temp.igual(pg_temp.copias(s), 'Arroz 1.5 a 30 (volvió 0), Pollo 0.662 a 120 (volvió 0)', 'copias');
+    insert into rec_resultado values ('S13 presentación de 2', null);
+  exception when others then
+    insert into rec_resultado values ('S13 presentación de 2', sqlerrm);
+  end;
+end $$;
+
+-- S14. Plato del pedido ×1.5 en cocina, cobrado en una venta y devuelto en tres partes de
+--      0.5. Las copias: Arroz 1.125 (0.75 × 1.5) y Pollo 0.497 (0.4965 a 3 decimales). El
+--      Pollo vuelve 0.166 + 0.166 + 0.165 (la última, lo que falta: la copia queda exacta)
+--      y el Arroz 0.375 tres veces.
+do $$
+declare o uuid; x uuid; s uuid;
+begin
+  begin
+    perform pg_temp.recetas();
+    o := pg_temp.pedido();
+    x := pg_temp.plato(o, 'f501', 1.5, 'f5d1');
+    perform restaurante_enviar_a_cocina(o, false);
+    s := pg_temp.vender(pg_temp.linea_plato(x, 1.5), o);
+    perform pg_temp.sin_comprobante(s);
+    perform pg_temp.igual(pg_temp.copias(s), 'Arroz 1.125 a 30 (volvió 0), Pollo 0.497 a 120 (volvió 0)', 'copias al vender');
+    perform pg_temp.igual(pg_temp.existencia('f502'), 8.875::numeric, 'Arroz al vender');
+    perform pg_temp.igual(pg_temp.existencia('f503'), 4.503::numeric, 'Pollo al vender');
+    perform pg_temp.devolver(s, pg_temp.dev(s, 'f501', 0.5));
+    perform pg_temp.igual(pg_temp.existencia('f503'), 4.669::numeric, 'Pollo, primera (0.166)');
+    perform pg_temp.igual(pg_temp.existencia('f502'), 9.25::numeric, 'Arroz, primera (0.375)');
+    perform pg_temp.devolver(s, pg_temp.dev(s, 'f501', 0.5));
+    perform pg_temp.igual(pg_temp.existencia('f503'), 4.835::numeric, 'Pollo, segunda (0.166)');
+    perform pg_temp.igual(pg_temp.existencia('f502'), 9.625::numeric, 'Arroz, segunda (0.375)');
+    perform pg_temp.igual(pg_temp.copias(s), 'Arroz 1.125 a 30 (volvió 0.75), Pollo 0.497 a 120 (volvió 0.332)', 'copias, segunda');
+    perform pg_temp.devolver(s, pg_temp.dev(s, 'f501', 0.5));
+    perform pg_temp.igual(pg_temp.existencia('f503'), 5::numeric, 'Pollo, tercera (0.165)');
+    perform pg_temp.igual(pg_temp.existencia('f502'), 10::numeric, 'Arroz, tercera (0.375)');
+    perform pg_temp.igual(pg_temp.copias(s), 'Arroz 1.125 a 30 (volvió 1.125), Pollo 0.497 a 120 (volvió 0.497)', 'copias exactas');
+    insert into rec_resultado values ('S14 devolver en tres partes', null);
+  exception when others then
+    insert into rec_resultado values ('S14 devolver en tres partes', sqlerrm);
+  end;
+end $$;
+
+-- S15. Plato del pedido ×2 con Res, en cocina, cobrado en dos partes (4B): devolver la
+--      primera venta devuelve solo lo que bajó esa venta (un plato) y deja la segunda como
+--      estaba; devolver la segunda devuelve el resto, y las copias de las dos quedan exactas.
+do $$
+declare o uuid; x uuid; s1 uuid; s2 uuid;
+begin
+  begin
+    perform pg_temp.recetas();
+    o := pg_temp.pedido();
+    x := pg_temp.plato(o, 'f501', 2, 'f5d2');
+    perform restaurante_enviar_a_cocina(o, false);
+    perform restaurante_preparar_parte(o, jsonb_build_array(jsonb_build_object('item_id', x, 'quantity', 1)));
+    s1 := pg_temp.vender(pg_temp.linea_plato(x, 1), o);
+    s2 := pg_temp.vender(pg_temp.linea_plato(x, 1), o);
+    perform pg_temp.sin_comprobante(s1);
+    perform pg_temp.sin_comprobante(s2);
+    perform pg_temp.igual((select status from restaurant_orders where id = o), 'paid', 'cuenta cobrada');
+    perform pg_temp.igual((select status from restaurant_order_items where id = x), 'in_kitchen', 'en cocina');
+    perform pg_temp.igual(pg_temp.existencia('f502'), 8.5::numeric, 'Arroz al cobrar');
+    perform pg_temp.devolver(s1, pg_temp.dev(s1, 'f501', 1));
+    perform pg_temp.igual(pg_temp.existencia('f502'), 9.25::numeric, 'Arroz, primera parte');
+    perform pg_temp.igual(pg_temp.existencia('f503'), 4.669::numeric, 'Pollo, primera parte');
+    perform pg_temp.igual(pg_temp.existencia('f504'), 4.669::numeric, 'Res, primera parte');
+    perform pg_temp.igual(pg_temp.copias(s1), 'Arroz 0.75 a 30 (volvió 0.75), Pollo 0.331 a 120 (volvió 0.331), Res 0.331 a 150 (volvió 0.331)',
+                          'copias de la primera parte');
+    perform pg_temp.igual(pg_temp.copias(s2), 'Arroz 0.75 a 30 (volvió 0), Pollo 0.331 a 120 (volvió 0), Res 0.331 a 150 (volvió 0)',
+                          'la segunda parte no se toca');
+    perform pg_temp.igual((select status from restaurant_order_items where id = x), 'in_kitchen', 'el plato que queda sigue en cocina');
+    perform pg_temp.devolver(s2, pg_temp.dev(s2, 'f501', 1));
+    perform pg_temp.igual(pg_temp.existencia('f502'), 10::numeric, 'Arroz, segunda parte');
+    perform pg_temp.igual(pg_temp.existencia('f503'), 5::numeric, 'Pollo, segunda parte');
+    perform pg_temp.igual(pg_temp.existencia('f504'), 5::numeric, 'Res, segunda parte');
+    perform pg_temp.igual(pg_temp.copias(s2), 'Arroz 0.75 a 30 (volvió 0.75), Pollo 0.331 a 120 (volvió 0.331), Res 0.331 a 150 (volvió 0.331)',
+                          'copias de la segunda parte');
+    insert into rec_resultado values ('S15 partes devueltas en cocina', null);
+  exception when others then
+    insert into rec_resultado values ('S15 partes devueltas en cocina', sqlerrm);
+  end;
+end $$;
+
 -- =============================================================================
 -- T1–T8: el Restaurante pregunta si vender igual, marca lo que falta y reporta (Task 3).
 -- =============================================================================
@@ -891,10 +1078,73 @@ begin
   end;
 end $$;
 
+-- T9. Las recetas de las opciones cuentan en los pedidos abiertos: con 0.5 de Res y un
+--     pedido abierto con un plato con Res (0.331), otro plato con Res pregunta con lo que
+--     queda (0.169), y los faltantes marcan la opción Res del plato (solo eso: Arroz y
+--     Pollo alcanzan). Sin la rama de opciones de _receta_en_pedidos quedarían 0.5 y no
+--     preguntaría ni faltaría nada.
+do $$
+declare o uuid;
+begin
+  begin
+    perform pg_temp.recetas();
+    update products set stock = 0.5 where id = '00000000-0000-0000-0000-00000000f504';
+    o := pg_temp.pedido();
+    perform pg_temp.plato(o, 'f501', 1, 'f5d2');
+    perform pg_temp.pregunta(format('select pg_temp.plato(%L, ''f501'', 1, ''f5d2'')', o),
+      'Se acabó «Res prueba 4D»: quedan 0.169 lb y se necesitan 0.331 lb.');
+    set local role authenticated;
+    perform pg_temp.igual(pg_temp.faltantes(), 'Plato|Res|Res', 'faltantes');
+    reset role;
+    insert into rec_resultado values ('T9 opciones en pedidos abiertos', null);
+  exception when others then
+    reset role;
+    insert into rec_resultado values ('T9 opciones en pedidos abiertos', sqlerrm);
+  end;
+end $$;
+
+-- T10. Otra empresa: restaurante_faltantes con una sucursal de otra empresa dice «Sucursal
+--      no encontrada.», y el reporte de consumo de esa sucursal no da nada aunque tenga
+--      copias (una de prueba sobre una línea vendida suya: el dueño de la base sí la ve).
+--      Como el cajero de la demo: el admin de las pruebas es super admin y ve todas las
+--      empresas (por diseño).
+do $$
+declare v_si uuid; v_b uuid; v_c uuid; v_n int;
+begin
+  begin
+    perform pg_temp.recetas();
+    select si.id, s.branch_id, s.company_id into v_si, v_b, v_c
+      from sales s
+      join sale_items si on si.sale_id = s.id
+     where s.company_id <> '00000000-0000-0000-0000-0000000000aa' and s.cancelled_at is null
+       and s.branch_id is not null and si.product_id is not null
+     limit 1;
+    if v_si is null then
+      raise exception 'no hay una venta de otra empresa para probar';
+    end if;
+    insert into sale_item_ingredients (company_id, sale_item_id, ingredient_id, quantity, cost)
+    select v_c, si.id, si.product_id, 1, 0 from sale_items si where si.id = v_si;
+    select count(*)::int into v_n from reporte_consumo_ingredientes(v_b, '-infinity', 'infinity');
+    perform pg_temp.igual(v_n > 0, true, 'el dueño de la base ve la copia');
+    perform pg_temp.como('cc56c633-4b6c-4a8e-a7e8-6ee3a1934566');
+    set local role authenticated;
+    perform pg_temp.debe_fallar(format('select * from restaurante_faltantes(%L)', v_b), 'Sucursal no encontrada.');
+    select count(*)::int into v_n from reporte_consumo_ingredientes(v_b, '-infinity', 'infinity');
+    reset role;
+    perform pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
+    perform pg_temp.igual(v_n, 0, 'reporte de otra empresa');
+    insert into rec_resultado values ('T10 otra empresa', null);
+  exception when others then
+    reset role;
+    perform pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
+    insert into rec_resultado values ('T10 otra empresa', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from rec_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from rec_resultado) <> 26 then raise exception 'corrieron % casos de 26', (select count(*) from rec_resultado); end if;
+  if (select count(*) from rec_resultado) <> 32 then raise exception 'corrieron % casos de 32', (select count(*) from rec_resultado); end if;
 end $$;

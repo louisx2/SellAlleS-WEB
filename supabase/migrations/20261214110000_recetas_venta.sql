@@ -14,6 +14,14 @@
 --   5. devolver_articulos: devuelve la parte de lo devuelto de un plato que no se llegó a
 --      hacer (pendiente o en cocina).
 --
+-- El candado de las recetas: en una empresa con alguna receta, cada línea vendida (de
+-- cualquier artículo, también los normales) toma pg_advisory_xact_lock(hashtextextended(
+-- 'recetas:' || company_id, 0)) antes de bloquear ninguna fila, y anular, devolver y
+-- guardar_receta toman el mismo antes de tocar existencias. Así dos ventas que comparten
+-- ingredientes no se bloquean una a otra en orden cruzado (Postgres abortaría una con
+-- «deadlock detected»): van una detrás de otra por empresa. Sin recetas en la empresa no
+-- se toma nunca (un exists por recipe_items_company_idx).
+--
 -- La venta nunca se cae por ingredientes: su existencia puede quedar en negativo. Las tres
 -- funciones vivas se rehacen desde su definición viva (comprobada por huella md5 antes de
 -- tocar nada) y solo cambia lo que se dice arriba. `create or replace` conserva su dueño y
@@ -122,7 +130,10 @@ begin
     raise exception 'Solo se usa al grabar una venta.';
   end if;
 
-  -- En orden de ingrediente: dos ventas a la vez bloquean los artículos en el mismo orden.
+  -- En orden de ingrediente. Lo que evita que dos ventas a la vez se bloqueen una a otra
+  -- no es este orden (cada línea solo ordena sus propios ingredientes, no los de las
+  -- demás líneas de la venta): es el candado de las recetas de la empresa, que el trigger
+  -- de la venta toma en cada línea antes de llamar aquí.
   for v_l in
     select r.ingredient_id, i.cost,
            round(sum(r.quantity) * p_item.quantity * p_item.units_per, 3) as cantidad
@@ -157,8 +168,14 @@ grant execute on function public._receta_descontar(public.sale_items) to authent
 
 -- -----------------------------------------------------------------------------
 -- 3. El trigger de la venta (definición viva). Cambia:
---    - después de validar la cantidad, _receta_descontar baja los ingredientes de la
---      línea y, si había receta, la línea lleva su costo;
+--    - después de validar la cantidad, si la empresa tiene alguna receta, toma el candado
+--      de las recetas de la empresa antes de bloquear ninguna fila (en la primera línea
+--      con artículo lo toma; en las siguientes ya lo tiene y no espera). Va en toda línea
+--      con artículo, no solo en las de platos: con el candado solo en esas, la venta
+--      [A normal, plato X] y la venta [plato Y, A] se esperarían en cruz (la fila de A
+--      contra el candado);
+--    - _receta_descontar baja los ingredientes de la línea y, si había receta, la línea
+--      lleva su costo;
 --    - un artículo que es ingrediente de alguna receta baja aunque no alcance.
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.decrement_product_stock_for_sale_item()
@@ -194,6 +211,13 @@ begin
 
   if coalesce(new.quantity, 0) <= 0 then
     raise exception 'La cantidad vendida debe ser mayor que cero.';
+  end if;
+
+  -- 4D: en una empresa con recetas, el candado de las recetas antes de bloquear ninguna
+  -- fila de esta línea (los ingredientes que baja _receta_descontar o el artículo mismo).
+  -- Sin recetas en la empresa no se toma.
+  if exists (select 1 from public.recipe_items r where r.company_id = new.company_id) then
+    perform pg_advisory_xact_lock(hashtextextended('recetas:' || new.company_id::text, 0));
   end if;
 
   -- 4D: un plato con receta (o con opciones con receta) baja sus ingredientes, y la
@@ -240,7 +264,8 @@ end;
 $function$;
 
 -- -----------------------------------------------------------------------------
--- 4. annul_sale (definición viva). Cambia: después de reponer las líneas, vuelve lo que
+-- 4. annul_sale (definición viva). Cambia: antes de reponer, el candado de las recetas
+--    de la empresa (si tiene alguna); después de reponer las líneas, vuelve lo que
 --    guardan las copias de la venta (lo que bajó menos lo que ya volvió), aunque la
 --    receta haya cambiado, y las copias quedan devueltas enteras.
 -- -----------------------------------------------------------------------------
@@ -394,6 +419,12 @@ begin
     raise exception 'No hay una caja abierta en esta sucursal. Abre caja antes de devolver efectivo.';
   end if;
 
+  -- 4D: en una empresa con recetas, el candado de las recetas (el mismo de las ventas)
+  -- antes de reponer nada.
+  if exists (select 1 from recipe_items r where r.company_id = v_sale.company_id) then
+    perform pg_advisory_xact_lock(hashtextextended('recetas:' || v_sale.company_id::text, 0));
+  end if;
+
   -- Reponer inventario de las líneas con producto. Los productos que no
   -- manejan existencias quedan fuera: nunca se les descontó nada al vender.
   -- Se repone en unidad base (quantity × units_per, los de la línea: la
@@ -523,8 +554,9 @@ end;
 $function$;
 
 -- -----------------------------------------------------------------------------
--- 5. devolver_articulos (definición viva). Cambia: el paso 8b, entre las existencias (8)
---    y lo devuelto en la línea (9).
+-- 5. devolver_articulos (definición viva). Cambia: el candado de las recetas de la
+--    empresa (si tiene alguna) antes de la caja (7) y de las existencias (8), y el paso
+--    8b, entre las existencias (8) y lo devuelto en la línea (9).
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.devolver_articulos(p_sale_id uuid, p_lineas jsonb, p_refund_method text DEFAULT NULL::text, p_motivo text DEFAULT NULL::text)
  RETURNS jsonb
@@ -626,6 +658,14 @@ begin
       v_ncf := v_seq.prefix || lpad(v_seq.current_val::text, 8, '0');
       update ncf_sequences set current_val = current_val + 1 where id = v_seq.id;
     end if;
+  end if;
+
+  -- 6b. 4D: en una empresa con recetas, el candado de las recetas (el mismo de las ventas
+  --     y de anular) antes de reponer nada. Va antes de la caja (7), no entre la caja y
+  --     las existencias: anular toma el candado y luego la caja, y en orden cruzado una
+  --     devolución y una anulación en efectivo a la vez se esperarían una a otra.
+  if exists (select 1 from recipe_items r where r.company_id = v_sale.company_id) then
+    perform pg_advisory_xact_lock(hashtextextended('recetas:' || v_sale.company_id::text, 0));
   end if;
 
   -- 7. El efectivo sale de la caja: con el módulo encendido exige caja abierta y deja

@@ -416,8 +416,8 @@ language plpgsql stable security definer set search_path = public as $$
 declare
   v_company uuid;
 begin
-  -- Quien ve los pedidos de la sucursal (restaurante_ve_pedidos pide además que la
-  -- sucursal sea de su empresa, salvo al super admin).
+  -- Quien ve los pedidos de la sucursal. v_company sale de la sucursal;
+  -- restaurante_ve_pedidos exige que sea la empresa del usuario, salvo el super admin.
   select b.company_id into v_company from public.branches b where b.id = p_branch_id;
   if v_company is null or not public.restaurante_ve_pedidos(p_branch_id, v_company) then
     raise exception 'Sucursal no encontrada.';
