@@ -20,6 +20,7 @@ import { marcarAgotado } from '@/lib/restaurante-api';
 import { fechaDeNegocio } from '@/lib/restaurante';
 import { formatCurrency } from '@/lib/utils';
 import { OpcionesDialog } from '@/components/restaurante/opciones-dialog';
+import { RecetaDialog } from '@/components/restaurante/receta-dialog';
 
 export default function RestauranteMenuPage() {
   const { appUser } = useAuth();
@@ -33,6 +34,7 @@ export default function RestauranteMenuPage() {
   const { products } = useProducts();
   const [categorias, setCategorias] = useState<Map<string, string>>(new Map());
   const [editando, setEditando] = useState<string | null>(null);
+  const [conReceta, setConReceta] = useState<string | null>(null);
   const [agregando, setAgregando] = useState(false);
   const [busqueda, setBusqueda] = useState('');
   const [busy, setBusy] = useState(false);
@@ -98,6 +100,7 @@ export default function RestauranteMenuPage() {
   };
 
   const plato = items.find((i) => i.product.id === editando) ?? null;
+  const platoReceta = items.find((i) => i.product.id === conReceta) ?? null;
 
   if (!canView) {
     return (
@@ -157,6 +160,7 @@ export default function RestauranteMenuPage() {
                           </Button>
                         )}
                         <Button variant="outline" size="sm" onClick={() => setEditando(p.product.id)}>Opciones…</Button>
+                        {canConfig && <Button variant="outline" size="sm" onClick={() => setConReceta(p.product.id)}>Receta</Button>}
                         {canConfig && (
                           <Button variant="ghost" size="icon" className="text-destructive" aria-label={`Quitar ${p.product.name}`} onClick={() => quitar(p)}>
                             <Trash className="h-4 w-4" />
@@ -181,6 +185,15 @@ export default function RestauranteMenuPage() {
         canEdit={canConfig}
         canOperate={canOperate}
         onChanged={reload}
+      />
+
+      <RecetaDialog
+        open={!!platoReceta}
+        onOpenChange={(o) => !o && setConReceta(null)}
+        branchId={branchId}
+        destino={platoReceta ? { productId: platoReceta.product.id } : null}
+        titulo={platoReceta?.product.name ?? ''}
+        onSaved={reload}
       />
 
       <Dialog open={agregando} onOpenChange={setAgregando}>

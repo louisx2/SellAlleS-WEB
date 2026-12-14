@@ -47,6 +47,9 @@ import {
   isSoldLoose, presentationsOf, productCodeError, validateDrafts, type PresentationDraft,
 } from '@/lib/presentations';
 import { optimizarImagen } from '@/lib/image-optim';
+import { useReceta } from '@/hooks/use-recetas';
+import { guardarReceta } from '@/lib/restaurante-api';
+import { costoDeReceta } from '@/lib/recetas';
 import { ArrowRightLeft, ImagePlus, Loader2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -81,7 +84,7 @@ function buildTakenCodes(products: Product[], selfId: string | undefined, ownCod
 
 export function ProductDialog({ product, children, open: openProp, onOpenChange: onOpenChangeProp }: ProductDialogProps) {
   const { toast } = useToast();
-  const { products, addProduct, updateProduct, savePresentations, archivedWithCode } = useProducts();
+  const { products, addProduct, updateProduct, savePresentations, archivedWithCode, reload: recargarProductos } = useProducts();
   const { suppliers } = useSuppliers();
   const { categories } = useCategories();
   const { locations } = useLocations();
@@ -93,6 +96,20 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
   const showVehicle = isModuleEnabled('motoprestamos') || !!product?.isVehicle;
 
   const isEditMode = !!product;
+  const receta = useReceta(product ? { productId: product.id } : null);
+  const tieneReceta = isEditMode && receta.lineas.length > 0;
+  const costoReceta = costoDeReceta(receta.lineas.map((l) => ({ cantidad: l.cantidad, costo: l.costo })));
+  const [quitandoReceta, setQuitandoReceta] = useState(false);
+  const quitarReceta = async () => {
+    if (!product) return;
+    setQuitandoReceta(true);
+    const r = await guardarReceta({ productId: product.id }, []);
+    setQuitandoReceta(false);
+    if (!r.ok) { toast({ title: 'No se pudo quitar la receta', description: r.error, variant: 'destructive' }); return; }
+    toast({ title: 'Receta quitada' });
+    receta.reload();
+    void recargarProductos();
+  };
   // Aviso al crear: lo mismo ya tiene existencias en otra sucursal. Mientras
   // se decide, el artículo espera aquí sin guardarse.
   const [enOtras, setEnOtras] = useState<ExistingElsewhere[]>([]);
@@ -738,8 +755,12 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
 
             <div className="grid gap-4 sm:grid-cols-3 md:col-span-2">
               <div className="flex flex-col gap-2">
-                <Label htmlFor="cost">Precio Compra (Costo)</Label>
-                <Input id="cost" name="cost" type="number" step="0.01" defaultValue={product?.cost} onChange={(e) => onCostChange(e.target.value)} required/>
+                <Label htmlFor="cost">{tieneReceta ? 'Costo según receta' : 'Precio Compra (Costo)'}</Label>
+                {tieneReceta ? (
+                  <Input id="cost" name="cost" type="number" step="0.01" value={costoReceta} readOnly />
+                ) : (
+                  <Input id="cost" name="cost" type="number" step="0.01" defaultValue={product?.cost} onChange={(e) => onCostChange(e.target.value)} required/>
+                )}
               </div>
               <div className="flex flex-col gap-2">
                 <Label htmlFor="margin">Ganancia %</Label>
@@ -823,8 +844,26 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
                   no descuentan inventario y nunca aparecen agotados.
                 </p>
               </div>
-              <Switch checked={tracksStock || isVehicle} disabled={isVehicle} onCheckedChange={setTracksStock} />
+              <Switch checked={tracksStock && !tieneReceta || isVehicle} disabled={isVehicle || tieneReceta} onCheckedChange={setTracksStock} />
             </div>
+
+            {tieneReceta && (
+              <div className="space-y-2 rounded-lg border p-3 md:col-span-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-medium">Receta</p>
+                  <Button type="button" variant="outline" size="sm" className="text-destructive" disabled={quitandoReceta} onClick={quitarReceta}>Quitar receta</Button>
+                </div>
+                <p className="text-xs text-muted-foreground">Este artículo tiene receta. Quita la receta para manejar sus existencias.</p>
+                <ul className="space-y-1 text-sm">
+                  {receta.lineas.map((l) => (
+                    <li key={l.ingredienteId} className="flex justify-between gap-2">
+                      <span>{l.nombre}{l.archivado && <span className="ml-2 text-xs text-muted-foreground">archivado</span>}</span>
+                      <span className="text-muted-foreground">{l.cantidad} {getUnit(l.unidad).short}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {showVehicle && (
               <div className="flex items-center justify-between gap-4 rounded-lg border p-3 md:col-span-2">
