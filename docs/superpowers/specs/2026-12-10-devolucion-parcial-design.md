@@ -106,8 +106,12 @@ Al terminar:
   pedido).
 
 **Cuánto.**
-- Por artículo, hasta lo que queda (vendido − devuelto), con hasta 2 decimales: hay
-  artículos que se venden por libra, y la DGII solo acepta 2 decimales.
+- Por artículo, hasta lo que queda (vendido − devuelto), con hasta 3 decimales (la
+  escala de la cantidad en la venta): hay artículos que se venden por libra.
+  - *Cambiado en la construcción (R13):* decía 2 decimales. Las líneas de la nota van a
+    la DGII con cantidad 1 y precio = monto (la cantidad real va en el nombre), así que
+    la DGII nunca ve la cantidad devuelta; con 2 decimales una línea por libra de 3
+    decimales nunca llegaba a cero.
 - **Monto de cada línea:** el precio que se cobró en esa línea (el precio puesto a mano,
   si lo hubo) × cantidad devuelta.
 - **Descuento de toda la venta** (cupón): se reparte en proporción. La venta se acredita
@@ -143,7 +147,11 @@ Al terminar:
 - **E34:** sale por el mismo camino que la de anulación:
   - secuencia y cola;
   - espera a que la DGII acepte la factura (`ecf_nota_puede_salir`);
-  - Reemitir y Anular número sirven igual.
+  - Reemitir sirve igual.
+  - *Cambiado en la construcción (R14):* «Anular número» no se ofrece para la nota de una
+    devolución. Si la DGII rechaza la factura después de devolver, la salida es reemitir
+    la factura y reintentar la nota: la venta sigue viva, y anular el número dejaría esa
+    devolución sin E34 para siempre.
 - **Según en qué quedó la factura**, las mismas reglas que `annul_sale`:
   - **Sin enviar** (por enviar, enviando, error de datos, sin cupo): no se devuelve.
     Mensaje como el de anular.
