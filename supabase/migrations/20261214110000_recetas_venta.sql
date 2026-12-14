@@ -20,7 +20,9 @@
 -- guardar_receta toman el mismo antes de tocar existencias. Así dos ventas que comparten
 -- ingredientes no se bloquean una a otra en orden cruzado (Postgres abortaría una con
 -- «deadlock detected»): van una detrás de otra por empresa. Sin recetas en la empresa no
--- se toma nunca (un exists por recipe_items_company_idx).
+-- se toma nunca (un exists por recipe_items_company_idx). Anular bloquea antes la fila del
+-- cliente de la venta, como una venta a ese cliente (cliente → candado), y devolver la toma
+-- «for key share» (la que pide su nota de crédito) también antes del candado.
 --
 -- La venta nunca se cae por ingredientes: su existencia puede quedar en negativo. Las tres
 -- funciones vivas se rehacen desde su definición viva (comprobada por huella md5 antes de
@@ -265,7 +267,8 @@ $function$;
 
 -- -----------------------------------------------------------------------------
 -- 4. annul_sale (definición viva). Cambia: antes de reponer, el candado de las recetas
---    de la empresa (si tiene alguna); después de reponer las líneas, vuelve lo que
+--    de la empresa (si tiene alguna), con la fila del cliente de la venta bloqueada antes
+--    que el candado (el orden de una venta); después de reponer las líneas, vuelve lo que
 --    guardan las copias de la venta (lo que bajó menos lo que ya volvió), aunque la
 --    receta haya cambiado, y las copias quedan devueltas enteras.
 -- -----------------------------------------------------------------------------
@@ -420,8 +423,14 @@ begin
   end if;
 
   -- 4D: en una empresa con recetas, el candado de las recetas (el mismo de las ventas)
-  -- antes de reponer nada.
+  -- antes de reponer nada. Antes, la fila del cliente de la venta (si tiene): una venta a
+  -- ese cliente la bloquea al grabarse (crédito, puntos) antes de tomar el candado en su
+  -- primera línea, y anular la toca después (su nota de crédito, recompute_customer_balance);
+  -- así las dos van cliente → candado, en el mismo orden, y no se esperan en cruz.
   if exists (select 1 from recipe_items r where r.company_id = v_sale.company_id) then
+    if v_sale.customer_id is not null then
+      perform 1 from customers where id = v_sale.customer_id for update;
+    end if;
     perform pg_advisory_xact_lock(hashtextextended('recetas:' || v_sale.company_id::text, 0));
   end if;
 
@@ -555,8 +564,9 @@ $function$;
 
 -- -----------------------------------------------------------------------------
 -- 5. devolver_articulos (definición viva). Cambia: el candado de las recetas de la
---    empresa (si tiene alguna) antes de la caja (7) y de las existencias (8), y el paso
---    8b, entre las existencias (8) y lo devuelto en la línea (9).
+--    empresa (si tiene alguna; antes, la fila del cliente en «for key share») antes de la
+--    caja (7) y de las existencias (8), y el paso 8b, entre las existencias (8) y lo
+--    devuelto en la línea (9).
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.devolver_articulos(p_sale_id uuid, p_lineas jsonb, p_refund_method text DEFAULT NULL::text, p_motivo text DEFAULT NULL::text)
  RETURNS jsonb
@@ -664,7 +674,14 @@ begin
   --     y de anular) antes de reponer nada. Va antes de la caja (7), no entre la caja y
   --     las existencias: anular toma el candado y luego la caja, y en orden cruzado una
   --     devolución y una anulación en efectivo a la vez se esperarían una a otra.
+  --     Antes del candado, la fila del cliente de la venta (si tiene) en «for key share»:
+  --     la nota de crédito (10) la toma así por su llave a customers, y una venta a crédito
+  --     a ese cliente la tiene «for update» antes de pedir el candado; tomada aquí, las dos
+  --     van cliente → candado, como anular.
   if exists (select 1 from recipe_items r where r.company_id = v_sale.company_id) then
+    if v_sale.customer_id is not null then
+      perform 1 from customers where id = v_sale.customer_id for key share;
+    end if;
     perform pg_advisory_xact_lock(hashtextextended('recetas:' || v_sale.company_id::text, 0));
   end if;
 

@@ -165,7 +165,8 @@ $$;
 --      si un camino lo toma o no. Sin recetas en la empresa, vender no lo toma. Con una
 --      receta en la empresa lo toman vender un artículo normal (no solo un plato), anular,
 --      devolver y guardar_receta; cada uno en un bloque que se deshace al final, que suelta
---      el candado (así cada uno se comprueba solo).
+--      el candado (así cada uno se comprueba solo). Anular y devolver, con un cliente en la
+--      venta (bloquean su fila antes del candado).
 do $$
 declare
   s uuid;
@@ -193,6 +194,7 @@ begin
     begin
       insert into recipe_items (company_id, product_id, ingredient_id, quantity) values
         ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-00000000f501', '00000000-0000-0000-0000-00000000f502', 1);
+      update sales set customer_id = (select c.id from customers c where c.company_id = '00000000-0000-0000-0000-0000000000aa' order by c.created_at limit 1) where id = s;
       perform annul_sale(s, 'Prueba recetas', 'none');
       v_anular := pg_temp.candado();
       raise exception 'deshacer';
@@ -203,6 +205,7 @@ begin
     begin
       insert into recipe_items (company_id, product_id, ingredient_id, quantity) values
         ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-00000000f501', '00000000-0000-0000-0000-00000000f502', 1);
+      update sales set customer_id = (select c.id from customers c where c.company_id = '00000000-0000-0000-0000-0000000000aa' order by c.created_at limit 1) where id = s;
       perform pg_temp.devolver(s, pg_temp.dev(s, 'f507', 1));
       v_devolver := pg_temp.candado();
       raise exception 'deshacer';
