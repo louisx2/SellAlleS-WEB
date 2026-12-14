@@ -98,6 +98,7 @@ const reportsNavItems = [
     { href: '/reports/anulados-608', label: 'NCF Anulados (Formato 608)' },
     { href: '/reports/camareros', label: 'Camareros' },
     { href: '/reports/cocina', label: 'Cocina' },
+    { href: '/reports/ingredientes', label: 'Consumo de ingredientes' },
     { href: '/reports/platos-anulados', label: 'Platos anulados' },
     { href: '/reports/propina-legal', label: 'Propina legal (10 %)' },
 ];
