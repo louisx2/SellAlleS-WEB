@@ -115,7 +115,7 @@ fotos de los tipos y reporte de ocupación (4).
   `HotelSettings { branchId; rentsNightly: boolean; rentsHourly: boolean; checkoutTime: string; nightCutoff: string; chargeNightly: 'checkin' | 'checkout'; chargeHourly: 'checkin' | 'checkout'; overtimeHourly: boolean; overtimeNightly: boolean; graceMinutes: number; warnMinutes: number; guestRequiredNightly: boolean; guestRequiredHourly: boolean; housekeeping: boolean }`;
   `HotelRoomType { id; name; description?; capacity: number | null; position; isActive }`;
   `HotelRoom { id; typeId; name; floor?: string; position; isActive; status: HotelRoomStatus; outOfServiceReason?: string; cleanedAt?: Date }`;
-  `HotelRate { id; roomTypeId; productId; name; kind; price: number; hours: number | null; extraHourPrice: number | null; checkoutTime: string | null; isActive; position }`;
+  `HotelRate { id; roomTypeId; productId; name; kind; price: number; hours: number | null; extraHourPrice: number | null; checkoutTime: string | null; itbis: boolean; isActive; position }` (`itbis` es el de su artículo);
   `HotelGuest { name?; docType?: 'cedula' | 'passport' | 'other'; doc?; nationality?; phone?; plate?; companions: { name: string; doc?: string }[] }`;
   `HotelStay { id; number: number; roomId; rateId; rateName: string; kind; unitPrice: number; extraHourPrice: number | null; chargesOvertime: boolean; status; checkedInAt: Date; expectedOutAt: Date; checkedOutAt?: Date; guest: HotelGuest; customerId: string | null; notes? }`.
 - Funciones:
@@ -204,7 +204,7 @@ encargada (lo mismo más `hotel-void` editar); `…e1f4` limpieza (`hotel-housek
   - `hotel_rooms(id, branch_id, type_id, name, floor, position, is_active, status in ('ready','occupied','dirty') default 'ready', cleaned_at, cleaned_by, out_of_service_reason)`; índice único `(branch_id, lower(name))`; `check (status <> 'occupied' or (is_active and out_of_service_reason is null))`.
   - `hotel_rates(id, branch_id, room_type_id, product_id → products, name, kind in ('night','hours'), price numeric(12,2) check >= 0, hours int null, extra_hour_price numeric(12,2) null check > 0, checkout_time time null, is_active, position)`; `check ((kind = 'hours') = (hours is not null and hours > 0))`; índice único `(product_id)`.
 - Funciones de permiso, copiadas del patrón de Restaurante: `hotel_tiene_permiso(p_branch_id uuid, p_resource text, p_action text) returns boolean`, `hotel_puede_configurar(p_branch_id uuid, p_company_id uuid)`, `hotel_ve_estadias(p_branch_id uuid, p_company_id uuid)` (recurso `hotel` ver), `_hotel_alcance(p_branch_id uuid, p_company_id uuid)`.
-- `hotel_guardar_tarifa(p jsonb) returns hotel_rates` — `hotel-config` editar. Claves `id, room_type_id, name, kind, price, hours, extra_hour_price, checkout_time, itbis (true), is_active, position`. Crea o actualiza su artículo como `taller_guardar_servicio`: nombre «{tipo} · {tarifa}», `tracks_stock = false`, `es_servicio = true`, `unit = 'und'`, `cost = 0`, categoría «Hospedaje» de la sucursal si existe. Una tarifa con estadías no cambia de `kind`: «Esta tarifa ya se usó. Crea otra y apaga esta.»
+- `hotel_guardar_tarifa(p jsonb) returns hotel_rates` — `hotel-config` editar. Claves `id, room_type_id, name, kind, price, hours, extra_hour_price, checkout_time, itbis (true), is_active, position`. Crea o actualiza su artículo como `taller_guardar_servicio`: nombre «{tipo} · {tarifa}», `tracks_stock = false`, `es_servicio = true`, `unit = 'und'`, `cost = 0`, categoría «Hospedaje» de la sucursal si existe.
 - `hotel_marcar_habitacion(p_room_id uuid, p_limpia boolean) returns void` — `hotel-housekeeping` editar o `hotel` editar. Ocupada → «La habitación {n} está ocupada.» Al marcar lista guarda `cleaned_at` y `cleaned_by`.
 - `_hotel_roles_de_sistema(p_company_id uuid)` y su trigger en `company_modules` (`hotel`): roles de sistema «Recepción» (`recepcion`: `hotel` ver/crear/editar, `hotel-housekeeping` ver/editar, `pos` ver/crear, `caja` ver/crear, `dashboard` ver) y «Limpieza» (`limpieza`: `hotel-housekeeping` ver/editar); el rol `admin` recibe las cuatro claves que le falten. Mismo código que `_restaurante_roles_de_sistema`.
 
@@ -239,6 +239,8 @@ RLS y grants:
 - `hotel_stays(id, branch_id, number int, room_id, rate_id, rate_name, kind, unit_price, extra_hour_price, charges_overtime bool, checkout_time time, status in ('in_house','checked_out','void'), checked_in_at, expected_out_at, checked_out_at, guest_name, guest_doc_type, guest_doc, guest_nationality, guest_phone, guest_plate, companions jsonb '[]', customer_id → customers null, notes, charging jsonb null, hold_at timestamptz null, hold_until timestamptz null, unpaid_amount numeric null, closed_reason text null, opened_by → profiles)`. Índices únicos: `(branch_id, number)` y **`(room_id) where status = 'in_house'`** (el candado contra dos huéspedes).
 - `hotel_charges(id, branch_id, stay_id, kind in ('lodging','extra','product'), rate_id null, product_id → products, name, quantity numeric(12,2) check > 0, unit_price numeric(12,2) check >= 0, from_at, to_at, for_out_at timestamptz null, status in ('active','waived','void') default 'active', returned_value numeric(12,2) default 0, created_by)`
 - `hotel_log(id, branch_id, stay_id, action text, is_reduction boolean, amount_before, amount_after, reason, details jsonb, user_id → profiles)`. Acciones: `void_stay, remove_nights, change_rate, change_room, change_price, remove_charge, waive_extra, closed_unpaid, late_no_charge, add_nights, add_hours`.
+- `sales.hotel_stay_id → hotel_stays` y `sale_items.hotel_charge_id → hotel_charges`, con índices (las llena la T4).
+- Trigger en `hotel_rates`: una tarifa con estadías no cambia de `kind` → «Esta tarifa ya se usó. Crea otra y apaga esta.»
 - Realtime: `hotel_stays`, `hotel_charges`.
 
 **Interfaces — Produces (internas):**
@@ -251,6 +253,7 @@ RLS y grants:
   4. Si algo cambió, `charging := null`. Devuelve `v_at`.
   - Toda RPC que cambie la salida o el precio la llama **otra vez al final**, antes de comparar el total: quien pasa de «4 horas» a «8 horas» a las 9 horas debe una extra.
 - `_hotel_sumar_noches(p_stay_id uuid, p_noches int)`: si el último cargo `lodging` activo tiene la misma tarifa y precio y nada cobrado, le suma cantidad; si no, crea otro. Corre `expected_out_at` un día por noche. Los `extra` activos de la salida vieja pasan a `void`: la noche nueva ya cubre esas horas.
+- `_hotel_cobrado(p_charge_id uuid) returns numeric`: lo cobrado neto de un cargo en ventas vivas (`cancelled_at is null`) = `Σ round((quantity − returned_quantity) × coalesce(custom_price, price), 2)`. «Sin cobrar» en esta tarea es que ninguna venta viva tenga una línea del cargo.
 - `_hotel_valor(p_stay_id uuid) returns numeric`: suma de `round(quantity * unit_price, 2) - returned_value` de los cargos activos.
 - `_hotel_registrar(p_stay_id uuid, p_action text, p_antes numeric, p_reason text, p_details jsonb)`: compara con `_hotel_valor`. Si bajó, exige `hotel-void` editar → «Bajar la cuenta pide el permiso de anular y perdonar.», y motivo → «Escribe el motivo.» Guarda la bitácora y pone `charging := null`.
 
@@ -296,10 +299,10 @@ RLS y grants:
 - Test: `scripts/tests/hotel.test.mjs`
 
 **Interfaces — Produces (SQL):**
-- `sales.hotel_stay_id → hotel_stays` y `sale_items.hotel_charge_id → hotel_charges`, con índices. `create_sale_with_items` suma las dos columnas y, al final, `perform public.hotel_vincular_venta(v_sale.id);`. Nada más cambia.
+- `create_sale_with_items` guarda `hotel_stay_id` (de `p_sale`) y `hotel_charge_id` (de cada línea) y, al final, `perform public.hotel_vincular_venta(v_sale.id);`. Nada más cambia.
 - `_hotel_lineas(p_stay_id uuid) returns table(charge_id uuid, kind text, product_id uuid, name text, quantity numeric, unit_price numeric)`: lo que falta por cobrar, en orden de creación. Cuentan las ventas vivas (`cancelled_at is null`).
   - **Productos**, por cantidad: `quantity` − lo vendido (sin restar devoluciones, para que lo devuelto no reaparezca).
-  - **Habitación y extra**, por monto. Cobrado neto de un cargo = `Σ round((quantity − returned_quantity) × coalesce(custom_price, price), 2)`. Valor = el de `_hotel_valor`, o 0 si el cargo no está activo. El **crédito** de la estadía es todo lo cobrado por encima del valor de cada cargo, y se descuenta de los que falten, del más viejo al más nuevo.
+  - **Habitación y extra**, por monto. Cobrado neto de un cargo = `_hotel_cobrado`. Valor = el de `_hotel_valor`, o 0 si el cargo no está activo. El **crédito** de la estadía es todo lo cobrado por encima del valor de cada cargo, y se descuenta de los que falten, del más viejo al más nuevo.
   - Forma de la línea: nada cobrado ni descontado → `quantity × unit_price`. Si lo que falta es múltiplo exacto del precio → esa cantidad. Si no → cantidad 1 por lo que falta, y el nombre termina en «, resto».
   - Nombres: «Habitación 102 · Noche (15 al 17 de dic.)», «… (30 de dic. al 2 de ene.)», «Habitación 104 · 4 horas (15 de dic., 2:00 p. m.)», «Habitación 104 · hora extra», «Habitación 102 · salida tarde».
 - `_hotel_de_mas(p_stay_id uuid) returns numeric`: el crédito que sobra después de descontar.
