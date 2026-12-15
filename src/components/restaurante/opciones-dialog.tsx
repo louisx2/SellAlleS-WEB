@@ -9,6 +9,7 @@ import { Trash } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase/client';
 import { marcarAgotado } from '@/lib/restaurante-api';
+import { RecetaDialog } from '@/components/restaurante/receta-dialog';
 import { fechaDeNegocio } from '@/lib/restaurante';
 import type { PlatoDelMenu } from '@/hooks/use-restaurante';
 import type { OptionGroup, RestaurantStation } from '@/lib/types';
@@ -31,6 +32,7 @@ export function OpcionesDialog({ open, onOpenChange, branchId, plato, stations, 
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
   const [nuevoGrupo, setNuevoGrupo] = useState('');
+  const [conReceta, setConReceta] = useState<{ id: string; name: string } | null>(null);
   const [nuevaOpcion, setNuevaOpcion] = useState<Record<string, string>>({});
   const hoy = fechaDeNegocio(new Date());
 
@@ -123,6 +125,7 @@ export function OpcionesDialog({ open, onOpenChange, branchId, plato, stations, 
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
@@ -177,6 +180,7 @@ export function OpcionesDialog({ open, onOpenChange, branchId, plato, stations, 
                     )}
                     {canEdit && (
                       <>
+                        <Button variant="outline" size="sm" onClick={() => setConReceta({ id: o.id, name: o.name })}>Receta</Button>
                         <Button variant="outline" size="sm" disabled={busy || oi === 0} onClick={() => moverOpcion(g, oi, -1)} aria-label="Subir">↑</Button>
                         <Button variant="outline" size="sm" disabled={busy || oi === g.options.length - 1} onClick={() => moverOpcion(g, oi, 1)} aria-label="Bajar">↓</Button>
                         <Button variant="ghost" size="icon" className="text-destructive" aria-label={`Borrar ${o.name}`} onClick={() => delOpcion(o.id, o.name)}><Trash className="h-4 w-4" /></Button>
@@ -203,5 +207,15 @@ export function OpcionesDialog({ open, onOpenChange, branchId, plato, stations, 
         )}
       </DialogContent>
     </Dialog>
+    <RecetaDialog
+      open={!!conReceta}
+      onOpenChange={(o) => !o && setConReceta(null)}
+      branchId={branchId}
+      destino={conReceta ? { optionId: conReceta.id } : null}
+      titulo={conReceta?.name ?? ''}
+      platoId={plato.product.id}
+      onSaved={onChanged}
+    />
+    </>
   );
 }

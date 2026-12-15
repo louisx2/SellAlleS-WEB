@@ -34,6 +34,8 @@ import { PriceEditor } from './price-editor';
 import { QuantityInput } from './quantity-input';
 import { formatQuantity, getUnit, roundQty } from '@/lib/units';
 import { baseQtyInCart, presentationLabel } from '@/lib/presentations';
+import { vaPorRecetas, type RecetasDelCarrito } from '@/lib/recetas';
+import { useCambiarCantidad, useRecetasDelPos } from './vender-igual-carrito';
 import type { CartItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useIsMobile } from '@/hooks/use-mobile';
@@ -54,9 +56,13 @@ const priceSuffix = (item: CartItem) =>
 
 // Lo que se pide del producto en unidades base, sumando todas sus líneas (2 paquetes
 // + 7 sueltas) contra el stock, que también está en unidades base.
-// Una pieza de un caso del taller ya salió del inventario: no se compara.
-const exceedsStock = (item: CartItem, items: CartItem[]) =>
+// Una pieza de un caso del taller ya salió del inventario: no se compara. Un plato con
+// receta o un ingrediente (según las recetas) tampoco: la venta no se cae por ellos y
+// ya se preguntó al ponerlos; ni una línea aceptada con «Vender igual».
+const exceedsStock = (item: CartItem, items: CartItem[], recetas: RecetasDelCarrito) =>
   !item.serviceItemId
+  && !item.sinTope
+  && !vaPorRecetas(item.product.id, recetas)
   && item.product.tracksStock && roundQty(baseQtyInCart(item.product.id, items)) > item.product.stock;
 
 function CartItemImage({ image, alt }: { image?: string | null, alt: string }) {
@@ -91,7 +97,6 @@ export function CartDisplay() {
     propinaLegal,
     total,
     totalDiscount,
-    updateQuantity,
     setSelectedCustomer,
     setCoupon,
     setEntregaActiva,
@@ -107,8 +112,12 @@ export function CartDisplay() {
   const isMobile = useIsMobile();
   const { isModuleEnabled } = useModules();
 
+  // ± y la cantidad tecleada: un plato con receta o un ingrediente pregunta al subir.
+  const cambiarCantidad = useCambiarCantidad();
+  const recetas = useRecetasDelPos();
+
   const activeCart = carts.find(cart => cart.id === activeCartId);
-  const hasStockError = activeCart?.items.some(item => exceedsStock(item, activeCart.items)) || false;
+  const hasStockError = activeCart?.items.some(item => exceedsStock(item, activeCart.items, recetas)) || false;
   
   const handleSaleComplete = (sale: Sale, opciones: { incluirDatosCliente: boolean }) => {
     setIncluirDatosCliente(opciones.incluirDatosCliente);
@@ -332,21 +341,21 @@ export function CartDisplay() {
                                       </p>
                                     ) : (
                                     <div className="flex items-center gap-1.5">
-                                      <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => updateQuantity(item.cartItemId, roundQty(item.quantity - 1))}>
+                                      <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => cambiarCantidad(item.cartItemId, roundQty(item.quantity - 1))}>
                                         <MinusCircle className="h-4 w-4" />
                                       </Button>
                                       <QuantityInput
                                         value={item.quantity}
                                         // Las presentaciones se cuentan enteras, aunque la unidad base sea medible.
                                         unit={item.presentation ? 'und' : item.product.unit}
-                                        onCommit={(qty) => updateQuantity(item.cartItemId, qty)}
+                                        onCommit={(qty) => cambiarCantidad(item.cartItemId, qty)}
                                         className="h-7 w-16 px-1 text-sm font-bold"
                                         aria-label={`Cantidad de ${item.product.name}`}
                                       />
                                       {!item.presentation && getUnit(item.product.unit).code !== 'und' && (
                                         <span className="text-xs text-muted-foreground">{getUnit(item.product.unit).short}</span>
                                       )}
-                                      <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => updateQuantity(item.cartItemId, roundQty(item.quantity + 1))}>
+                                      <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => cambiarCantidad(item.cartItemId, roundQty(item.quantity + 1))}>
                                         <PlusCircle className="h-4 w-4" />
                                       </Button>
                                     </div>
@@ -361,7 +370,7 @@ export function CartDisplay() {
                                         <div className="text-xs font-semibold">{formatCurrency(currentPrice)} {priceSuffix(item)}</div>
                                       )}
                                       <p className="font-semibold text-base mt-1">{formatCurrency(currentPrice * item.quantity)}</p>
-                                      {exceedsStock(item, cart.items) && (
+                                      {exceedsStock(item, cart.items, recetas) && (
                                         <p className="text-xs text-destructive font-semibold mt-1 animate-pulse">
                                           ⚠️ Stock insuficiente (Disponibles: {formatQuantity(item.product.stock, item.product.unit)})
                                         </p>

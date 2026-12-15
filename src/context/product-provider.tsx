@@ -33,7 +33,9 @@ interface ProductContextType {
   updateStock: (productId: string, quantitySold: number) => Promise<void>;
   /** Devuelve el producto ya guardado (con su id) para poder usarlo enseguida. */
   addProduct: (product: Omit<Product, 'id'>) => Promise<Product>;
-  updateProduct: (product: Product) => Promise<void>;
+  /** `sinExistencias`: no manda `stock` (la base conserva el que tenga ahora, aunque una
+   *  venta lo haya movido con la ficha abierta). */
+  updateProduct: (product: Product, opciones?: { sinExistencias?: boolean }) => Promise<void>;
   /** Borra el artículo; si ya tiene historial lo archiva y devuelve 'archivado'. */
   deleteProduct: (id: string) => Promise<'eliminado' | 'archivado'>;
   /** Los archivados de esta sucursal, con la fecha en que se archivaron. */
@@ -170,8 +172,10 @@ export function ProductProvider({ children }: { children: ReactNode }) {
     return created;
   };
 
-  const updateProduct = async (updated: Product) => {
-    const { error } = await supabase.from('products').update(productToRow(updated)).eq('id', updated.id);
+  const updateProduct = async (updated: Product, opciones?: { sinExistencias?: boolean }) => {
+    const row = productToRow(updated);
+    if (opciones?.sinExistencias) delete row.stock;
+    const { error } = await supabase.from('products').update(row).eq('id', updated.id);
     if (error) throw error;
     setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
   };

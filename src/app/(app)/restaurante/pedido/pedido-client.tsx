@@ -17,7 +17,7 @@ import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
-import { useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
+import { useFaltantes, useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
 import { supabase } from '@/lib/supabase/client';
 import { PEDIDO_CON_VENTAS, PLATO_CON_PRECIO, rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
@@ -37,6 +37,7 @@ import { abrirCobroDelPedido, totalesDelPedido } from '@/components/restaurante/
 import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
 import { DividirDialog } from '@/components/restaurante/dividir-dialog';
 import { ElegirOpciones } from '@/components/restaurante/elegir-opciones';
+import { VenderIgualDialog } from '@/components/restaurante/vender-igual-dialog';
 import { PlatoFila } from '@/components/restaurante/plato-fila';
 import { DevolverArticulosDialog } from '@/components/sales/devolver-articulos-dialog';
 import { fetchSale, useSales } from '@/context/sales-provider';
@@ -100,6 +101,9 @@ export default function PedidoClient() {
   const branchId = order?.branchId ?? '';
   const config = useRestauranteConfig(branchId);
   const menu = useMenuDeHoy(branchId);
+  const faltan = useFaltantes(branchId);
+  // Un ingrediente no alcanza: la base preguntó y se espera la respuesta del usuario.
+  const [vender, setVender] = useState<{ plato: PlatoDelMenu; ids: string[]; note: string; quantity: number; hold: boolean; mensaje: string } | null>(null);
   const [categorias, setCategorias] = useState<Map<string, string>>(new Map());
   useEffect(() => {
     if (!branchId) return;
@@ -194,7 +198,11 @@ export default function PedidoClient() {
   const minutos = order ? Math.max(0, Math.floor((now - order.createdAt.getTime()) / 60_000)) : 0;
 
   // ── Acciones ─────────────────────────────────────────────────────────────────
-  const correr = async <T,>(fn: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>, titulo: string) => {
+  const correr = async <T,>(
+    fn: () => Promise<{ ok: true; data: T } | { ok: false; error: string; preguntar?: boolean }>,
+    titulo: string,
+    alPreguntar?: (mensaje: string) => void,
+  ) => {
     // Un toque doble no debe mandar dos veces lo mismo (el estado `busy` llega tarde).
     if (enCurso.current) return null;
     enCurso.current = true;
@@ -209,17 +217,25 @@ export default function PedidoClient() {
       enCurso.current = false;
       setBusy(false);
     }
-    if (!r.ok) { fail(titulo, r.error); return null; }
+    if (!r.ok) {
+      if (r.preguntar && alPreguntar) alPreguntar(r.error); else fail(titulo, r.error);
+      return null;
+    }
     void load();
     return r;
   };
 
-  const agregar = async (p: PlatoDelMenu, ids: string[], note: string, quantity: number, hold: boolean) => {
+  const agregar = async (p: PlatoDelMenu, ids: string[], note: string, quantity: number, hold: boolean, venderIgual = false) => {
     if (!order) return;
     const r = await correr(() => agregarPlato({
-      orderId: order.id, productId: p.product.id, quantity, optionIds: ids, note: note || null, hold,
-    }), 'No se pudo agregar');
+      orderId: order.id, productId: p.product.id, quantity, optionIds: ids, note: note || null, hold, venderIgual,
+    }), 'No se pudo agregar', (mensaje) => {
+      // Se cierra el selector de opciones: el diálogo de la pregunta va solo, no encima de otro.
+      setElegir(null);
+      setVender({ plato: p, ids, note, quantity, hold, mensaje });
+    });
     if (!r) return;
+    void faltan.reload();
     setElegir(null);
     toast({ title: `Agregado: ${r.data.name}` });
   };
@@ -693,7 +709,9 @@ export default function PedidoClient() {
                 <span className={`line-clamp-2 text-sm font-medium leading-tight ${agotado ? 'line-through' : ''}`}>{p.product.name}</span>
                 <span className="mt-1 flex items-center justify-between gap-1 text-xs text-muted-foreground">
                   <span>{formatCurrency(p.product.price)}</span>
-                  {agotado ? <span>Agotado</span> : p.groups.length > 0 ? <span>Opciones…</span> : null}
+                  {agotado ? <span>Agotado</span>
+                    : faltan.platos.has(p.product.id) ? <span className="font-medium text-amber-700">Falta {faltan.platos.get(p.product.id)}</span>
+                    : p.groups.length > 0 ? <span>Opciones…</span> : null}
                 </span>
               </button>
             );
@@ -777,11 +795,23 @@ export default function PedidoClient() {
               groups={elegir.groups}
               hoy={hoy}
               basePrice={elegir.product.price}
+              faltantes={faltan.opciones}
               onConfirm={(ids, note, quantity, hold) => void agregar(elegir, ids, note, quantity, hold)}
             />
           )}
         </DialogContent>
       </Dialog>
+
+      {/* ¿Vender igual? (un ingrediente no alcanza) */}
+      <VenderIgualDialog
+        mensaje={vender?.mensaje ?? null}
+        onCancel={() => setVender(null)}
+        onVender={() => {
+          const v = vender;
+          setVender(null);
+          if (v) void agregar(v.plato, v.ids, v.note, v.quantity, v.hold, true);
+        }}
+      />
 
       {/* Dividir la cuenta */}
       {ajustes && (

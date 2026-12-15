@@ -5,9 +5,11 @@
 import { supabase } from '@/lib/supabase/client';
 import { rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
 import type { LineaDeParte } from '@/lib/restaurante-dividir';
+import { faltantesDelMenu, type LineaReceta } from '@/lib/recetas';
 import type { RestaurantOrder, RestaurantOrderItem, RestaurantOrderType } from '@/lib/types';
 
-export type RpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
+/** `preguntar` = la base pide confirmar («¿Vender igual?»): repetir con `venderIgual`. */
+export type RpcResult<T> = { ok: true; data: T } | { ok: false; error: string; preguntar?: boolean };
 
 async function llamar<T>(
   fn: string,
@@ -15,7 +17,10 @@ async function llamar<T>(
   leer: (data: any) => T,
 ): Promise<RpcResult<T>> {
   const { data, error } = await supabase.rpc(fn, args);
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    const preguntar = (error as { hint?: string }).hint === 'vender_igual';
+    return preguntar ? { ok: false, error: error.message, preguntar } : { ok: false, error: error.message };
+  }
   return { ok: true, data: leer(data) };
 }
 
@@ -47,6 +52,7 @@ export type AgregarPlato = {
   optionIds?: string[];
   note?: string | null;
   hold?: boolean;
+  venderIgual?: boolean;
 };
 
 export const agregarPlato = (a: AgregarPlato): Promise<RpcResult<RestaurantOrderItem>> =>
@@ -57,6 +63,9 @@ export const agregarPlato = (a: AgregarPlato): Promise<RpcResult<RestaurantOrder
     p_option_ids: a.optionIds ?? [],
     p_note: a.note ?? null,
     p_hold: a.hold ?? false,
+    // Solo cuando es true (como en aceptarSolicitudQr): sin él la llamada es la de 6
+    // argumentos y funciona también con la base de antes de las recetas.
+    ...(a.venderIgual ? { p_vender_igual: true } : {}),
   }, rowToRestaurantOrderItem);
 
 /** Devuelve cuántos platos salieron a cocina. */
@@ -105,9 +114,14 @@ export const reabrirPedido = (orderId: string): Promise<RpcResult<void>> =>
 /** Acepta una solicitud del QR: arma el pedido y devuelve su id. `staffId` = el camarero
  *  de la cuenta si aceptar la abre (con la mesa ya abierta la base lo ignora); solo se
  *  manda cuando se eligió uno. */
-export const aceptarSolicitudQr = (requestId: string, staffId?: string | null): Promise<RpcResult<string>> =>
-  llamar('restaurante_qr_aceptar', staffId ? { p_request_id: requestId, p_staff_id: staffId } : { p_request_id: requestId },
-    (d) => String(d));
+export const aceptarSolicitudQr = (
+  requestId: string, staffId?: string | null, venderIgual?: boolean,
+): Promise<RpcResult<string>> =>
+  llamar('restaurante_qr_aceptar', {
+    p_request_id: requestId,
+    ...(staffId ? { p_staff_id: staffId } : {}),
+    ...(venderIgual ? { p_vender_igual: true } : {}),
+  }, (d) => String(d));
 
 export const rechazarSolicitudQr = (requestId: string, reason: string | null): Promise<RpcResult<void>> =>
   llamar('restaurante_qr_rechazar', { p_request_id: requestId, p_reason: reason }, nada);
@@ -132,3 +146,20 @@ export const unirMesa = (orderId: string, placeId: string): Promise<RpcResult<vo
 /** Suelta una mesa que se había unido a la cuenta. */
 export const soltarMesa = (orderId: string, placeId: string): Promise<RpcResult<void>> =>
   llamar('restaurante_soltar_mesa', { p_order_id: orderId, p_place_id: placeId }, nada);
+
+/** Guarda la receta de un plato o de una opción (reemplaza todas sus líneas). */
+export const guardarReceta = (
+  destino: { productId: string } | { optionId: string },
+  lineas: LineaReceta[],
+): Promise<RpcResult<void>> =>
+  llamar('guardar_receta', {
+    p_product_id: 'productId' in destino ? destino.productId : null,
+    p_option_id: 'optionId' in destino ? destino.optionId : null,
+    p_lineas: lineas.map((l) => ({ ingredient_id: l.ingredienteId, quantity: l.cantidad })),
+  }, nada);
+
+/** Platos y opciones que hoy no se pueden hacer porque falta un ingrediente. */
+export const faltantes = (
+  branchId: string,
+): Promise<RpcResult<{ platos: Map<string, string>; opciones: Map<string, string> }>> =>
+  llamar('restaurante_faltantes', { p_branch_id: branchId }, (d) => faltantesDelMenu(d ?? []));

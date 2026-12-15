@@ -14,12 +14,14 @@ import { useAuth } from '@/context/auth-provider';
 import { useProducts } from '@/context/product-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
-import { useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
+import { useFaltantes, useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
+import { useRecetasDeSucursal } from '@/hooks/use-recetas';
 import { supabase } from '@/lib/supabase/client';
 import { marcarAgotado } from '@/lib/restaurante-api';
 import { fechaDeNegocio } from '@/lib/restaurante';
 import { formatCurrency } from '@/lib/utils';
 import { OpcionesDialog } from '@/components/restaurante/opciones-dialog';
+import { RecetaDialog } from '@/components/restaurante/receta-dialog';
 
 export default function RestauranteMenuPage() {
   const { appUser } = useAuth();
@@ -30,9 +32,13 @@ export default function RestauranteMenuPage() {
   const canConfig = usePermission('restaurant-config', 'edit');
   const { items, loading, reload } = useMenuDeHoy(branchId);
   const config = useRestauranteConfig(branchId);
+  const falta = useFaltantes(branchId);
+  // Los ingredientes de las recetas de la empresa (sin recetas, ninguno: todo como antes).
+  const { ingredientes } = useRecetasDeSucursal();
   const { products } = useProducts();
   const [categorias, setCategorias] = useState<Map<string, string>>(new Map());
   const [editando, setEditando] = useState<string | null>(null);
+  const [conReceta, setConReceta] = useState<string | null>(null);
   const [agregando, setAgregando] = useState(false);
   const [busqueda, setBusqueda] = useState('');
   const [busy, setBusy] = useState(false);
@@ -98,6 +104,7 @@ export default function RestauranteMenuPage() {
   };
 
   const plato = items.find((i) => i.product.id === editando) ?? null;
+  const platoReceta = items.find((i) => i.product.id === conReceta) ?? null;
 
   if (!canView) {
     return (
@@ -137,7 +144,17 @@ export default function RestauranteMenuPage() {
                             {agotado && ' · Agotado hasta mañana'}
                             {p.groups.length > 0 && ` · ${p.groups.length} ${p.groups.length === 1 ? 'grupo' : 'grupos'} de opciones`}
                           </div>
-                          {p.product.tracksStock && (
+                          {falta.platos.has(p.product.id) && (
+                            <div className="mt-0.5 text-xs font-medium text-amber-700">Falta {falta.platos.get(p.product.id)}</div>
+                          )}
+                          {p.product.tracksStock && (ingredientes.has(p.product.id) || falta.platos.has(p.product.id)) ? (
+                            // Un ingrediente de alguna receta no se agota: si no alcanza, al
+                            // pedirlo se pregunta (y al lado sale «Falta …»). Tampoco puede
+                            // dejar de manejar existencias mientras sea ingrediente.
+                            <div className="mt-1 text-xs text-amber-700">
+                              Lleva inventario: {p.product.stock} en existencia. Es ingrediente de una receta: si no alcanza, al pedirlo se pregunta si vender igual.
+                            </div>
+                          ) : p.product.tracksStock && (
                             <div className={`mt-1 text-xs ${p.product.stock > 0 ? 'text-amber-700' : 'font-medium text-red-700'}`}>
                               Lleva inventario: {p.product.stock} en existencia.
                               {p.product.stock > 0 ? ' Al acabarse no se podrá pedir.' : ' No se puede pedir.'}
@@ -157,6 +174,7 @@ export default function RestauranteMenuPage() {
                           </Button>
                         )}
                         <Button variant="outline" size="sm" onClick={() => setEditando(p.product.id)}>Opciones…</Button>
+                        {canConfig && <Button variant="outline" size="sm" onClick={() => setConReceta(p.product.id)}>Receta</Button>}
                         {canConfig && (
                           <Button variant="ghost" size="icon" className="text-destructive" aria-label={`Quitar ${p.product.name}`} onClick={() => quitar(p)}>
                             <Trash className="h-4 w-4" />
@@ -181,6 +199,15 @@ export default function RestauranteMenuPage() {
         canEdit={canConfig}
         canOperate={canOperate}
         onChanged={reload}
+      />
+
+      <RecetaDialog
+        open={!!platoReceta}
+        onOpenChange={(o) => !o && setConReceta(null)}
+        branchId={branchId}
+        destino={platoReceta ? { productId: platoReceta.product.id } : null}
+        titulo={platoReceta?.product.name ?? ''}
+        onSaved={reload}
       />
 
       <Dialog open={agregando} onOpenChange={setAgregando}>

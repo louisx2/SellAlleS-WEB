@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { fetchAllByIds, fetchAllRows } from '@/lib/supabase/paginate';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
+import { faltantes } from '@/lib/restaurante-api';
 import { fechaDeNegocio, pedidoActivo } from '@/lib/restaurante';
 import { faltaAlgo } from '@/lib/restaurante-dividir';
 import {
@@ -272,4 +273,26 @@ export function useMenuDeHoy(branchId: string) {
   useRealtimeReload('product_options', reload);
 
   return { items, loading, reload };
+}
+
+/** Qué ingrediente falta en cada plato y en cada opción (id → nombre del ingrediente). Solo avisa: no bloquea. */
+export function useFaltantes(branchId: string) {
+  const [platos, setPlatos] = useState<Map<string, string>>(new Map());
+  const [opciones, setOpciones] = useState<Map<string, string>>(new Map());
+
+  const reload = useCallback(async () => {
+    if (!branchId) { setPlatos(new Map()); setOpciones(new Map()); return; }
+    const r = await faltantes(branchId);
+    // Si falla se deja lo último que se supo: es un aviso, no una condición para vender.
+    if (r.ok) { setPlatos(r.data.platos); setOpciones(r.data.opciones); }
+  }, [branchId]);
+
+  useEffect(() => { void reload(); }, [reload]);
+  // Lo que baja existencias: vender (pedidos), el menú y las existencias mismas.
+  useRealtimeReload('restaurant_menu_items', reload);
+  useRealtimeReload('restaurant_orders', reload);
+  useRealtimeReload('restaurant_order_items', reload);
+  useRealtimeReload('products', reload);
+
+  return { platos, opciones, reload };
 }

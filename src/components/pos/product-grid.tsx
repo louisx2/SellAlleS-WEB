@@ -10,6 +10,7 @@ import {
   baseQtyInCart, buttonLabel, isSoldLoose, maxAddable, presentationLabel, presentationsOf,
 } from '@/lib/presentations';
 import { PlusCircle } from 'lucide-react';
+import { useAgregarAlCarrito, useRecetasDelPos } from './vender-igual-carrito';
 
 interface ProductGridProps {
   products: Product[];
@@ -42,11 +43,13 @@ interface AddOption {
 // presentación, de la más chica a la más grande. Se deshabilitan según lo que queda
 // una vez descontado lo que ya está en el carrito, en unidades base.
 function AddButtons({
-  product, items, presentations, onAdd, className, itemClassName,
+  product, items, presentations, onAdd, className, itemClassName, esIngrediente,
 }: {
   product: Product;
   items: CartItem[];
   presentations: ProductPresentation[];
+  // Un ingrediente nunca se apaga por existencias: si no alcanza, se pregunta.
+  esIngrediente: boolean;
   onAdd: (product: Product, presentation?: ProductPresentation) => void;
   className?: string;
   // Clases extra de cada botón (el contenedor que lleva el `title`).
@@ -64,7 +67,7 @@ function AddButtons({
       price: product.price,
       name: capitalize(unit.singular),
       // Suelto: basta con que quede algo (en una unidad medible puede ser media libra).
-      disabled: maxAddable(product, items, 1) <= 0,
+      disabled: !esIngrediente && maxAddable(product, items, 1) <= 0,
     });
   }
   for (const p of presentations) {
@@ -75,7 +78,7 @@ function AddButtons({
       name: presentationLabel(p, unit.short),
       presentation: p,
       // Una presentación no se parte: tiene que caber entera.
-      disabled: maxAddable(product, items, p.units) < 1,
+      disabled: !esIngrediente && maxAddable(product, items, p.units) < 1,
     });
   }
 
@@ -112,12 +115,18 @@ function AddButtons({
 }
 
 export function ProductGrid({ products, view }: ProductGridProps) {
-  const { addItem, activeCart } = useCart();
+  const { activeCart } = useCart();
   const items = activeCart?.items ?? [];
+  // Como `addItem`, pero un plato con receta o un ingrediente pregunta si no alcanza.
+  const agregar = useAgregarAlCarrito();
+  // Un ingrediente de alguna receta no se apaga por existencias: `agregar` pregunta.
+  const { ingredientes } = useRecetasDelPos();
+  // El botón se apaga sin existencias, salvo en un ingrediente (se pregunta al agregar).
+  const sinBoton = (product: Product) => !ingredientes.has(product.id) && isSoldOut(product);
 
   const handleAddToCart = (product: Product, presentation?: ProductPresentation) => {
-    if (presentation) addItem(product, 1, presentation);
-    else addItem(product);
+    if (presentation) agregar(product, 1, presentation);
+    else agregar(product);
   };
 
   if (products.length === 0) {
@@ -148,6 +157,7 @@ export function ProductGrid({ products, view }: ProductGridProps) {
                   items={items}
                   presentations={presentations}
                   onAdd={handleAddToCart}
+                  esIngrediente={ingredientes.has(product.id)}
                   className="w-full sm:w-auto"
                   // Con `sm:w-auto` el ancho del grupo sale del contenido, y un mínimo en
                   // porcentaje cuenta como 0 en ese cálculo: el grupo quedaría más angosto
@@ -156,7 +166,7 @@ export function ProductGrid({ products, view }: ProductGridProps) {
                   itemClassName="sm:min-w-[5.5rem]"
                 />
               ) : (
-                <Button size="icon" onClick={() => handleAddToCart(product)} aria-label="Añadir al carrito" disabled={isSoldOut(product)} title={isSoldOut(product) ? 'Sin existencias' : undefined}>
+                <Button size="icon" onClick={() => handleAddToCart(product)} aria-label="Añadir al carrito" disabled={sinBoton(product)} title={isSoldOut(product) ? 'Sin existencias' : undefined}>
                    <PlusCircle className="h-4 w-4" />
                 </Button>
               )}
@@ -194,6 +204,7 @@ export function ProductGrid({ products, view }: ProductGridProps) {
                 items={items}
                 presentations={presentations}
                 onAdd={handleAddToCart}
+                esIngrediente={ingredientes.has(product.id)}
                 className="w-full"
               />
             ) : (
@@ -201,7 +212,7 @@ export function ProductGrid({ products, view }: ProductGridProps) {
                 className="w-full"
                 onClick={() => handleAddToCart(product)}
                 size="default"
-                disabled={isSoldOut(product)}
+                disabled={sinBoton(product)}
               >
                 <PlusCircle className="mr-2 h-4 w-4" />
                 Añadir
