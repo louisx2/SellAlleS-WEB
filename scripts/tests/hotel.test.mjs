@@ -1,0 +1,109 @@
+// Pruebas de las reglas puras del Hotel: salida prevista, tiempo extra, estado de
+// la habitación y conteos. Node quita los tipos del .ts (solo `import type`).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos } from '../../src/lib/hotel.ts';
+
+const rd = (s) => new Date(s + ':00-04:00');
+
+test('salida prevista', () => {
+  const n = (entrada, cantidad, horaSalida = '13:00') =>
+    salidaPrevista({ kind: 'night', entrada: rd(entrada), cantidad, horaSalida, corte: '06:00' });
+  assert.deepEqual(n('2026-12-15T20:00', 2), rd('2026-12-17T13:00'));
+  assert.deepEqual(n('2026-12-16T02:00', 1), rd('2026-12-16T13:00')); // madrugada = noche del 15
+  assert.deepEqual(n('2026-12-16T07:00', 1), rd('2026-12-17T13:00'));
+  assert.deepEqual(n('2026-12-15T22:00', 1, '08:00'), rd('2026-12-16T08:00')); // Amanecida
+  assert.deepEqual(n('2026-12-30T20:00', 3), rd('2027-01-02T13:00'));
+  assert.deepEqual(salidaPrevista({ kind: 'hours', entrada: rd('2026-12-15T14:00'), cantidad: 4, horaSalida: '13:00', corte: '06:00' }), rd('2026-12-15T18:00'));
+});
+
+test('salida prevista: no depende de la zona horaria de la máquina', () => {
+  // 02:00 RD = 06:00 UTC; en UTC la fecha local sería la misma, pero a las 23:00 RD ya es el día siguiente en UTC
+  const s = salidaPrevista({ kind: 'night', entrada: rd('2026-12-15T23:30'), cantidad: 1, horaSalida: '13:00', corte: '06:00' });
+  assert.deepEqual(s, rd('2026-12-16T13:00'));
+});
+
+test('tiempo extra por horas', () => {
+  const x = (ahora, precioExtra = 200) => tiempoExtra({ kind: 'hours', salida: rd('2026-12-15T18:00'), ahora: rd(ahora), gracia: 15, precioExtra, precioNoche: 800 });
+  assert.equal(x('2026-12-15T18:10').monto, 0);
+  assert.equal(x('2026-12-15T18:15').monto, 0);
+  assert.equal(x('2026-12-15T18:20').monto, 200);
+  assert.equal(x('2026-12-15T19:05').monto, 400);
+  assert.deepEqual(x('2026-12-15T19:05', null), { noches: 0, horas: 0, monto: 0, minutosPasados: 65 });
+});
+
+test('tiempo extra: antes de la salida no hay nada', () => {
+  const r = tiempoExtra({ kind: 'hours', salida: rd('2026-12-15T18:00'), ahora: rd('2026-12-15T17:00'), gracia: 15, precioExtra: 200, precioNoche: 800 });
+  assert.deepEqual(r, { noches: 0, horas: 0, monto: 0, minutosPasados: 0 });
+});
+
+test('tiempo extra por noche', () => {
+  const x = (ahora) => tiempoExtra({ kind: 'night', salida: rd('2026-12-16T13:00'), ahora: rd(ahora), gracia: 15, precioExtra: 300, precioNoche: 1800 });
+  assert.deepEqual([x('2026-12-16T14:30').noches, x('2026-12-16T14:30').horas, x('2026-12-16T14:30').monto], [0, 2, 600]);
+  assert.deepEqual([x('2026-12-16T18:30').noches, x('2026-12-16T18:30').horas], [1, 0]);
+  assert.equal(x('2026-12-19T13:05').noches, 3); // tres días de más = tres noches
+});
+
+// Habitación 101: 4 horas, entra 14:00, sale 18:00, hora extra 200, aviso 15, gracia 15
+const ajustes = { graceMinutes: 15, warnMinutes: 15, nightCutoff: '06:00' };
+const cuarto = { id: 'r1', typeId: 't1', name: '101', position: 1, isActive: true, status: 'occupied' };
+const estadia = (o) => ({
+  id: 's1', number: 1, roomId: 'r1', rateId: 'a1', rateName: '4 horas', kind: 'hours', unitPrice: 800,
+  extraHourPrice: 200, chargesOvertime: true, status: 'in_house',
+  checkedInAt: rd('2026-12-15T14:00'), expectedOutAt: rd('2026-12-15T18:00'),
+  guest: { companions: [] }, customerId: null, ...o,
+});
+const estado = (stay, ahora, room = cuarto) => estadoDeHabitacion({ room, stay, ahora: rd(ahora), ajustes });
+const de = (ahora) => estado(estadia({}), ahora);
+const apagado = (ahora) => estado(estadia({ chargesOvertime: false }), ahora);
+// Por noche: entra el 15 a las 20:00, 3 noches, sale el 18 a las 13:00, 300 la hora extra
+const nocheStay = (o) => estadia({
+  rateName: 'Noche', kind: 'night', unitPrice: 1800, extraHourPrice: 300,
+  checkedInAt: rd('2026-12-15T20:00'), expectedOutAt: rd('2026-12-18T13:00'), ...o,
+});
+const noche = (ahora) => estado(nocheStay({}), ahora);
+const nocheApagada = (ahora) => estado(nocheStay({ chargesOvertime: false }), ahora);
+const sinEstadia = estado(null, '2026-12-15T17:00');
+
+test('estado de la habitación', () => {
+  assert.equal(de('2026-12-15T17:25').detalle, 'quedan 0:35');
+  assert.equal(de('2026-12-15T17:50').clave, 'por-vencer');
+  assert.deepEqual([de('2026-12-15T18:10').clave, de('2026-12-15T18:10').detalle], ['pasada', 'Se pasó 0:10']);
+  assert.equal(de('2026-12-15T18:22').detalle, 'Se pasó 0:22 · +200');
+  assert.equal(apagado('2026-12-15T18:22').detalle, 'Se pasó 0:22'); // la misma, chargesOvertime false
+  // noche: entra el 15 a las 20:00 por 3 noches
+  assert.equal(noche('2026-12-17T01:00').detalle, 'noche 2 de 3');
+  assert.equal(noche('2026-12-18T10:00').detalle, 'noche 3 de 3');
+  assert.equal(nocheApagada('2026-12-21T14:00').detalle, 'Se pasó 3 días');
+  // sin estadía visible (rol Limpieza): ocupada, sin nombre
+  assert.deepEqual([sinEstadia.clave, sinEstadia.titulo], ['ocupada', 'Ocupada']);
+});
+
+test('estado: títulos y días', () => {
+  assert.equal(de('2026-12-15T17:00').titulo, '4 horas');
+  const conNombre = estado(estadia({ guest: { name: 'Ana Pérez', companions: [] } }), '2026-12-15T17:00');
+  assert.equal(conNombre.titulo, 'Ana Pérez');
+  assert.equal(nocheApagada('2026-12-19T14:00').detalle, 'Se pasó 1 día');
+  assert.equal(noche('2026-12-19T14:00').detalle, 'Se pasó 1 día · +2100'); // 25 h: una noche (1800) y 1 h extra (300)
+});
+
+test('estado: libre, limpiar y fuera de servicio', () => {
+  const libre = estado(null, '2026-12-15T17:00', { ...cuarto, status: 'ready' });
+  assert.deepEqual([libre.clave, libre.titulo], ['libre', 'Libre']);
+  const sucia = estado(null, '2026-12-15T17:00', { ...cuarto, status: 'dirty' });
+  assert.deepEqual([sucia.clave, sucia.titulo], ['limpiar', 'Limpiar']);
+  const fuera = estado(null, '2026-12-15T17:00', { ...cuarto, status: 'dirty', outOfServiceReason: 'Aire dañado' });
+  assert.deepEqual([fuera.clave, fuera.titulo, fuera.detalle], ['fuera', 'Fuera de servicio', 'Aire dañado']);
+  // fuera de servicio gana a todo: nunca queda ocupada
+  assert.equal(estado(estadia({}), '2026-12-15T17:00', { ...cuarto, outOfServiceReason: 'Aire dañado' }).clave, 'fuera');
+});
+
+test('conteos: solo activas y fuera de servicio no es libre', () => {
+  const h = (status, o = {}) => ({ ...cuarto, status, ...o });
+  const rooms = [
+    h('ready'), h('ready'), h('ready', { outOfServiceReason: 'Plomería' }), h('ready', { isActive: false }),
+    h('occupied'), h('dirty'), h('dirty', { isActive: false }),
+  ];
+  assert.deepEqual(conteos(rooms), { libres: 2, ocupadas: 1, porLimpiar: 1 });
+});

@@ -1643,3 +1643,90 @@ export type RestaurantQrRequest = {
   orderId: string | null;
   createdAt: string;
 };
+
+// ── Hotel ────────────────────────────────────────────────────────────────────
+export type HotelRateKind = 'night' | 'hours';
+export type HotelRoomStatus = 'ready' | 'occupied' | 'dirty';
+export type HotelStayStatus = 'in_house' | 'checked_out' | 'void';
+
+export interface HotelSettings {
+  branchId: string;
+  rentsNightly: boolean;
+  rentsHourly: boolean;
+  checkoutTime: string; // 'HH:MM'
+  nightCutoff: string; // 'HH:MM': antes de esta hora, la noche es la del día anterior
+  chargeNightly: 'checkin' | 'checkout';
+  chargeHourly: 'checkin' | 'checkout';
+  overtimeHourly: boolean;
+  overtimeNightly: boolean;
+  graceMinutes: number;
+  warnMinutes: number;
+  guestRequiredNightly: boolean;
+  guestRequiredHourly: boolean;
+  housekeeping: boolean;
+}
+
+export interface HotelRoomType {
+  id: string;
+  name: string;
+  description?: string;
+  capacity: number | null;
+  position: number;
+  isActive: boolean;
+}
+
+export interface HotelRoom {
+  id: string;
+  typeId: string;
+  name: string;
+  floor?: string;
+  position: number;
+  isActive: boolean;
+  status: HotelRoomStatus;
+  outOfServiceReason?: string;
+  cleanedAt?: Date;
+}
+
+export interface HotelRate {
+  id: string;
+  roomTypeId: string;
+  productId: string;
+  name: string;
+  kind: HotelRateKind;
+  price: number;
+  hours: number | null;
+  extraHourPrice: number | null;
+  checkoutTime: string | null;
+  itbis: boolean; // el de su artículo
+  isActive: boolean;
+  position: number;
+}
+
+export interface HotelGuest {
+  name?: string;
+  docType?: 'cedula' | 'passport' | 'other';
+  doc?: string;
+  nationality?: string;
+  phone?: string;
+  plate?: string;
+  companions: { name: string; doc?: string }[];
+}
+
+export interface HotelStay {
+  id: string;
+  number: number;
+  roomId: string;
+  rateId: string;
+  rateName: string;
+  kind: HotelRateKind;
+  unitPrice: number;
+  extraHourPrice: number | null;
+  chargesOvertime: boolean; // congelado al dar entrada o cambiar de tarifa
+  status: HotelStayStatus;
+  checkedInAt: Date;
+  expectedOutAt: Date;
+  checkedOutAt?: Date;
+  guest: HotelGuest;
+  customerId: string | null;
+  notes?: string;
+}

@@ -1,0 +1,126 @@
+// Reglas puras del Hotel: salida prevista, tiempo extra, estado de la habitación y
+// conteos. Sin React ni Supabase, y solo `import type` (Node la carga en las pruebas).
+// La base aplica las mismas reglas: no las cambies sueltas.
+import type { HotelRateKind, HotelRoom, HotelSettings, HotelStay } from './types';
+
+const MIN = 60_000;
+const HORA = 60 * MIN;
+const DIA = 24 * HORA;
+// Hora de RD: UTC−4 fijo, sin horario de verano. Se trabaja con «reloj local» = UTC − 4 h
+// y los getUTC*, así la zona de la máquina no importa.
+const OFFSET = 4 * HORA;
+
+const aLocal = (d: Date) => new Date(d.getTime() - OFFSET);
+const deLocal = (ms: number) => new Date(ms + OFFSET);
+
+function minutosDelDia(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + (m || 0);
+}
+
+/** Medianoche local (en ms de reloj local) de la «noche» a la que pertenece `d`:
+ *  antes de `corte` todavía es la noche del día anterior. */
+function diaBaseLocal(d: Date, corte: string): number {
+  const l = aLocal(d);
+  const dia = Date.UTC(l.getUTCFullYear(), l.getUTCMonth(), l.getUTCDate());
+  const minutos = l.getUTCHours() * 60 + l.getUTCMinutes();
+  return minutos < minutosDelDia(corte) ? dia - DIA : dia;
+}
+
+/** Salida prevista. `cantidad` son noches u horas. */
+export function salidaPrevista(o: {
+  kind: HotelRateKind; entrada: Date; cantidad: number; horaSalida: string; corte: string;
+}): Date {
+  if (o.kind === 'hours') return new Date(o.entrada.getTime() + o.cantidad * HORA);
+  const base = diaBaseLocal(o.entrada, o.corte);
+  let salida = deLocal(base + o.cantidad * DIA + minutosDelDia(o.horaSalida) * MIN);
+  // Una hora de salida que no es posterior a la entrada (Amanecida 22:00 → 08:00) es del día siguiente.
+  if (salida.getTime() <= o.entrada.getTime()) salida = new Date(salida.getTime() + DIA);
+  return salida;
+}
+
+/** Tiempo extra al momento `ahora`. Los minutos pasados se cuentan siempre desde `salida`. */
+export function tiempoExtra(o: {
+  kind: HotelRateKind; salida: Date; ahora: Date; gracia: number; precioExtra: number | null; precioNoche: number;
+}): { noches: number; horas: number; monto: number; minutosPasados: number } {
+  const minutosPasados = Math.max(0, Math.floor((o.ahora.getTime() - o.salida.getTime()) / MIN));
+  if (o.precioExtra == null) return { noches: 0, horas: 0, monto: 0, minutosPasados };
+
+  let noches = 0;
+  let horas = 0;
+  let corrida = o.salida.getTime();
+  for (;;) {
+    const pasados = Math.floor((o.ahora.getTime() - corrida) / MIN);
+    if (pasados <= o.gracia) { horas = 0; break; }
+    horas = Math.ceil(pasados / 60);
+    // Por noche, tantas horas valen una noche: la salida corre un día y se vuelve a contar.
+    if (o.kind === 'night' && (horas * o.precioExtra >= o.precioNoche || horas >= 24)) {
+      noches += 1;
+      corrida += DIA;
+      continue;
+    }
+    break;
+  }
+  const monto = Math.round((noches * o.precioNoche + horas * o.precioExtra) * 100) / 100;
+  return { noches, horas, monto, minutosPasados };
+}
+
+const hmm = (minutos: number) => `${Math.floor(minutos / 60)}:${String(minutos % 60).padStart(2, '0')}`;
+const dinero = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
+
+export type ClaveEstado = 'libre' | 'ocupada' | 'por-vencer' | 'pasada' | 'limpiar' | 'fuera';
+
+/** Cómo se pinta la habitación en el mapa. */
+export function estadoDeHabitacion(o: {
+  room: HotelRoom;
+  stay: HotelStay | null;
+  ahora: Date;
+  ajustes: Pick<HotelSettings, 'graceMinutes' | 'warnMinutes' | 'nightCutoff'>;
+}): { clave: ClaveEstado; titulo: string; detalle: string } {
+  const { room, stay, ahora, ajustes } = o;
+  // Fuera de servicio gana a todo y nunca está ocupada.
+  if (room.outOfServiceReason) return { clave: 'fuera', titulo: 'Fuera de servicio', detalle: room.outOfServiceReason };
+  if (room.status === 'dirty') return { clave: 'limpiar', titulo: 'Limpiar', detalle: '' };
+  if (room.status === 'ready') return { clave: 'libre', titulo: 'Libre', detalle: '' };
+  // Ocupada; sin estadía visible (p. ej. rol Limpieza) no se muestra quién.
+  if (!stay) return { clave: 'ocupada', titulo: 'Ocupada', detalle: '' };
+
+  const titulo = stay.guest.name || stay.rateName;
+  const salida = stay.expectedOutAt;
+  if (ahora.getTime() > salida.getTime()) {
+    // Con el interruptor apagado se avisa el tiempo pasado, pero sin monto.
+    const extra = tiempoExtra({
+      kind: stay.kind, salida, ahora, gracia: ajustes.graceMinutes,
+      precioExtra: stay.chargesOvertime ? stay.extraHourPrice : null, precioNoche: stay.unitPrice,
+    });
+    const pasado = extra.minutosPasados >= 1440
+      ? (() => { const d = Math.floor(extra.minutosPasados / 1440); return `${d} ${d === 1 ? 'día' : 'días'}`; })()
+      : hmm(extra.minutosPasados);
+    return {
+      clave: 'pasada', titulo,
+      detalle: `Se pasó ${pasado}${extra.monto > 0 ? ` · +${dinero(extra.monto)}` : ''}`,
+    };
+  }
+
+  const quedan = Math.ceil((salida.getTime() - ahora.getTime()) / MIN);
+  if (quedan <= ajustes.warnMinutes) return { clave: 'por-vencer', titulo, detalle: `quedan ${hmm(quedan)}` };
+  if (stay.kind === 'hours') return { clave: 'ocupada', titulo, detalle: `quedan ${hmm(quedan)}` };
+
+  // Por noche: «noche k de N» contando desde la noche de la entrada.
+  const base = diaBaseLocal(stay.checkedInAt, ajustes.nightCutoff);
+  const total = Math.max(1, Math.round((diaBaseLocal(salida, ajustes.nightCutoff) - base) / DIA));
+  const actual = Math.round((diaBaseLocal(ahora, ajustes.nightCutoff) - base) / DIA) + 1;
+  return { clave: 'ocupada', titulo, detalle: `noche ${Math.min(Math.max(actual, 1), total)} de ${total}` };
+}
+
+/** Conteos del mapa: solo activas; una fuera de servicio no cuenta como libre. */
+export function conteos(rooms: HotelRoom[]): { libres: number; ocupadas: number; porLimpiar: number } {
+  const r = { libres: 0, ocupadas: 0, porLimpiar: 0 };
+  for (const h of rooms) {
+    if (!h.isActive || h.outOfServiceReason) continue;
+    if (h.status === 'ready') r.libres += 1;
+    else if (h.status === 'occupied') r.ocupadas += 1;
+    else r.porLimpiar += 1;
+  }
+  return r;
+}
