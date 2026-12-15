@@ -304,10 +304,12 @@ revoke all on table public.hotel_rooms from public, anon, authenticated;
 revoke all on table public.hotel_rates from public, anon, authenticated;
 grant select, insert, update on public.hotel_settings to authenticated;
 grant select, insert, update on public.hotel_room_types to authenticated;
--- El estado, quién limpió y cuándo no se escriben por tabla: solo estas columnas.
+-- El estado, quién limpió y cuándo no se escriben por tabla: solo estas columnas. La
+-- empresa y la sucursal se ponen al crearla y no cambian: una habitación no se muda con su
+-- huésped dentro. Por eso la pantalla inserta o actualiza, pero no hace upsert.
 grant select,
       insert (company_id, branch_id, type_id, name, floor, position, is_active, out_of_service_reason),
-      update (company_id, branch_id, type_id, name, floor, position, is_active, out_of_service_reason)
+      update (type_id, name, floor, position, is_active, out_of_service_reason)
   on public.hotel_rooms to authenticated;
 grant select on public.hotel_rates to authenticated;
 grant select, insert, update, delete on public.hotel_settings to service_role;
@@ -315,13 +317,25 @@ grant select, insert, update, delete on public.hotel_room_types to service_role;
 grant select, insert, update, delete on public.hotel_rooms to service_role;
 grant select, insert, update, delete on public.hotel_rates to service_role;
 
+-- Con la empresa suspendida no se escribe, como en las demás tablas del negocio.
+create trigger trg_bloquear_empresa_suspendida before insert or update or delete on public.hotel_settings
+  for each row execute function public.bloquear_si_empresa_suspendida();
+create trigger trg_bloquear_empresa_suspendida before insert or update or delete on public.hotel_room_types
+  for each row execute function public.bloquear_si_empresa_suspendida();
+create trigger trg_bloquear_empresa_suspendida before insert or update or delete on public.hotel_rooms
+  for each row execute function public.bloquear_si_empresa_suspendida();
+create trigger trg_bloquear_empresa_suspendida before insert or update or delete on public.hotel_rates
+  for each row execute function public.bloquear_si_empresa_suspendida();
+
 -- -----------------------------------------------------------------------------
 -- 3. Guardar una tarifa (y su artículo)
 -- -----------------------------------------------------------------------------
 
 -- Claves de `p`: id, room_type_id, name, kind, price, hours, extra_hour_price,
 -- checkout_time, itbis (true), is_active, position. Con `id` actualiza, y la clave que no
--- viene deja el valor que ya tenía. La sucursal y la empresa salen del tipo de habitación.
+-- viene deja el valor que ya tenía. Un null en `extra_hour_price` o `checkout_time` lo quita;
+-- en `itbis`, `is_active` o `position` es como no mandarlo. La sucursal y la empresa salen
+-- del tipo de habitación.
 --
 -- El artículo es un servicio sin existencias con el nombre «{tipo} · {tarifa}», como los de
 -- `taller_guardar_servicio`. Al actualizar no se tocan su costo ni su unidad.
@@ -338,6 +352,7 @@ declare
   v_id       uuid := nullif(p->>'id', '')::uuid;
   v_rate     public.hotel_rates%rowtype;
   v_type     public.hotel_room_types%rowtype;
+  v_base     jsonb;
   v          jsonb;
   v_name     text;
   v_kind     text;
@@ -352,7 +367,8 @@ declare
   v_categ    uuid;
 begin
   if v_id is not null then
-    select * into v_rate from public.hotel_rates where id = v_id;
+    -- Con candado desde la primera lectura: de aquí salen el tipo y lo que no venga en `p`.
+    select * into v_rate from public.hotel_rates where id = v_id for update;
     if not found or not public._hotel_alcance(v_rate.branch_id, v_rate.company_id) then
       raise exception 'Tarifa no encontrada.';
     end if;
@@ -372,20 +388,20 @@ begin
 
   -- Los datos: los de fábrica o los que ya tenía, y encima lo que viene.
   if v_id is null then
-    v := '{"itbis": true, "is_active": true, "position": 0}'::jsonb || p;
+    v_base := '{"itbis": true, "is_active": true, "position": 0}';
   else
-    select * into v_rate from public.hotel_rates where id = v_id for update;
-    select to_jsonb(v_rate) || jsonb_build_object('itbis', pr.itbis) || p into v
-      from public.products pr where pr.id = v_rate.product_id;
+    select to_jsonb(v_rate) || jsonb_build_object('itbis', pr.itbis) into v_base
+      from public.products pr where pr.id = v_rate.product_id for update;
   end if;
+  v := v_base || p;
 
   v_name     := btrim(coalesce(v->>'name', ''));
   v_kind     := v->>'kind';
   v_price    := round(nullif(v->>'price', '')::numeric, 2);
   v_extra    := round(nullif(v->>'extra_hour_price', '')::numeric, 2);
-  v_itbis    := coalesce((v->>'itbis')::boolean, true);
-  v_active   := coalesce((v->>'is_active')::boolean, true);
-  v_position := coalesce((v->>'position')::integer, 0);
+  v_itbis    := coalesce(v->>'itbis', v_base->>'itbis')::boolean;
+  v_active   := coalesce(v->>'is_active', v_base->>'is_active')::boolean;
+  v_position := coalesce(v->>'position', v_base->>'position')::integer;
   -- Cada forma lleva lo suyo: las horas, por horas; la hora de salida propia, por noche.
   v_hours    := case when v_kind = 'hours' then nullif(v->>'hours', '')::integer end;
   v_checkout := case when v_kind = 'night' then nullif(v->>'checkout_time', '')::time end;
@@ -460,6 +476,9 @@ as $$
 declare
   v_room public.hotel_rooms%rowtype;
 begin
+  if p_limpia is null then
+    raise exception 'Di si la habitación queda lista o por limpiar.';
+  end if;
   select * into v_room from public.hotel_rooms where id = p_room_id;
   if not found or not public._hotel_alcance(v_room.branch_id, v_room.company_id) then
     raise exception 'Habitación no encontrada.';

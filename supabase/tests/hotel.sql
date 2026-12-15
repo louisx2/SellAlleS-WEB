@@ -18,6 +18,7 @@
 --   …e1f3 encargada de …e1b1: lo mismo más hotel-void editar.
 --   …e1f4 limpieza de …e1b1: hotel-housekeeping ver/editar.
 --   …e1f5 recepción de …e1b2 (mismo rol que …e1f2).
+--   …e1f6 configura …e1b1 sin ser administradora: solo hotel-config ver/editar.
 --   …e2f1 administrador de la otra empresa …e2a0 (sucursal …e2b1).
 --
 -- Lo que T1 deja hecho para los demás casos, con ids fijos:
@@ -25,7 +26,8 @@
 --   …e141, …e142 y …e143 habitaciones 101, 102 y 103 de …e1b1; …e151 la 201 de …e1b2.
 --   …e161 «Noche» (1,800, recargo 300) y …e162 «4 horas» (800, hora extra 200), de «Sencilla».
 -- T5 deja el módulo encendido en …e1a0 y apagado en …e2a0. Todas las habitaciones quedan listas.
--- T6 agrega «101» y «Cabaña Sol» a …e1b2; T9, el tipo …e113 «Suite» con una tarifa apagada a …e1b1.
+-- T6 agrega «101» y «Cabaña Sol» a …e1b2; T9, el tipo …e113 «Suite» con una tarifa apagada a …e1b1;
+-- T10, el tipo …e114 «Familiar» con la 104 y una tarifa a …e1b1.
 --
 -- Cada caso corre en su propio bloque y anota si pasó; al final, si alguno falló, se
 -- detiene con la lista. Si pasan todos, la última consulta los muestra en «ok».
@@ -81,13 +83,16 @@ insert into auth.users (id, instance_id, aud, role, email, raw_user_meta_data, r
    'hotel-limpieza@prueba.invalid', '{"name":"Lina Limpieza"}', '{}', now(), now()),
   ('00000000-0000-0000-0000-00000000e1f5', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
    'hotel-recepcion2@prueba.invalid', '{"name":"Sara Segunda"}', '{}', now(), now()),
+  ('00000000-0000-0000-0000-00000000e1f6', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+   'hotel-configura@prueba.invalid', '{"name":"Cora Configura"}', '{}', now(), now()),
   ('00000000-0000-0000-0000-00000000e2f1', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
    'hotel-otra@prueba.invalid', '{"name":"Otto Otra"}', '{}', now(), now());
 update profiles set company_id = '00000000-0000-0000-0000-00000000e1a0', role = 'admin'
  where id = '00000000-0000-0000-0000-00000000e1f1';
 update profiles set company_id = '00000000-0000-0000-0000-00000000e1a0', role = 'cashier'
  where id in ('00000000-0000-0000-0000-00000000e1f2', '00000000-0000-0000-0000-00000000e1f3',
-              '00000000-0000-0000-0000-00000000e1f4', '00000000-0000-0000-0000-00000000e1f5');
+              '00000000-0000-0000-0000-00000000e1f4', '00000000-0000-0000-0000-00000000e1f5',
+              '00000000-0000-0000-0000-00000000e1f6');
 update profiles set company_id = '00000000-0000-0000-0000-00000000e2a0', role = 'admin'
  where id = '00000000-0000-0000-0000-00000000e2f1';
 
@@ -98,12 +103,15 @@ insert into roles (id, company_id, name, is_system, permissions) values
   ('00000000-0000-0000-0000-00000000e1d2', '00000000-0000-0000-0000-00000000e1a0', 'Encargada de prueba', false,
    '{"hotel":["view","create","edit"],"hotel-void":["edit"],"pos":["view","create"]}'),
   ('00000000-0000-0000-0000-00000000e1d3', '00000000-0000-0000-0000-00000000e1a0', 'Limpieza de prueba', false,
-   '{"hotel-housekeeping":["view","edit"]}');
+   '{"hotel-housekeeping":["view","edit"]}'),
+  ('00000000-0000-0000-0000-00000000e1d4', '00000000-0000-0000-0000-00000000e1a0', 'Configuración de prueba', false,
+   '{"hotel-config":["view","edit"]}');
 insert into profile_branches (profile_id, branch_id, company_id, role_id) values
   ('00000000-0000-0000-0000-00000000e1f2', '00000000-0000-0000-0000-00000000e1b1', '00000000-0000-0000-0000-00000000e1a0', '00000000-0000-0000-0000-00000000e1d1'),
   ('00000000-0000-0000-0000-00000000e1f3', '00000000-0000-0000-0000-00000000e1b1', '00000000-0000-0000-0000-00000000e1a0', '00000000-0000-0000-0000-00000000e1d2'),
   ('00000000-0000-0000-0000-00000000e1f4', '00000000-0000-0000-0000-00000000e1b1', '00000000-0000-0000-0000-00000000e1a0', '00000000-0000-0000-0000-00000000e1d3'),
-  ('00000000-0000-0000-0000-00000000e1f5', '00000000-0000-0000-0000-00000000e1b2', '00000000-0000-0000-0000-00000000e1a0', '00000000-0000-0000-0000-00000000e1d1');
+  ('00000000-0000-0000-0000-00000000e1f5', '00000000-0000-0000-0000-00000000e1b2', '00000000-0000-0000-0000-00000000e1a0', '00000000-0000-0000-0000-00000000e1d1'),
+  ('00000000-0000-0000-0000-00000000e1f6', '00000000-0000-0000-0000-00000000e1b1', '00000000-0000-0000-0000-00000000e1a0', '00000000-0000-0000-0000-00000000e1d4');
 
 -- «Hospedaje» existe en las dos sucursales: la tarifa toma la de la suya.
 insert into product_categories (id, company_id, branch_id, name) values
@@ -123,7 +131,8 @@ begin
     set local role authenticated;
     perform pg_temp.como('00000000-0000-0000-0000-00000000e1f1');
 
-    insert into hotel_settings (branch_id) values ('00000000-0000-0000-0000-00000000e1b1');
+    -- Con fecha de ayer, para ver que al editar se mueve updated_at.
+    insert into hotel_settings (branch_id, updated_at) values ('00000000-0000-0000-0000-00000000e1b1', now() - interval '1 day');
     perform pg_temp.igual(
       (select to_jsonb(s) - 'created_at' - 'updated_at' from hotel_settings s where branch_id = '00000000-0000-0000-0000-00000000e1b1'),
       '{"branch_id": "00000000-0000-0000-0000-00000000e1b1", "company_id": "00000000-0000-0000-0000-00000000e1a0",
@@ -138,8 +147,22 @@ begin
     perform pg_temp.debe_fallar($q$update hotel_settings set grace_minutes = 121
       where branch_id = '00000000-0000-0000-0000-00000000e1b1'$q$, '%hotel_settings_grace_minutes_check%');
 
+    -- Guardar los ajustes como la pantalla: el upsert de PostgREST también escribe branch_id.
+    insert into hotel_settings (branch_id, grace_minutes, overtime_hourly) values ('00000000-0000-0000-0000-00000000e1b1', 30, true)
+    on conflict (branch_id) do update
+      set branch_id = excluded.branch_id, grace_minutes = excluded.grace_minutes, overtime_hourly = excluded.overtime_hourly;
+    perform pg_temp.igual((select jsonb_build_array(grace_minutes, overtime_hourly, warn_minutes) from hotel_settings
+                            where branch_id = '00000000-0000-0000-0000-00000000e1b1'), '[30, true, 15]'::jsonb, 'ajustes editados');
+    perform pg_temp.igual((select updated_at from hotel_settings where branch_id = '00000000-0000-0000-0000-00000000e1b1'), now(), 'updated_at se movió');
+    update hotel_settings set grace_minutes = 15, overtime_hourly = false where branch_id = '00000000-0000-0000-0000-00000000e1b1';
+    perform pg_temp.igual((select jsonb_build_array(grace_minutes, overtime_hourly) from hotel_settings
+                            where branch_id = '00000000-0000-0000-0000-00000000e1b1'), '[15, false]'::jsonb, 'ajustes de vuelta');
+
     insert into hotel_room_types (id, branch_id, name, capacity) values
-      ('00000000-0000-0000-0000-00000000e111', '00000000-0000-0000-0000-00000000e1b1', 'Sencilla', 2);
+      ('00000000-0000-0000-0000-00000000e111', '00000000-0000-0000-0000-00000000e1b1', 'Sencila', 1);
+    update hotel_room_types set name = 'Sencilla', capacity = 2, description = 'Una cama' where id = '00000000-0000-0000-0000-00000000e111';
+    perform pg_temp.igual((select jsonb_build_array(name, capacity, description) from hotel_room_types
+                            where id = '00000000-0000-0000-0000-00000000e111'), '["Sencilla", 2, "Una cama"]'::jsonb, 'tipo editado');
     perform pg_temp.debe_fallar($q$insert into hotel_room_types (branch_id, name, capacity)
       values ('00000000-0000-0000-0000-00000000e1b1', 'Sin nadie', 0)$q$, '%hotel_room_types_capacity_check%');
 
@@ -227,7 +250,8 @@ end $$;
 
 -- T2. Sin hotel-config no se configura: ni recepción ni la encargada crean o cambian
 --     ajustes, tipos, habitaciones o tarifas. El estado y quién limpió no se escriben por
---     tabla, las tarifas tampoco, y nada se borra: eso, ni el administrador.
+--     tabla, las tarifas tampoco, una habitación no cambia de empresa ni de sucursal, y nada
+--     se borra: eso, ni el administrador.
 do $$
 declare
   v_user  uuid;
@@ -262,6 +286,10 @@ begin
     perform pg_temp.debe_fallar($q$update hotel_rooms set status = 'dirty'$q$, '%permission denied%');
     perform pg_temp.debe_fallar($q$update hotel_rooms set cleaned_at = now()$q$, '%permission denied%');
     perform pg_temp.debe_fallar($q$update hotel_rooms set cleaned_by = auth.uid()$q$, '%permission denied%');
+    perform pg_temp.debe_fallar($q$update hotel_rooms set company_id = company_id$q$, '%permission denied%');
+    perform pg_temp.debe_fallar($q$update hotel_rooms set branch_id = branch_id$q$, '%permission denied%');
+    perform pg_temp.debe_fallar($q$update hotel_rooms set branch_id = '00000000-0000-0000-0000-00000000e1b2', type_id = '00000000-0000-0000-0000-00000000e112'
+      where id = '00000000-0000-0000-0000-00000000e141'$q$, '%permission denied%');
     perform pg_temp.debe_fallar($q$insert into hotel_rooms (branch_id, type_id, name, status) values
       ('00000000-0000-0000-0000-00000000e1b1', '00000000-0000-0000-0000-00000000e111', 'Ocupada', 'occupied')$q$, '%permission denied%');
     perform pg_temp.debe_fallar($q$update hotel_rates set price = 1$q$, '%permission denied%');
@@ -301,6 +329,10 @@ begin
                                 'La habitación 101 está ocupada.');
     perform pg_temp.debe_fallar($q$select hotel_marcar_habitacion('00000000-0000-0000-0000-00000000e151', false)$q$,
                                 'Habitación no encontrada.');
+
+    perform pg_temp.debe_fallar($q$select hotel_marcar_habitacion('00000000-0000-0000-0000-00000000e142', null)$q$,
+                                'Di si la habitación queda lista o por limpiar.');
+    perform pg_temp.igual((select status from hotel_rooms where id = '00000000-0000-0000-0000-00000000e142'), 'ready', 'sin decir cómo queda, no cambia');
 
     -- Recepción la vuelve a mandar a limpiar: quien la limpió antes sigue anotado.
     perform pg_temp.como('00000000-0000-0000-0000-00000000e1f2');
@@ -560,7 +592,8 @@ begin
 end $$;
 
 -- T9. Editar una tarifa: su artículo la sigue (nombre, precio, ITBIS y si está activa), no
---     nace otro, y lo que no se manda se queda como estaba.
+--     nace otro, y lo que no se manda se queda como estaba. Un null explícito en «activa»,
+--     ITBIS u orden tampoco cambia nada: no la enciende ni le pone ITBIS callado.
 do $$
 declare
   v_a record;
@@ -592,10 +625,108 @@ begin
                           jsonb_build_array(v_a.product_id, '00000000-0000-0000-0000-00000000e113', null, null, false, 3), 'tarifa cambiada');
     perform pg_temp.igual((select jsonb_build_array(name, itbis, is_active) from products where id = v_a.product_id),
                           '["Suite · Madrugada", true, false]'::jsonb, 'su artículo la sigue');
+
+    select * into v_a from hotel_guardar_tarifa(jsonb_build_object('id', v_a.id, 'itbis', false));
+    select * into v_b from hotel_guardar_tarifa(jsonb_build_object('id', v_a.id, 'itbis', null, 'is_active', null, 'position', null));
+    perform pg_temp.igual(to_jsonb(v_b), to_jsonb(v_a), 'los null no cambian la tarifa');
+    perform pg_temp.igual((select jsonb_build_array(itbis, is_active) from products where id = v_a.product_id),
+                          '[false, false]'::jsonb, 'ni su artículo');
     reset role;
     insert into hot_resultado values ('T9 editar una tarifa', null);
   exception when others then
     insert into hot_resultado values ('T9 editar una tarifa', sqlerrm);
+  end;
+end $$;
+
+-- T10. Configurar sin ser administradora: con hotel-config en …e1b1 escribe ahí ajustes,
+--      tipo, habitación y tarifa; en …e1b2, donde no está, nada.
+do $$
+declare
+  v_rate record;
+begin
+  begin
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000e1f6');
+    perform pg_temp.igual(is_company_admin(), false, 'no es administradora');
+
+    update hotel_settings set warn_minutes = 20 where branch_id = '00000000-0000-0000-0000-00000000e1b1';
+    perform pg_temp.igual((select warn_minutes from hotel_settings where branch_id = '00000000-0000-0000-0000-00000000e1b1'), 20, 'cambió el ajuste');
+    update hotel_settings set warn_minutes = 15 where branch_id = '00000000-0000-0000-0000-00000000e1b1';
+    insert into hotel_room_types (id, branch_id, name) values
+      ('00000000-0000-0000-0000-00000000e114', '00000000-0000-0000-0000-00000000e1b1', 'Familia');
+    update hotel_room_types set name = 'Familiar' where id = '00000000-0000-0000-0000-00000000e114';
+    perform pg_temp.igual((select name from hotel_room_types where id = '00000000-0000-0000-0000-00000000e114'), 'Familiar', 'cambió el tipo');
+    insert into hotel_rooms (branch_id, type_id, name) values
+      ('00000000-0000-0000-0000-00000000e1b1', '00000000-0000-0000-0000-00000000e114', '104');
+    update hotel_rooms set floor = 'Piso 1' where branch_id = '00000000-0000-0000-0000-00000000e1b1' and name = '104';
+    perform pg_temp.igual((select floor from hotel_rooms where branch_id = '00000000-0000-0000-0000-00000000e1b1' and name = '104'), 'Piso 1', 'cambió la habitación');
+    select * into v_rate from hotel_guardar_tarifa(
+      '{"room_type_id": "00000000-0000-0000-0000-00000000e114", "name": "Noche", "kind": "night", "price": 2500}');
+    select * into v_rate from hotel_guardar_tarifa(jsonb_build_object('id', v_rate.id, 'price', 2600));
+    perform pg_temp.igual((select jsonb_build_array(name, price) from products where id = v_rate.product_id),
+                          '["Familiar · Noche", 2600]'::jsonb, 'cambió la tarifa y su artículo');
+
+    perform pg_temp.debe_fallar($q$insert into hotel_settings (branch_id) values ('00000000-0000-0000-0000-00000000e1b2')$q$, '%row-level security%');
+    perform pg_temp.debe_fallar($q$insert into hotel_room_types (branch_id, name) values
+      ('00000000-0000-0000-0000-00000000e1b2', 'En la Segunda')$q$, '%row-level security%');
+    perform pg_temp.debe_fallar($q$insert into hotel_rooms (branch_id, type_id, name) values
+      ('00000000-0000-0000-0000-00000000e1b2', '00000000-0000-0000-0000-00000000e112', '202')$q$, '%row-level security%');
+    perform pg_temp.debe_fallar($q$select hotel_guardar_tarifa('{"room_type_id": "00000000-0000-0000-0000-00000000e112",
+      "name": "En la Segunda", "kind": "night", "price": 1}')$q$, 'Tipo de habitación no encontrado.');
+    -- Tampoco se lleva un tipo suyo a la otra sucursal.
+    perform pg_temp.debe_fallar($q$update hotel_room_types set branch_id = '00000000-0000-0000-0000-00000000e1b2'
+      where id = '00000000-0000-0000-0000-00000000e114'$q$, '%row-level security%');
+    reset role;
+    insert into hot_resultado values ('T10 configura sin ser admin', null);
+  exception when others then
+    insert into hot_resultado values ('T10 configura sin ser admin', sqlerrm);
+  end;
+end $$;
+
+-- T11. Empresa suspendida: ni el administrador configura ni recepción o limpieza marcan
+--      habitaciones. Lo que hay se sigue viendo. Al reactivarla, todo vuelve.
+do $$
+declare
+  v_antes companies.status%type;
+begin
+  begin
+    perform set_config('request.jwt.claims', '', true);
+    select status into v_antes from companies where id = '00000000-0000-0000-0000-00000000e1a0';
+    update companies set status = 'suspended' where id = '00000000-0000-0000-0000-00000000e1a0';
+
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000e1f1');
+    perform pg_temp.debe_fallar($q$insert into hotel_room_types (branch_id, name) values
+      ('00000000-0000-0000-0000-00000000e1b1', 'Suspendida')$q$, '%está suspendida%');
+    perform pg_temp.debe_fallar($q$update hotel_room_types set name = 'Suspendida'
+      where id = '00000000-0000-0000-0000-00000000e111'$q$, '%está suspendida%');
+    perform pg_temp.debe_fallar($q$update hotel_settings set grace_minutes = 0
+      where branch_id = '00000000-0000-0000-0000-00000000e1b1'$q$, '%está suspendida%');
+    perform pg_temp.debe_fallar($q$insert into hotel_rooms (branch_id, type_id, name) values
+      ('00000000-0000-0000-0000-00000000e1b1', '00000000-0000-0000-0000-00000000e111', '199')$q$, '%está suspendida%');
+    perform pg_temp.debe_fallar($q$select hotel_guardar_tarifa(
+      '{"id": "00000000-0000-0000-0000-00000000e161", "price": 1}')$q$, '%está suspendida%');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000e1f2');
+    perform pg_temp.debe_fallar($q$select hotel_marcar_habitacion('00000000-0000-0000-0000-00000000e142', false)$q$, '%está suspendida%');
+    perform pg_temp.como('00000000-0000-0000-0000-00000000e1f4');
+    perform pg_temp.debe_fallar($q$select hotel_marcar_habitacion('00000000-0000-0000-0000-00000000e142', true)$q$, '%está suspendida%');
+    perform pg_temp.igual((select count(*)::int from hotel_rooms where id = '00000000-0000-0000-0000-00000000e142'), 1, 'se sigue viendo');
+
+    -- La tabla de tarifas también, sin pasar por el artículo (como dueño, pero con usuario).
+    reset role;
+    perform pg_temp.debe_fallar($q$update hotel_rates set position = 9
+      where id = '00000000-0000-0000-0000-00000000e161'$q$, '%está suspendida%');
+
+    perform set_config('request.jwt.claims', '', true);
+    update companies set status = v_antes where id = '00000000-0000-0000-0000-00000000e1a0';
+    perform pg_temp.igual(empresa_suspendida('00000000-0000-0000-0000-00000000e1a0'), false, 'reactivada');
+    set local role authenticated;
+    perform pg_temp.como('00000000-0000-0000-0000-00000000e1f4');
+    perform hotel_marcar_habitacion('00000000-0000-0000-0000-00000000e142', true);
+    reset role;
+    insert into hot_resultado values ('T11 empresa suspendida', null);
+  exception when others then
+    insert into hot_resultado values ('T11 empresa suspendida', sqlerrm);
   end;
 end $$;
 
@@ -604,8 +735,8 @@ declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 9 then
-    raise exception 'corrieron % casos de 9', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 11 then
+    raise exception 'corrieron % casos de 11', (select count(*) from hot_resultado);
   end if;
 end $$;
 
