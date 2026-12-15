@@ -1,6 +1,6 @@
 # Módulo Hotel — diseño
 
-Fecha: 2026-12-15 · Estado: borrador para que Louis lo apruebe
+Fecha: 2026-12-15 · Estado: aprobado por Louis el 2026-12-15
 
 En este documento, **«decisión de Louis»** es lo que él dijo. Todo lo demás es propuesta
 mía y se puede corregir; las que más pesan están juntas en §8.
