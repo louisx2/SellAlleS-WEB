@@ -677,10 +677,16 @@ begin
   --     Antes del candado, la fila del cliente de la venta (si tiene) en «for key share»:
   --     la nota de crédito (10) la toma así por su llave a customers, y una venta a crédito
   --     a ese cliente la tiene «for update» antes de pedir el candado; tomada aquí, las dos
-  --     van cliente → candado, como anular.
+  --     van cliente → candado, como anular. Igual el pedido del restaurante de la venta
+  --     (si tiene): el cobro de otra parte del pedido lo toma «for key share» al grabar la
+  --     venta (su llave a restaurant_orders) antes de pedir el candado, y devolver lo
+  --     bloquea «for update» en 9b; aquí va antes del candado.
   if exists (select 1 from recipe_items r where r.company_id = v_sale.company_id) then
     if v_sale.customer_id is not null then
       perform 1 from customers where id = v_sale.customer_id for key share;
+    end if;
+    if v_sale.restaurant_order_id is not null then
+      perform 1 from public.restaurant_orders where id = v_sale.restaurant_order_id for update;
     end if;
     perform pg_advisory_xact_lock(hashtextextended('recetas:' || v_sale.company_id::text, 0));
   end if;
