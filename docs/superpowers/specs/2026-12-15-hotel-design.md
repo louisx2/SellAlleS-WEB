@@ -1,6 +1,7 @@
 # Módulo Hotel — diseño
 
-Fecha: 2026-12-15 · Estado: aprobado por Louis el 2026-12-15
+Fecha: 2026-12-15 · Estado: aprobado por Louis el 2026-12-15. Ese mismo día pidió
+que el tiempo extra se pueda encender y apagar (§5.1 y §5.3).
 
 En este documento, **«decisión de Louis»** es lo que él dijo. Todo lo demás es propuesta
 mía y se puede corregir; las que más pesan están juntas en §8.
@@ -118,7 +119,9 @@ El módulo se enciende por empresa (`hotel`, apagado de fábrica) y se configura
 | Hora de entrada y de salida por noche | 3:00 p. m. y 1:00 p. m. |
 | Corte de madrugada: quien llega antes cuenta como la noche anterior | 6:00 a. m. |
 | Cuándo se cobra la habitación: al entrar · al salir, para cada forma | Noche: al salir. Horas: al entrar |
-| Minutos de gracia antes de sumar tiempo extra | 15 |
+| Cobrar tiempo extra por horas: sí · no (decisión de Louis) | No |
+| Cobrar a quien se queda de más por noche: sí · no (decisión de Louis) | No |
+| Minutos de gracia antes de sumar tiempo extra o de contar la salida como tarde | 15 |
 | Minutos antes de vencer para avisar en el mapa | 15 |
 | Datos del huésped obligatorios: nombre y documento, para cada forma | Noche: sí. Horas: no |
 | Limpieza: al salir, la habitación pasa a «Limpiar» | Sí |
@@ -187,7 +190,14 @@ Si lo ya pagado pasa del total nuevo, la cuenta dice **«Pagado de más»** con 
 bloquea la salida y no se convierte en saldo a favor. Devolverlo es cosa del administrador
 (§5.5).
 
-**Tiempo extra.**
+**Tiempo extra.** Cada forma de alquiler tiene su interruptor por sucursal, los dos apagados de
+fábrica (decisión de Louis).
+
+*Apagado:* no se suma nada solo, aunque la tarifa tenga precio de hora extra o recargo. El mapa
+avisa «Se pasó de la hora» y recepción decide: agrega horas (por horas) o una noche (por noche), o
+da salida sin cobrar. Esa salida tarde sin cobrar queda en el reporte de anulaciones.
+
+*Encendido:*
 - *Por horas:* pasada la salida más la gracia, cada hora empezada suma una hora extra, contando
   desde la hora de salida. No hay tope. Si la tarifa no tiene precio de hora extra, el mapa dice
   «Se pasó de la hora» y recepción cambia la tarifa.
@@ -195,8 +205,8 @@ bloquea la salida y no se convierte en saldo a favor. Devolverlo es cosa del adm
   al precio de una noche. Ahí esas horas pasan a ser **una noche más**, la salida se corre un
   día y la cuenta empieza de nuevo al día siguiente. Quien se queda tres días de más paga tres
   noches. Si la tarifa no tiene recargo, el mapa dice «Se pasó de la hora» y recepción agrega la
-  noche o da salida; si da salida tarde sin cobrar nada, queda en el reporte de anulaciones.
-- Ejemplo: 4 horas por RD$800, hora extra RD$200, gracia 15 minutos, entra a las 2:00. Sale a
+  noche o da salida, igual que con el interruptor apagado.
+- Ejemplo, encendido: 4 horas por RD$800, hora extra RD$200, gracia 15 minutos, entra a las 2:00. Sale a
   las 6:10: RD$800. Sale a las 6:20: RD$1,000. Sale a las 7:05: RD$1,200.
 - El extra se calcula con el reloj de la base, se ve correr en el mapa y en la cuenta, y se
   congela al cobrar o al dar salida. Si se cobró y el huésped sigue ahí, sigue sumando desde lo
@@ -455,6 +465,9 @@ entrega 2 se apoyen en ella sin rehacer nada.
   Airbnb ni Booking.
 - «Una sola factura» al salir, con la habitación y los consumos.
 - «Módulo propio», en vez de montarlo sobre el Restaurante.
+- Tiempo extra con interruptores, dicho en un chat aparte: «eso del tiempo por hora deber ser
+  activable y lo que se quenden mas por noche tiene que ser actibable». Al proponerle dos por
+  sucursal, apagados de fábrica: «si los interruptores».
 
 ## 8. Llamadas mías (corregibles) y lo que queda al constructor
 
@@ -463,7 +476,11 @@ entrega 2 se apoyen en ella sin rehacer nada.
 - Una reserva confirmada siempre tiene una habitación asignada.
 - La petición del cliente no aparta habitación hasta que recepción confirma.
 - El depósito es una venta normal ese mismo día, y la factura de salida trae solo el resto.
-- El tiempo extra se suma solo, con las reglas y el ejemplo de §5.3.
+- Con su interruptor encendido, el tiempo extra se suma solo, con las reglas y el ejemplo de §5.3.
+- El interruptor que vale para un huésped es el que había cuando entró o cambió de tarifa, igual
+  que su precio. Encenderlo hoy no le cobra de golpe a quien ya estaba pasado.
+- Por noche y apagado, el recargo por hora no se usa. Quien quiera cobrar un par de horas de más
+  agrega un producto («Salida tarde») a la cuenta.
 - El 10 % de ley sobre la habitación viene apagado: cada hotel lo decide con su contador.
 - Cada habitación lleva su propia factura.
 - Las horas, la gracia y los demás valores de fábrica de §5.1.
@@ -475,7 +492,8 @@ entrega 2 se apoyen en ella sin rehacer nada.
 - Devolver dinero ya cobrado sigue siendo solo del administrador. Abrirlo a recepción tocaría
   dos funciones que usan todas las empresas; si un hospedaje lo necesita, se decide aparte.
 - Los datos del huésped se guardan en Hotel y no en la lista de Clientes.
-- Quien se queda de más por noche paga otra noche por cada día. Por horas no hay tope.
+- Con el interruptor encendido, quien se queda de más por noche paga otra noche por cada día, y por
+  horas no hay tope.
 - El 10 % sobre la habitación llega completo en la entrega 3.
 
 **Queda al constructor:** nombres de tablas, columnas, funciones y rutas; si reserva y estadía

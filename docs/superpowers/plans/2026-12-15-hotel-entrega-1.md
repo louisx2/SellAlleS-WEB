@@ -9,7 +9,8 @@ salida y manda a limpiar, sin que una cuenta pueda bajar sin permiso, motivo y r
 **Architecture:**
 - **Base de datos:** tablas `hotel_*` propias. Estadías, cargos y bitácora se leen por RLS y se
   escriben solo por RPC `hotel_*` (`security definer`). Tres migraciones: base, estadías y cobro.
-- **El reloj lo lleva la base:** `_hotel_correr` suma el tiempo extra que ya pasó. Toda RPC que
+- **El reloj lo lleva la base:** `_hotel_correr` suma el tiempo extra que ya pasó, si la sucursal lo
+  cobra (dos interruptores, por horas y por noche, apagados de fábrica). Toda RPC que
   toca o lee una cuenta la llama primero, así que no hay tareas programadas ni montos inventados
   por el navegador.
 - **Cobro:** como Servicios y Restaurante. `hotel_preparar_cobro` fija las líneas, se abren en un
@@ -21,7 +22,8 @@ salida y manda a limpiar, sin que una cuenta pueda bajar sin permiso, motivo y r
 **Tech Stack:** Next.js 14 (export estático), Supabase (Postgres, RLS, plpgsql, Realtime),
 `node --test`.
 
-**Spec:** `docs/superpowers/specs/2026-12-15-hotel-design.md` (aprobado por Louis el 2026-12-15).
+**Spec:** `docs/superpowers/specs/2026-12-15-hotel-design.md` (aprobado por Louis el 2026-12-15, con los
+interruptores de tiempo extra que pidió ese mismo día).
 Esta es la entrega 1 de 4. Fuera: reservas, calendario, depósito, precios por fecha, bloqueos por
 fechas y registro de huéspedes (2); Restaurante y todo lo del 10 % de ley (3); enlace del cliente,
 fotos de los tipos y reporte de ocupación (4).
@@ -66,6 +68,8 @@ fotos de los tipos y reporte de ocupación (4).
 - **La hora de entrada (3:00 p. m.) pasa a la entrega 2**, que es donde sirve: aquí se entra ya.
 - **Un producto sin existencias no se agrega a la cuenta** (el diseño decía «se avisa»): la venta
   final lo rechazaría y trancaría la salida.
+- **El interruptor se congela en la estadía** al dar entrada y al cambiar de tarifa, como el precio:
+  encenderlo no le cobra de golpe a quien ya estaba pasado.
 - **Cobrar aguanta el reloj 5 minutos como mínimo**, aunque la gracia sea 0: nadie paga en menos.
 - La hora de entrada es siempre la de la base. No se puede dar entrada con fecha pasada.
 
@@ -108,12 +112,12 @@ fotos de los tipos y reporte de ocupación (4).
 **Interfaces — Produces:**
 - Tipos: `HotelRateKind = 'night' | 'hours'`; `HotelRoomStatus = 'ready' | 'occupied' | 'dirty'`;
   `HotelStayStatus = 'in_house' | 'checked_out' | 'void'`;
-  `HotelSettings { branchId; rentsNightly: boolean; rentsHourly: boolean; checkoutTime: string; nightCutoff: string; chargeNightly: 'checkin' | 'checkout'; chargeHourly: 'checkin' | 'checkout'; graceMinutes: number; warnMinutes: number; guestRequiredNightly: boolean; guestRequiredHourly: boolean; housekeeping: boolean }`;
+  `HotelSettings { branchId; rentsNightly: boolean; rentsHourly: boolean; checkoutTime: string; nightCutoff: string; chargeNightly: 'checkin' | 'checkout'; chargeHourly: 'checkin' | 'checkout'; overtimeHourly: boolean; overtimeNightly: boolean; graceMinutes: number; warnMinutes: number; guestRequiredNightly: boolean; guestRequiredHourly: boolean; housekeeping: boolean }`;
   `HotelRoomType { id; name; description?; capacity: number | null; position; isActive }`;
   `HotelRoom { id; typeId; name; floor?: string; position; isActive; status: HotelRoomStatus; outOfServiceReason?: string; cleanedAt?: Date }`;
   `HotelRate { id; roomTypeId; productId; name; kind; price: number; hours: number | null; extraHourPrice: number | null; checkoutTime: string | null; isActive; position }`;
   `HotelGuest { name?; docType?: 'cedula' | 'passport' | 'other'; doc?; nationality?; phone?; plate?; companions: { name: string; doc?: string }[] }`;
-  `HotelStay { id; number: number; roomId; rateId; rateName: string; kind; unitPrice: number; extraHourPrice: number | null; status; checkedInAt: Date; expectedOutAt: Date; checkedOutAt?: Date; guest: HotelGuest; customerId: string | null; notes? }`.
+  `HotelStay { id; number: number; roomId; rateId; rateName: string; kind; unitPrice: number; extraHourPrice: number | null; chargesOvertime: boolean; status; checkedInAt: Date; expectedOutAt: Date; checkedOutAt?: Date; guest: HotelGuest; customerId: string | null; notes? }`.
 - Funciones:
   - `salidaPrevista(o: { kind: HotelRateKind; entrada: Date; cantidad: number; horaSalida: string; corte: string }): Date` — `cantidad` = noches u horas.
   - `tiempoExtra(o: { kind; salida: Date; ahora: Date; gracia: number; precioExtra: number | null; precioNoche: number }): { noches: number; horas: number; monto: number; minutosPasados: number }`
@@ -128,6 +132,9 @@ Reglas que el código solo no dice:
   completas contadas desde la salida. Sin `precioExtra`, siempre 0 noches y 0 horas, pero con
   `minutosPasados` (siempre contados desde `salida`, sin correrla). Por noche: si `horas × precioExtra >= precioNoche` o `horas >= 24`, esas horas
   valen una noche, la salida corre un día y se vuelve a contar.
+- **Interruptor apagado** (`stay.chargesOvertime` false): `estadoDeHabitacion` llama a `tiempoExtra` con
+  `precioExtra: null`. Sale «Se pasó …» sin monto, aunque la tarifa tenga precio extra. De 24 horas en
+  adelante se dice en días.
 
 - [ ] **Step 1: Pruebas que fallan** (`rd(s)` = `new Date(s + ':00-04:00')`):
 
@@ -157,14 +164,16 @@ test('tiempo extra por noche', () => {
   assert.equal(x('2026-12-19T13:05').noches, 3); // tres días de más = tres noches
 });
 test('estado de la habitación', () => {
-  // 4 horas, entra 14:00, sale 18:00, hora extra 200, aviso 15, gracia 15
+  // 4 horas, entra 14:00, sale 18:00, hora extra 200, aviso 15, gracia 15, chargesOvertime true
   assert.equal(de('2026-12-15T17:25').detalle, 'quedan 0:35');
   assert.equal(de('2026-12-15T17:50').clave, 'por-vencer');
   assert.deepEqual([de('2026-12-15T18:10').clave, de('2026-12-15T18:10').detalle], ['pasada', 'Se pasó 0:10']);
   assert.equal(de('2026-12-15T18:22').detalle, 'Se pasó 0:22 · +200');
+  assert.equal(apagado('2026-12-15T18:22').detalle, 'Se pasó 0:22'); // la misma, chargesOvertime false
   // noche: entra el 15 a las 20:00 por 3 noches
   assert.equal(noche('2026-12-17T01:00').detalle, 'noche 2 de 3');
   assert.equal(noche('2026-12-18T10:00').detalle, 'noche 3 de 3');
+  assert.equal(nocheApagada('2026-12-21T14:00').detalle, 'Se pasó 3 días');
   // sin estadía visible (rol Limpieza): ocupada, sin nombre
   assert.deepEqual([sinEstadia.clave, sinEstadia.titulo], ['ocupada', 'Ocupada']);
 });
@@ -190,7 +199,7 @@ encargada (lo mismo más `hotel-void` editar); `…e1f4` limpieza (`hotel-housek
 
 **Interfaces — Produces:**
 - Tablas (con `company_id` y `created_at` como las de Restaurante):
-  - `hotel_settings(branch_id pk, rents_nightly bool true, rents_hourly bool true, checkout_time time '13:00', night_cutoff time '06:00', charge_nightly text 'checkout', charge_hourly text 'checkin' (ambos in ('checkin','checkout')), grace_minutes int 15 check 0..120, warn_minutes int 15 check 0..120, guest_required_nightly bool true, guest_required_hourly bool false, housekeeping bool true, updated_at)`, con `check (rents_nightly or rents_hourly)`.
+  - `hotel_settings(branch_id pk, rents_nightly bool true, rents_hourly bool true, checkout_time time '13:00', night_cutoff time '06:00', charge_nightly text 'checkout', charge_hourly text 'checkin' (ambos in ('checkin','checkout')), overtime_hourly bool false, overtime_nightly bool false, grace_minutes int 15 check 0..120, warn_minutes int 15 check 0..120, guest_required_nightly bool true, guest_required_hourly bool false, housekeeping bool true, updated_at)`, con `check (rents_nightly or rents_hourly)`.
   - `hotel_room_types(id, branch_id, name, description, capacity int null check > 0, position, is_active)`
   - `hotel_rooms(id, branch_id, type_id, name, floor, position, is_active, status in ('ready','occupied','dirty') default 'ready', cleaned_at, cleaned_by, out_of_service_reason)`; índice único `(branch_id, lower(name))`; `check (status <> 'occupied' or (is_active and out_of_service_reason is null))`.
   - `hotel_rates(id, branch_id, room_type_id, product_id → products, name, kind in ('night','hours'), price numeric(12,2) check >= 0, hours int null, extra_hour_price numeric(12,2) null check > 0, checkout_time time null, is_active, position)`; `check ((kind = 'hours') = (hours is not null and hours > 0))`; índice único `(product_id)`.
@@ -205,7 +214,7 @@ RLS y grants:
 - Realtime: `hotel_rooms`.
 
 - [ ] **Step 1: Casos** (fallan sin la migración):
-  - **T1** el admin crea ajustes, tipo, habitación y dos tarifas; «Sencilla · Noche» existe en `products` con `tracks_stock = false`, `es_servicio = true`, `itbis = true`.
+  - **T1** el admin crea ajustes, tipo, habitación y dos tarifas; «Sencilla · Noche» existe en `products` con `tracks_stock = false`, `es_servicio = true`, `itbis = true`. Los dos interruptores de tiempo extra nacen en `false`.
   - **T2** recepción no puede insertar una habitación ni guardar una tarifa; tampoco hacer `update hotel_rooms set status` (permiso de columna).
   - **T3** limpieza ve las habitaciones de `…e1b1`, no las de `…e1b2`, y marca una sucia como lista (`cleaned_by` = ella).
   - **T4** la otra empresa ve 0 filas; `anon` no tiene `select` en ninguna `hotel_*` ni `execute` en ninguna `hotel_*`.
@@ -227,7 +236,7 @@ RLS y grants:
 **Interfaces — Consumes:** T2.
 
 **Interfaces — Produces (tablas, solo `select` para `authenticated` con `hotel_ve_estadias`):**
-- `hotel_stays(id, branch_id, number int, room_id, rate_id, rate_name, kind, unit_price, extra_hour_price, checkout_time time, status in ('in_house','checked_out','void'), checked_in_at, expected_out_at, checked_out_at, guest_name, guest_doc_type, guest_doc, guest_nationality, guest_phone, guest_plate, companions jsonb '[]', customer_id → customers null, notes, charging jsonb null, hold_at timestamptz null, hold_until timestamptz null, unpaid_amount numeric null, closed_reason text null, opened_by → profiles)`. Índices únicos: `(branch_id, number)` y **`(room_id) where status = 'in_house'`** (el candado contra dos huéspedes).
+- `hotel_stays(id, branch_id, number int, room_id, rate_id, rate_name, kind, unit_price, extra_hour_price, charges_overtime bool, checkout_time time, status in ('in_house','checked_out','void'), checked_in_at, expected_out_at, checked_out_at, guest_name, guest_doc_type, guest_doc, guest_nationality, guest_phone, guest_plate, companions jsonb '[]', customer_id → customers null, notes, charging jsonb null, hold_at timestamptz null, hold_until timestamptz null, unpaid_amount numeric null, closed_reason text null, opened_by → profiles)`. Índices únicos: `(branch_id, number)` y **`(room_id) where status = 'in_house'`** (el candado contra dos huéspedes).
 - `hotel_charges(id, branch_id, stay_id, kind in ('lodging','extra','product'), rate_id null, product_id → products, name, quantity numeric(12,2) check > 0, unit_price numeric(12,2) check >= 0, from_at, to_at, for_out_at timestamptz null, status in ('active','waived','void') default 'active', returned_value numeric(12,2) default 0, created_by)`
 - `hotel_log(id, branch_id, stay_id, action text, is_reduction boolean, amount_before, amount_after, reason, details jsonb, user_id → profiles)`. Acciones: `void_stay, remove_nights, change_rate, change_room, change_price, remove_charge, waive_extra, closed_unpaid, late_no_charge, add_nights, add_hours`.
 - Realtime: `hotel_stays`, `hotel_charges`.
@@ -236,6 +245,7 @@ RLS y grants:
 - `_hotel_salida_prevista(p_kind text, p_entrada timestamptz, p_cantidad int, p_salida time, p_corte time) returns timestamptz` y `_hotel_extra(p_kind text, p_out timestamptz, p_at timestamptz, p_gracia int, p_extra numeric, p_noche numeric) returns table(nights int, hours int)`: las reglas de T1, `immutable`.
 - `_hotel_correr(p_stay_id uuid) returns timestamptz`: bloquea la estadía y suma lo corrido. Solo en casa.
   1. `v_at := now()`, o `hold_at` si `now() <= hold_until`.
+  - Con `charges_overtime` en false se salta los pasos 2 y 3: no suma nada, tenga o no precio extra la tarifa. Las horas y noches que agregue recepción funcionan igual.
   2. Las noches que dé `_hotel_extra` se agregan con `_hotel_sumar_noches` y los cargos `extra` activos de esa salida pasan a `void` (lo que tengan cobrado se vuelve crédito, ver T4).
   3. Las horas: si pasan de lo ya contado (suma de `quantity` de los `extra` `active` **y** `waived` con `for_out_at` = la salida vigente), se suma la diferencia al último `extra` activo sin cobrar de esa salida, o a uno nuevo. Contar los `waived` evita que lo perdonado renazca.
   4. Si algo cambió, `charging := null`. Devuelve `v_at`.
@@ -245,19 +255,19 @@ RLS y grants:
 - `_hotel_registrar(p_stay_id uuid, p_action text, p_antes numeric, p_reason text, p_details jsonb)`: compara con `_hotel_valor`. Si bajó, exige `hotel-void` editar → «Bajar la cuenta pide el permiso de anular y perdonar.», y motivo → «Escribe el motivo.» Guarda la bitácora y pone `charging := null`.
 
 **Interfaces — Produces (RPC; todas comprueban alcance y permiso, y llaman `_hotel_correr` primero).** Permiso `hotel` editar salvo que se diga otra cosa:
-- `hotel_dar_entrada(p_branch_id uuid, p_room_id uuid, p_rate_id uuid, p_noches int, p_guest jsonb, p_customer_id uuid, p_notes text) returns hotel_stays` — `hotel` crear. Comprueba módulo encendido, forma de alquiler encendida, tarifa activa del tipo de la habitación, noches 1 a 365, y los datos del huésped si el ajuste los exige («Escribe el nombre y el documento del huésped.»). Habitación: «La habitación {n} está ocupada.», «… está por limpiar.», «… está fuera de servicio.»; el choque del índice único da el mismo primer mensaje. Crea el cargo `lodging` (por horas: cantidad 1, nombre de la tarifa) y pone la habitación `occupied`.
+- `hotel_dar_entrada(p_branch_id uuid, p_room_id uuid, p_rate_id uuid, p_noches int, p_guest jsonb, p_customer_id uuid, p_notes text) returns hotel_stays` — `hotel` crear. Comprueba módulo encendido, forma de alquiler encendida, tarifa activa del tipo de la habitación, noches 1 a 365, y los datos del huésped si el ajuste los exige («Escribe el nombre y el documento del huésped.»). Habitación: «La habitación {n} está ocupada.», «… está por limpiar.», «… está fuera de servicio.»; el choque del índice único da el mismo primer mensaje. Crea el cargo `lodging` (por horas: cantidad 1, nombre de la tarifa) y pone la habitación `occupied`. Guarda en `charges_overtime` el interruptor de la sucursal para esa forma (`overtime_hourly` u `overtime_nightly`).
 - `hotel_guardar_huesped(p_stay_id uuid, p_guest jsonb, p_customer_id uuid, p_notes text) returns void`
 - `hotel_agregar_noches(p_stay_id uuid, p_noches int) returns void` (solo por noche) y `hotel_agregar_horas(p_stay_id uuid, p_horas int) returns void` (solo por horas; sin precio de hora extra: «Esta tarifa no tiene hora extra. Cambia la tarifa.»; crea un `extra` con `for_out_at` null). Salida nueva = la vigente + las horas extra ya contadas + `p_horas`, para no cobrar dos veces el rato que ya corrió.
 - `hotel_quitar_noches(p_stay_id uuid, p_noches int, p_reason text) returns void` — desde la última; deja al menos una y devuelve la salida un día por noche. Primero se consume `returned_value`: quitar una noche que ya se devolvió no baja la cuenta otra vez.
-- `hotel_cambiar_tarifa(p_stay_id uuid, p_rate_id uuid, p_noches int, p_reason text) returns void` — los `lodging` y `extra` activos pasan a `void`; nace uno desde la hora de entrada con la tarifa nueva.
-- `hotel_cambiar_habitacion(p_stay_id uuid, p_room_id uuid, p_rate_id uuid, p_noches int, p_reason text) returns void` — la nueva tiene que estar lista; la vieja queda por limpiar; sin `p_rate_id` se conserva el precio.
+- `hotel_cambiar_tarifa(p_stay_id uuid, p_rate_id uuid, p_noches int, p_reason text) returns void` — los `lodging` y `extra` activos pasan a `void`; nace uno desde la hora de entrada con la tarifa nueva, y `charges_overtime` se vuelve a leer de la sucursal para la forma nueva.
+- `hotel_cambiar_habitacion(p_stay_id uuid, p_room_id uuid, p_rate_id uuid, p_noches int, p_reason text) returns void` — la nueva tiene que estar lista; la vieja queda por limpiar; sin `p_rate_id` se conserva el precio y el interruptor; con ella, como `hotel_cambiar_tarifa`.
 - `hotel_cambiar_precio(p_stay_id uuid, p_price numeric, p_reason text) returns void` — precio de los `lodging` activos y de las noches que vengan.
 - `hotel_agregar_producto(p_stay_id uuid, p_product_id uuid, p_quantity numeric) returns void` — producto activo de la sucursal, que se venda suelto y no sea vehículo ni tarifa de hotel. Con existencias, resta lo que ya tienen pedido las cuentas en casa: «Solo quedan {n} de «{producto}».» Un ingrediente de receta se agrega igual, porque el POS también lo deja vender.
 - `hotel_quitar_cargo(p_charge_id uuid, p_reason text) returns void` — solo `product` sin nada cobrado.
 - `hotel_perdonar_extra(p_stay_id uuid, p_reason text) returns void` — los `extra` activos sin cobrar pasan a `waived`.
 - `hotel_anular_estadia(p_stay_id uuid, p_reason text) returns void` — `hotel-void` y motivo siempre. Con algo cobrado: «Esta estadía tiene ventas. Anúlalas o devuélvelas primero.» Libera la habitación si estaba en casa.
 
-- [ ] **Step 1: Casos** (el tiempo se simula moviendo `checked_in_at` y `expected_out_at` como dueño de la tabla):
+- [ ] **Step 1: Casos** (el tiempo se simula moviendo `checked_in_at` y `expected_out_at` como dueño de la tabla; `…e1b1` tiene los dos interruptores encendidos, salvo donde se diga):
   - **E1** los mismos casos de T1 contra `_hotel_salida_prevista` y `_hotel_extra`.
   - **E2** entrada por noche y por horas; otra entrada a la misma habitación falla con `'%está ocupada%'`, y también insertando directo una segunda estadía en casa (índice). Entrada a una por limpiar falla.
   - **E3** por horas (800, extra 200) pasada 20 minutos: valor 1,000. Correr dos veces no suma dos veces.
@@ -267,7 +277,8 @@ RLS y grants:
   - **E7** cambiar de habitación: la vieja `dirty`, la nueva `occupied`, mismo valor.
   - **E8** producto con 3 en existencia: agregar 2 en una estadía y 2 en otra → la segunda falla con `'%Solo quedan 1%'`.
   - **E9** por horas, salida 6:00, son las 6:20 (una extra contada), se agregan 2 horas: salida 9:00 y valor 800 + 200 + 400. Por noche con 2 horas de recargo, agregar una noche deja el valor en 3,600, no en 4,200.
-  - **E10** limpieza no ve `hotel_stays` ni `hotel_log`; recepción de `…e1b2` no toca una estadía de `…e1b1`; nadie con `authenticated` escribe directo en las tres tablas.
+  - **E10** con los dos interruptores apagados, por horas pasada 3 horas y por noche pasada 3 días: el valor no cambia y no nace ningún `extra` ni noche. Agregar 1 hora a la primera suma 200, y agregar 3 noches a la segunda suma 5,400. Encender los interruptores después no le suma nada a ninguna de las dos; a una estadía nueva sí.
+  - **E11** limpieza no ve `hotel_stays` ni `hotel_log`; recepción de `…e1b2` no toca una estadía de `…e1b1`; nadie con `authenticated` escribe directo en las tres tablas.
 - [ ] **Step 2:** suite sobre T2 sin esta migración → falla en E1.
 - [ ] **Step 3:** Escribir la migración.
 - [ ] **Step 4:** `begin; <T2> <T3> <suite> rollback;` → T* y E* ok.
@@ -300,7 +311,7 @@ RLS y grants:
   - Siempre: una línea con el artículo de una tarifa y sin `hotel_charge_id` → «La habitación se cobra desde su estadía, en Hotel.»
   - Con estadía: bloquearla; anulada, cerrada sin pagar, de otra empresa o sucursal → error. Después corre el reloj: con el aguante vivo no cambia nada; con un carrito olvidado suma lo que pasó y la venta se rechaza. Las líneas con `hotel_charge_id` deben ser exactamente las de `charging` (cargo, producto, cantidad, y en habitación y extra también el precio cobrado); si no → «La cuenta de la habitación cambió. Vuelve a abrir el cobro desde Hotel.» Se admiten además líneas normales del POS. Al final `charging := null`, `hold_at` = lo que devolvió el reloj y `hold_until` con los mismos minutos.
 - `hotel_devolucion()`, trigger `after update of returned_quantity on sale_items` para líneas de habitación o extra: suma a `hotel_charges.returned_value` la parte de lo devuelto que **no** estaba «pagada de más» antes de devolver. Así, devolver una noche no la deja por cobrar, y agregar otra después sí se cobra.
-- `hotel_dar_salida(p_stay_id uuid) returns void` — `hotel` editar. Corre el reloj; si `_hotel_lineas` trae algo → «Falta por cobrar en la habitación {n}.» Cierra con la hora real; habitación `dirty`, o `ready` si la sucursal no usa limpieza. Si la tarifa no tiene precio extra y se pasó de la gracia, anota `late_no_charge`.
+- `hotel_dar_salida(p_stay_id uuid) returns void` — `hotel` editar. Corre el reloj; si `_hotel_lineas` trae algo → «Falta por cobrar en la habitación {n}.» Cierra con la hora real; habitación `dirty`, o `ready` si la sucursal no usa limpieza. Si a esa hora se había pasado de la gracia y esa salida no tiene ningún `extra` contado (interruptor apagado, o tarifa sin precio extra), anota `late_no_charge` con los minutos en `details`.
 - `hotel_cerrar_sin_pagar(p_stay_id uuid, p_reason text) returns void` — `hotel-void` y motivo. Cierra igual, guarda `unpaid_amount` y `closed_reason`, y anota `closed_unpaid`.
 
 **Interfaces — Produces (front):**
@@ -324,7 +335,8 @@ RLS y grants:
   - **C8** por horas, pagar a 59 minutos de pasado y salir 2 minutos después: no debe nada. Pasada la gracia, sí. Preparar dos veces seguidas no alarga el aguante. Con el aguante vencido y una hora más corrida, el carrito viejo se rechaza.
   - **C9** anular la venta de una estadía ya cerrada: sale en `hotel_saldos` y se puede cobrar; la habitación no cambia de estado.
   - **C10** cerrar sin pagar: recepción no puede; la encargada con motivo sí, con `unpaid_amount` correcto, y ya no sale en `hotel_saldos`.
-  - **C11** una venta normal de otra empresa sale igual que antes, columna por columna.
+  - **C11** interruptor apagado, salida a las 6:00 ya pagada, sale a las 8:00: «Dar salida» la deja ir, no debe nada y queda un `late_no_charge` de 120 minutos. A las 6:10 no queda ninguno.
+  - **C12** una venta normal de otra empresa sale igual que antes, columna por columna.
   - Node: `lineasDelCobro` de una noche de 1,800 da `customPrice` 1,800 (explícito aunque sea igual al precio del artículo), `precioFijo` true y el nombre de la línea pendiente. Un agua a su precio de hoy sale sin `customPrice`.
 - [ ] **Step 2:** suite y `npm test` → fallan.
 - [ ] **Step 3:** Migración (con la huella de `create_sale_with_items`) y front.
@@ -363,8 +375,8 @@ RLS y grants:
 **Files:** Create: `src/app/(app)/hotel/config/page.tsx`, `src/components/hotel/config/{ajustes-tab,tipos-tab,habitaciones-tab}.tsx`
 
 Pestañas (permiso `hotel-config`), con la estructura de `/restaurante/config`:
-- **Forma de trabajo:** los ajustes de `HotelSettings` en palabras sencillas («¿Cuándo se cobra la habitación por noche? Al entrar / Al salir»). No deja apagar las dos formas.
-- **Tipos y tarifas:** tipos con sus tarifas debajo. Formulario de tarifa: forma, nombre, precio, ITBIS; por horas pide cuántas horas y precio de hora extra; por noche, hora de salida propia y recargo por hora, opcionales. Debajo, el ejemplo calculado con `tiempoExtra`: «Si se pasan 20 minutos: + RD$200». Solo ofrece las formas encendidas.
+- **Forma de trabajo:** los ajustes de `HotelSettings` en palabras sencillas («¿Cuándo se cobra la habitación por noche? Al entrar / Al salir»). No deja apagar las dos formas. Los dos interruptores: «Cobrar tiempo extra por horas» y «Cobrar a quien se queda de más por noche», cada uno solo si su forma está encendida, con la nota «Apagado: el mapa avisa y recepción decide».
+- **Tipos y tarifas:** tipos con sus tarifas debajo. Formulario de tarifa: forma, nombre, precio, ITBIS; por horas pide cuántas horas y precio de hora extra; por noche, hora de salida propia y recargo por hora, opcionales (el recargo, solo con su interruptor encendido). Debajo, con el interruptor encendido, el ejemplo calculado con `tiempoExtra`: «Si se pasan 20 minutos: + RD$200»; apagado: «No se suma solo. Recepción decide si agrega horas.» Solo ofrece las formas encendidas.
 - **Habitaciones:** nombre, tipo, piso, orden, activa, fuera de servicio con motivo. «Agregar varias» (de 101 a 110, un tipo y un piso). Una ocupada no se apaga ni se saca de servicio: muestra el error de la base en palabras («La habitación 101 está ocupada.»).
 
 - [ ] **Step 1:** Construir la pantalla.
@@ -396,6 +408,7 @@ Pestañas (permiso `hotel-config`), con la estructura de `/restaurante/config`:
 - **Encabezado:** habitación, huésped, tarifa, entrada, salida prevista y el estado con su tiempo.
 - **Cuenta:** cargos con lo cobrado y lo que falta; total por cobrar **con impuestos** usando `totalesDeCobro` con el `itbisIncluido` de la sucursal; aviso «Pagado de más RD$…. Lo devuelve un administrador desde Movimientos.» cuando toque, con enlace a la venta.
 - **Acciones:** Cobrar (todo, o marcando cargos), Agregar producto, Agregar noches u horas, Cambiar tarifa, Cambiar habitación, Editar huésped, Dar salida. En «Más»: Quitar noches, Cambiar precio, Perdonar tiempo extra, Cerrar sin pagar, Anular estadía.
+- **Se pasó y no se cobra solo** (interruptor apagado o tarifa sin precio extra): un aviso arriba, «Se pasó de la hora: 2:00», con «Agregar horas» (o «Agregar noche») y «Dar salida sin cobrar», que avisa que queda en el reporte.
 - **Lo que baja la cuenta** pide el motivo en `motivo-dialog`. Sin el permiso `hotel-void` esas acciones no salen; en Cambiar tarifa y Cambiar habitación, si el total nuevo es menor, se avisa antes de guardar.
 - «Dar salida» con algo pendiente ofrece «Cobrar RD$…» en vez de solo decir que no.
 - Una estadía cerrada o anulada se ve igual, sin acciones (salvo «Cobrar» si quedó por cobrar), con su historial de `hotel_log`.
@@ -428,5 +441,5 @@ Como `platos-anulados`: período, sucursal, tarjetas y tabla (fecha, habitación
 - [ ] **Step 2:** Revisión de la rama completa. Push y PR en borrador a `main`, con lo hecho y lo pendiente.
 - [ ] **Step 3:** **Preguntar a Louis** dos cosas: si aplica las migraciones, y dónde se prueba (propuesta: encender Hotel en la demo con una sucursal nueva, sin tocar lo de Baco, y apagarlo al terminar).
 - [ ] **Step 4:** Con su OK: aplicar las tres en orden; comprobar la función de venta nueva, `get_advisors` sin hallazgos nuevos y los logs de la API sin 300 ni 42501.
-- [ ] **Step 5:** En el navegador (Louis inicia sesión), dos ventanas, escritorio y 375 px: configurar 2 tipos, 5 habitaciones y sus tarifas; entrada por 4 horas con cobro; tiempo extra; pasar a Noche y cobrar el resto; entrada por noche con un agua; cobrar y dar salida; limpiar con un usuario de Limpieza; quitar una noche con y sin permiso; el reporte. Revisar el comprobante que salga. Captura de cada paso.
+- [ ] **Step 5:** En el navegador (Louis inicia sesión), dos ventanas, escritorio y 375 px: configurar 2 tipos, 5 habitaciones y sus tarifas; entrada por 4 horas con cobro; tiempo extra apagado (avisa y no suma) y encendido; pasar a Noche y cobrar el resto; entrada por noche con un agua; cobrar y dar salida; limpiar con un usuario de Limpieza; quitar una noche con y sin permiso; el reporte. Revisar el comprobante que salga. Captura de cada paso.
 - [ ] **Step 6:** Dejar los datos de prueba como Louis diga, PR listo para revisión. Lo fusiona Louis.
