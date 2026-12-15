@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 import { salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos } from '../../src/lib/hotel.ts';
 
-const rd = (s) => new Date(s + ':00-04:00');
+const rd = (s, segundos = ':00') => new Date(s + segundos + '-04:00');
 
 test('salida prevista', () => {
   const n = (entrada, cantidad, horaSalida = '13:00') =>
@@ -15,6 +15,8 @@ test('salida prevista', () => {
   assert.deepEqual(n('2026-12-16T07:00', 1), rd('2026-12-17T13:00'));
   assert.deepEqual(n('2026-12-15T22:00', 1, '08:00'), rd('2026-12-16T08:00')); // Amanecida
   assert.deepEqual(n('2026-12-30T20:00', 3), rd('2027-01-02T13:00'));
+  assert.deepEqual(n('2026-12-16T06:00', 1), rd('2026-12-17T13:00')); // justo en el corte ya es la noche de hoy
+  assert.deepEqual(n('2026-12-16T05:59', 1), rd('2026-12-16T13:00'));
   assert.deepEqual(salidaPrevista({ kind: 'hours', entrada: rd('2026-12-15T14:00'), cantidad: 4, horaSalida: '13:00', corte: '06:00' }), rd('2026-12-15T18:00'));
 });
 
@@ -26,8 +28,10 @@ test('salida prevista: no depende de la zona horaria de la máquina', () => {
 
 test('tiempo extra por horas', () => {
   const x = (ahora, precioExtra = 200) => tiempoExtra({ kind: 'hours', salida: rd('2026-12-15T18:00'), ahora: rd(ahora), gracia: 15, precioExtra, precioNoche: 800 });
+  assert.deepEqual(x('2026-12-15T18:00'), { noches: 0, horas: 0, monto: 0, minutosPasados: 0 }); // justo a la salida
   assert.equal(x('2026-12-15T18:10').monto, 0);
-  assert.equal(x('2026-12-15T18:15').monto, 0);
+  assert.equal(x('2026-12-15T18:15').monto, 0); // 15 minutos: gracia
+  assert.equal(x('2026-12-15T18:16').monto, 200); // 16: ya no
   assert.equal(x('2026-12-15T18:20').monto, 200);
   assert.equal(x('2026-12-15T19:05').monto, 400);
   assert.deepEqual(x('2026-12-15T19:05', null), { noches: 0, horas: 0, monto: 0, minutosPasados: 65 });
@@ -45,6 +49,21 @@ test('tiempo extra por noche', () => {
   assert.equal(x('2026-12-19T13:05').noches, 3); // tres días de más = tres noches
 });
 
+test('tiempo extra por noche: recargo bajo, sin recargo y con centavos', () => {
+  const x = (ahora, precioExtra, precioNoche = 1800) => {
+    const r = tiempoExtra({ kind: 'night', salida: rd('2026-12-16T13:00'), ahora: rd(ahora), gracia: 15, precioExtra, precioNoche });
+    return [r.noches, r.horas, r.monto];
+  };
+  // 23 horas a 50 no llegan a la noche; la hora 24 es una noche aunque valga menos
+  assert.deepEqual(x('2026-12-17T12:00', 50), [0, 23, 1150]);
+  assert.deepEqual(x('2026-12-17T12:01', 50), [1, 0, 1800]);
+  assert.deepEqual(x('2026-12-17T13:16', 50), [1, 1, 1850]);
+  assert.deepEqual(x('2026-12-19T13:05', null), [0, 0, 0]);
+  // 15 × 16.40 son 246 exactos, como los cuenta la base; en flotantes daba 245.99…
+  assert.deepEqual(x('2026-12-17T03:00', 16.4, 246), [0, 14, 229.6]);
+  assert.deepEqual(x('2026-12-17T04:00', 16.4, 246), [1, 0, 246]);
+});
+
 // Habitación 101: 4 horas, entra 14:00, sale 18:00, hora extra 200, aviso 15, gracia 15
 const ajustes = { graceMinutes: 15, warnMinutes: 15, nightCutoff: '06:00' };
 const cuarto = { id: 'r1', typeId: 't1', name: '101', position: 1, isActive: true, status: 'occupied' };
@@ -54,8 +73,8 @@ const estadia = (o) => ({
   checkedInAt: rd('2026-12-15T14:00'), expectedOutAt: rd('2026-12-15T18:00'),
   guest: { companions: [] }, customerId: null, ...o,
 });
-const estado = (stay, ahora, room = cuarto) => estadoDeHabitacion({ room, stay, ahora: rd(ahora), ajustes });
-const de = (ahora) => estado(estadia({}), ahora);
+const estado = (stay, ahora, room = cuarto, segundos = ':00') => estadoDeHabitacion({ room, stay, ahora: rd(ahora, segundos), ajustes });
+const de = (ahora, segundos) => estado(estadia({}), ahora, cuarto, segundos);
 const apagado = (ahora) => estado(estadia({ chargesOvertime: false }), ahora);
 // Por noche: entra el 15 a las 20:00, 3 noches, sale el 18 a las 13:00, 300 la hora extra
 const nocheStay = (o) => estadia({
@@ -68,7 +87,13 @@ const sinEstadia = estado(null, '2026-12-15T17:00');
 
 test('estado de la habitación', () => {
   assert.equal(de('2026-12-15T17:25').detalle, 'quedan 0:35');
+  assert.equal(de('2026-12-15T17:44').clave, 'ocupada');
+  assert.deepEqual([de('2026-12-15T17:45').clave, de('2026-12-15T17:45').detalle], ['por-vencer', 'quedan 0:15']); // justo el aviso
   assert.equal(de('2026-12-15T17:50').clave, 'por-vencer');
+  // «pasada» empieza en el primer minuto completo
+  assert.deepEqual([de('2026-12-15T18:00').clave, de('2026-12-15T18:00').detalle], ['por-vencer', 'quedan 0:00']);
+  assert.deepEqual([de('2026-12-15T18:00', ':59').clave, de('2026-12-15T18:00', ':59').detalle], ['por-vencer', 'quedan 0:00']);
+  assert.deepEqual([de('2026-12-15T18:01').clave, de('2026-12-15T18:01').detalle], ['pasada', 'Se pasó 0:01']);
   assert.deepEqual([de('2026-12-15T18:10').clave, de('2026-12-15T18:10').detalle], ['pasada', 'Se pasó 0:10']);
   assert.equal(de('2026-12-15T18:22').detalle, 'Se pasó 0:22 · +200');
   assert.equal(apagado('2026-12-15T18:22').detalle, 'Se pasó 0:22'); // la misma, chargesOvertime false

@@ -888,7 +888,9 @@ begin
       ('night', '2026-12-16 13:00', '2026-12-17 13:00', 50, 1800, 1, 0),
       ('night', '2026-12-16 13:00', '2026-12-17 13:16', 50, 1800, 1, 1),
       ('night', '2026-12-16 13:00', '2026-12-19 13:05', 50, 1800, 3, 0),
-      ('night', '2026-12-16 13:00', '2026-12-19 13:05', null, 1800, 0, 0) -- sin recargo
+      ('night', '2026-12-16 13:00', '2026-12-19 13:05', null, 1800, 0, 0), -- sin recargo
+      ('night', '2026-12-16 13:00', '2026-12-17 03:00', 16.40, 246, 0, 14),
+      ('night', '2026-12-16 13:00', '2026-12-17 04:00', 16.40, 246, 1, 0) -- 15 × 16.40 son 246 exactos
     ) t(kind, salida, ahora, extra, noche, noches, horas) loop
       select * into v2 from _hotel_extra(v.kind, (v.salida || '-04')::timestamptz, (v.ahora || '-04')::timestamptz, 15, v.extra, v.noche);
       perform pg_temp.igual(v2.nights || ' noches, ' || v2.hours || ' horas', v.noches || ' noches, ' || v.horas || ' horas',
@@ -1177,8 +1179,10 @@ begin
     perform pg_temp.igual((select jsonb_agg(jsonb_build_array(action, is_reduction, amount_before, amount_after, reason, details - 'charge_id', user_id) order by amount_before desc)
                              from hotel_log),
       jsonb_build_array(
-        jsonb_build_array('remove_nights', true, 5500, 3700, 'Se va antes', '{"nights": 1}'::jsonb, pg_temp.u('e1f3')),
-        jsonb_build_array('change_price', true, 3700, 3100, 'Descuento', '{"from_price": 1800, "to_price": 1500}'::jsonb, pg_temp.u('e1f3')),
+        jsonb_build_array('remove_nights', true, 5500, 3700, 'Se va antes',
+          '{"nights": 1, "from_rate": "Noche", "from_price": 1800, "from_nights": 3}'::jsonb, pg_temp.u('e1f3')),
+        jsonb_build_array('change_price', true, 3700, 3100, 'Descuento',
+          '{"to_price": 1500, "from_rate": "Noche", "from_price": 1800, "from_nights": 2}'::jsonb, pg_temp.u('e1f3')),
         jsonb_build_array('remove_charge', true, 3100, 3000, 'Se equivocaron', '{"name": "Agua", "quantity": 2, "unit_price": 50}'::jsonb, pg_temp.u('e1f3')),
         jsonb_build_array('waive_extra', true, 1000, 800, 'Cortesía', '{"hours": 1}'::jsonb, pg_temp.u('e1f3'))), 'bitácora');
     perform pg_temp.igual((select expected_out_at from hotel_stays where id = v_noche), v_out - interval '24 hours', 'la salida volvió un día');
@@ -1255,7 +1259,8 @@ begin
     perform pg_temp.igual((select jsonb_build_array(room_id, rate_id, unit_price, extra_hour_price) from hotel_stays where id = v),
                           jsonb_build_array(pg_temp.u('e145'), pg_temp.u('e165'), 2500, null), 'tarifa y habitación');
     perform pg_temp.igual((select details from hotel_log where stay_id = v and amount_after = 5000),
-                          '{"from_room": "103", "to_room": "105", "from_rate": "Noche", "to_rate": "Noche", "nights": 2}'::jsonb, 'un solo apunte con todo');
+                          '{"from_room": "103", "from_rate": "Noche", "from_price": 1800, "from_nights": 2,
+                            "to_room": "105", "to_rate": "Noche", "to_price": 2500, "to_nights": 2}'::jsonb, 'un solo apunte con todo');
     -- En «Cabaña» ya no vale una tarifa de «Sencilla».
     perform pg_temp.debe_fallar(format($q$select hotel_cambiar_tarifa(%L, pg_temp.u('e161'), 5, null)$q$, v), 'Esa tarifa no es de este tipo de habitación.');
 
@@ -1276,6 +1281,7 @@ end $$;
 
 -- E8. Productos: quedan 3 aguas. Dos en una cuenta y dos en otra no alcanzan. Solo entra lo
 --     que se puede vender suelto en la sucursal; un ingrediente de receta, aunque no alcance.
+--     Un teléfono en la casilla de la cantidad no entra; lo que sí entra siempre se puede quitar.
 do $$
 declare
   v  uuid;
@@ -1311,6 +1317,13 @@ begin
     perform pg_temp.debe_fallar(format($q$select hotel_agregar_producto(%L, pg_temp.u('e172'), 0)$q$, v), 'La cantidad debe ser mayor que cero.');
     perform pg_temp.debe_fallar(format($q$select hotel_agregar_producto(%L, pg_temp.u('e172'), 'NaN')$q$, v), 'La cantidad debe ser mayor que cero.');
     perform pg_temp.debe_fallar(format($q$select hotel_agregar_producto(%L, pg_temp.u('e172'), 0.125)$q$, v), 'La DGII acepta 2 decimales en la cantidad.');
+    perform pg_temp.debe_fallar(format($q$select hotel_agregar_producto(%L, pg_temp.u('e172'), 8095551234)$q$, v2), 'La cantidad máxima es 9,999.');
+    perform pg_temp.debe_fallar(format($q$select hotel_agregar_producto(%L, pg_temp.u('e172'), 9999.01)$q$, v2), 'La cantidad máxima es 9,999.');
+    perform hotel_agregar_producto(v2, pg_temp.u('e172'), 9999);
+    perform pg_temp.igual(pg_temp.corre(v2), (850 + 9999 * 25)::numeric, 'el tope entra');
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform hotel_quitar_cargo((select id from hotel_charges where stay_id = v2 and quantity = 9999), 'Se equivocaron');
+    perform pg_temp.igual(pg_temp.corre(v2), 850::numeric, 'y se quita');
     perform pg_temp.vaciar();
     reset role;
     insert into hot_resultado values ('E8 productos', null);
@@ -1346,7 +1359,8 @@ begin
     perform pg_temp.vencer(v, '20 minutes');
     perform pg_temp.igual(pg_temp.corre(v), 1600::numeric, 'a las 9:20');
     perform pg_temp.igual(pg_temp.cargos(v, 'extra'), '3 de 4', 'tres cargos, cuatro horas');
-    perform pg_temp.debe_fallar(format('select hotel_agregar_horas(%L, 0)', v), 'Las horas van de 1 a 99.');
+    perform pg_temp.debe_fallar(format('select hotel_agregar_horas(%L, 0)', v), 'Las horas van de 1 a 365.');
+    perform pg_temp.debe_fallar(format('select hotel_agregar_horas(%L, 366)', v), 'Las horas van de 1 a 365.');
     perform pg_temp.debe_fallar(format('select hotel_agregar_noches(%L, 1)', v), 'Esta estadía es por horas%');
 
     -- Perdonada la primera, la que se agrega sigue desde ahí.
@@ -1616,7 +1630,8 @@ begin
     perform pg_temp.igual((select jsonb_agg(jsonb_build_array(kind, name, quantity, unit_price) order by kind) from hotel_charges where stay_id = v and status = 'active'),
                           '[["extra", "Hora extra", 1, 200], ["lodging", "8 horas", 1, 1700]]'::jsonb, 'debe una extra');
     perform pg_temp.igual((select jsonb_agg(jsonb_build_array(action, is_reduction, amount_before, amount_after, details)) from hotel_log where stay_id = v),
-                          '[["change_rate", false, 1800, 1900, {"from_rate": "4 horas", "to_rate": "8 horas", "nights": null}]]'::jsonb, 'anotado');
+                          '[["change_rate", false, 1800, 1900, {"from_rate": "4 horas", "from_price": 800, "from_hours": 4, "from_extra_hours": 5,
+                                                                "to_rate": "8 horas", "to_price": 1700, "to_hours": 8}]]'::jsonb, 'anotado');
 
     -- Dos horas de recargo son 600; con la noche a 500, son otra noche.
     v := pg_temp.entrar('e141', 'e161', 1);
@@ -1671,7 +1686,8 @@ begin
 end $$;
 
 -- E14. Editar el huésped y a quién se factura. El cliente es de la sucursal, de la empresa, o
---      de una que comparte clientes con ella. Lo que el ajuste exige, se exige también aquí.
+--      de una que comparte clientes con ella. Lo que el ajuste exige, se exige también aquí y
+--      al pasar de horas a noche. Cada cambio dice en la bitácora qué había antes.
 do $$
 declare v uuid;
 begin
@@ -1682,9 +1698,19 @@ begin
     v := pg_temp.entrar('e141', 'e161', 1);
     perform pg_temp.debe_fallar(format('select hotel_guardar_huesped(%L, %L, null, null)', v, '{"name": "Sin documento"}'),
                                 'Escribe el nombre y el documento del huésped.');
+    reset role;
+    update hotel_stays set charging = '[]' where id = v;
+    set local role authenticated;
     perform hotel_guardar_huesped(v, '{"name": "Eva", "doc": "2", "companions": [{"name": "Noé", "doc": "3"}]}', pg_temp.u('e183'), 'VIP');
     perform pg_temp.igual((select jsonb_build_array(guest_name, guest_doc_type, guest_doc, companions, customer_id, notes) from hotel_stays where id = v),
                           jsonb_build_array('Eva', null, '2', '[{"name": "Noé", "doc": "3"}]'::jsonb, pg_temp.u('e183'), 'VIP'), 'huésped nuevo');
+    perform pg_temp.igual((select charging from hotel_stays where id = v), '[]'::jsonb, 'la cuenta es la misma: el cobro a medias sigue');
+    perform hotel_guardar_huesped(v, '{"name": "Eva ", "doc": "2", "companions": [{"name": "Noé", "doc": "3"}]}', pg_temp.u('e183'), 'VIP');
+    perform pg_temp.igual((select jsonb_agg(jsonb_build_array(action, is_reduction, amount_before, amount_after, details, user_id)) from hotel_log where stay_id = v),
+                          jsonb_build_array(jsonb_build_array('edit_guest', false, 1800, 1800,
+                            '{"from": {"guest_name": "Ana Prueba", "guest_doc_type": "cedula", "guest_doc": "001-0000000-1",
+                                       "companions": [], "customer_id": null, "notes": null}}'::jsonb, pg_temp.u('e1f2'))),
+                          'quién estaba antes; guardar lo mismo no anota nada');
     perform pg_temp.debe_fallar(format($q$select hotel_guardar_huesped(%L, '{"name": "Eva", "doc": "2"}', pg_temp.u('e182'), null)$q$, v),
                                 'Ese cliente no es de esta sucursal.');
     perform pg_temp.debe_fallar(format($q$select hotel_guardar_huesped(%L, '{"name": "Eva", "doc": "2"}', pg_temp.u('e184'), null)$q$, v),
@@ -1702,7 +1728,18 @@ begin
     perform hotel_guardar_huesped(v, '{"name": "Eva", "doc": "22"}', pg_temp.u('e182'), null);
     perform pg_temp.igual((select jsonb_build_array(guest_doc, customer_id, notes) from hotel_stays where id = v),
                           jsonb_build_array('22', pg_temp.u('e182'), null), 'corregido después de salir');
+    perform pg_temp.igual((select count(*)::int from hotel_log where stay_id = v and details = '{"from": {"guest_doc": "2"}}'), 1, 'y anotado: solo lo que cambió');
     perform pg_temp.debe_fallar(format($q$select hotel_agregar_producto(%L, pg_temp.u('e172'), 1)$q$, v), 'Este huésped ya salió.');
+
+    -- Entrar por horas sin datos y pasarse a noche no es un atajo, ni cambiando de habitación.
+    select id into v from hotel_dar_entrada(pg_temp.u('e1b1'), pg_temp.u('e142'), pg_temp.u('e162'), null, '{"name": "Eva"}', null, null);
+    perform pg_temp.debe_fallar(format($q$select hotel_cambiar_tarifa(%L, pg_temp.u('e161'), 1, null)$q$, v), 'Escribe el nombre y el documento del huésped.');
+    perform pg_temp.debe_fallar(format($q$select hotel_cambiar_habitacion(%L, pg_temp.u('e145'), pg_temp.u('e165'), 1, null)$q$, v), 'Escribe el nombre y el documento del huésped.');
+    perform hotel_cambiar_tarifa(v, pg_temp.u('e163'), null, null); -- por horas no hacen falta
+    perform hotel_cambiar_habitacion(v, pg_temp.u('e143'), null, null, null); -- ni para mudarse igual
+    perform hotel_guardar_huesped(v, '{"name": "Eva", "doc": "2"}', null, null);
+    perform hotel_cambiar_tarifa(v, pg_temp.u('e161'), 1, null);
+    perform pg_temp.igual(pg_temp.corre(v), 1800::numeric, 'con los datos, a noche');
     perform pg_temp.vaciar();
     reset role;
     insert into hot_resultado values ('E14 huésped y cliente', null);
@@ -1806,13 +1843,56 @@ begin
   end;
 end $$;
 
+-- E17. Nada que suba la cuenta la deja más grande que una venta. El reloj no se detiene nunca,
+--      así que él sí puede pasarla: aun entonces la cuenta se toca, se rebaja y se anula, y la
+--      habitación queda libre.
+do $$
+declare
+  v       uuid;
+  v_error text := 'La cuenta sería demasiado grande para una factura%';
+begin
+  begin
+    perform pg_temp.vaciar();
+    update hotel_rates set price = 100000000 where id = pg_temp.u('e165');
+    update products set price = 9999999 where id = pg_temp.u('e172');
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform pg_temp.debe_fallar($q$select pg_temp.entrar('e145', 'e165', 365)$q$, v_error);
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.debe_fallar(format($q$select hotel_agregar_producto(%L, pg_temp.u('e172'), 9999)$q$, v), v_error);
+    perform pg_temp.debe_fallar(format('select hotel_cambiar_precio(%L, 9999999999.99, null)', v), v_error);
+    perform pg_temp.debe_fallar(format('select hotel_cambiar_precio(%L, 100000000000, null)', v), v_error);
+    perform hotel_cambiar_precio(v, 7000000000, null);
+    perform pg_temp.debe_fallar(format('select hotel_agregar_noches(%L, 1)', v), v_error);
+
+    perform pg_temp.vencer(v, '72 hours');
+    perform pg_temp.igual(pg_temp.corre(v), 28000000000::numeric, 'el reloj sigue');
+    perform hotel_cambiar_habitacion(v, pg_temp.u('e143'), null, null, null);
+    perform hotel_cambiar_precio(v, 6000000000, 'Rebaja'); -- todavía no cabe, pero baja
+    reset role;
+    update hotel_stays set unpaid_amount = _hotel_valor(v) where id = v;
+    set local role authenticated;
+    perform hotel_anular_estadia(v, 'Error');
+    perform pg_temp.igual((select jsonb_build_array(amount_before, amount_after) from hotel_log where stay_id = v and action = 'void_stay'),
+                          '[24000000000, 0]'::jsonb, 'anulada');
+    perform pg_temp.igual((select status from hotel_rooms where id = pg_temp.u('e143')), 'dirty', 'la habitación queda libre');
+    reset role;
+    update hotel_rates set price = 2500 where id = pg_temp.u('e165');
+    update products set price = 25 where id = pg_temp.u('e172');
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('E17 cuenta demasiado grande', null);
+  exception when others then
+    insert into hot_resultado values ('E17 cuenta demasiado grande', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 27 then
-    raise exception 'corrieron % casos de 27', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 28 then
+    raise exception 'corrieron % casos de 28', (select count(*) from hot_resultado);
   end if;
 end $$;
 

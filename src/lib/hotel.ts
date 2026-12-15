@@ -46,6 +46,9 @@ export function tiempoExtra(o: {
   const minutosPasados = Math.max(0, Math.floor((o.ahora.getTime() - o.salida.getTime()) / MIN));
   if (o.precioExtra == null) return { noches: 0, horas: 0, monto: 0, minutosPasados };
 
+  // En centavos enteros, para comparar exacto como la base: 15 × 16.40 son 246, no 245.99…
+  const extra = Math.round(o.precioExtra * 100);
+  const noche = Math.round(o.precioNoche * 100);
   let noches = 0;
   let horas = 0;
   let corrida = o.salida.getTime();
@@ -54,15 +57,14 @@ export function tiempoExtra(o: {
     if (pasados <= o.gracia) { horas = 0; break; }
     horas = Math.ceil(pasados / 60);
     // Por noche, tantas horas valen una noche: la salida corre un día y se vuelve a contar.
-    if (o.kind === 'night' && (horas * o.precioExtra >= o.precioNoche || horas >= 24)) {
+    if (o.kind === 'night' && (horas * extra >= noche || horas >= 24)) {
       noches += 1;
       corrida += DIA;
       continue;
     }
     break;
   }
-  const monto = Math.round((noches * o.precioNoche + horas * o.precioExtra) * 100) / 100;
-  return { noches, horas, monto, minutosPasados };
+  return { noches, horas, monto: (noches * noche + horas * extra) / 100, minutosPasados };
 }
 
 const hmm = (minutos: number) => `${Math.floor(minutos / 60)}:${String(minutos % 60).padStart(2, '0')}`;
@@ -87,7 +89,8 @@ export function estadoDeHabitacion(o: {
 
   const titulo = stay.guest.name || stay.rateName;
   const salida = stay.expectedOutAt;
-  if (ahora.getTime() > salida.getTime()) {
+  // Desde el primer minuto completo: antes, «quedan 0:00» dice más que «Se pasó 0:00».
+  if (ahora.getTime() - salida.getTime() >= MIN) {
     // Con el interruptor apagado se avisa el tiempo pasado, pero sin monto.
     const extra = tiempoExtra({
       kind: stay.kind, salida, ahora, gracia: ajustes.graceMinutes,
@@ -102,7 +105,7 @@ export function estadoDeHabitacion(o: {
     };
   }
 
-  const quedan = Math.ceil((salida.getTime() - ahora.getTime()) / MIN);
+  const quedan = Math.max(0, Math.ceil((salida.getTime() - ahora.getTime()) / MIN));
   if (quedan <= ajustes.warnMinutes) return { clave: 'por-vencer', titulo, detalle: `quedan ${hmm(quedan)}` };
   if (stay.kind === 'hours') return { clave: 'ocupada', titulo, detalle: `quedan ${hmm(quedan)}` };
 

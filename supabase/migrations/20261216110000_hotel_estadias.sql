@@ -73,8 +73,9 @@ create table public.hotel_stays (
   -- fuera `hold_at`.
   hold_at           timestamptz,
   hold_until        timestamptz,
-  -- Cerrada sin pagar: cuánto faltó y por qué.
-  unpaid_amount     numeric(12,2),
+  -- Cerrada sin pagar: cuánto faltó y por qué. Sin tope de cifras, como los montos de la
+  -- bitácora: si la cuenta no cupiera aquí, la estadía no se podría cerrar ni anular.
+  unpaid_amount     numeric,
   closed_reason     text,
   opened_by         uuid references public.profiles(id) on delete set null,
   created_at        timestamptz not null default now()
@@ -125,8 +126,10 @@ create index hotel_charges_rate_idx on public.hotel_charges(rate_id) where rate_
 create index hotel_charges_branch_idx on public.hotel_charges(branch_id);
 create index hotel_charges_company_idx on public.hotel_charges(company_id);
 
--- Lo que hizo una persona con la cuenta: quién, cuándo, cuánto valía antes y después, y por
--- qué. Lo que suma el reloj solo no se anota aquí, y un producto agregado se ve en su cargo.
+-- Lo que hizo una persona con la estadía: quién, cuándo, cuánto valía la cuenta antes y
+-- después, y por qué. `details` dice qué había antes (claves `from_…`; en `edit_guest`, `from`
+-- con las columnas de la estadía que cambiaron). Lo que suma el reloj solo no se anota aquí, y
+-- un producto agregado se ve en su cargo.
 create table public.hotel_log (
   id            uuid primary key default gen_random_uuid(),
   company_id    uuid not null references public.companies(id) on delete cascade,
@@ -134,10 +137,10 @@ create table public.hotel_log (
   stay_id       uuid not null references public.hotel_stays(id) on delete cascade,
   action        text not null check (action in (
                   'void_stay', 'remove_nights', 'change_rate', 'change_room', 'change_price', 'remove_charge',
-                  'waive_extra', 'closed_unpaid', 'late_no_charge', 'add_nights', 'add_hours')),
+                  'waive_extra', 'closed_unpaid', 'late_no_charge', 'add_nights', 'add_hours', 'edit_guest')),
   is_reduction  boolean not null,
-  amount_before numeric(12,2) not null,
-  amount_after  numeric(12,2) not null,
+  amount_before numeric not null,
+  amount_after  numeric not null,
   reason        text,
   details       jsonb not null default '{}',
   user_id       uuid references public.profiles(id) on delete set null,
@@ -311,6 +314,22 @@ as $$
   select coalesce(sum(round(quantity * unit_price, 2) - returned_value), 0)
     from public.hotel_charges
    where stay_id = p_stay_id and status = 'active'
+$$;
+
+-- El total de una venta es numeric(12,2), y encima de la cuenta pueden ir el ITBIS (18 %) y el
+-- 10 % de ley. Se mira en todo lo que sube la cuenta, menos en el reloj: ese no se detiene
+-- nunca, o la estadía quedaría trancada.
+create or replace function public._hotel_exigir_total(p_valor numeric)
+returns void
+language plpgsql
+immutable
+set search_path = public
+as $$
+begin
+  if p_valor * 1.28 > 9999999999.99 then
+    raise exception 'La cuenta sería demasiado grande para una factura. Revisa la cantidad y el precio.';
+  end if;
+end;
 $$;
 
 -- Lo cobrado de un cargo, sin lo devuelto, en las ventas vivas. (En plpgsql, como la
@@ -514,8 +533,31 @@ begin
 end;
 $$;
 
+-- La tarifa, el precio y el tiempo que tiene la cuenta, para anotarlos antes de cambiarlos.
+-- Por horas, `from_hours` son las de la tarifa; las extra van aparte.
+create or replace function public._hotel_antes(p_stay_id uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select jsonb_strip_nulls(jsonb_build_object(
+           'from_rate', s.rate_name,
+           'from_price', s.unit_price,
+           'from_nights', case s.kind when 'night' then (sum(c.quantity) filter (where c.kind = 'lodging'))::int end,
+           'from_hours', case s.kind when 'hours' then
+                           (sum(extract(epoch from c.to_at - c.from_at)) filter (where c.kind = 'lodging') / 3600)::int end,
+           'from_extra_hours', (sum(c.quantity) filter (where c.kind = 'extra'))::int))
+    from public.hotel_stays s
+    left join public.hotel_charges c on c.stay_id = s.id and c.status = 'active'
+   where s.id = p_stay_id
+   group by s.id
+$$;
+
 -- Lo último de toda RPC que toca la cuenta: compara con lo que valía antes. Si bajó, exige
--- el permiso de anular y perdonar, y el motivo. Anota la bitácora y suelta el cobro a medias.
+-- el permiso de anular y perdonar, y el motivo; si subió, que quepa en una venta. Anota la
+-- bitácora y suelta el cobro a medias.
 create or replace function public._hotel_registrar(
   p_stay_id uuid, p_action text, p_antes numeric, p_reason text, p_details jsonb)
 returns void
@@ -536,6 +578,8 @@ begin
     if v_reason is null then
       raise exception 'Escribe el motivo.';
     end if;
+  elsif v_despues > p_antes then
+    perform public._hotel_exigir_total(v_despues);
   end if;
 
   insert into public.hotel_log
@@ -614,11 +658,34 @@ begin
 end;
 $$;
 
+-- El nombre y el documento son obligatorios según el ajuste de la sucursal para la forma que
+-- tiene la estadía ahora. Se mira al guardar el huésped y al cambiar de tarifa: entrar por
+-- horas y pasarse a noche no es un atajo.
+create or replace function public._hotel_exigir_huesped(p_stay_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_stay public.hotel_stays%rowtype;
+  v_set  public.hotel_settings%rowtype;
+begin
+  select * into v_stay from public.hotel_stays where id = p_stay_id;
+  v_set := public._hotel_ajustes(v_stay.branch_id);
+  if (v_stay.guest_name is null or v_stay.guest_doc is null)
+     and (case v_stay.kind when 'night' then v_set.guest_required_nightly else v_set.guest_required_hourly end) then
+    raise exception 'Escribe el nombre y el documento del huésped.';
+  end if;
+end;
+$$;
+
 -- Le pone la tarifa a la estadía, desde su hora de entrada: la habitación y el tiempo extra
 -- que tenía dejan de valer, nace un cargo nuevo, y el interruptor del tiempo extra se lee
--- otra vez de la sucursal para esa forma. Por horas, `p_noches` no cuenta.
+-- otra vez de la sucursal para esa forma. Por horas, `p_noches` no cuenta. Devuelve qué había
+-- y qué queda, para la bitácora.
 create or replace function public._hotel_poner_tarifa(p_stay_id uuid, p_rate public.hotel_rates, p_noches int)
-returns void
+returns jsonb
 language plpgsql
 security definer
 set search_path = public
@@ -628,6 +695,7 @@ declare
   v_set    public.hotel_settings%rowtype;
   v_salida time;
   v_out    timestamptz;
+  v_antes  jsonb := public._hotel_antes(p_stay_id);
 begin
   select * into v_stay from public.hotel_stays where id = p_stay_id;
   v_set := public._hotel_ajustes(v_stay.branch_id);
@@ -644,18 +712,22 @@ begin
          extra_hour_price = p_rate.extra_hour_price, checkout_time = v_salida, expected_out_at = v_out,
          charges_overtime = case p_rate.kind when 'hours' then v_set.overtime_hourly else v_set.overtime_nightly end
    where id = p_stay_id;
+  perform public._hotel_exigir_huesped(p_stay_id);
   insert into public.hotel_charges
     (company_id, branch_id, stay_id, kind, rate_id, product_id, name, quantity, unit_price, from_at, to_at, created_by)
   values
     (v_stay.company_id, v_stay.branch_id, p_stay_id, 'lodging', p_rate.id, p_rate.product_id, p_rate.name,
      case p_rate.kind when 'hours' then 1 else p_noches end, p_rate.price, v_stay.checked_in_at, v_out, auth.uid());
+
+  return v_antes || jsonb_build_object('to_rate', p_rate.name, 'to_price', p_rate.price)
+         || case p_rate.kind when 'hours' then jsonb_build_object('to_hours', p_rate.hours)
+                             else jsonb_build_object('to_nights', p_noches) end;
 end;
 $$;
 
 -- Huésped, cliente a quien se factura y notas. Es todo lo que había en el formulario: lo que
 -- no viene queda vacío. Claves de `p_guest`: name, doc_type ('cedula', 'passport' u 'other'),
--- doc, nationality, phone, plate y companions ([{name, doc}]). El nombre y el documento son
--- obligatorios según el ajuste de la sucursal para la forma de la estadía.
+-- doc, nationality, phone, plate y companions ([{name, doc}]).
 create or replace function public._hotel_poner_huesped(
   p_stay_id uuid, p_guest jsonb, p_customer_id uuid, p_notes text)
 returns void
@@ -665,17 +737,9 @@ set search_path = public
 as $$
 declare
   v_stay public.hotel_stays%rowtype;
-  v_set  public.hotel_settings%rowtype;
-  v_name text := nullif(btrim(p_guest->>'name'), '');
-  v_doc  text := nullif(btrim(p_guest->>'doc'), '');
   v_tipo text := nullif(btrim(p_guest->>'doc_type'), '');
 begin
   select * into v_stay from public.hotel_stays where id = p_stay_id;
-  v_set := public._hotel_ajustes(v_stay.branch_id);
-  if (v_name is null or v_doc is null)
-     and (case v_stay.kind when 'night' then v_set.guest_required_nightly else v_set.guest_required_hourly end) then
-    raise exception 'Escribe el nombre y el documento del huésped.';
-  end if;
   if v_tipo not in ('cedula', 'passport', 'other') then
     raise exception 'Escoge el tipo de documento: cédula, pasaporte u otro.';
   end if;
@@ -696,9 +760,9 @@ begin
   end if;
 
   update public.hotel_stays
-     set guest_name = v_name,
+     set guest_name = nullif(btrim(p_guest->>'name'), ''),
          guest_doc_type = v_tipo,
-         guest_doc = v_doc,
+         guest_doc = nullif(btrim(p_guest->>'doc'), ''),
          guest_nationality = nullif(btrim(p_guest->>'nationality'), ''),
          guest_phone = nullif(btrim(p_guest->>'phone'), ''),
          guest_plate = nullif(btrim(p_guest->>'plate'), ''),
@@ -711,6 +775,7 @@ begin
          customer_id = p_customer_id,
          notes = nullif(btrim(p_notes), '')
    where id = p_stay_id;
+  perform public._hotel_exigir_huesped(p_stay_id);
 end;
 $$;
 
@@ -718,16 +783,19 @@ revoke all on function public._hotel_salida_prevista(text, timestamptz, int, tim
 revoke all on function public._hotel_extra(text, timestamptz, timestamptz, int, numeric, numeric) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_ajustes(uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_valor(uuid) from public, anon, authenticated, service_role;
+revoke all on function public._hotel_exigir_total(numeric) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_cobrado(uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_en_venta(uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_horas_contadas(uuid, timestamptz) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_sumar_noches(uuid, int) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_correr(uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_tomar(uuid, text, boolean) from public, anon, authenticated, service_role;
+revoke all on function public._hotel_antes(uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_registrar(uuid, text, numeric, text, jsonb) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_exigir_lista(public.hotel_rooms) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_liberar_habitacion(uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_tarifa(uuid, uuid, uuid, int) from public, anon, authenticated, service_role;
+revoke all on function public._hotel_exigir_huesped(uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_poner_tarifa(uuid, public.hotel_rates, int) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_poner_huesped(uuid, jsonb, uuid, text) from public, anon, authenticated, service_role;
 
@@ -791,8 +859,9 @@ begin
     end if;
     raise;
   end;
-  perform public._hotel_poner_tarifa(v_stay.id, v_rate, p_noches);
   perform public._hotel_poner_huesped(v_stay.id, p_guest, p_customer_id, p_notes);
+  perform public._hotel_poner_tarifa(v_stay.id, v_rate, p_noches);
+  perform public._hotel_exigir_total(public._hotel_valor(v_stay.id));
   update public.hotel_rooms set status = 'occupied' where id = v_room.id;
 
   select * into v_stay from public.hotel_stays where id = v_stay.id;
@@ -801,7 +870,9 @@ end;
 $$;
 
 -- También con el huésped ya fuera: un documento mal escrito se corrige, y una venta anulada
--- se puede volver a cobrar a nombre de otro.
+-- se puede volver a cobrar a nombre de otro. Lo que decía antes cada dato que cambió queda en la
+-- bitácora: poner a otra persona en una estadía ya pagada no puede pasar sin rastro. La cuenta
+-- es la misma, así que un cobro a medias sigue.
 create or replace function public.hotel_guardar_huesped(
   p_stay_id uuid, p_guest jsonb, p_customer_id uuid, p_notes text)
 returns void
@@ -809,9 +880,28 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_antes   public.hotel_stays%rowtype;
+  v_despues public.hotel_stays%rowtype;
+  v_from    jsonb;
+  v_valor   numeric;
 begin
-  perform public._hotel_tomar(p_stay_id, 'hotel', false);
+  v_antes := public._hotel_tomar(p_stay_id, 'hotel', false);
   perform public._hotel_poner_huesped(p_stay_id, p_guest, p_customer_id, p_notes);
+  select * into v_despues from public.hotel_stays where id = p_stay_id;
+
+  select jsonb_object_agg(a.key, a.value) into v_from
+    from jsonb_each(to_jsonb(v_antes)) a
+    join jsonb_each(to_jsonb(v_despues)) d on d.key = a.key
+   where a.value <> d.value;
+  if v_from is not null then
+    v_valor := public._hotel_valor(p_stay_id);
+    insert into public.hotel_log
+      (company_id, branch_id, stay_id, action, is_reduction, amount_before, amount_after, details, user_id)
+    values
+      (v_antes.company_id, v_antes.branch_id, p_stay_id, 'edit_guest', false, v_valor, v_valor,
+       jsonb_build_object('from', v_from), auth.uid());
+  end if;
 end;
 $$;
 
@@ -865,8 +955,8 @@ begin
   if v_stay.extra_hour_price is null then
     raise exception 'Esta tarifa no tiene hora extra. Cambia la tarifa.';
   end if;
-  if p_horas is null or p_horas not between 1 and 99 then
-    raise exception 'Las horas van de 1 a 99.';
+  if p_horas is null or p_horas not between 1 and 365 then
+    raise exception 'Las horas van de 1 a 365.';
   end if;
 
   v_antes := public._hotel_valor(p_stay_id);
@@ -897,6 +987,7 @@ as $$
 declare
   v_stay      public.hotel_stays%rowtype;
   v_antes     numeric;
+  v_details   jsonb;
   v_cargo     public.hotel_charges%rowtype;
   v_devueltas boolean;
   v_faltan    int := p_noches;
@@ -915,6 +1006,7 @@ begin
   end if;
 
   v_antes := public._hotel_valor(p_stay_id);
+  v_details := public._hotel_antes(p_stay_id) || jsonb_build_object('nights', p_noches);
   foreach v_devueltas in array array[true, false] loop
     for v_cargo in
       select * from public.hotel_charges
@@ -949,7 +1041,7 @@ begin
      set expected_out_at = expected_out_at - make_interval(hours => 24 * p_noches)
    where id = p_stay_id;
   perform public._hotel_correr(p_stay_id);
-  perform public._hotel_registrar(p_stay_id, 'remove_nights', v_antes, p_reason, jsonb_build_object('nights', p_noches));
+  perform public._hotel_registrar(p_stay_id, 'remove_nights', v_antes, p_reason, v_details);
 end;
 $$;
 
@@ -964,20 +1056,19 @@ security definer
 set search_path = public
 as $$
 declare
-  v_stay  public.hotel_stays%rowtype;
-  v_rate  public.hotel_rates%rowtype;
-  v_antes numeric;
+  v_stay    public.hotel_stays%rowtype;
+  v_rate    public.hotel_rates%rowtype;
+  v_antes   numeric;
+  v_details jsonb;
 begin
   v_stay := public._hotel_tomar(p_stay_id, 'hotel', true);
   v_rate := public._hotel_tarifa(p_rate_id, v_stay.branch_id,
                                  (select type_id from public.hotel_rooms where id = v_stay.room_id), p_noches);
 
   v_antes := public._hotel_valor(p_stay_id);
-  perform public._hotel_poner_tarifa(p_stay_id, v_rate, p_noches);
+  v_details := public._hotel_poner_tarifa(p_stay_id, v_rate, p_noches);
   perform public._hotel_correr(p_stay_id);
-  perform public._hotel_registrar(p_stay_id, 'change_rate', v_antes, p_reason, jsonb_build_object(
-    'from_rate', v_stay.rate_name, 'to_rate', v_rate.name,
-    'nights', case v_rate.kind when 'night' then p_noches end));
+  perform public._hotel_registrar(p_stay_id, 'change_rate', v_antes, p_reason, v_details);
 end;
 $$;
 
@@ -1032,11 +1123,8 @@ begin
 
   if p_rate_id is not null then
     v_rate := public._hotel_tarifa(p_rate_id, v_stay.branch_id, v_room.type_id, p_noches);
-    perform public._hotel_poner_tarifa(p_stay_id, v_rate, p_noches);
+    v_details := v_details || public._hotel_poner_tarifa(p_stay_id, v_rate, p_noches);
     perform public._hotel_correr(p_stay_id);
-    v_details := v_details || jsonb_build_object(
-      'from_rate', v_stay.rate_name, 'to_rate', v_rate.name,
-      'nights', case v_rate.kind when 'night' then p_noches end);
   end if;
   perform public._hotel_registrar(p_stay_id, 'change_room', v_antes, p_reason, v_details);
 end;
@@ -1052,9 +1140,10 @@ security definer
 set search_path = public
 as $$
 declare
-  v_stay  public.hotel_stays%rowtype;
-  v_price numeric := round(p_price, 2);
-  v_antes numeric;
+  v_stay    public.hotel_stays%rowtype;
+  v_price   numeric := round(p_price, 2);
+  v_antes   numeric;
+  v_details jsonb;
 begin
   v_stay := public._hotel_tomar(p_stay_id, 'hotel', true);
   if v_price is null or v_price = 'NaN' then
@@ -1063,16 +1152,21 @@ begin
   if v_price < 0 then
     raise exception 'El precio no puede ser negativo.';
   end if;
+  if v_price > v_stay.unit_price then
+    -- Antes de guardarlo: un precio así tampoco cabe en la columna.
+    perform public._hotel_exigir_total(v_price * (
+      select sum(quantity) from public.hotel_charges where stay_id = p_stay_id and kind = 'lodging' and status = 'active'));
+  end if;
 
   v_antes := public._hotel_valor(p_stay_id);
+  v_details := public._hotel_antes(p_stay_id) || jsonb_build_object('to_price', v_price);
   update public.hotel_charges
      set returned_value = case when unit_price > 0 then round(returned_value * v_price / unit_price, 2) else returned_value end,
          unit_price = v_price
    where stay_id = p_stay_id and kind = 'lodging' and status = 'active';
   update public.hotel_stays set unit_price = v_price where id = p_stay_id;
   perform public._hotel_correr(p_stay_id);
-  perform public._hotel_registrar(p_stay_id, 'change_price', v_antes, p_reason,
-                                  jsonb_build_object('from_price', v_stay.unit_price, 'to_price', v_price));
+  perform public._hotel_registrar(p_stay_id, 'change_price', v_antes, p_reason, v_details);
 end;
 $$;
 
@@ -1097,6 +1191,9 @@ begin
   v_stay := public._hotel_tomar(p_stay_id, 'hotel', true);
   if p_quantity is null or p_quantity <= 0 or p_quantity = 'NaN' then
     raise exception 'La cantidad debe ser mayor que cero.';
+  end if;
+  if p_quantity > 9999 then
+    raise exception 'La cantidad máxima es 9,999.';
   end if;
   if p_quantity <> round(p_quantity, 2) then
     raise exception 'La DGII acepta 2 decimales en la cantidad.';
@@ -1144,6 +1241,7 @@ begin
   values
     (v_stay.company_id, v_stay.branch_id, p_stay_id, 'product', p_product_id, v_product.name, p_quantity,
      v_product.price, auth.uid());
+  perform public._hotel_exigir_total(public._hotel_valor(p_stay_id));
   update public.hotel_stays set charging = null where id = p_stay_id;
 end;
 $$;
