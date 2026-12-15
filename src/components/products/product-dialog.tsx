@@ -778,10 +778,12 @@ export function ProductDialog({ product, children, open: openProp, onOpenChange:
             <div className="grid gap-4 sm:grid-cols-3 md:col-span-2">
               <div className="flex flex-col gap-2">
                 <Label htmlFor="cost">{tieneReceta ? 'Costo según receta' : 'Precio Compra (Costo)'}</Label>
+                {/* Cada rama con su key: una es controlada (receta) y la otra no; sin key React
+                    reusa el mismo input y avisa al cambiar de una a otra (al cargar o quitar la receta). */}
                 {tieneReceta ? (
-                  <Input id="cost" name="cost" type="number" step="0.01" value={costoReceta} readOnly />
+                  <Input key="cost-receta" id="cost" name="cost" type="number" step="0.01" value={costoReceta} readOnly />
                 ) : (
-                  <Input id="cost" name="cost" type="number" step="0.01" defaultValue={product?.cost} onChange={(e) => onCostChange(e.target.value)} required/>
+                  <Input key="cost-manual" id="cost" name="cost" type="number" step="0.01" defaultValue={product?.cost} onChange={(e) => onCostChange(e.target.value)} required/>
                 )}
               </div>
               <div className="flex flex-col gap-2">
