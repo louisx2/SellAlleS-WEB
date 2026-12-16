@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 import { useModules } from '@/context/modules-provider';
 import { exigir, useLectura } from '@/hooks/use-lectura';
 import { usePermission } from '@/hooks/use-permission';
-import { leerCuenta, leerSaldos } from '@/lib/hotel-api';
+import { leerCuenta, leerSaldos, textoDeError } from '@/lib/hotel-api';
 import { supabase } from '@/lib/supabase/client';
 import {
   HOTEL_CON_QUIEN, TARIFA_CON_ITBIS, defaultHotelSettings, rowToHotelRate, rowToHotelRoom, rowToHotelRoomType,
@@ -82,7 +82,7 @@ export function useHotel(branchId: string) {
   return {
     ...(datos ?? SIN_DATOS),
     loading: cargandoModulos || loading,
-    error: error && `No se pudieron cargar las habitaciones: ${error}`,
+    error: error && `No se pudieron cargar las habitaciones: ${textoDeError({ message: error })}`,
     reload,
   };
 }
@@ -117,7 +117,7 @@ export function useCuenta(stayId: string) {
     loading: cargandoModulos || loading,
     error: !recepcion ? 'Tu rol no permite ver las estadías.'
       : !stayId ? 'Estadía no encontrada.'
-        : error && `No se pudo cargar la cuenta: ${error}`,
+        : error && `No se pudo cargar la cuenta: ${textoDeError({ message: error })}`,
     reload,
   };
 }

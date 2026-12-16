@@ -5,10 +5,13 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 
 import {
-  salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos, lineasDelCobro, hora12, aLas,
+  salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos, lineasDelCobro, hora12, aLas, cuando,
+  nombreDePiso, pisosDelMapa, seccionesDelMapa, accionDeHabitacion, noSePuedeEntrar,
+  tarifasParaEntrar, huespedObligatorio, cobraAlEntrar, faltaDelHuesped,
 } from '../../src/lib/hotel.ts';
 import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
+import { formatCedula } from '../../src/lib/format.ts';
 
 const rd = (s, segundos = ':00') => new Date(s + segundos + '-04:00');
 
@@ -144,7 +147,119 @@ test('conteos: solo activas y fuera de servicio no es libre', () => {
     h('ready'), h('ready'), h('ready', { outOfServiceReason: 'Plomería' }), h('ready', { isActive: false }),
     h('occupied'), h('dirty'), h('dirty', { isActive: false }),
   ];
-  assert.deepEqual(conteos(rooms), { libres: 2, ocupadas: 1, porLimpiar: 1 });
+  assert.deepEqual(conteos(rooms), { libres: 2, ocupadas: 1, porLimpiar: 1, fuera: 1 });
+});
+
+// ── El mapa ──────────────────────────────────────────────────────────────────
+const hab = (name, floor, o = {}) => ({ id: name, typeId: 't1', name, floor, position: 0, isActive: true, status: 'ready', ...o });
+
+test('el mapa: por piso, en el orden de las habitaciones, y las que no tienen piso al final', () => {
+  const rooms = [
+    hab('Cabaña', undefined), hab('201', '2'), hab('101', '1', { status: 'occupied' }), hab('202', '2', { status: 'dirty' }),
+    hab('301', '3', { isActive: false }), // apagada: ni ella ni su piso
+  ];
+  assert.deepEqual(pisosDelMapa(rooms), ['2', '1', '']);
+  const ver = (piso, grupo) => seccionesDelMapa(rooms, { piso, grupo }).map((s) => [s.piso, s.rooms.map((r) => r.name)]);
+  assert.deepEqual(ver(null, null), [['2', ['201', '202']], ['1', ['101']], ['', ['Cabaña']]]);
+  assert.deepEqual(ver('2', null), [['2', ['201', '202']]]);
+  assert.deepEqual(ver('', null), [['', ['Cabaña']]]);
+  assert.deepEqual(ver(null, 'libre'), [['2', ['201']], ['', ['Cabaña']]]);
+  assert.deepEqual(ver('1', 'libre'), []);
+});
+
+test('el mapa: los filtros reparten igual que los conteos y que la tarjeta', () => {
+  const rooms = [
+    hab('1'), hab('2', '1', { status: 'occupied' }), hab('3', '1', { status: 'dirty' }),
+    hab('4', '1', { status: 'dirty', outOfServiceReason: 'Plomería' }), hab('5', '1', { isActive: false }),
+  ];
+  const cuantas = (grupo) => seccionesDelMapa(rooms, { piso: null, grupo }).reduce((n, s) => n + s.rooms.length, 0);
+  const c = conteos(rooms);
+  assert.deepEqual(
+    [cuantas('libre'), cuantas('ocupada'), cuantas('limpiar'), cuantas('fuera')],
+    [c.libres, c.ocupadas, c.porLimpiar, c.fuera],
+  );
+  for (const grupo of ['libre', 'ocupada', 'limpiar', 'fuera']) {
+    for (const s of seccionesDelMapa(rooms, { piso: null, grupo })) {
+      for (const room of s.rooms) assert.equal(estado(null, '2026-12-15T17:00', room).clave, grupo);
+    }
+  }
+});
+
+test('el piso no se repite: «2» es «Piso 2» y «Piso 2» se queda igual', () => {
+  assert.equal(nombreDePiso('2'), 'Piso 2');
+  assert.equal(nombreDePiso('piso 2'), 'piso 2');
+  assert.equal(nombreDePiso('Pisos altos'), 'Piso Pisos altos');
+});
+
+test('qué pasa al tocar una habitación, según el permiso', () => {
+  const todo = { ver: true, crear: true, marcar: true };
+  const limpieza = { ver: false, crear: false, marcar: true };
+  const soloVer = { ver: true, crear: false, marcar: false };
+  const tocar = (puede, hayEstadia = true) =>
+    ['libre', 'ocupada', 'por-vencer', 'pasada', 'limpiar', 'fuera'].map((c) => accionDeHabitacion(c, hayEstadia, puede));
+  assert.deepEqual(tocar(todo), ['entrada', 'estadia', 'estadia', 'estadia', 'limpieza', 'motivo']);
+  // Limpieza: sin estadías; la ocupada no se toca.
+  assert.deepEqual(tocar(limpieza, false), ['limpieza', null, null, null, 'limpieza', 'motivo']);
+  assert.deepEqual(tocar(soloVer), [null, 'estadia', 'estadia', 'estadia', null, 'motivo']);
+  // Recién ocupada y su estadía todavía sin leer: no hay a dónde ir.
+  assert.equal(accionDeHabitacion('ocupada', false, todo), null);
+});
+
+// ── Dar entrada ──────────────────────────────────────────────────────────────
+test('la habitación que dejó de estar lista lo dice como la base', () => {
+  assert.equal(noSePuedeEntrar(hab('101')), null);
+  assert.equal(noSePuedeEntrar(hab('101', '1', { status: 'occupied' })), 'La habitación 101 está ocupada.');
+  assert.equal(noSePuedeEntrar(hab('101', '1', { status: 'dirty' })), 'La habitación 101 está por limpiar.');
+  assert.equal(noSePuedeEntrar(hab('101', '1', { status: 'dirty', outOfServiceReason: 'Aire' })), 'La habitación 101 está fuera de servicio.');
+  assert.equal(noSePuedeEntrar(hab('101', '1', { isActive: false })), 'La habitación 101 está apagada.');
+});
+
+test('tarifas que se ofrecen: del tipo, encendidas y de una forma que la sucursal usa', () => {
+  const tarifa = (id, kind, o = {}) => ({ id, roomTypeId: 't1', kind, isActive: true, ...o });
+  const rates = [
+    tarifa('noche', 'night'), tarifa('4h', 'hours'), tarifa('apagada', 'night', { isActive: false }),
+    tarifa('suite', 'night', { roomTypeId: 't2' }),
+  ];
+  const ids = (rentsNightly, rentsHourly) =>
+    tarifasParaEntrar(rates, 't1', { rentsNightly, rentsHourly }).map((t) => t.id);
+  assert.deepEqual(ids(true, true), ['noche', '4h']);
+  assert.deepEqual(ids(true, false), ['noche']);
+  assert.deepEqual(ids(false, true), ['4h']);
+  assert.deepEqual(tarifasParaEntrar(rates, 't3', { rentsNightly: true, rentsHourly: true }), []);
+});
+
+test('el huésped obligatorio y el cobro al entrar van por la forma de la tarifa', () => {
+  const s = { guestRequiredNightly: true, guestRequiredHourly: false, chargeNightly: 'checkout', chargeHourly: 'checkin' };
+  assert.deepEqual([huespedObligatorio('night', s), huespedObligatorio('hours', s)], [true, false]);
+  assert.deepEqual([cobraAlEntrar('night', s), cobraAlEntrar('hours', s)], [false, true]);
+});
+
+test('lo que le falta al huésped', () => {
+  const g = (o) => ({ companions: [], ...o });
+  assert.equal(faltaDelHuesped(g({}), false), null);
+  assert.equal(faltaDelHuesped(g({ name: '  ', doc: '001' }), true).campo, 'name');
+  assert.equal(faltaDelHuesped(g({ name: 'Ana', doc: ' ' }), true).campo, 'doc');
+  assert.equal(faltaDelHuesped(g({ name: 'Ana', doc: '001' }), true), null);
+  // La base bota el acompañante sin nombre: con su documento escrito, se avisa.
+  const con = (c) => g({ name: 'Ana', doc: '001', companions: [c] });
+  assert.equal(faltaDelHuesped(con({ name: '', doc: '402' }), false).campo, 'companions');
+  assert.equal(faltaDelHuesped(con({ name: '', doc: '' }), false), null);
+  assert.equal(faltaDelHuesped(con({ name: 'Luis' }), true), null);
+});
+
+test('la cédula del huésped se agrupa como cédula desde el primer dígito', () => {
+  assert.equal(formatCedula('001'), '001');
+  assert.equal(formatCedula('001123456'), '001-123456'); // y no como un RNC a medio escribir
+  assert.equal(formatCedula('001-1234567-8 99'), '001-1234567-8');
+});
+
+test('cuándo, en palabras y en la hora de RD', () => {
+  const ahora = rd('2026-12-16T23:30'); // en UTC ya es el 17
+  assert.equal(cuando(rd('2026-12-16T18:10'), ahora), 'hoy a las 6:10 p. m.');
+  assert.equal(cuando(rd('2026-12-17T13:00'), ahora), 'mañana a la 1:00 p. m.');
+  assert.equal(cuando(rd('2026-12-15T11:05'), ahora), 'ayer a las 11:05 a. m.');
+  assert.equal(cuando(rd('2026-12-18T13:00'), ahora), 'el vie 18 de dic. a la 1:00 p. m.');
+  assert.equal(cuando(rd('2027-01-02T00:00'), ahora), 'el sáb 2 de ene. a las 12:00 a. m.');
 });
 
 test('líneas del cobro: la habitación con su precio fijo, el producto como en el POS', () => {

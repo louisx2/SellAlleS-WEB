@@ -1,7 +1,9 @@
-// Reglas puras del Hotel: salida prevista, tiempo extra, estado de la habitación,
-// conteos y líneas del cobro. Sin React ni Supabase, y solo `import type` (Node la carga en las pruebas).
+// Reglas puras del Hotel: salida prevista, tiempo extra, estado de la habitación, el mapa,
+// qué pide dar entrada y líneas del cobro. Sin React ni Supabase, y solo `import type` (Node la carga en las pruebas).
 // La base aplica las mismas reglas: no las cambies sueltas.
-import type { CartItem, HotelRateKind, HotelRoom, HotelSettings, HotelStay, LineaPendiente, Product } from './types';
+import type {
+  CartItem, HotelGuest, HotelRate, HotelRateKind, HotelRoom, HotelSettings, HotelStay, LineaPendiente, Product,
+} from './types';
 
 const MIN = 60_000;
 const HORA = 60 * MIN;
@@ -80,6 +82,19 @@ export const aLas = (hhmm: string) => {
   return `${hora.startsWith('1:') ? 'a la' : 'a las'} ${hora}`;
 };
 
+const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+// Los mismos de `_hotel_fecha`, que los pone en la factura.
+const MESES = ['ene.', 'feb.', 'mar.', 'abr.', 'may.', 'jun.', 'jul.', 'ago.', 'sept.', 'oct.', 'nov.', 'dic.'];
+
+/** «hoy a las 6:10 p. m.», «mañana a la 1:00 p. m.», «el vie 18 de dic. a la 1:00 p. m.». */
+export function cuando(d: Date, ahora: Date): string {
+  const l = aLocal(d);
+  const dias = Math.floor(l.getTime() / DIA) - Math.floor(aLocal(ahora).getTime() / DIA);
+  const dia = dias === 0 ? 'hoy' : dias === 1 ? 'mañana' : dias === -1 ? 'ayer'
+    : `el ${DIAS[l.getUTCDay()]} ${l.getUTCDate()} de ${MESES[l.getUTCMonth()]}`;
+  return `${dia} ${aLas(`${l.getUTCHours()}:${l.getUTCMinutes()}`)}`;
+}
+
 const hmm = (minutos: number) => `${Math.floor(minutos / 60)}:${String(minutos % 60).padStart(2, '0')}`;
 const dinero = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
@@ -129,16 +144,91 @@ export function estadoDeHabitacion(o: {
   return { clave: 'ocupada', titulo, detalle: `noche ${Math.min(Math.max(actual, 1), total)} de ${total}` };
 }
 
+/** El estado sin mirar el reloj: es por lo que se cuenta y se filtra el mapa. */
+export type GrupoDeHabitacion = 'libre' | 'ocupada' | 'limpiar' | 'fuera';
+
+export const grupoDeHabitacion = (h: HotelRoom): GrupoDeHabitacion =>
+  h.outOfServiceReason ? 'fuera' : h.status === 'ready' ? 'libre' : h.status === 'occupied' ? 'ocupada' : 'limpiar';
+
 /** Conteos del mapa: solo activas; una fuera de servicio no cuenta como libre. */
-export function conteos(rooms: HotelRoom[]): { libres: number; ocupadas: number; porLimpiar: number } {
-  const r = { libres: 0, ocupadas: 0, porLimpiar: 0 };
-  for (const h of rooms) {
-    if (!h.isActive || h.outOfServiceReason) continue;
-    if (h.status === 'ready') r.libres += 1;
-    else if (h.status === 'occupied') r.ocupadas += 1;
-    else r.porLimpiar += 1;
+export function conteos(rooms: HotelRoom[]): { libres: number; ocupadas: number; porLimpiar: number; fuera: number } {
+  const cuantas = (g: GrupoDeHabitacion) => rooms.filter((h) => h.isActive && grupoDeHabitacion(h) === g).length;
+  return { libres: cuantas('libre'), ocupadas: cuantas('ocupada'), porLimpiar: cuantas('limpiar'), fuera: cuantas('fuera') };
+}
+
+/** «2» es «Piso 2»; «Piso 2» se queda igual. */
+export const nombreDePiso = (piso: string) => (/^piso\b/i.test(piso) ? piso : `Piso ${piso}`);
+
+/** Los pisos con habitaciones activas, en el orden de las habitaciones; '' (sin piso), al final. */
+export function pisosDelMapa(rooms: HotelRoom[]): string[] {
+  const pisos = [...new Set(rooms.filter((h) => h.isActive).map((h) => h.floor ?? ''))];
+  return [...pisos.filter((p) => p !== ''), ...pisos.filter((p) => p === '')];
+}
+
+/** Las tarjetas del mapa por piso, con los filtros puestos (null = sin filtro). */
+export function seccionesDelMapa(
+  rooms: HotelRoom[], filtro: { piso: string | null; grupo: GrupoDeHabitacion | null },
+): { piso: string; rooms: HotelRoom[] }[] {
+  return pisosDelMapa(rooms)
+    .filter((piso) => filtro.piso == null || piso === filtro.piso)
+    .map((piso) => ({
+      piso,
+      rooms: rooms.filter((h) => h.isActive && (h.floor ?? '') === piso && (!filtro.grupo || grupoDeHabitacion(h) === filtro.grupo)),
+    }))
+    .filter((s) => s.rooms.length > 0);
+}
+
+/** La pantalla de la estadía. Va por query: la app se exporta estática. */
+export const rutaDeEstadia = (stayId: string) => `/hotel/estadia?id=${stayId}`;
+
+export type AccionDeHabitacion = 'entrada' | 'estadia' | 'limpieza' | 'motivo';
+
+/** Qué se abre al tocar la habitación; null = no se toca. */
+export function accionDeHabitacion(
+  clave: ClaveEstado, hayEstadia: boolean, puede: { ver: boolean; crear: boolean; marcar: boolean },
+): AccionDeHabitacion | null {
+  if (clave === 'fuera') return 'motivo';
+  if (clave === 'limpiar') return puede.marcar ? 'limpieza' : null;
+  if (clave === 'libre') return puede.crear ? 'entrada' : puede.marcar ? 'limpieza' : null;
+  return puede.ver && hayEstadia ? 'estadia' : null;
+}
+
+// ── Dar entrada ──────────────────────────────────────────────────────────────
+
+/** Por qué no se puede entrar a la habitación, con las palabras de `_hotel_exigir_lista`. */
+export function noSePuedeEntrar(h: HotelRoom): string | null {
+  if (!h.isActive) return `La habitación ${h.name} está apagada.`;
+  const grupo = grupoDeHabitacion(h);
+  if (grupo === 'libre') return null;
+  return `La habitación ${h.name} está ${grupo === 'ocupada' ? 'ocupada' : grupo === 'fuera' ? 'fuera de servicio' : 'por limpiar'}.`;
+}
+
+/** Las tarifas del tipo que la base aceptaría ahora (`_hotel_tarifa`). */
+export const tarifasParaEntrar = (
+  rates: HotelRate[], roomTypeId: string, ajustes: Pick<HotelSettings, 'rentsNightly' | 'rentsHourly'>,
+): HotelRate[] =>
+  rates.filter((t) => t.roomTypeId === roomTypeId && t.isActive && (t.kind === 'night' ? ajustes.rentsNightly : ajustes.rentsHourly));
+
+/** Si hacen falta el nombre y el documento, según la forma de la tarifa. */
+export const huespedObligatorio = (
+  kind: HotelRateKind, ajustes: Pick<HotelSettings, 'guestRequiredNightly' | 'guestRequiredHourly'>,
+) => (kind === 'night' ? ajustes.guestRequiredNightly : ajustes.guestRequiredHourly);
+
+/** Si la sucursal cobra esa forma al entrar. */
+export const cobraAlEntrar = (kind: HotelRateKind, ajustes: Pick<HotelSettings, 'chargeNightly' | 'chargeHourly'>) =>
+  (kind === 'night' ? ajustes.chargeNightly : ajustes.chargeHourly) === 'checkin';
+
+export type FaltaDelHuesped = { campo: 'name' | 'doc' | 'companions'; texto: string };
+
+/** Lo primero que le falta al huésped, con el campo donde va; null si está completo. */
+export function faltaDelHuesped(g: HotelGuest, obligatorio: boolean): FaltaDelHuesped | null {
+  if (obligatorio && !g.name?.trim()) return { campo: 'name', texto: 'Escribe el nombre del huésped.' };
+  if (obligatorio && !g.doc?.trim()) return { campo: 'doc', texto: 'Escribe el documento del huésped.' };
+  // La base no guarda un acompañante sin nombre: su documento se perdería callado.
+  if (g.companions.some((c) => !c.name.trim() && c.doc?.trim())) {
+    return { campo: 'companions', texto: 'Escribe el nombre del acompañante, o quítalo.' };
   }
-  return r;
+  return null;
 }
 
 /** Las líneas del carrito para cobrar la cuenta; `productos` trae los artículos por id.

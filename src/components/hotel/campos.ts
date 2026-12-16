@@ -1,8 +1,11 @@
-// Lo que comparten las pestañas de la configuración del Hotel.
+// Lo que comparten los formularios del Hotel.
 
 /** Las clases de `Input`, para el `<select>` nativo (dentro de un diálogo, el de Radix congela la página). */
 export const CLASE_SELECT =
   'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
+
+/** Un error en texto. `text-destructive` casi no se lee sobre el fondo oscuro. */
+export const CLASE_ERROR = 'text-sm text-red-700 dark:text-red-400';
 
 /** Lo que se teclea en un campo de dinero: solo dígitos y un punto, con 2 decimales. */
 export const soloDinero = (texto: string) => {

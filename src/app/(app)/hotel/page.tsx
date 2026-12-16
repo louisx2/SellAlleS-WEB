@@ -1,0 +1,129 @@
+'use client';
+
+import { useCallback, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { PageHeader } from '@/components/page-header';
+import { Skeleton } from '@/components/ui/skeleton';
+import { useAuth } from '@/context/auth-provider';
+import { useBranches } from '@/context/branch-provider';
+import { usePermission } from '@/hooks/use-permission';
+import { useHotel } from '@/hooks/use-hotel';
+import { rutaDeEstadia, type AccionDeHabitacion } from '@/lib/hotel';
+import { AvisoDeCarga } from '@/components/hotel/aviso-de-carga';
+import { usePuedeCobrarEstadias } from '@/components/hotel/cobrar';
+import { EntradaDialog } from '@/components/hotel/entrada-dialog';
+import { LimpiezaDialog } from '@/components/hotel/limpieza-dialog';
+import { MapaHabitaciones } from '@/components/hotel/mapa-habitaciones';
+import { SalidasPorCobrar } from '@/components/hotel/salidas-por-cobrar';
+import type { HotelRoom } from '@/lib/types';
+
+function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
+  const router = useRouter();
+  const hotel = useHotel(branchId);
+  const { rooms, types, rates, stays, saldos, settings, reload } = hotel;
+  const { branches } = useBranches();
+  const ver = usePermission('hotel', 'view');
+  const crear = usePermission('hotel', 'create') && ver;
+  const editar = usePermission('hotel', 'edit');
+  const limpiar = usePermission('hotel-housekeeping', 'edit');
+  const configurar = usePermission('hotel-config', 'edit');
+  const cobrar = usePuedeCobrarEstadias();
+  const marcar = editar || limpiar; // lo que acepta hotel_marcar_habitacion
+
+  // Se queda puesto al cerrar (`abierto: false`) para que el diálogo se despida con su contenido;
+  // `vez` lo monta de nuevo en cada apertura.
+  const [dialogo, setDialogo] = useState<{ vez: number; abierto: boolean; roomId: string; accion: AccionDeHabitacion } | null>(null);
+  const room = dialogo && rooms.find((h) => h.id === dialogo.roomId);
+  const cerrar = () => setDialogo((d) => d && { ...d, abierto: false });
+
+  const tocar = useCallback((roomId: string, accion: AccionDeHabitacion, stayId?: string) => {
+    if (accion === 'estadia') {
+      if (stayId) router.push(rutaDeEstadia(stayId));
+      return;
+    }
+    setDialogo((d) => ({ vez: (d?.vez ?? 0) + 1, abierto: true, roomId, accion }));
+  }, [router]);
+
+  // Lo que se acaba de cambiar aquí no se toca hasta que el mapa lo vuelva a leer: con la red
+  // lenta o caída, la habitación que se acaba de ocupar seguiría saliendo «Libre». `antes` es la
+  // lista que había: si la lectura falla sigue siendo la misma, y la habitación, sin tocarse.
+  const [cambiadas, setCambiadas] = useState<ReadonlyMap<string, { antes: HotelRoom[]; termino: boolean }>>(new Map());
+  const actualizando = useMemo(
+    () => new Set([...cambiadas].filter(([, c]) => !c.termino || c.antes === rooms).map(([id]) => id)),
+    [cambiadas, rooms],
+  );
+  const refrescar = async (roomId: string) => {
+    const poner = (termino: boolean) => setCambiadas((m) => new Map(m).set(roomId, { antes: rooms, termino }));
+    poner(false);
+    await reload();
+    poner(true);
+  };
+
+  const aviso = <AvisoDeCarga error={hotel.error} onReintentar={reload} />;
+  // Los ajustes llevan la sucursal solo cuando ya se leyó todo.
+  if (settings.branchId !== branchId) {
+    return hotel.error ? aviso : (
+      <div className="space-y-3" aria-busy>
+        <Skeleton className="h-9 w-full max-w-md" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
+  }
+
+  const sucursal = branches.find((b) => b.id === branchId);
+  return (
+    <div className="space-y-4">
+      {aviso}
+      <SalidasPorCobrar porCobrar={hotel.porCobrar} puedeCobrar={cobrar} onCambio={() => void reload()} />
+      {rooms.some((h) => h.isActive) ? (
+        <MapaHabitaciones
+          rooms={rooms} types={types} stays={stays} saldos={saldos} ajustes={settings}
+          puede={{ ver, crear, marcar }} actualizando={actualizando} onTocar={tocar}
+        />
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          Todavía no hay habitaciones.{' '}
+          {configurar
+            ? <>Agrégalas en <Link href="/hotel/config" className="font-medium text-primary underline">Configuración de Hotel</Link>.</>
+            : 'Un administrador las agrega en Configuración de Hotel.'}
+        </p>
+      )}
+
+      {dialogo && room && (dialogo.accion === 'entrada' ? (
+        <EntradaDialog
+          key={dialogo.vez} open={dialogo.abierto} room={room} tipo={types.find((t) => t.id === room.typeId)}
+          rates={rates} ajustes={settings} branchId={branchId}
+          itbisIncluido={sucursal && !!sucursal.itbisIncluded} puede={{ cobrar, marcar, configurar }}
+          onClose={cerrar} onCambio={() => void refrescar(room.id)}
+        />
+      ) : (
+        <LimpiezaDialog
+          key={dialogo.vez} open={dialogo.abierto} room={room} puede={{ marcar, configurar }}
+          onClose={cerrar} onCambio={() => void refrescar(room.id)}
+        />
+      ))}
+    </div>
+  );
+}
+
+export default function HotelPage() {
+  const { appUser } = useAuth();
+  const branchId = appUser?.activeBranchId ?? '';
+  const recepcion = usePermission('hotel', 'view');
+  const limpieza = usePermission('hotel-housekeeping', 'view');
+
+  return (
+    <div>
+      <PageHeader title="Habitaciones" />
+      {!recepcion && !limpieza ? (
+        <p className="text-sm text-muted-foreground">No tienes permiso para ver las habitaciones.</p>
+      ) : !branchId ? (
+        <p className="text-sm text-muted-foreground">Elige una sucursal para ver sus habitaciones.</p>
+      ) : (
+        // Al cambiar de sucursal se empieza de cero: ni filtros ni un diálogo abierto de la otra.
+        <HabitacionesDeLaSucursal key={branchId} branchId={branchId} />
+      )}
+    </div>
+  );
+}

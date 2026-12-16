@@ -18,7 +18,7 @@ import { aLas } from '@/lib/hotel';
 import { formatCurrency } from '@/lib/utils';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelRate, HotelRoomType, HotelSettings } from '@/lib/types';
-import { siguienteOrden } from './campos';
+import { siguienteOrden } from '../campos';
 import { Pendiente } from './pendiente';
 import { TarifaDialog } from './tarifa-dialog';
 

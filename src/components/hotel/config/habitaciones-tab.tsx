@@ -12,10 +12,11 @@ import {
 } from '@/components/ui/dialog';
 import { Pencil, Plus } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { nombreDePiso } from '@/lib/hotel';
 import { agregarHabitaciones, guardarHabitacion, type DatosDeHabitacion } from '@/lib/hotel-api';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelRoom, HotelRoomType } from '@/lib/types';
-import { CLASE_SELECT, siguienteOrden } from './campos';
+import { CLASE_SELECT, siguienteOrden } from '../campos';
 import { Pendiente } from './pendiente';
 
 type Hotel = ReturnType<typeof useHotel>;
@@ -295,7 +296,7 @@ export function HabitacionesTab({ branchId, hotel, canEdit }: { branchId: string
             <div className="min-w-0">
               <p className="text-sm font-medium break-words">{h.name}</p>
               <p className="text-xs text-muted-foreground break-words">
-                {nombreDelTipo.get(h.typeId) ?? 'Sin tipo'}{h.floor ? ` · ${/^piso\b/i.test(h.floor) ? h.floor : `Piso ${h.floor}`}` : ''}
+                {nombreDelTipo.get(h.typeId) ?? 'Sin tipo'}{h.floor ? ` · ${nombreDePiso(h.floor)}` : ''}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">

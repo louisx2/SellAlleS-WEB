@@ -21,9 +21,12 @@ async function llamar<T>(
 
 const nada = () => undefined;
 
-/** Lo que dice la base; un número que no cabe (22003) sale en español. */
-function textoDeError(error: { code?: string; message: string }) {
-  return error.code === '22003' ? 'Ese número es demasiado grande. Escribe uno más pequeño.' : error.message;
+/** Lo que dice la base. Un número que no cabe (22003) y la falta de conexión vienen en inglés. */
+export function textoDeError(error: { code?: string; message: string }) {
+  if (error.code === '22003') return 'Ese número es demasiado grande. Escribe uno más pequeño.';
+  // Chrome, Firefox y Safari, en ese orden.
+  if (/failed to fetch|networkerror|load failed/i.test(error.message)) return 'No hay conexión. Revisa el internet e inténtalo de nuevo.';
+  return error.message;
 }
 
 // ── Configuración (permiso «Hotel: configuración») ───────────────────────────

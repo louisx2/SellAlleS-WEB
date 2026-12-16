@@ -10,7 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { guardarAjustes } from '@/lib/hotel-api';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelSettings } from '@/lib/types';
-import { CLASE_SELECT } from './campos';
+import { CLASE_SELECT } from '../campos';
 import { Pendiente } from './pendiente';
 
 type Hotel = ReturnType<typeof useHotel>;

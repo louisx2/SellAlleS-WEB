@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { PageHeader } from '@/components/page-header';
-import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/context/auth-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { useHotel } from '@/hooks/use-hotel';
+import { AvisoDeCarga } from '@/components/hotel/aviso-de-carga';
 import { AjustesTab } from '@/components/hotel/config/ajustes-tab';
 import { TiposTab } from '@/components/hotel/config/tipos-tab';
 import { HabitacionesTab } from '@/components/hotel/config/habitaciones-tab';
@@ -45,12 +45,7 @@ export default function HotelConfigPage() {
         </div>
       ) : (
         <>
-          {hotel.error && (
-            <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 p-3 text-sm text-destructive">
-              <span>{hotel.error}</span>
-              <Button size="sm" variant="outline" onClick={() => void hotel.reload()}>Reintentar</Button>
-            </div>
-          )}
+          <AvisoDeCarga error={hotel.error} onReintentar={hotel.reload} />
           <Tabs value={pestana} onValueChange={setPestana}>
             <div className="overflow-x-auto pb-1">
               <TabsList>
