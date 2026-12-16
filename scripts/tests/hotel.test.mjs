@@ -8,6 +8,8 @@ import {
   salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos, lineasDelCobro, hora12, aLas, cuando,
   nombreDePiso, pisosDelMapa, seccionesDelMapa, accionDeHabitacion, noSePuedeEntrar,
   tarifasParaEntrar, huespedObligatorio, cobraAlEntrar, faltaDelHuesped, nochesDe, sinRespuesta,
+  accionesDeEstadia, restoDeCargo, nochesDeLaCuenta, avisoDePasada, horaDeLaEstadia, cuentaConTarifa,
+  salidaAlAgregar, cantidadDe, enteroHasta, huellaDeEstadia, renglonDeBitacora, tiempoPasado,
 } from '../../src/lib/hotel.ts';
 import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
@@ -338,6 +340,193 @@ test('el total del cobro cubre siempre la suma de sus líneas', () => {
       }
     }
   }
+});
+
+// ── La estadía ───────────────────────────────────────────────────────────────
+const cargo = (o) => ({ id: 'c1', kind: 'lodging', name: 'Habitación', quantity: 1, unitPrice: 800, value: 800, billed: 0, status: 'active', ...o });
+const linea = (o) => ({ chargeId: 'c1', kind: 'lodging', productId: 'p1', name: 'Habitación', quantity: 1, unitPrice: 800, itbis: true, ...o });
+const laCuenta = (charges, pending = [], o = {}) => ({
+  charges, pending, pendingTotal: pending.reduce((s, l) => s + l.quantity * l.unitPrice, 0), overpaid: 0, overdueMinutes: 0, ...o,
+});
+const TODO = { editar: true, cobrar: true, bajar: true };
+
+test('acciones: en casa, según el rol', () => {
+  const debe = laCuenta([cargo()], [linea()]);
+  const de = (puede, stay = estadia({}), cuenta = debe) => [...accionesDeEstadia(stay, cuenta, puede)].sort();
+  const deRecepcion = ['habitacion', 'huesped', 'producto', 'salida', 'tarifa', 'tiempo'];
+  assert.deepEqual(de({ editar: false, cobrar: false, bajar: false }), []); // quien solo ve, ve
+  assert.deepEqual(de({ editar: true, cobrar: false, bajar: false }), deRecepcion);
+  assert.deepEqual(de({ editar: true, cobrar: true, bajar: false }), ['cobrar', ...deRecepcion].sort());
+  // Anular y cerrar piden solo `hotel-void`; lo demás que baja la cuenta, también editar.
+  assert.deepEqual(de({ editar: false, cobrar: false, bajar: true }), ['anular', 'sin-pagar']);
+  assert.deepEqual(de(TODO), ['anular', 'cobrar', ...deRecepcion, 'precio', 'quitar-producto', 'sin-pagar'].sort());
+});
+
+test('acciones: quitar noches, perdonar y cobrar, solo si hay qué', () => {
+  const con = (charges, pending, stay = nocheStay({})) => accionesDeEstadia(stay, laCuenta(charges, pending), TODO);
+  const noches = cargo({ quantity: 2, unitPrice: 1800, value: 3600 });
+  assert.equal(con([noches]).has('quitar-noches'), true);
+  assert.equal(con([cargo({ quantity: 1 })]).has('quitar-noches'), false); // tiene que quedar una
+  assert.equal(con([cargo({ quantity: 1 }), cargo({ id: 'c2', quantity: 1 })]).has('quitar-noches'), true); // dos precios
+  assert.equal(con([cargo({ quantity: 1 }), cargo({ id: 'c2', quantity: 5, status: 'void', value: 0 })]).has('quitar-noches'), false);
+  assert.equal(con([cargo({ quantity: 3 })], [], estadia({})).has('quitar-noches'), false); // por horas no hay noches
+  const extra = (o) => cargo({ id: 'x', kind: 'extra', quantity: 2, unitPrice: 200, value: 400, ...o });
+  assert.equal(con([noches, extra()]).has('perdonar'), true);
+  assert.equal(con([noches, extra({ billed: 400 })]).has('perdonar'), false);
+  assert.equal(con([noches, extra({ status: 'waived', value: 0 })]).has('perdonar'), false);
+  assert.equal(con([noches], []).has('cobrar'), false);
+  assert.equal(con([noches], []).has('sin-pagar'), false); // sin deuda se usa «Dar salida»
+  assert.equal(con([noches], []).has('salida'), true);
+});
+
+test('acciones: la que ya salió solo tiene algo si quedó por cobrar', () => {
+  const de = (o, pending = []) => [...accionesDeEstadia(estadia(o), laCuenta([cargo()], pending), TODO)].sort();
+  assert.deepEqual(de({ status: 'checked_out', unpaidAmount: null }), []);
+  const porCobrar = ['anular', 'cobrar', 'huesped', 'sin-pagar'];
+  assert.deepEqual(de({ status: 'checked_out', unpaidAmount: null }, [linea()]), porCobrar); // le anularon la venta
+  assert.deepEqual(de({ status: 'checked_out', unpaidAmount: 800 }, [linea()]), []); // cerrada sin pagar
+  assert.deepEqual(de({ status: 'checked_out', unpaidAmount: 500 }, [linea()]), porCobrar); // y después le anularon otra venta
+  assert.deepEqual(de({ status: 'void', unpaidAmount: null }, [linea()]), []);
+});
+
+test('lo que falta, lo devuelto y lo cubierto de un cargo', () => {
+  const de = (c, l) => restoDeCargo(cargo(c), l ? [linea(l)] : []);
+  assert.deepEqual(de({}, {}), { falta: 800, devuelto: 0, cubierto: 0 });
+  assert.deepEqual(de({ billed: 800 }), { falta: 0, devuelto: 0, cubierto: 0 });
+  // Se devolvieron 300 de una noche ya cobrada.
+  assert.deepEqual(de({ value: 500, billed: 500 }), { falta: 0, devuelto: 300, cubierto: 0 });
+  // Pagó 4 horas (800) y se cambió a noche (1,800): faltan 1,000.
+  assert.deepEqual(de({ unitPrice: 1800, value: 1800 }, { unitPrice: 1000, name: 'resto' }), { falta: 1000, devuelto: 0, cubierto: 800 });
+  // Quitado y con algo cobrado: ni falta ni se devolvió.
+  assert.deepEqual(de({ value: 0, billed: 800, status: 'void' }), { falta: 0, devuelto: 0, cubierto: 0 });
+  assert.deepEqual(de({ unitPrice: 0, value: 0 }, { unitPrice: 0 }), { falta: 0, devuelto: 0, cubierto: 0 });
+  // Los centavos no dejan restos de flotante.
+  assert.deepEqual(de({ quantity: 3, unitPrice: 33.1, value: 99.3, billed: 66.2 }, { quantity: 1, unitPrice: 33.1 }), { falta: 33.1, devuelto: 0, cubierto: 0 });
+});
+
+test('noches de la cuenta: las activas de todos los precios', () => {
+  assert.equal(nochesDeLaCuenta(laCuenta([
+    cargo({ quantity: 2 }), cargo({ quantity: 1, unitPrice: 1500 }), cargo({ quantity: 4, status: 'void' }), cargo({ kind: 'extra', quantity: 3 }),
+  ])), 3);
+});
+
+test('«Se pasó de la hora»: solo cuando nadie lo está sumando', () => {
+  const ajustes = { graceMinutes: 15 };
+  const de = (o, min) => avisoDePasada(estadia(o), min, ajustes);
+  assert.equal(de({}, 120), null); // la base ya lo suma
+  assert.equal(de({ chargesOvertime: false }, 15), null); // dentro de la gracia
+  assert.deepEqual(de({ chargesOvertime: false }, 16), { cubre: 1, seAgrega: true });
+  assert.deepEqual(de({ chargesOvertime: false }, 60), { cubre: 1, seAgrega: true });
+  assert.deepEqual(de({ chargesOvertime: false }, 121), { cubre: 3, seAgrega: true });
+  // Encendido, pero la tarifa no tiene precio de hora extra: por horas hay que cambiar la tarifa.
+  assert.deepEqual(de({ extraHourPrice: null }, 60), { cubre: 1, seAgrega: false });
+  const noche = (o, min) => avisoDePasada(nocheStay(o), min, ajustes);
+  assert.deepEqual(noche({ extraHourPrice: null }, 1441), { cubre: 2, seAgrega: true });
+  assert.equal(de({ chargesOvertime: false, status: 'checked_out' }, 120), null);
+  assert.deepEqual([tiempoPasado(120), tiempoPasado(1439), tiempoPasado(1440), tiempoPasado(4000)], ['2:00', '23:59', '1 día', '2 días']);
+});
+
+test('la hora de la estadía la pone la base, aunque el reloj del equipo esté mal', () => {
+  const salida = rd('2026-12-15T18:00');
+  const de = (pasados, ahora, desde = 0) => horaDeLaEstadia(salida, pasados, rd(ahora), desde);
+  assert.deepEqual(de(22, '2026-12-15T17:00'), rd('2026-12-15T18:22')); // equipo atrasado
+  assert.deepEqual(de(22, '2026-12-15T21:00', 60_000), rd('2026-12-15T18:23')); // adelantado, y un minuto después de leer
+  assert.deepEqual(de(0, '2026-12-15T17:30'), rd('2026-12-15T17:30'));
+  assert.deepEqual(de(0, '2026-12-15T21:00'), rd('2026-12-15T18:00')); // la base dice que no se ha pasado
+  assert.deepEqual(de(0, '2026-12-15T21:00', 60_000), rd('2026-12-15T18:01'));
+});
+
+test('cambiar la tarifa: cuánto queda y si baja', () => {
+  const sucursal = { checkoutTime: '13:00', nightCutoff: '06:00', graceMinutes: 15, overtimeHourly: true, overtimeNightly: false };
+  const t4 = { id: 'r4', kind: 'hours', hours: 4, price: 800, extraHourPrice: 200, checkoutTime: null };
+  const tn = { id: 'rn', kind: 'night', hours: null, price: 1800, extraHourPrice: 300, checkoutTime: null };
+  const de = (tarifa, noches, charges, ahora, ajustes = sucursal) =>
+    cuentaConTarifa({ stay: estadia({}), cuenta: laCuenta(charges), tarifa, noches, ajustes, ahora: rd(ahora) });
+  // De 4 horas con 2 horas extra (1,200) a una noche de 1,800; el agua no cuenta.
+  const horas = [cargo({}), cargo({ id: 'x', kind: 'extra', quantity: 2, unitPrice: 200, value: 400 }), cargo({ id: 'a', kind: 'product', value: 50, unitPrice: 50 })];
+  assert.deepEqual(de(tn, 1, horas, '2026-12-15T19:30'), { salida: rd('2026-12-16T13:00'), antes: 1200, despues: 1800, extra: 0, baja: false });
+  // De una noche a 4 horas, a las 5 horas de haber entrado: una hora extra que el reloj vuelve a sumar.
+  assert.deepEqual(de(t4, null, [cargo({ unitPrice: 1800, value: 1800 })], '2026-12-15T19:00'),
+    { salida: rd('2026-12-15T18:00'), antes: 1800, despues: 1000, extra: 200, baja: true });
+  // Con el interruptor de esa forma apagado no suma nada.
+  assert.equal(de(t4, null, [cargo({})], '2026-12-15T19:00', { ...sucursal, overtimeHourly: false }).despues, 800);
+  assert.equal(de(t4, null, [cargo({})], '2026-12-15T17:00').baja, false); // igual no es bajar
+  // Lo devuelto ya no vale: 1,800 con 600 devueltos son 1,200.
+  assert.equal(de(tn, 1, [cargo({ unitPrice: 1800, value: 1200 })], '2026-12-15T19:00').baja, false);
+  // Por noche con su hora de salida, y las noches de más corren la salida.
+  const conExtra = de({ ...tn, checkoutTime: '08:00' }, 1, [cargo({})], '2026-12-17T09:00', { ...sucursal, overtimeNightly: true });
+  assert.deepEqual(conExtra, { salida: rd('2026-12-17T08:00'), antes: 800, despues: 3900, extra: 2100, baja: false });
+});
+
+test('agregar noches u horas: a qué hora sale', () => {
+  const gracia = { graceMinutes: 15 };
+  assert.deepEqual(salidaAlAgregar(nocheStay({}), 2, rd('2026-12-16T10:00'), gracia), rd('2026-12-20T13:00'));
+  assert.deepEqual(salidaAlAgregar(estadia({}), 2, rd('2026-12-15T17:00'), gracia), rd('2026-12-15T20:00'));
+  // Ya corrieron y se contaron 2 horas extra: las nuevas van detrás.
+  assert.deepEqual(salidaAlAgregar(estadia({}), 1, rd('2026-12-15T19:20'), gracia), rd('2026-12-15T21:00'));
+  assert.deepEqual(salidaAlAgregar(estadia({ chargesOvertime: false }), 1, rd('2026-12-15T19:20'), gracia), rd('2026-12-15T19:00'));
+});
+
+test('la cantidad de un producto, como la acepta la base', () => {
+  for (const [texto, entera, conDecimales] of [
+    ['1', 1, 1], ['12', 12, 12], ['2.5', null, 2.5], ['2.55', null, 2.55], ['2.555', null, null], ['0', null, null], ['', null, null],
+    ['9999', 9999, 9999], ['10000', null, null], ['-1', null, null], ['1e3', null, null], [' 3 ', 3, 3], ['.5', null, 0.5], ['2,5', null, 2.5], ['.', null, null],
+  ]) assert.deepEqual([cantidadDe(texto, false), cantidadDe(texto, true)], [entera, conDecimales], texto);
+  assert.equal(enteroHasta('3', 2), null); // al quitar noches tiene que quedar una
+  assert.equal(enteroHasta('2', 2), 2);
+});
+
+test('la huella cambia con lo que cambia la cuenta, y no con lo que la cobra', () => {
+  const base = huellaDeEstadia(estadia({}), laCuenta([cargo()], [linea()]));
+  const con = (s, c) => huellaDeEstadia(estadia(s), laCuenta(c ?? [cargo()]));
+  assert.equal(con({}), base);
+  assert.equal(con({}, [cargo({ billed: 800 })]), base); // otra caja cobró
+  assert.equal(con({ guest: { name: 'Ana', companions: [] } }), base); // se guardó antes de cambiar la tarifa
+  for (const s of [{ roomId: 'r2' }, { rateId: 'a2' }, { unitPrice: 700 }, { expectedOutAt: rd('2026-12-15T19:00') }, { status: 'void' }]) {
+    assert.notEqual(con(s), base, JSON.stringify(s));
+  }
+  assert.notEqual(con({}, [cargo(), cargo({ id: 'c2' })]), base);
+  assert.notEqual(con({}, [cargo({ quantity: 2 })]), base);
+  assert.notEqual(con({}, [cargo({ status: 'waived' })]), base);
+});
+
+test('la bitácora en palabras', () => {
+  const dinero = (n) => `$${n}`;
+  const de = (action, details = {}, o = {}, conHuesped = true) => {
+    const r = renglonDeBitacora({ action, details, amountBefore: 800, amountAfter: 800, ...o }, dinero, conHuesped);
+    return [r.titulo, ...r.detalles];
+  };
+  assert.deepEqual(de('add_nights', { nights: 1 }), ['Agregó 1 noche']);
+  assert.deepEqual(de('add_hours', { hours: 3 }), ['Agregó 3 horas']);
+  assert.deepEqual(de('remove_nights', { from_rate: 'Noche', from_price: 1800, from_nights: 3, nights: 2 }), ['Quitó 2 noches', 'Tenía 3 noches']);
+  assert.deepEqual(de('change_price', { from_price: 1800, from_nights: 2, to_price: 1500 }), ['Cambió el precio', '$1800 → $1500']);
+  assert.deepEqual(de('change_rate', { from_rate: '4 horas', from_price: 800, from_hours: 4, from_extra_hours: 2, to_rate: 'Noche', to_price: 1800, to_nights: 1 }),
+    ['Cambió la tarifa', '4 horas a $800, con 2 horas extra → Noche a $1800, 1 noche']);
+  assert.deepEqual(de('change_rate', { from_rate: 'Noche', from_price: 1800, from_nights: 2, to_rate: '4 horas', to_price: 800, to_hours: 4 }),
+    ['Cambió la tarifa', 'Noche a $1800, 2 noches → 4 horas a $800']);
+  assert.deepEqual(de('change_room', { from_room: '101', to_room: '102' }), ['Cambió de habitación', '101 → 102']);
+  assert.deepEqual(de('change_room', { from_room: '101', to_room: '201', from_rate: 'Noche', from_price: 1800, from_nights: 1, to_rate: 'Suite', to_price: 3000, to_nights: 2 }),
+    ['Cambió de habitación', '101 → 201', 'Noche a $1800, 1 noche → Suite a $3000, 2 noches']);
+  assert.deepEqual(de('remove_charge', { name: 'Agua', quantity: 2, unit_price: 50 }), ['Quitó 2 × Agua', 'A $50 cada uno']);
+  assert.deepEqual(de('waive_extra', { hours: 1 }), ['Perdonó el tiempo extra', '1 hora']);
+  assert.deepEqual(de('late_no_charge', { minutes: 135 }), ['Dio salida tarde sin cobrar', 'Se pasó 2:15']);
+  assert.deepEqual(de('closed_unpaid', {}, { amountBefore: 1800, amountAfter: 800 }), ['Cerró sin pagar', 'Faltaron $1000']);
+  assert.deepEqual(de('void_stay'), ['Anuló la estadía']);
+});
+
+test('la bitácora: los datos del huésped, solo a quien los puede ver', () => {
+  const e = { action: 'edit_guest', amountBefore: 800, amountAfter: 800, details: { from: {
+    guest_name: 'Ana Pérez', guest_doc_type: 'passport', guest_doc: null, guest_phone: '809', customer_id: 'uuid-1',
+    companions: [{ name: 'Luis', doc: '001' }, { name: 'Eva' }], notes: null, updated_at: 'x',
+  } } };
+  const visto = renglonDeBitacora(e, String, true);
+  assert.equal(visto.titulo, 'Cambió los datos del huésped');
+  assert.deepEqual(visto.detalles, [
+    'Nombre: antes «Ana Pérez»', 'Tipo de documento: antes «Pasaporte»', 'Documento: antes vacío', 'Teléfono: antes «809»',
+    'Acompañantes: antes «Luis (001), Eva»', 'A nombre de quién se factura', 'Notas: antes vacío',
+  ]);
+  assert.deepEqual(renglonDeBitacora(e, String, false), { titulo: 'Cambió los datos del huésped', detalles: [] });
+  assert.deepEqual(renglonDeBitacora({ ...e, details: { from: { companions: [] } } }, String, true).detalles, ['Acompañantes: antes vacío']);
 });
 
 // ── Módulo, rubro y permisos ─────────────────────────────────────────────────

@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import type { DatosDeLaCuenta } from '@/hooks/use-hotel';
+import { horaDeLaEstadia } from '@/lib/hotel';
 
 /** La hora, que avanza cada `cadaMs` y al volver a la pantalla (en segundo plano el teléfono
  *  para los relojes). También se pone al día cuando cambia `conDatos`: una estadía que acaba de
@@ -20,4 +22,10 @@ export function useAhora(cadaMs: number, conDatos?: unknown): Date {
     };
   }, [cadaMs, conDatos]);
   return ahora;
+}
+
+/** La hora con que se mira una estadía en casa, según la última lectura de la base. */
+export function useHoraDeLaEstadia(e: DatosDeLaCuenta): Date {
+  const ahora = useAhora(15_000, e);
+  return horaDeLaEstadia(e.stay.expectedOutAt, e.cuenta.overdueMinutes, ahora, performance.now() - e.pedidaEn);
 }

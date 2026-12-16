@@ -3,10 +3,8 @@
 import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Check, Minus, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
@@ -15,27 +13,22 @@ import { cabeCarritoDeHotel } from '@/context/cart-provider';
 import { useToast } from '@/hooks/use-toast';
 import { darEntrada, marcarHabitacion } from '@/lib/hotel-api';
 import {
-  MAX_NOCHES, aLas, cobraAlEntrar, cuando, faltaDelHuesped, grupoDeHabitacion, huespedObligatorio, noSePuedeEntrar,
+  MAX_NOCHES, cobraAlEntrar, cuando, enNoches, faltaDelHuesped, grupoDeHabitacion, huespedObligatorio, noSePuedeEntrar,
   nochesDe, rutaDeEstadia, salidaPrevista, tarifasParaEntrar, type FaltaDelHuesped,
 } from '@/lib/hotel';
 import { cn, formatCurrency, round2 } from '@/lib/utils';
 import type { Customer, HotelGuest, HotelRate, HotelRoom, HotelRoomType, HotelSettings } from '@/lib/types';
 import { CARRITOS_LLENOS, abrirCobroDeEstadia } from './cobrar';
+import { CampoCuantas } from './campo-cuantas';
 import { CLASE_ERROR, enfocar } from './campos';
 import { FacturarA } from './facturar-a';
 import { HuespedCampos, enfocarHuesped } from './huesped-campos';
+import { TarifaOpciones, masItbis } from './tarifa-opciones';
 import { useAhora } from './use-ahora';
 
-const enNoches = (n: number) => `${n} ${n === 1 ? 'noche' : 'noches'}`;
-const enHoras = (n: number) => `${n} ${n === 1 ? 'hora' : 'horas'}`;
-/** Debajo del nombre de la tarifa; una que se llama «4 horas» no lo dice dos veces. */
-const incluye = (t: HotelRate) =>
-  t.kind === 'night' ? `por noche${t.checkoutTime ? `, sale ${aLas(t.checkoutTime)}` : ''}`
-    : t.name.trim().toLowerCase() === enHoras(t.hours ?? 0) ? 'por horas' : enHoras(t.hours ?? 0);
-
 /** A qué hora sale y cuánto es, con el reloj andando mientras el diálogo está abierto. */
-function Resumen({ tarifa, noches, ajustes, masItbis }: {
-  tarifa: HotelRate; noches: number; ajustes: HotelSettings; masItbis: string;
+function Resumen({ tarifa, noches, ajustes, mas }: {
+  tarifa: HotelRate; noches: number; ajustes: HotelSettings; mas: string;
 }) {
   const ahora = useAhora(15_000);
   const porNoche = tarifa.kind === 'night';
@@ -47,7 +40,7 @@ function Resumen({ tarifa, noches, ajustes, masItbis }: {
     <div className="space-y-1 rounded-md bg-muted p-3 text-sm">
       <p>Sale <span className="font-semibold">{cuando(salida, ahora)}</span></p>
       <p>
-        Total <span className="font-semibold">{formatCurrency(round2(tarifa.price * (porNoche ? noches : 1)))}</span>{masItbis}
+        Total <span className="font-semibold">{formatCurrency(round2(tarifa.price * (porNoche ? noches : 1)))}</span>{mas}
         {porNoche && noches > 1 && <span className="text-muted-foreground"> · {enNoches(noches)} a {formatCurrency(tarifa.price)}</span>}
       </p>
     </div>
@@ -107,15 +100,12 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
   const obligatorio = !!tarifa && huespedObligatorio(tarifa.kind, ajustes);
   const alEntrar = !!tarifa && tarifa.price > 0 && cobraAlEntrar(tarifa.kind, ajustes);
   const conCobro = alEntrar && puede.cobrar;
-  const masItbis = (t: HotelRate) => (itbisIncluido === false && t.itbis ? ' + ITBIS' : '');
   // Otro se adelantó, o la sacaron de servicio. Mientras se guarda no cuenta: la ocupó esta entrada.
   const yaNo = paso ? null : noSePuedeEntrar(room);
   const quizasEsta = sinSaber && !!yaNo && grupoDeHabitacion(room) === 'ocupada';
   // Repetirla sin haber mirado cómo quedó la habitación podría dejar dos entradas.
   const porRevisar = sinSaber && !paso && !yaNo && !alDia;
   const apagado = !!paso || !!yaNo || porRevisar;
-
-  const sumar = (d: number) => setNoches(String(Math.min(MAX_NOCHES, Math.max(1, (Math.trunc(Number(noches)) || 0) + d))));
 
   const entrar = async (cobrar: boolean) => {
     if (enCurso.current) return;
@@ -207,31 +197,10 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
             <div className="space-y-2">
               <p id="he-tarifas" className="text-sm font-medium leading-none">Tarifa</p>
               <div role="group" aria-labelledby="he-tarifas" className="grid gap-2 sm:grid-cols-2">
-                {tarifas.map((t) => {
-                  const suya = t.id === escogida?.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      aria-pressed={suya}
-                      onClick={() => { setEscogida({ id: t.id, precio: t.price }); setError(''); setFalta(null); }}
-                      className={cn(
-                        'flex min-h-14 items-center gap-2 rounded-md border-2 p-3 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-                        suya ? 'border-primary bg-primary/10' : 'border-input hover:bg-accent hover:text-accent-foreground',
-                      )}
-                    >
-                      {suya && <Check aria-hidden className="h-4 w-4 shrink-0 text-primary" />}
-                      <span className="min-w-0 flex-1">
-                        <span className="block break-words font-medium">{t.name}</span>
-                        <span className="block text-xs opacity-80">{incluye(t)}</span>
-                      </span>
-                      <span className="shrink-0 text-right">
-                        <span className="block font-semibold">{formatCurrency(t.price)}</span>
-                        {masItbis(t) && <span className="block text-xs opacity-80">{masItbis(t).trim()}</span>}
-                      </span>
-                    </button>
-                  );
-                })}
+                <TarifaOpciones
+                  tarifas={tarifas} escogidaId={escogida?.id} itbisIncluido={itbisIncluido}
+                  onEscoger={(t) => { setEscogida({ id: t.id, precio: t.price }); setError(''); setFalta(null); }}
+                />
               </div>
               {escogida && !tarifa && <p role="status" className={CLASE_ERROR}>La tarifa que escogiste ya no se puede usar. Escoge otra.</p>}
               {escogida && tarifa && escogida.precio !== tarifa.price && (
@@ -242,21 +211,9 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
             {tarifa && (
               <>
                 {porNoche && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="he-noches">Noches</Label>
-                    <div className="flex items-center gap-2">
-                      <Button type="button" variant="outline" size="icon" aria-label="Una noche menos" disabled={n === 1} onClick={() => sumar(-1)}><Minus /></Button>
-                      <Input
-                        id="he-noches" inputMode="numeric" autoComplete="off" maxLength={5} className="w-16 text-center" value={noches}
-                        onChange={(e) => setNoches(e.target.value)}
-                        {...(n == null && { 'aria-invalid': true, 'aria-describedby': 'he-falta-noches' })}
-                      />
-                      <Button type="button" variant="outline" size="icon" aria-label="Una noche más" disabled={n === MAX_NOCHES} onClick={() => sumar(1)}><Plus /></Button>
-                    </div>
-                    {n == null && <p id="he-falta-noches" role="status" className={CLASE_ERROR}>Escribe un número entero de 1 a {MAX_NOCHES}.</p>}
-                  </div>
+                  <CampoCuantas id="he-noches" etiqueta="Noches" forma="noche" max={MAX_NOCHES} valor={noches} onValor={setNoches} />
                 )}
-                {(!porNoche || n != null) && <Resumen tarifa={tarifa} noches={n ?? 1} ajustes={ajustes} masItbis={masItbis(tarifa)} />}
+                {(!porNoche || n != null) && <Resumen tarifa={tarifa} noches={n ?? 1} ajustes={ajustes} mas={masItbis(itbisIncluido, tarifa.itbis)} />}
 
                 {obligatorio || verHuesped ? (
                   <HuespedCampos

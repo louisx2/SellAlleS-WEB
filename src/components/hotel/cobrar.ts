@@ -1,12 +1,18 @@
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
 import { rowToCustomer, rowToProduct } from '@/lib/supabase/mappers';
 import { conLimite, prepararCobro, textoDeError } from '@/lib/hotel-api';
 import { lineasDelCobro } from '@/lib/hotel';
-import { cabeCarritoDeHotel, openHotelCart } from '@/context/cart-provider';
+import { cabeCarritoDeHotel, lineaDeTotales, openHotelCart } from '@/context/cart-provider';
 import { useModules } from '@/context/modules-provider';
+import type { DatosDeLaCuenta } from '@/hooks/use-hotel';
 import { usePermission } from '@/hooks/use-permission';
+import { totalesDeCobro } from '@/lib/totales-venta';
+import { formatCurrency } from '@/lib/utils';
+import type { Customer, LineaPendiente, Product } from '@/lib/types';
 
 export type CobroResult = { ok: true } | { ok: false; error: string };
 
@@ -61,4 +67,53 @@ async function abrir(stayId: string, chargeIds: string[] | undefined, corte: Abo
   const cliente = (estadia as any).customers;
   const ok = openHotelCart(lineasDelCobro(pendientes.data, productos), stayId, cliente ? rowToCustomer(cliente) : undefined);
   return ok ? { ok: true } : { ok: false, error: CARRITOS_LLENOS };
+}
+
+/** Lo que cobraría el POS por esas líneas, con impuestos: las mismas líneas y las mismas cuentas de
+ *  su carrito, con el descuento del cliente en los productos. null si falta el artículo de alguna.
+ *  Como el carrito, sin la exención de un régimen especial, que se decide al escoger el comprobante. */
+export function totalesDePendientes(
+  pendientes: LineaPendiente[], productos: Map<string, Product>, cliente: Customer | null, itbisIncluido: boolean,
+) {
+  if (pendientes.some((l) => !productos.has(l.productId))) return null;
+  const lineas = lineasDelCobro(pendientes, productos).map((i) => lineaDeTotales(i, cliente ?? undefined));
+  const bruto = lineas.reduce((s, l) => s + l.bruto, 0);
+  const lista = pendientes.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
+  return { ...totalesDeCobro(lineas, { itbisIncluido }, false), descuento: Math.max(0, Math.round((lista - bruto) * 100) / 100) };
+}
+
+/** Abrir el cobro de una estadía y pasar al POS. Si no se pudo, queda el motivo y se llama a
+ *  `alFallar`, para volver a leer la cuenta. */
+export function useCobrar(stayId: string, alFallar: () => void) {
+  const router = useRouter();
+  const [abriendo, setAbriendo] = useState(false);
+  const [error, setError] = useState('');
+  const enCurso = useRef(false);
+  const aqui = useRef(false);
+  useEffect(() => { aqui.current = true; return () => { aqui.current = false; }; }, []);
+
+  const cobrar = async (chargeIds?: string[]) => {
+    if (enCurso.current) return;
+    enCurso.current = true;
+    setAbriendo(true);
+    setError('');
+    const r = await abrirCobroDeEstadia(stayId, chargeIds);
+    // Quien ya se fue a otra pantalla no se lleva al POS: el cobro lo espera allí.
+    if (!aqui.current) return;
+    if (r.ok) { router.push('/pos'); return; }
+    enCurso.current = false;
+    setAbriendo(false);
+    setError(r.error);
+    alFallar();
+  };
+  return { cobrar, abriendo, error };
+}
+
+/** Lo «pagado de más», con los impuestos con que se cobró: es lo que se devolvería. Si a unas
+ *  líneas se les cobró ITBIS y a otras no, no se sabe de cuál sale, y se dice sin inventarlo. */
+export function textoDePagadoDeMas({ cuenta, ventas }: DatosDeLaCuenta, itbisIncluido: boolean): string {
+  const monto = (itbis: boolean) =>
+    formatCurrency(totalesDeCobro([{ bruto: cuenta.overpaid, itbis }], { itbisIncluido }, false).total);
+  if (itbisIncluido || ventas.every((v) => v.conItbis === false)) return monto(false);
+  return ventas.every((v) => v.conItbis) ? monto(true) : `${monto(false)} más su ITBIS`;
 }

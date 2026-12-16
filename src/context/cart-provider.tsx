@@ -622,6 +622,10 @@ export function cabeCarritoDeHotel(stayId: string): boolean {
     || carts.some(c => c.hotelStayId === stayId || (c.id === activeCartId && c.items.length === 0));
 }
 
+// Si el POS de este equipo ya tiene abierto el cobro de esa estadía: volver a abrirlo lo reemplaza.
+export const hayCarritoDeHotel = (stayId: string): boolean =>
+  cartStore.getState().carts.some(c => c.hotelStayId === stayId && c.items.length > 0);
+
 // Carga la cuenta de una estadía del hotel como carrito activo para cobrarla (como
 // openServiceCart). Si ya hay un carrito con esa estadía, lo reemplaza: la base solo acepta
 // las líneas de la última vez que se abrió el cobro.

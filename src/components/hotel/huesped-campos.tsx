@@ -7,11 +7,9 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Plus, X } from 'lucide-react';
 import { formatCedula } from '@/lib/format';
-import type { FaltaDelHuesped } from '@/lib/hotel';
+import { DOCUMENTO, type FaltaDelHuesped } from '@/lib/hotel';
 import type { HotelGuest } from '@/lib/types';
 import { CLASE_ERROR, CLASE_SELECT, enfocar } from './campos';
-
-const DOCUMENTOS: [NonNullable<HotelGuest['docType']>, string][] = [['cedula', 'Cédula'], ['passport', 'Pasaporte'], ['other', 'Otro']];
 
 /** Pone el cursor en lo que falta. */
 export const enfocarHuesped = (campo: FaltaDelHuesped['campo']) => enfocar(`hg-${campo}`);
@@ -54,7 +52,7 @@ export function HuespedCampos({ guest, onGuest, notas, onNotas, obligatorio, fal
             id="hg-tipo" className={CLASE_SELECT} value={tipo}
             onChange={(e) => poner({ docType: e.target.value as HotelGuest['docType'] })}
           >
-            {DOCUMENTOS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
+            {Object.entries(DOCUMENTO).map(([k, t]) => <option key={k} value={k}>{t}</option>)}
           </select>
         </div>
         <div className="space-y-1.5">

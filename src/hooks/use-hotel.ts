@@ -9,12 +9,13 @@ import { usePermission } from '@/hooks/use-permission';
 import { conLimite, leerCuenta, leerSaldos, textoDeError } from '@/lib/hotel-api';
 import { supabase } from '@/lib/supabase/client';
 import {
-  HOTEL_CON_QUIEN, TARIFA_CON_ITBIS, defaultHotelSettings, rowToHotelRate, rowToHotelRoom, rowToHotelRoomType,
-  rowToHotelSettings, rowToHotelStay,
+  HOTEL_CON_QUIEN, TARIFA_CON_ITBIS, defaultHotelSettings, rowToCustomer, rowToHotelLog, rowToHotelRate, rowToHotelRoom,
+  rowToHotelRoomType, rowToHotelSettings, rowToHotelStay, rowToProduct,
 } from '@/lib/supabase/mappers';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import type {
-  CuentaDeEstadia, HotelRate, HotelRoom, HotelRoomType, HotelSettings, HotelStay, SaldoDeEstadia,
+  CuentaDeEstadia, Customer, HotelLogEntry, HotelRate, HotelRoom, HotelRoomType, HotelSettings, HotelStay, Product,
+  SaldoDeEstadia,
 } from '@/lib/types';
 
 type DatosDelHotel = {
@@ -92,21 +93,77 @@ export function useHotel(branchId: string) {
   };
 }
 
+/** Una venta viva de la estadía que cobró la habitación o el tiempo extra. `conItbis`, si se lo
+ *  cobró a esas líneas; null si a unas sí y a otras no. */
+export type VentaDeEstadia = { id: string; ncf?: string; fecha: Date; conItbis: boolean | null };
+
+export type DatosDeLaCuenta = {
+  stay: HotelStay;
+  cuenta: CuentaDeEstadia;
+  /** A nombre de quién se factura: su descuento cuenta en el total. */
+  cliente: Customer | null;
+  /** Los artículos de lo que falta por cobrar, por id. */
+  productos: Map<string, Product>;
+  /** Lo más reciente primero. */
+  bitacora: HotelLogEntry[];
+  /** De dónde puede salir lo «pagado de más»; sin eso, vacío. */
+  ventas: VentaDeEstadia[];
+  /** Cuándo se pidió esta lectura (`performance.now()`): trae todo lo que se guardó antes. */
+  pedidaEn: number;
+};
+
+const ventasDeHabitacion = (filas: any[], cuenta: CuentaDeEstadia): VentaDeEstadia[] => {
+  const productos = new Set(cuenta.charges.filter((c) => c.kind === 'product').map((c) => c.id));
+  return filas.flatMap((v) => {
+    const lineas = (v.sale_items ?? []).filter((i: any) =>
+      i.hotel_charge_id && !productos.has(i.hotel_charge_id) && Number(i.quantity) > Number(i.returned_quantity));
+    if (lineas.length === 0) return [];
+    const gravadas = Number(v.itbis_amount) > 0 ? lineas.filter((i: any) => i.itbis).length : 0;
+    return [{
+      id: v.id, ncf: v.ncf ?? undefined, fecha: new Date(v.created_at),
+      conItbis: gravadas === lineas.length ? true : gravadas === 0 ? false : null,
+    }];
+  });
+};
+
 const CADA_MINUTO = 60_000;
 
 /** Una estadía con su cuenta al día. Leerla corre el reloj del tiempo extra en la base, así que
- *  se pide otra vez cada minuto aunque nadie toque nada. */
+ *  se pide otra vez cada minuto aunque nadie toque nada. Leer también avisa en vivo, pero solo
+ *  cuando el reloj sumó algo: la lectura que ese aviso provoca ya no encuentra nada que sumar. */
 export function useCuenta(stayId: string) {
   const { isModuleEnabled, loading: cargandoModulos } = useModules();
   const recepcion = usePermission('hotel', 'view');
   const clave = recepcion && isModuleEnabled('hotel') ? stayId : '';
 
-  const { datos, error, loading, reload } = useLectura<{ stay: HotelStay; cuenta: CuentaDeEstadia }>(clave, async () => {
+  const { datos, error, loading, reload } = useLectura<DatosDeLaCuenta>(clave, async () => {
+    const pedidaEn = performance.now();
     // Primero la cuenta: el reloj puede sumar una noche, y con eso mover la salida.
-    const cuenta = await leerCuenta(stayId);
-    if (!cuenta.ok) throw new Error(cuenta.error);
-    const fila = exigir(await conLimite(() => supabase.from('hotel_stays').select('*').eq('id', stayId).single()));
-    return { stay: rowToHotelStay(fila), cuenta: cuenta.data };
+    const r = await leerCuenta(stayId);
+    if (!r.ok) throw new Error(r.error);
+    const cuenta = r.data;
+    const articulos = [...new Set(cuenta.pending.map((l) => l.productId))];
+    const [estadia, renglones, productos, ventas] = await conLimite(() => Promise.all([
+      supabase.from('hotel_stays').select('*, customers(*)').eq('id', stayId).single(),
+      supabase.from('hotel_log').select(HOTEL_CON_QUIEN).eq('stay_id', stayId).order('created_at', { ascending: false }),
+      // Sin filtrar los activos, como el cobro: el artículo de una tarifa apagada queda archivado.
+      articulos.length ? supabase.from('products').select('*').in('id', articulos) : null,
+      cuenta.overpaid > 0
+        ? supabase.from('sales')
+          .select('id, ncf, created_at, itbis_amount, sale_items(hotel_charge_id, itbis, quantity, returned_quantity)')
+          .eq('hotel_stay_id', stayId).is('cancelled_at', null).order('created_at', { ascending: false })
+        : null,
+    ]));
+    const fila = exigir(estadia);
+    return {
+      stay: rowToHotelStay(fila),
+      cuenta,
+      cliente: fila.customers ? rowToCustomer(fila.customers) : null,
+      productos: new Map(productos ? (exigir(productos) ?? []).map((p) => [p.id as string, rowToProduct(p)]) : []),
+      bitacora: (exigir(renglones) ?? []).map(rowToHotelLog),
+      ventas: ventas ? ventasDeHabitacion(exigir(ventas) ?? [], cuenta) : [],
+      pedidaEn,
+    };
   });
 
   useRealtimeReload(clave ? ['hotel_stays', 'hotel_charges', 'sales'] : [], reload);
@@ -117,8 +174,7 @@ export function useCuenta(stayId: string) {
   }, [clave, reload]);
 
   return {
-    stay: datos?.stay ?? null,
-    cuenta: datos?.cuenta ?? null,
+    datos,
     loading: cargandoModulos || loading,
     error: !recepcion ? 'Tu rol no permite ver las estadías.'
       : !stayId ? 'Estadía no encontrada.'

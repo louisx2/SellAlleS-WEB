@@ -1,8 +1,9 @@
-// Reglas puras del Hotel: salida prevista, tiempo extra, estado de la habitación, el mapa,
-// qué pide dar entrada y líneas del cobro. Sin React ni Supabase, y solo `import type` (Node la carga en las pruebas).
+// Reglas puras del Hotel: salida prevista, tiempo extra, estado de la habitación, el mapa, qué
+// pide dar entrada, la pantalla de la estadía y líneas del cobro. Sin React ni Supabase, y solo `import type` (Node la carga en las pruebas).
 // La base aplica las mismas reglas: no las cambies sueltas.
 import type {
-  CartItem, HotelGuest, HotelRate, HotelRateKind, HotelRoom, HotelSettings, HotelStay, LineaPendiente, Product,
+  CargoDeEstadia, CartItem, CuentaDeEstadia, HotelGuest, HotelLogEntry, HotelRate, HotelRateKind, HotelRoom,
+  HotelSettings, HotelStay, LineaPendiente, Product,
 } from './types';
 
 const MIN = 60_000;
@@ -97,7 +98,34 @@ export function cuando(d: Date, ahora: Date): string {
 
 const hmm = (minutos: number) => `${Math.floor(minutos / 60)}:${String(minutos % 60).padStart(2, '0')}`;
 
+/** Cuánto se pasó de la hora: «2:05», y desde las 24 horas, «3 días». */
+export function tiempoPasado(minutos: number): string {
+  const dias = Math.floor(minutos / 1440);
+  return dias ? `${dias} ${dias === 1 ? 'día' : 'días'}` : hmm(minutos);
+}
+
 export type ClaveEstado = 'libre' | 'ocupada' | 'por-vencer' | 'pasada' | 'limpiar' | 'fuera';
+
+/** El tiempo de una estadía en casa: cuánto le queda, qué noche es o cuánto se pasó. */
+export function tiempoDeEstadia(
+  stay: Pick<HotelStay, 'kind' | 'checkedInAt' | 'expectedOutAt'>, ahora: Date,
+  ajustes: Pick<HotelSettings, 'warnMinutes' | 'nightCutoff'>,
+): { clave: 'ocupada' | 'por-vencer' | 'pasada'; detalle: string } {
+  const salida = stay.expectedOutAt;
+  // Desde el primer minuto completo: antes, «quedan 0:00» dice más que «Se pasó 0:00».
+  const pasados = Math.floor((ahora.getTime() - salida.getTime()) / MIN);
+  if (pasados >= 1) return { clave: 'pasada', detalle: `Se pasó ${tiempoPasado(pasados)}` };
+
+  const quedan = Math.max(0, Math.ceil((salida.getTime() - ahora.getTime()) / MIN));
+  if (quedan <= ajustes.warnMinutes) return { clave: 'por-vencer', detalle: `quedan ${hmm(quedan)}` };
+  if (stay.kind === 'hours') return { clave: 'ocupada', detalle: `quedan ${hmm(quedan)}` };
+
+  // Por noche: «noche k de N» contando desde la noche de la entrada.
+  const base = diaBaseLocal(stay.checkedInAt, ajustes.nightCutoff);
+  const total = Math.max(1, Math.round((diaBaseLocal(salida, ajustes.nightCutoff) - base) / DIA));
+  const actual = Math.round((diaBaseLocal(ahora, ajustes.nightCutoff) - base) / DIA) + 1;
+  return { clave: 'ocupada', detalle: `noche ${Math.min(Math.max(actual, 1), total)} de ${total}` };
+}
 
 /** Cómo se pinta la habitación en el mapa. Del tiempo pasado se dice cuánto hace, no cuánto es:
  *  aquí no se sabe si ya pagó horas extra, ni el ITBIS, y el monto no sería el de la factura. */
@@ -115,24 +143,7 @@ export function estadoDeHabitacion(o: {
   // Ocupada; sin estadía visible (p. ej. rol Limpieza) no se muestra quién.
   if (!stay) return { clave: 'ocupada', titulo: 'Ocupada', detalle: '' };
 
-  const titulo = stay.guest.name || stay.rateName;
-  const salida = stay.expectedOutAt;
-  // Desde el primer minuto completo: antes, «quedan 0:00» dice más que «Se pasó 0:00».
-  const pasados = Math.floor((ahora.getTime() - salida.getTime()) / MIN);
-  if (pasados >= 1) {
-    const dias = Math.floor(pasados / 1440);
-    return { clave: 'pasada', titulo, detalle: `Se pasó ${dias ? `${dias} ${dias === 1 ? 'día' : 'días'}` : hmm(pasados)}` };
-  }
-
-  const quedan = Math.max(0, Math.ceil((salida.getTime() - ahora.getTime()) / MIN));
-  if (quedan <= ajustes.warnMinutes) return { clave: 'por-vencer', titulo, detalle: `quedan ${hmm(quedan)}` };
-  if (stay.kind === 'hours') return { clave: 'ocupada', titulo, detalle: `quedan ${hmm(quedan)}` };
-
-  // Por noche: «noche k de N» contando desde la noche de la entrada.
-  const base = diaBaseLocal(stay.checkedInAt, ajustes.nightCutoff);
-  const total = Math.max(1, Math.round((diaBaseLocal(salida, ajustes.nightCutoff) - base) / DIA));
-  const actual = Math.round((diaBaseLocal(ahora, ajustes.nightCutoff) - base) / DIA) + 1;
-  return { clave: 'ocupada', titulo, detalle: `noche ${Math.min(Math.max(actual, 1), total)} de ${total}` };
+  return { titulo: stay.guest.name || stay.rateName, ...tiempoDeEstadia(stay, ahora, ajustes) };
 }
 
 /** El estado sin mirar el reloj: es por lo que se cuenta y se filtra el mapa. */
@@ -189,11 +200,14 @@ export function accionDeHabitacion(
 /** El tope de la base. */
 export const MAX_NOCHES = 365;
 
-/** Las noches escritas; null si no es un número entero de 1 a 365. */
-export function nochesDe(texto: string): number | null {
+/** El número escrito; null si no es un entero de 1 a `max`. */
+export function enteroHasta(texto: string, max: number): number | null {
   const n = /^\d+$/.test(texto.trim()) ? Number(texto) : 0;
-  return n >= 1 && n <= MAX_NOCHES ? n : null;
+  return n >= 1 && n <= max ? n : null;
 }
+
+/** Las noches escritas; null si no es un número entero de 1 a 365. */
+export const nochesDe = (texto: string) => enteroHasta(texto, MAX_NOCHES);
 
 /** Si el fallo de una llamada vino sin respuesta de la base: el cambio pudo quedar hecho. La base
  *  siempre contesta con un código. Sin él es la red (estado 0), el tiempo límite o un intermediario;
@@ -236,6 +250,198 @@ export function faltaDelHuesped(g: HotelGuest, obligatorio: boolean): FaltaDelHu
   }
   return null;
 }
+
+// ── La estadía ───────────────────────────────────────────────────────────────
+
+const centavos = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+export type AccionDeEstadia =
+  | 'cobrar' | 'producto' | 'tiempo' | 'tarifa' | 'habitacion' | 'huesped' | 'salida'
+  // Bajan la cuenta o la cierran: piden `hotel-void`.
+  | 'quitar-producto' | 'quitar-noches' | 'precio' | 'perdonar' | 'sin-pagar' | 'anular';
+
+/** Si la estadía debe algo que todavía se puede cobrar. Una cerrada sin pagar, solo si falta más de
+ *  lo que se dio por perdido: se le anuló una venta después. */
+export const quedaPorCobrar = (stay: Pick<HotelStay, 'status' | 'unpaidAmount'>, cuenta: CuentaDeEstadia) =>
+  stay.status !== 'void' && cuenta.pendingTotal > (stay.unpaidAmount ?? 0);
+
+/** Lo que se le puede hacer ahora a la estadía, según cómo está y el rol: `editar` es `hotel`
+ *  editar; `cobrar` le suma el POS; `bajar` es `hotel-void`. La que ya salió solo ofrece algo si
+ *  quedó por cobrar. Es lo que pide la base en cada RPC. */
+export function accionesDeEstadia(
+  stay: Pick<HotelStay, 'status' | 'kind' | 'unpaidAmount'>, cuenta: CuentaDeEstadia,
+  puede: { editar: boolean; cobrar: boolean; bajar: boolean },
+): Set<AccionDeEstadia> {
+  const enCasa = stay.status === 'in_house';
+  const debe = quedaPorCobrar(stay, cuenta);
+  const rebaja = puede.editar && puede.bajar && enCasa;
+  const reglas: Record<AccionDeEstadia, boolean> = {
+    cobrar: puede.cobrar && debe,
+    producto: puede.editar && enCasa,
+    tiempo: puede.editar && enCasa,
+    tarifa: puede.editar && enCasa,
+    habitacion: puede.editar && enCasa,
+    // Con la venta anulada se puede volver a cobrar a nombre de otro.
+    huesped: puede.editar && (enCasa || debe),
+    salida: puede.editar && enCasa,
+    'quitar-producto': rebaja,
+    'quitar-noches': rebaja && stay.kind === 'night' && nochesDeLaCuenta(cuenta) > 1,
+    precio: rebaja,
+    perdonar: rebaja && extraSinCobrar(cuenta).length > 0,
+    'sin-pagar': puede.bajar && debe,
+    anular: puede.bajar && (enCasa || debe),
+  };
+  return new Set((Object.keys(reglas) as AccionDeEstadia[]).filter((a) => reglas[a]));
+}
+
+/** Las noches que tiene la cuenta, a cualquier precio. */
+export const nochesDeLaCuenta = (cuenta: CuentaDeEstadia) =>
+  cuenta.charges.reduce((s, c) => (c.kind === 'lodging' && c.status === 'active' ? s + c.quantity : s), 0);
+
+/** El tiempo extra que todavía se puede perdonar. */
+export const extraSinCobrar = (cuenta: CuentaDeEstadia) =>
+  cuenta.charges.filter((c) => c.kind === 'extra' && c.status === 'active' && c.billed === 0);
+
+/** De un cargo: lo que falta por cobrar, lo que se devolvió y lo que cubre algo pagado de más en
+ *  otro cargo (pagó 4 horas y se cambió a noche). */
+export function restoDeCargo(c: CargoDeEstadia, pendientes: LineaPendiente[]): { falta: number; devuelto: number; cubierto: number } {
+  const falta = centavos(pendientes.filter((l) => l.chargeId === c.id).reduce((s, l) => s + l.quantity * l.unitPrice, 0));
+  const activo = c.status === 'active';
+  return {
+    falta,
+    devuelto: activo ? centavos(centavos(c.quantity * c.unitPrice) - c.value) : 0,
+    cubierto: activo ? Math.max(0, centavos(c.value - c.billed - falta)) : 0,
+  };
+}
+
+/** Se pasó de la gracia y la base no lo suma sola: el interruptor está apagado, o la tarifa no
+ *  tiene precio de tiempo extra. `cubre`, las horas o noches que alcanzan hasta ahora; `seAgrega`,
+ *  si se pueden agregar (por horas hace falta el precio de la hora extra). */
+export function avisoDePasada(
+  stay: Pick<HotelStay, 'status' | 'kind' | 'chargesOvertime' | 'extraHourPrice'>, minutos: number,
+  ajustes: Pick<HotelSettings, 'graceMinutes'>,
+): { cubre: number; seAgrega: boolean } | null {
+  if (stay.status !== 'in_house' || minutos <= ajustes.graceMinutes) return null;
+  if (stay.chargesOvertime && stay.extraHourPrice != null) return null;
+  const porNoche = stay.kind === 'night';
+  return { cubre: Math.ceil(minutos / (porNoche ? 1440 : 60)), seAgrega: porNoche || stay.extraHourPrice != null };
+}
+
+/** La hora con que se cuenta el tiempo de una estadía: la de la base, porque el reloj de este
+ *  equipo puede estar mal. `pasados` son los minutos que la base dijo hace `desde` ms. */
+export function horaDeLaEstadia(salida: Date, pasados: number, ahora: Date, desde: number): Date {
+  if (pasados > 0) return new Date(salida.getTime() + pasados * MIN + desde);
+  return new Date(Math.min(ahora.getTime(), salida.getTime() + desde));
+}
+
+/** Cómo quedaría la habitación con otra tarifa, contada desde la entrada (`_hotel_poner_tarifa`
+ *  y el reloj). `antes` y `despues` son la habitación y el tiempo extra, sin los productos, en el
+ *  precio de la tarifa. `extra`, lo que el reloj vuelve a sumar. */
+export function cuentaConTarifa(o: {
+  stay: Pick<HotelStay, 'checkedInAt'>;
+  cuenta: CuentaDeEstadia;
+  tarifa: Pick<HotelRate, 'kind' | 'price' | 'hours' | 'extraHourPrice' | 'checkoutTime'>;
+  noches: number | null;
+  ajustes: Pick<HotelSettings, 'checkoutTime' | 'nightCutoff' | 'graceMinutes' | 'overtimeHourly' | 'overtimeNightly'>;
+  ahora: Date;
+}): { salida: Date; antes: number; despues: number; extra: number; baja: boolean } {
+  const { stay, cuenta, tarifa, ajustes, ahora } = o;
+  const porNoche = tarifa.kind === 'night';
+  const cantidad = porNoche ? o.noches ?? 1 : tarifa.hours ?? 0;
+  let salida = salidaPrevista({
+    kind: tarifa.kind, entrada: stay.checkedInAt, cantidad,
+    horaSalida: tarifa.checkoutTime ?? ajustes.checkoutTime, corte: ajustes.nightCutoff,
+  });
+  let extra = 0;
+  if (porNoche ? ajustes.overtimeNightly : ajustes.overtimeHourly) {
+    const t = tiempoExtra({
+      kind: tarifa.kind, salida, ahora, gracia: ajustes.graceMinutes, precioExtra: tarifa.extraHourPrice, precioNoche: tarifa.price,
+    });
+    extra = t.monto;
+    salida = new Date(salida.getTime() + t.noches * DIA);
+  }
+  const antes = centavos(cuenta.charges.reduce((s, c) => (c.kind === 'product' ? s : s + c.value), 0));
+  const despues = centavos(tarifa.price * (porNoche ? cantidad : 1) + extra);
+  return { salida, antes, despues, extra, baja: despues < antes };
+}
+
+/** A qué hora saldría con `n` noches u horas más. Las horas van detrás de las extra que el reloj ya contó. */
+export function salidaAlAgregar(
+  stay: Pick<HotelStay, 'kind' | 'expectedOutAt' | 'chargesOvertime' | 'extraHourPrice' | 'unitPrice'>, n: number, ahora: Date,
+  ajustes: Pick<HotelSettings, 'graceMinutes'>,
+): Date {
+  const salida = stay.expectedOutAt;
+  if (stay.kind === 'night') return new Date(salida.getTime() + n * DIA);
+  const contadas = stay.chargesOvertime ? tiempoExtra({
+    kind: 'hours', salida, ahora, gracia: ajustes.graceMinutes, precioExtra: stay.extraHourPrice, precioNoche: stay.unitPrice,
+  }).horas : 0;
+  return new Date(salida.getTime() + (contadas + n) * HORA);
+}
+
+/** La cantidad escrita de un producto, con los límites de la base; null si no sirve. */
+export function cantidadDe(texto: string, conDecimales: boolean): number | null {
+  const limpio = texto.trim().replace(',', '.'); // la coma es la del teclado en RD
+  if (!(conDecimales ? /^(\d+\.?\d{0,2}|\.\d{1,2})$/ : /^\d+$/).test(limpio)) return null;
+  const n = Number(limpio);
+  return n > 0 && n <= 9999 ? n : null;
+}
+
+/** Lo que un cambio de la estadía mueve, en un texto que se compara: si después de un envío sin
+ *  respuesta no es el mismo, el cambio pudo quedar hecho. Lo cobrado no cuenta. */
+export const huellaDeEstadia = (s: HotelStay, cuenta: CuentaDeEstadia): string => JSON.stringify([
+  s.status, s.roomId, s.rateId, s.unitPrice, s.expectedOutAt.getTime(),
+  cuenta.charges.map((c) => [c.id, c.quantity, c.unitPrice, c.status]),
+]);
+
+const cuantas = (n: number, una: string, varias: string) => `${n} ${n === 1 ? una : varias}`;
+export const enNoches = (n: number) => cuantas(n, 'noche', 'noches');
+export const enHoras = (n: number) => cuantas(n, 'hora', 'horas');
+
+const DATOS_DEL_HUESPED: [string, string][] = [
+  ['guest_name', 'Nombre'], ['guest_doc_type', 'Tipo de documento'], ['guest_doc', 'Documento'],
+  ['guest_nationality', 'Nacionalidad'], ['guest_phone', 'Teléfono'], ['guest_plate', 'Placa'],
+  ['companions', 'Acompañantes'], ['customer_id', 'A nombre de quién se factura'], ['notes', 'Notas'],
+];
+export const DOCUMENTO: Record<string, string> = { cedula: 'Cédula', passport: 'Pasaporte', other: 'Otro' };
+
+function cambiosDelHuesped(antes: Record<string, any>): string[] {
+  return DATOS_DEL_HUESPED.filter(([k]) => k in antes).map(([k, nombre]) => {
+    if (k === 'customer_id') return nombre; // es un id: no le dice nada a nadie
+    const v = antes[k];
+    const texto = k === 'companions' ? (v ?? []).map((c: any) => (c.doc ? `${c.name} (${c.doc})` : c.name)).join(', ')
+      : k === 'guest_doc_type' ? DOCUMENTO[v] ?? v : v;
+    return `${nombre}: antes ${texto ? `«${texto}»` : 'vacío'}`;
+  });
+}
+
+/** Un renglón de `hotel_log` en palabras. `dinero` le da formato a un monto. Con `conHuesped` en
+ *  false no dice qué datos del huésped cambiaron. El motivo, quién y la cuenta los pone la pantalla. */
+export function renglonDeBitacora(
+  e: Pick<HotelLogEntry, 'action' | 'details' | 'amountBefore' | 'amountAfter'>, dinero: (n: number) => string, conHuesped: boolean,
+): { titulo: string; detalles: string[] } {
+  const d = e.details;
+  const conTarifa = (nombre: string, precio: number, noches?: number, extra?: number) =>
+    `${nombre} a ${dinero(precio)}${noches ? `, ${enNoches(noches)}` : ''}${extra ? `, con ${enHoras(extra)} extra` : ''}`;
+  const tarifas = d.to_rate != null
+    ? [`${conTarifa(d.from_rate, d.from_price, d.from_nights, d.from_extra_hours)} → ${conTarifa(d.to_rate, d.to_price, d.to_nights)}`]
+    : [];
+  switch (e.action) {
+    case 'add_nights': return { titulo: `Agregó ${enNoches(d.nights)}`, detalles: [] };
+    case 'add_hours': return { titulo: `Agregó ${enHoras(d.hours)}`, detalles: [] };
+    case 'remove_nights': return { titulo: `Quitó ${enNoches(d.nights)}`, detalles: [`Tenía ${enNoches(d.from_nights)}`] };
+    case 'change_rate': return { titulo: 'Cambió la tarifa', detalles: tarifas };
+    case 'change_room': return { titulo: 'Cambió de habitación', detalles: [`${d.from_room} → ${d.to_room}`, ...tarifas] };
+    case 'change_price': return { titulo: 'Cambió el precio', detalles: [`${dinero(d.from_price)} → ${dinero(d.to_price)}`] };
+    case 'remove_charge': return { titulo: `Quitó ${d.quantity} × ${d.name}`, detalles: [`A ${dinero(d.unit_price)} cada uno`] };
+    case 'waive_extra': return { titulo: 'Perdonó el tiempo extra', detalles: [enHoras(d.hours)] };
+    case 'late_no_charge': return { titulo: 'Dio salida tarde sin cobrar', detalles: [`Se pasó ${tiempoPasado(d.minutes)}`] };
+    case 'closed_unpaid': return { titulo: 'Cerró sin pagar', detalles: [`Faltaron ${dinero(centavos(e.amountBefore - e.amountAfter))}`] };
+    case 'void_stay': return { titulo: 'Anuló la estadía', detalles: [] };
+    case 'edit_guest': return { titulo: 'Cambió los datos del huésped', detalles: conHuesped ? cambiosDelHuesped(d.from ?? {}) : [] };
+  }
+}
+
+// ── El cobro ─────────────────────────────────────────────────────────────────
 
 /** Las líneas del carrito para cobrar la cuenta; `productos` trae los artículos por id.
  *  La habitación y el tiempo extra van con su nombre y su precio, fijos: el `customPrice` va
