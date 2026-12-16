@@ -148,7 +148,9 @@ function LaEstadia({ stayId, branchId }: { stayId: string; branchId: string }) {
       default: return (
         <RebajaDialog
           key={dialogo.vez} {...props} accion={accion} roomName={roomName} cargo={cargo} falta={falta ?? 'lo que debe'}
-          limpieza={settings.housekeeping} mas={mas}
+          limpieza={settings.housekeeping}
+          // El ITBIS de un producto es el suyo, no el de la tarifa.
+          mas={cargo ? masItbis(itbisIncluido, estadia.cuenta.pending.find((l) => l.chargeId === cargo.id)?.itbis) : mas}
         />
       );
     }
@@ -175,7 +177,7 @@ function LaEstadia({ stayId, branchId }: { stayId: string; branchId: string }) {
             apagado={!alDia} releer={releer} onQuitar={(chargeId) => abrir('quitar-producto', { chargeId })} verVentas={verVentas}
           />
         </div>
-        <HistorialEstadia bitacora={estadia.bitacora} conHuesped />
+        <HistorialEstadia bitacora={estadia.bitacora} conHuesped sinItbis={itbisIncluido === false} />
       </div>
       {elDialogo()}
     </div>

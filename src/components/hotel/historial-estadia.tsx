@@ -6,16 +6,21 @@ import { formatCurrency } from '@/lib/utils';
 import type { HotelLogEntry } from '@/lib/types';
 
 /** Lo que se le hizo a la estadía: quién, cuándo, qué, cuánto valía la cuenta y el motivo. */
-export function HistorialEstadia({ bitacora, conHuesped }: {
+export function HistorialEstadia({ bitacora, conHuesped, sinItbis }: {
   bitacora: HotelLogEntry[];
   /** Quien lo mira puede ver los datos del huésped. */
   conHuesped: boolean;
+  /** A los precios se les suma el ITBIS al cobrar: los montos de aquí no lo llevan. */
+  sinItbis: boolean;
 }) {
   const ahora = new Date();
   return (
     <Card>
       <CardContent className="p-0">
-        <h2 className="border-b px-4 py-3 text-lg font-semibold">Historial</h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-b px-4 py-3">
+          <h2 className="text-lg font-semibold">Historial</h2>
+          {sinItbis && bitacora.length > 0 && <p className="text-xs text-muted-foreground">Los montos van sin ITBIS.</p>}
+        </div>
         {bitacora.length === 0 ? <p className="p-4 text-sm text-muted-foreground">Todavía no se ha cambiado nada.</p> : (
           <ul className="divide-y">
             {bitacora.map((e) => {

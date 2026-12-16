@@ -55,7 +55,8 @@ export function EncabezadoEstadia({ estadia, ajustes, tipo, piso, mas, apagado, 
   return (
     <div className="space-y-4">
       {pasada && (
-        <div role="alert" className={cn('space-y-3 rounded-lg border-2 p-4', ESTILO.pasada)}>
+        // No es una alerta: cada minuto cambia, y el lector de pantalla la leería otra vez.
+        <div role="group" aria-label="Se pasó de la hora" className={cn('space-y-3 rounded-lg border-2 p-4', ESTILO.pasada)}>
           <div className="text-sm">
             <p className="text-base font-semibold">Se pasó de la hora: {tiempoPasado(minutos)}</p>
             <p>
