@@ -2,6 +2,7 @@
 // la habitación, conteos y líneas del cobro. Node quita los tipos del .ts (solo `import type`).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 
 import { salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos, lineasDelCobro } from '../../src/lib/hotel.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
@@ -242,4 +243,40 @@ test('el reporte de anulaciones sale en los roles solo con el módulo', () => {
   const reporte = REPORT_ITEMS.find((r) => r.slug === reportSlugForRoute('/reports/hotel-anulaciones'));
   assert.equal(reporte?.label, 'Anulaciones de Hotel');
   assert.equal(reporte?.module, 'hotel');
+});
+
+// Las RPC se llaman con los nombres de la base. Esta prueba lee el texto de las dos partes (sin
+// resolver `@/`) para que renombrar un argumento en un lado y no en el otro rompa aquí y no en
+// la caja de recepción.
+test('las RPC de hotel-api.ts llevan los mismos nombres y argumentos que las funciones de la base', () => {
+  const carpeta = new URL('../../supabase/migrations/', import.meta.url);
+  const sql = readdirSync(carpeta)
+    .filter((f) => /^202612161\d*_hotel_.*\.sql$/.test(f))
+    .map((f) => readFileSync(new URL(f, carpeta), 'utf8'))
+    .join('\n');
+  const enLaBase = new Map();
+  for (const m of sql.matchAll(/create or replace function public\.(hotel_\w+)\(([^)]*)\)/g)) {
+    const args = m[2].split(',').map((a) => a.trim().split(/\s+/)[0]).filter(Boolean);
+    enLaBase.set(m[1], args.sort());
+  }
+  assert.ok(enLaBase.size >= 15, 'no se leyeron las funciones de las migraciones');
+
+  const ts = readFileSync(new URL('../../src/lib/hotel-api.ts', import.meta.url), 'utf8');
+  const llamadas = [...ts.matchAll(/llamar\(\s*'(hotel_\w+)',\s*\{/g)];
+  assert.ok(llamadas.length >= 15, 'no se leyeron las llamadas de hotel-api.ts');
+  for (const m of llamadas) {
+    // El objeto de argumentos, sin lo que va dentro de sus llaves anidadas: quedan sus claves.
+    let hondo = 1;
+    let i = m.index + m[0].length;
+    let superior = '';
+    for (; hondo > 0 && i < ts.length; i++) {
+      const c = ts[i];
+      if (c === '{') hondo++;
+      else if (c === '}') hondo--;
+      else if (hondo === 1) superior += c;
+    }
+    const claves = [...superior.matchAll(/\b(p_\w+|p)\s*:/g)].map((k) => k[1]).sort();
+    assert.ok(enLaBase.has(m[1]), `${m[1]}: la base no tiene esa función`);
+    assert.deepEqual(claves, enLaBase.get(m[1]), `${m[1]}: los argumentos no coinciden con la base`);
+  }
 });

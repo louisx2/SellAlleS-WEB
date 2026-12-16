@@ -23,6 +23,21 @@ const nada = () => undefined;
 
 // ── Configuración (permiso «Hotel: configuración») ───────────────────────────
 
+// Los checks de las tablas salen en inglés; se dicen en español por el nombre de la restricción.
+const CHECKS: [string, string][] = [
+  ['hotel_settings_rents', 'Deja encendida al menos una forma de alquilar: por noche o por horas.'],
+  ['grace_minutes', 'Los minutos de gracia van de 0 a 120.'],
+  ['warn_minutes', 'Los minutos de aviso van de 0 a 120.'],
+  ['hotel_room_types_capacity', 'La capacidad tiene que ser mayor que cero.'],
+  ['hotel_room_types_name', 'Escribe el nombre del tipo de habitación.'],
+  ['hotel_rooms_name', 'Escribe el nombre de la habitación.'],
+  ['hotel_rooms_out_of_service_reason', 'Escribe el motivo por el que está fuera de servicio.'],
+  ['hotel_rooms_occupied_available', 'Una habitación ocupada no se apaga ni se saca de servicio.'],
+];
+
+const textoDeCheck = (mensaje: string) =>
+  CHECKS.find(([nombre]) => mensaje.includes(nombre))?.[1] ?? 'Hay un dato que no es válido. Revísalo e inténtalo de nuevo.';
+
 /** Termina un guardado por tabla. Un cambio que la RLS no deja pasar no da error: vuelve sin
  *  filas, y por eso se piden. */
 async function guardar(
@@ -34,6 +49,7 @@ async function guardar(
   }
   // El nombre de la habitación es lo único que no se repite en una sucursal.
   if (error?.code === '23505') return { ok: false, error: 'Ya hay una habitación con ese nombre.' };
+  if (error?.code === '23514') return { ok: false, error: textoDeCheck(error.message) };
   return error ? { ok: false, error: error.message } : { ok: true, data: undefined };
 }
 

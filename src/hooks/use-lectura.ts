@@ -11,7 +11,9 @@ export function exigir<T>(r: { data: T; error: { message: string } | null }): T 
 /**
  * Carga algo para una clave (la sucursal, la estadía) y lo vuelve a cargar con `reload`.
  * - Con la clave vacía no lee nada.
- * - Lo de una clave nunca se ve con otra, y de varias cargas solo escribe la última que se pidió.
+ * - Lo de una clave nunca se ve con otra, y una respuesta más vieja nunca pisa a una más nueva: se
+ *   acepta cualquier acierto más nuevo que lo ya escrito, aunque haya otra carga en camino.
+ * - Un fallo se avisa solo si es de la última carga pedida.
  * - `loading` es true solo hasta la primera respuesta de la clave: una recarga no parpadea.
  * - Si una carga falla, queda lo último que se leyó bien y el mensaje en `error`.
  */
@@ -20,6 +22,8 @@ export function useLectura<T>(clave: string, leer: () => Promise<T>) {
     { clave: '', datos: null, error: null },
   );
   const turno = useRef(0);
+  // El turno más alto que ya se escribió.
+  const escrito = useRef(0);
   const actual = useRef({ clave, leer });
   actual.current = { clave, leer };
 
@@ -29,9 +33,12 @@ export function useLectura<T>(clave: string, leer: () => Promise<T>) {
     const este = ++turno.current;
     try {
       const datos = await actual.current.leer();
-      if (este === turno.current) setEstado({ clave, datos, error: null });
+      if (este <= escrito.current) return;
+      escrito.current = este;
+      setEstado({ clave, datos, error: null });
     } catch (e: any) {
-      if (este !== turno.current) return;
+      // Un fallo viejo no tapa lo que llegó bien, y uno que ya no es el último no avisa.
+      if (este !== turno.current || este < escrito.current) return;
       const error = e?.message || 'Revisa la conexión.';
       setEstado((antes) => ({ clave, datos: antes.clave === clave ? antes.datos : null, error }));
     }
