@@ -7,6 +7,15 @@ export const CLASE_SELECT =
 /** Un error en texto. `text-destructive` casi no se lee sobre el fondo oscuro. */
 export const CLASE_ERROR = 'text-sm text-red-700 dark:text-red-400';
 
+/** Pone el cursor en un campo, cuando ya se pintó, y lo centra: su aviso va debajo. */
+export const enfocar = (id: string) => {
+  setTimeout(() => {
+    const campo = document.getElementById(id);
+    campo?.focus({ preventScroll: true });
+    campo?.scrollIntoView({ block: 'center' });
+  }, 0);
+};
+
 /** Lo que se teclea en un campo de dinero: solo dígitos y un punto, con 2 decimales. */
 export const soloDinero = (texto: string) => {
   const limpio = texto.replace(/[^\d.]/g, '');

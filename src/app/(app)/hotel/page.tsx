@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { PageHeader } from '@/components/page-header';
@@ -16,12 +16,13 @@ import { EntradaDialog } from '@/components/hotel/entrada-dialog';
 import { LimpiezaDialog } from '@/components/hotel/limpieza-dialog';
 import { MapaHabitaciones } from '@/components/hotel/mapa-habitaciones';
 import { SalidasPorCobrar } from '@/components/hotel/salidas-por-cobrar';
-import type { HotelRoom } from '@/lib/types';
+
+const CADA_5_MINUTOS = 5 * 60_000;
 
 function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
   const router = useRouter();
   const hotel = useHotel(branchId);
-  const { rooms, types, rates, stays, saldos, settings, reload } = hotel;
+  const { rooms, types, rates, stays, saldos, settings, pedidaEn, reload } = hotel;
   const { branches } = useBranches();
   const ver = usePermission('hotel', 'view');
   const crear = usePermission('hotel', 'create') && ver;
@@ -37,27 +38,40 @@ function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
   const room = dialogo && rooms.find((h) => h.id === dialogo.roomId);
   const cerrar = () => setDialogo((d) => d && { ...d, abierto: false });
 
+  // Las tarifas y los ajustes cambian sin avisar, y un aviso en vivo se puede perder: con la
+  // pantalla a la vista se vuelve a leer cada tanto, y al volver el internet. Al volver a la
+  // pantalla ya lo hace `useRealtimeReload`.
+  useEffect(() => {
+    const leer = () => { if (document.visibilityState === 'visible') void reload(); };
+    const t = setInterval(leer, CADA_5_MINUTOS);
+    window.addEventListener('online', leer);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('online', leer);
+    };
+  }, [reload]);
+
   const tocar = useCallback((roomId: string, accion: AccionDeHabitacion, stayId?: string) => {
     if (accion === 'estadia') {
       if (stayId) router.push(rutaDeEstadia(stayId));
       return;
     }
     setDialogo((d) => ({ vez: (d?.vez ?? 0) + 1, abierto: true, roomId, accion }));
-  }, [router]);
+    if (accion === 'entrada') void reload(); // con los precios de ahora
+  }, [router, reload]);
 
   // Lo que se acaba de cambiar aquí no se toca hasta que el mapa lo vuelva a leer: con la red
-  // lenta o caída, la habitación que se acaba de ocupar seguiría saliendo «Libre». `antes` es la
-  // lista que había: si la lectura falla sigue siendo la misma, y la habitación, sin tocarse.
-  const [cambiadas, setCambiadas] = useState<ReadonlyMap<string, { antes: HotelRoom[]; termino: boolean }>>(new Map());
+  // lenta o caída, la habitación que se acaba de ocupar seguiría saliendo «Libre». Sirve cualquier
+  // lectura pedida después del cambio; una que ya iba en camino, no.
+  const [cambiadas, setCambiadas] = useState<ReadonlyMap<string, number>>(new Map());
   const actualizando = useMemo(
-    () => new Set([...cambiadas].filter(([, c]) => !c.termino || c.antes === rooms).map(([id]) => id)),
-    [cambiadas, rooms],
+    () => new Set([...cambiadas].filter(([, cuando]) => pedidaEn < cuando).map(([id]) => id)),
+    [cambiadas, pedidaEn],
   );
-  const refrescar = async (roomId: string) => {
-    const poner = (termino: boolean) => setCambiadas((m) => new Map(m).set(roomId, { antes: rooms, termino }));
-    poner(false);
-    await reload();
-    poner(true);
+  const refrescar = (roomId: string) => {
+    const cuando = performance.now();
+    setCambiadas((m) => new Map(m).set(roomId, cuando));
+    return reload();
   };
 
   const aviso = <AvisoDeCarga error={hotel.error} onReintentar={reload} />;
@@ -93,9 +107,10 @@ function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
       {dialogo && room && (dialogo.accion === 'entrada' ? (
         <EntradaDialog
           key={dialogo.vez} open={dialogo.abierto} room={room} tipo={types.find((t) => t.id === room.typeId)}
+          stayId={stays.get(room.id)?.id} alDia={!actualizando.has(room.id)}
           rates={rates} ajustes={settings} branchId={branchId}
           itbisIncluido={sucursal && !!sucursal.itbisIncluded} puede={{ cobrar, marcar, configurar }}
-          onClose={cerrar} onCambio={() => void refrescar(room.id)}
+          onClose={cerrar} onCambio={() => refrescar(room.id)}
         />
       ) : (
         <LimpiezaDialog

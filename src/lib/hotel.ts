@@ -41,7 +41,7 @@ export function salidaPrevista(o: {
   return salida;
 }
 
-/** Tiempo extra al momento `ahora`. Los minutos pasados se cuentan siempre desde `salida`. */
+/** Tiempo extra al momento `ahora`, sin descontar lo que ya se cobró. Los minutos pasados se cuentan siempre desde `salida`. */
 export function tiempoExtra(o: {
   kind: HotelRateKind; salida: Date; ahora: Date; gracia: number; precioExtra: number | null; precioNoche: number;
 }): { noches: number; horas: number; monto: number; minutosPasados: number } {
@@ -96,16 +96,16 @@ export function cuando(d: Date, ahora: Date): string {
 }
 
 const hmm = (minutos: number) => `${Math.floor(minutos / 60)}:${String(minutos % 60).padStart(2, '0')}`;
-const dinero = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 
 export type ClaveEstado = 'libre' | 'ocupada' | 'por-vencer' | 'pasada' | 'limpiar' | 'fuera';
 
-/** Cómo se pinta la habitación en el mapa. */
+/** Cómo se pinta la habitación en el mapa. Del tiempo pasado se dice cuánto hace, no cuánto es:
+ *  aquí no se sabe si ya pagó horas extra, ni el ITBIS, y el monto no sería el de la factura. */
 export function estadoDeHabitacion(o: {
   room: HotelRoom;
   stay: HotelStay | null;
   ahora: Date;
-  ajustes: Pick<HotelSettings, 'graceMinutes' | 'warnMinutes' | 'nightCutoff'>;
+  ajustes: Pick<HotelSettings, 'warnMinutes' | 'nightCutoff'>;
 }): { clave: ClaveEstado; titulo: string; detalle: string } {
   const { room, stay, ahora, ajustes } = o;
   // Fuera de servicio gana a todo y nunca está ocupada.
@@ -118,19 +118,10 @@ export function estadoDeHabitacion(o: {
   const titulo = stay.guest.name || stay.rateName;
   const salida = stay.expectedOutAt;
   // Desde el primer minuto completo: antes, «quedan 0:00» dice más que «Se pasó 0:00».
-  if (ahora.getTime() - salida.getTime() >= MIN) {
-    // Con el interruptor apagado se avisa el tiempo pasado, pero sin monto.
-    const extra = tiempoExtra({
-      kind: stay.kind, salida, ahora, gracia: ajustes.graceMinutes,
-      precioExtra: stay.chargesOvertime ? stay.extraHourPrice : null, precioNoche: stay.unitPrice,
-    });
-    const pasado = extra.minutosPasados >= 1440
-      ? (() => { const d = Math.floor(extra.minutosPasados / 1440); return `${d} ${d === 1 ? 'día' : 'días'}`; })()
-      : hmm(extra.minutosPasados);
-    return {
-      clave: 'pasada', titulo,
-      detalle: `Se pasó ${pasado}${extra.monto > 0 ? ` · +${dinero(extra.monto)}` : ''}`,
-    };
+  const pasados = Math.floor((ahora.getTime() - salida.getTime()) / MIN);
+  if (pasados >= 1) {
+    const dias = Math.floor(pasados / 1440);
+    return { clave: 'pasada', titulo, detalle: `Se pasó ${dias ? `${dias} ${dias === 1 ? 'día' : 'días'}` : hmm(pasados)}` };
   }
 
   const quedan = Math.max(0, Math.ceil((salida.getTime() - ahora.getTime()) / MIN));
@@ -156,8 +147,8 @@ export function conteos(rooms: HotelRoom[]): { libres: number; ocupadas: number;
   return { libres: cuantas('libre'), ocupadas: cuantas('ocupada'), porLimpiar: cuantas('limpiar'), fuera: cuantas('fuera') };
 }
 
-/** «2» es «Piso 2»; «Piso 2» se queda igual. */
-export const nombreDePiso = (piso: string) => (/^piso\b/i.test(piso) ? piso : `Piso ${piso}`);
+/** «2» es «Piso 2»; «Piso 2» y «Planta baja» se quedan igual. */
+export const nombreDePiso = (piso: string) => (/^\d/.test(piso) ? `Piso ${piso}` : piso);
 
 /** Los pisos con habitaciones activas, en el orden de las habitaciones; '' (sin piso), al final. */
 export function pisosDelMapa(rooms: HotelRoom[]): string[] {
@@ -194,6 +185,21 @@ export function accionDeHabitacion(
 }
 
 // ── Dar entrada ──────────────────────────────────────────────────────────────
+
+/** El tope de la base. */
+export const MAX_NOCHES = 365;
+
+/** Las noches escritas; null si no es un número entero de 1 a 365. */
+export function nochesDe(texto: string): number | null {
+  const n = /^\d+$/.test(texto.trim()) ? Number(texto) : 0;
+  return n >= 1 && n <= MAX_NOCHES ? n : null;
+}
+
+/** Si el fallo de una llamada vino sin respuesta de la base: el cambio pudo quedar hecho. La base
+ *  siempre contesta con un código. Sin él es la red (estado 0), el tiempo límite o un intermediario;
+ *  salvo un 4xx, que se devolvió antes de llegar a ella. */
+export const sinRespuesta = (error: { code?: string | null }, estado: number): boolean =>
+  estado === 0 || (!error.code && !(estado >= 400 && estado < 500));
 
 /** Por qué no se puede entrar a la habitación, con las palabras de `_hotel_exigir_lista`. */
 export function noSePuedeEntrar(h: HotelRoom): string | null {

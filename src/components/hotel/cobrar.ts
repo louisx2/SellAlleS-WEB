@@ -2,7 +2,7 @@
 
 import { supabase } from '@/lib/supabase/client';
 import { rowToCustomer, rowToProduct } from '@/lib/supabase/mappers';
-import { prepararCobro, textoDeError } from '@/lib/hotel-api';
+import { conLimite, prepararCobro, textoDeError } from '@/lib/hotel-api';
 import { lineasDelCobro } from '@/lib/hotel';
 import { cabeCarritoDeHotel, openHotelCart } from '@/context/cart-provider';
 import { useModules } from '@/context/modules-provider';
@@ -25,15 +25,16 @@ export function usePuedeCobrarEstadias(): boolean {
  *  Las líneas las da la base en este momento, y la venta solo entra con esas mismas
  *  (hotel_vincular_venta): si la cuenta cambia, hay que volver a abrir el cobro. */
 export async function abrirCobroDeEstadia(stayId: string, chargeIds?: string[]): Promise<CobroResult> {
-  // Quien llama ya dejó botones apagados: un fallo inesperado también tiene que volver como error.
+  // Quien llama ya dejó botones apagados: un fallo inesperado, o una red que no contesta, también
+  // tiene que volver como error.
   try {
-    return await abrir(stayId, chargeIds);
+    return await conLimite((corte) => abrir(stayId, chargeIds, corte));
   } catch (e) {
     return { ok: false, error: textoDeError({ message: e instanceof Error ? e.message : String(e) }) };
   }
 }
 
-async function abrir(stayId: string, chargeIds?: string[]): Promise<CobroResult> {
+async function abrir(stayId: string, chargeIds: string[] | undefined, corte: AbortSignal): Promise<CobroResult> {
   // Antes que nada: preparar el cobro aguanta el reloj y deja viejo el carrito que otra caja
   // tenga abierto con esta estadía.
   if (!cabeCarritoDeHotel(stayId)) return { ok: false, error: CARRITOS_LLENOS };
@@ -53,6 +54,8 @@ async function abrir(stayId: string, chargeIds?: string[]): Promise<CobroResult>
   const falta = pendientes.data.find((l) => !productos.has(l.productId));
   if (falta) return { ok: false, error: `No se encontró el artículo de «${falta.name}».` };
 
+  // Ya se dijo que no se pudo: un carrito que aparece después solo confunde.
+  if (corte.aborted) return { ok: false, error: 'El cobro tardó demasiado en abrir.' };
   const cliente = (estadia as any).customers;
   const ok = openHotelCart(lineasDelCobro(pendientes.data, productos), stayId, cliente ? rowToCustomer(cliente) : undefined);
   return ok ? { ok: true } : { ok: false, error: CARRITOS_LLENOS };

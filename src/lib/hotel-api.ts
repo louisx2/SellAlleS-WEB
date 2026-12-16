@@ -2,21 +2,54 @@
 // que van por tabla. Devuelven `{ ok: true, data } | { ok: false, error }` con el mensaje que
 // escribió la base, que ya viene en español y listo para mostrar.
 // Las `_hotel_*` y `hotel_vincular_venta` no se llaman desde la app.
+import { sinRespuesta } from '@/lib/hotel';
 import { supabase } from '@/lib/supabase/client';
 import { hotelGuestToRow, hotelSettingsToRow, rowToHotelStay, rowToSaldoDeEstadia } from '@/lib/supabase/mappers';
 import type {
   CuentaDeEstadia, HotelGuest, HotelRateKind, HotelSettings, HotelStay, LineaPendiente, SaldoDeEstadia,
 } from '@/lib/types';
 
-export type RpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
+/** `sinRespuesta`: no se sabe si el cambio quedó hecho. Antes de repetir algo que suma (una
+ *  entrada, unas noches) hay que volver a leer. */
+export type RpcResult<T> = { ok: true; data: T } | { ok: false; error: string; sinRespuesta?: boolean };
 
+const NO_LLEGO = 'No llegó la respuesta. Revisa el internet.';
+
+/** Corta a los 20 segundos lo que no contesta: sin esto, lo que se apaga «mientras guarda» puede
+ *  quedarse apagado para siempre. Lo que ya se envió puede seguir su curso en la base. */
+export function conLimite<T>(hacer: (corte: AbortSignal) => PromiseLike<T>): Promise<T> {
+  const control = new AbortController();
+  let reloj: ReturnType<typeof setTimeout>;
+  const limite = new Promise<never>((_, rechazar) => {
+    reloj = setTimeout(() => { rechazar(new Error(NO_LLEGO)); control.abort(); }, 20_000);
+  });
+  // Con la carrera y no solo con la señal: antes de enviar, renovar la sesión también puede colgarse.
+  return Promise.race([(async () => hacer(control.signal))(), limite]).finally(() => clearTimeout(reloj));
+}
+
+/** Nunca lanza: quien llama ya apagó sus botones y espera un resultado. */
 async function llamar<T>(
   fn: string,
   args: Record<string, unknown>,
   leer: (data: any) => T,
 ): Promise<RpcResult<T>> {
-  const { data, error } = await supabase.rpc(fn, args);
-  return error ? { ok: false, error: textoDeError(error) } : { ok: true, data: leer(data) };
+  let enviada = false;
+  try {
+    const { data, error, status } = await conLimite((corte) => {
+      const peticion = supabase.rpc(fn, args);
+      // Con la empresa en «solo facturación», el cliente la rechaza sin enviarla (client.ts).
+      if (!('abortSignal' in peticion)) return peticion;
+      enviada = true;
+      return peticion.abortSignal(corte);
+    });
+    if (!error) return { ok: true, data: leer(data) };
+    return sinRespuesta(error, status)
+      ? { ok: false, error: NO_LLEGO, sinRespuesta: true }
+      : { ok: false, error: textoDeError(error) };
+  } catch (e) {
+    if (enviada) return { ok: false, error: NO_LLEGO, sinRespuesta: true };
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 const nada = () => undefined;
@@ -229,7 +262,7 @@ export const leerCuenta = (stayId: string): Promise<RpcResult<CuentaDeEstadia>> 
   llamar('hotel_cuenta', { p_stay_id: stayId }, (d) => d as CuentaDeEstadia);
 
 /** Lo que falta en cada estadía en casa, y en las que ya salieron y les anularon una venta. No
- *  corre el reloj: el tiempo extra que va corriendo lo calcula la pantalla (`tiempoExtra`). */
+ *  corre el reloj: el tiempo extra entra cuando algo lo apunta en la cuenta (`leerCuenta`, el cobro). */
 export const leerSaldos = (branchId: string): Promise<RpcResult<SaldoDeEstadia[]>> =>
   llamar('hotel_saldos', { p_branch_id: branchId }, (d) => (d ?? []).map(rowToSaldoDeEstadia));
 

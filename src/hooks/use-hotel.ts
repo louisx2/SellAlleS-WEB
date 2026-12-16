@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 import { useModules } from '@/context/modules-provider';
 import { exigir, useLectura } from '@/hooks/use-lectura';
 import { usePermission } from '@/hooks/use-permission';
-import { leerCuenta, leerSaldos, textoDeError } from '@/lib/hotel-api';
+import { conLimite, leerCuenta, leerSaldos, textoDeError } from '@/lib/hotel-api';
 import { supabase } from '@/lib/supabase/client';
 import {
   HOTEL_CON_QUIEN, TARIFA_CON_ITBIS, defaultHotelSettings, rowToHotelRate, rowToHotelRoom, rowToHotelRoomType,
@@ -30,10 +30,13 @@ type DatosDelHotel = {
   saldos: Map<string, SaldoDeEstadia>;
   /** Las que ya salieron y les falta algo por cobrar. */
   porCobrar: SaldoDeEstadia[];
+  /** Cuándo se pidió esta lectura (`performance.now()`): trae todo lo que se guardó antes. */
+  pedidaEn: number;
 };
 
 const SIN_DATOS: DatosDelHotel = {
   settings: defaultHotelSettings(''), types: [], rooms: [], rates: [], stays: new Map(), saldos: new Map(), porCobrar: [],
+  pedidaEn: 0,
 };
 
 /** La sucursal entera: ajustes, habitaciones y, con permiso de recepción, quién está y cuánto
@@ -46,16 +49,17 @@ export function useHotel(branchId: string) {
   const clave = branchId && isModuleEnabled('hotel') ? `${branchId}:${recepcion}:${verTarifas}` : '';
 
   const { datos, error, loading, reload } = useLectura<DatosDelHotel>(clave, async () => {
+    const pedidaEn = performance.now();
     const lista = (tabla: string, columnas: string) =>
       supabase.from(tabla).select(columnas).eq('branch_id', branchId).order('position').order('id');
-    const [ajustes, tipos, habitaciones, tarifas, estadias, saldos] = await Promise.all([
+    const [ajustes, tipos, habitaciones, tarifas, estadias, saldos] = await conLimite(() => Promise.all([
       supabase.from('hotel_settings').select('*').eq('branch_id', branchId).maybeSingle(),
       lista('hotel_room_types', '*'),
       lista('hotel_rooms', HOTEL_CON_QUIEN),
       verTarifas ? lista('hotel_rates', TARIFA_CON_ITBIS) : null,
       recepcion ? supabase.from('hotel_stays').select('*').eq('branch_id', branchId).eq('status', 'in_house') : null,
       recepcion ? leerSaldos(branchId) : null,
-    ]);
+    ]));
     if (saldos && !saldos.ok) throw new Error(saldos.error);
 
     const fila = exigir(ajustes);
@@ -69,6 +73,7 @@ export function useHotel(branchId: string) {
       stays: new Map(enCasa.map((e) => [e.roomId, e])),
       saldos: new Map(cuentas.map((s) => [s.stayId, s])),
       porCobrar: cuentas.filter((s) => s.status === 'checked_out'),
+      pedidaEn,
     };
   });
 

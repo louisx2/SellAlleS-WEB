@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import {
   salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos, lineasDelCobro, hora12, aLas, cuando,
   nombreDePiso, pisosDelMapa, seccionesDelMapa, accionDeHabitacion, noSePuedeEntrar,
-  tarifasParaEntrar, huespedObligatorio, cobraAlEntrar, faltaDelHuesped,
+  tarifasParaEntrar, huespedObligatorio, cobraAlEntrar, faltaDelHuesped, nochesDe, sinRespuesta,
 } from '../../src/lib/hotel.ts';
 import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
@@ -72,8 +72,8 @@ test('tiempo extra por noche: recargo bajo, sin recargo y con centavos', () => {
   assert.deepEqual(x('2026-12-17T04:00', 16.4, 246), [1, 0, 246]);
 });
 
-// Habitación 101: 4 horas, entra 14:00, sale 18:00, hora extra 200, aviso 15, gracia 15
-const ajustes = { graceMinutes: 15, warnMinutes: 15, nightCutoff: '06:00' };
+// Habitación 101: 4 horas, entra 14:00, sale 18:00, hora extra 200, aviso 15
+const ajustes = { warnMinutes: 15, nightCutoff: '06:00' };
 const cuarto = { id: 'r1', typeId: 't1', name: '101', position: 1, isActive: true, status: 'occupied' };
 const estadia = (o) => ({
   id: 's1', number: 1, roomId: 'r1', rateId: 'a1', rateName: '4 horas', kind: 'hours', unitPrice: 800,
@@ -83,14 +83,12 @@ const estadia = (o) => ({
 });
 const estado = (stay, ahora, room = cuarto, segundos = ':00') => estadoDeHabitacion({ room, stay, ahora: rd(ahora, segundos), ajustes });
 const de = (ahora, segundos) => estado(estadia({}), ahora, cuarto, segundos);
-const apagado = (ahora) => estado(estadia({ chargesOvertime: false }), ahora);
 // Por noche: entra el 15 a las 20:00, 3 noches, sale el 18 a las 13:00, 300 la hora extra
 const nocheStay = (o) => estadia({
   rateName: 'Noche', kind: 'night', unitPrice: 1800, extraHourPrice: 300,
   checkedInAt: rd('2026-12-15T20:00'), expectedOutAt: rd('2026-12-18T13:00'), ...o,
 });
 const noche = (ahora) => estado(nocheStay({}), ahora);
-const nocheApagada = (ahora) => estado(nocheStay({ chargesOvertime: false }), ahora);
 const sinEstadia = estado(null, '2026-12-15T17:00');
 
 test('estado de la habitación', () => {
@@ -103,12 +101,13 @@ test('estado de la habitación', () => {
   assert.deepEqual([de('2026-12-15T18:00', ':59').clave, de('2026-12-15T18:00', ':59').detalle], ['por-vencer', 'quedan 0:00']);
   assert.deepEqual([de('2026-12-15T18:01').clave, de('2026-12-15T18:01').detalle], ['pasada', 'Se pasó 0:01']);
   assert.deepEqual([de('2026-12-15T18:10').clave, de('2026-12-15T18:10').detalle], ['pasada', 'Se pasó 0:10']);
-  assert.equal(de('2026-12-15T18:22').detalle, 'Se pasó 0:22 · +200');
-  assert.equal(apagado('2026-12-15T18:22').detalle, 'Se pasó 0:22'); // la misma, chargesOvertime false
+  // Sin monto, aunque cobre el tiempo extra: aquí no se sabe cuánto se pagó ya, ni el ITBIS.
+  assert.equal(de('2026-12-15T18:22').detalle, 'Se pasó 0:22');
+  assert.equal(de('2026-12-15T20:05').detalle, 'Se pasó 2:05');
   // noche: entra el 15 a las 20:00 por 3 noches
   assert.equal(noche('2026-12-17T01:00').detalle, 'noche 2 de 3');
   assert.equal(noche('2026-12-18T10:00').detalle, 'noche 3 de 3');
-  assert.equal(nocheApagada('2026-12-21T14:00').detalle, 'Se pasó 3 días');
+  assert.equal(noche('2026-12-21T14:00').detalle, 'Se pasó 3 días');
   // sin estadía visible (rol Limpieza): ocupada, sin nombre
   assert.deepEqual([sinEstadia.clave, sinEstadia.titulo], ['ocupada', 'Ocupada']);
 });
@@ -117,8 +116,8 @@ test('estado: títulos y días', () => {
   assert.equal(de('2026-12-15T17:00').titulo, '4 horas');
   const conNombre = estado(estadia({ guest: { name: 'Ana Pérez', companions: [] } }), '2026-12-15T17:00');
   assert.equal(conNombre.titulo, 'Ana Pérez');
-  assert.equal(nocheApagada('2026-12-19T14:00').detalle, 'Se pasó 1 día');
-  assert.equal(noche('2026-12-19T14:00').detalle, 'Se pasó 1 día · +2100'); // 25 h: una noche (1800) y 1 h extra (300)
+  assert.equal(noche('2026-12-19T12:59').detalle, 'Se pasó 23:59');
+  assert.equal(noche('2026-12-19T14:00').detalle, 'Se pasó 1 día');
 });
 
 test('estado: libre, limpiar y fuera de servicio', () => {
@@ -185,10 +184,10 @@ test('el mapa: los filtros reparten igual que los conteos y que la tarjeta', () 
   }
 });
 
-test('el piso no se repite: «2» es «Piso 2» y «Piso 2» se queda igual', () => {
+test('el piso: «Piso» va solo delante de un número', () => {
   assert.equal(nombreDePiso('2'), 'Piso 2');
-  assert.equal(nombreDePiso('piso 2'), 'piso 2');
-  assert.equal(nombreDePiso('Pisos altos'), 'Piso Pisos altos');
+  assert.equal(nombreDePiso('2do'), 'Piso 2do');
+  for (const igual of ['Piso 2', 'piso 2', 'Pisos altos', 'Planta baja', 'Jardín']) assert.equal(nombreDePiso(igual), igual);
 });
 
 test('qué pasa al tocar una habitación, según el permiso', () => {
@@ -245,6 +244,24 @@ test('lo que le falta al huésped', () => {
   assert.equal(faltaDelHuesped(con({ name: '', doc: '402' }), false).campo, 'companions');
   assert.equal(faltaDelHuesped(con({ name: '', doc: '' }), false), null);
   assert.equal(faltaDelHuesped(con({ name: 'Luis' }), true), null);
+});
+
+test('las noches escritas: un entero de 1 a 365, y «1.5» no es 15', () => {
+  assert.deepEqual(['1', '15', ' 3 ', '365'].map(nochesDe), [1, 15, 3, 365]);
+  for (const mal of ['', ' ', '0', '366', '400', '1.5', '1,5', '-2', '1e2', 'dos']) assert.equal(nochesDe(mal), null, mal);
+});
+
+// Una entrada sin respuesta pudo quedar hecha; una que la base rechazó, no.
+test('un fallo sin respuesta de la base se distingue de un rechazo', () => {
+  assert.equal(sinRespuesta({ code: '' }, 0), true); // se cayó la red, o la cortó el límite
+  assert.equal(sinRespuesta({ code: '20' }, 0), true); // el código es del navegador, no de la base
+  assert.equal(sinRespuesta({}, 502), true); // contestó un intermediario
+  assert.equal(sinRespuesta({}, 504), true);
+  assert.equal(sinRespuesta({}, 200), true); // llegó otra cosa: la página de entrada de un wifi
+  assert.equal(sinRespuesta({ code: 'P0001' }, 400), false); // «La habitación 101 está ocupada.»
+  assert.equal(sinRespuesta({ code: '57014' }, 500), false); // la base la canceló: no quedó nada
+  assert.equal(sinRespuesta({ code: 'PGRST003' }, 504), false);
+  assert.equal(sinRespuesta({}, 401), false); // no llegó a la base
 });
 
 test('la cédula del huésped se agrupa como cédula desde el primer dígito', () => {

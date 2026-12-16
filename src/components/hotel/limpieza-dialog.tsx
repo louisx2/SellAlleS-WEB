@@ -64,10 +64,11 @@ export function LimpiezaDialog({ open, room, puede, onClose, onCambio }: {
           )}
           {grupo !== 'fuera' && room.cleanedAt && (
             <p className="text-muted-foreground">
-              La última vez quedó lista {cuando(room.cleanedAt, new Date())}{room.cleanedBy && ` (${room.cleanedBy})`}.
+              {/* Sin punto: la hora ya termina en «p. m.». */}
+              La última vez quedó lista {cuando(room.cleanedAt, new Date())}{room.cleanedBy && ` (${room.cleanedBy})`}
             </p>
           )}
-          {error && <p role="alert" className={CLASE_ERROR}>{error}</p>}
+          {error && sePuede && <p role="alert" className={CLASE_ERROR}>{error}</p>}
         </div>
         <DialogFooter className="gap-2 sm:space-x-0">
           <Button variant="outline" onClick={onClose} disabled={guardando}>Cerrar</Button>

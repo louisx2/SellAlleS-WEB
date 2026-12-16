@@ -9,18 +9,12 @@ import { Plus, X } from 'lucide-react';
 import { formatCedula } from '@/lib/format';
 import type { FaltaDelHuesped } from '@/lib/hotel';
 import type { HotelGuest } from '@/lib/types';
-import { CLASE_ERROR, CLASE_SELECT } from './campos';
+import { CLASE_ERROR, CLASE_SELECT, enfocar } from './campos';
 
 const DOCUMENTOS: [NonNullable<HotelGuest['docType']>, string][] = [['cedula', 'Cédula'], ['passport', 'Pasaporte'], ['other', 'Otro']];
 
-/** Pone el cursor en lo que falta, cuando ya se pintó, y lo centra: el aviso va debajo. */
-export const enfocarHuesped = (campo: FaltaDelHuesped['campo']) => {
-  setTimeout(() => {
-    const campoQueFalta = document.getElementById(`hg-${campo}`);
-    campoQueFalta?.focus({ preventScroll: true });
-    campoQueFalta?.scrollIntoView({ block: 'center' });
-  }, 0);
-};
+/** Pone el cursor en lo que falta. */
+export const enfocarHuesped = (campo: FaltaDelHuesped['campo']) => enfocar(`hg-${campo}`);
 
 /** Los datos del huésped y las notas de la estadía. Guarda lo que se escribe en quien lo usa;
  *  `autoComplete` va apagado: en la PC de recepción, el navegador no debe recordar huéspedes. */
