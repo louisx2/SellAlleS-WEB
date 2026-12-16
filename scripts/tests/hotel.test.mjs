@@ -1,9 +1,9 @@
 // Pruebas de las reglas puras del Hotel: salida prevista, tiempo extra, estado de
-// la habitación y conteos. Node quita los tipos del .ts (solo `import type`).
+// la habitación, conteos y líneas del cobro. Node quita los tipos del .ts (solo `import type`).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos } from '../../src/lib/hotel.ts';
+import { salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos, lineasDelCobro } from '../../src/lib/hotel.ts';
 
 const rd = (s, segundos = ':00') => new Date(s + segundos + '-04:00');
 
@@ -131,4 +131,41 @@ test('conteos: solo activas y fuera de servicio no es libre', () => {
     h('occupied'), h('dirty'), h('dirty', { isActive: false }),
   ];
   assert.deepEqual(conteos(rooms), { libres: 2, ocupadas: 1, porLimpiar: 1 });
+});
+
+test('líneas del cobro: la habitación con su precio fijo, el producto como en el POS', () => {
+  const articulo = (id, o) => ({ id, name: id, price: 0, cost: 0, itbis: true, stock: 0, unit: 'und', ...o });
+  const productos = new Map([
+    ['p-noche', articulo('p-noche', { name: 'Sencilla · Noche', price: 1800, tracksStock: false })],
+    ['p-agua', articulo('p-agua', { name: 'Agua', price: 50, itbis: false, stock: 3, tracksStock: true })],
+  ]);
+  const pendiente = (chargeId, kind, productId, name, quantity, unitPrice) =>
+    ({ chargeId, kind, productId, name, quantity, unitPrice, itbis: true });
+  const [noche, extra, resto, agua, aguaVieja] = lineasDelCobro([
+    pendiente('c1', 'lodging', 'p-noche', 'Habitación 101 · Noche (30 de dic. al 1 de ene.)', 2, 1800),
+    pendiente('c2', 'extra', 'p-noche', 'Habitación 101 · salida tarde', 3, 300),
+    pendiente('c3', 'lodging', 'p-noche', 'Habitación 101 · Noche (1 al 2 de ene.), resto', 1, 1000),
+    pendiente('c4', 'product', 'p-agua', 'Agua', 2, 50),
+    pendiente('c5', 'product', 'p-agua', 'Agua', 1, 45), // entró a la cuenta cuando valía 45
+  ], productos);
+
+  // El precio va explícito aunque sea el del artículo: así el descuento del cliente no lo toca.
+  assert.equal(noche.customPrice, 1800);
+  assert.equal(noche.precioFijo, true);
+  assert.equal(noche.quantity, 2);
+  assert.equal(noche.hotelChargeId, 'c1');
+  assert.equal(noche.product.id, 'p-noche');
+  assert.equal(noche.product.name, 'Habitación 101 · Noche (30 de dic. al 1 de ene.)');
+  // El precio de lista de la línea es el suyo: ni descuento falso ni precio tachado.
+  assert.deepEqual([extra.product.price, extra.customPrice, extra.precioFijo], [300, 300, true]);
+  assert.deepEqual([resto.product.price, resto.customPrice, resto.quantity], [1000, 1000, 1]);
+
+  assert.equal('customPrice' in agua, false);
+  assert.equal('precioFijo' in agua, false);
+  assert.deepEqual([agua.product, agua.quantity, agua.hotelChargeId], [productos.get('p-agua'), 2, 'c4']);
+  assert.deepEqual([aguaVieja.customPrice, aguaVieja.product.price], [45, 50]);
+  assert.equal('precioFijo' in aguaVieja, false);
+
+  const ids = [noche, extra, resto, agua, aguaVieja].map((i) => i.cartItemId);
+  assert.equal(new Set(ids).size, 5);
 });

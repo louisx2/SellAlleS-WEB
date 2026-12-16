@@ -199,13 +199,14 @@ const cartStore = create<CartStore>()(
             const toAdd = normalizeQty(Math.min(quantity, room), presentation ? COUNTABLE_UNIT : product.unit);
             // Find an item with the same product ID, the same presentation (or both
             // loose) and no custom price
-            // Las líneas de un caso del taller (o de un pedido del restaurante) no se
-            // fusionan: su cantidad es la del caso (o la del plato).
+            // Las líneas de un caso del taller (o de un pedido del restaurante, o de una
+            // estadía) no se fusionan: su cantidad es la del caso (o la del plato, o la cuenta).
             const existingItem = cart.items.find(item =>
               item.product.id === product.id
               && item.customPrice === undefined
               && !item.serviceItemId
               && !item.restaurantItemId
+              && !item.hotelChargeId
               && sameLinePresentation(item.presentation, presentation));
             if (existingItem) {
               // If found, just increase its quantity
@@ -279,6 +280,11 @@ const cartStore = create<CartStore>()(
           setTimeout(() => set({ toast: null }), 3000);
           return { toast: 'Este plato viene de un pedido: anúlalo en Pedidos o vacía el carrito.' };
         }
+        // Y con la cuenta de una estadía: la base exige las líneas que se abrieron.
+        if (active?.items.find(i => i.cartItemId === cartItemId)?.hotelChargeId) {
+          setTimeout(() => set({ toast: null }), 3000);
+          return { toast: 'Viene de una estadía: quítala en Hotel o vacía el carrito.' };
+        }
         return {
           carts: state.carts.map(cart =>
             cart.id === state.activeCartId
@@ -307,6 +313,11 @@ const cartStore = create<CartStore>()(
             }
             if (itemToUpdate.restaurantItemId) {
               set({ toast: 'La cantidad viene del pedido: cámbiala en Pedidos.' });
+              setTimeout(() => set({ toast: null }), 3000);
+              return cart;
+            }
+            if (itemToUpdate.hotelChargeId) {
+              set({ toast: 'La cantidad viene de la estadía: cámbiala en Hotel.' });
               setTimeout(() => set({ toast: null }), 3000);
               return cart;
             }
@@ -350,7 +361,7 @@ const cartStore = create<CartStore>()(
         const newCarts = state.carts.map(cart => {
             if (cart.id === state.activeCartId) {
                 const itemToChange = cart.items.find(item => item.cartItemId === cartItemId);
-                if (!itemToChange) return cart;
+                if (!itemToChange || itemToChange.precioFijo) return cart;
 
                 // Partir la línea (1 al precio nuevo + el resto al viejo) solo
                 // tiene sentido con unidades contables y cantidad entera > 1.
@@ -358,9 +369,11 @@ const cartStore = create<CartStore>()(
                 // no, quedaría una línea de 1 y otra de 0.7000000000000002, y
                 // con 0.5 lb se partía en 1 y -0.5.
                 // Una línea del taller no se parte: el caso la cobra entera, una vez.
-                // Un plato del restaurante tampoco: la base lo exige en una sola línea.
+                // Un plato del restaurante tampoco (la base lo exige en una sola línea), ni
+                // un producto de la cuenta de una habitación.
                 const canSplit = !itemToChange.serviceItemId
                   && !itemToChange.restaurantItemId
+                  && !itemToChange.hotelChargeId
                   && !unitAllowsDecimals(itemToChange.product.unit)
                   && Number.isInteger(itemToChange.quantity)
                   && itemToChange.quantity > 1;
@@ -403,7 +416,7 @@ const cartStore = create<CartStore>()(
       clearCart: () => set(state => ({
         carts: state.carts.map(cart =>
           cart.id === state.activeCartId
-            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined, entrega: undefined, restaurantOrderId: undefined, propinaLegal: undefined }
+            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined, entrega: undefined, restaurantOrderId: undefined, propinaLegal: undefined, hotelStayId: undefined }
             : cart
         ),
       })),
@@ -598,6 +611,35 @@ export function openRestaurantCart(
   return false;
 }
 
+// Carga la cuenta de una estadía del hotel como carrito activo para cobrarla (como
+// openServiceCart). Si ya hay un carrito con esa estadía, lo reemplaza: la base solo acepta
+// las líneas de la última vez que se abrió el cobro.
+// Devuelve false si ya hay MAX_CARTS carritos con artículos.
+export function openHotelCart(items: CartItem[], stayId: string, customer?: Customer): boolean {
+  const state = cartStore.getState();
+  const newCart: Cart = {
+    id: `cart-${Date.now()}-${Math.random()}`,
+    items,
+    selectedCustomer: customer ?? getGenericCustomer(),
+    hotelStayId: stayId,
+  };
+  const existing = state.carts.find(c => c.hotelStayId === stayId);
+  const active = state.carts.find(c => c.id === state.activeCartId);
+  const target = existing ?? (active && active.items.length === 0 ? active : undefined);
+  if (target) {
+    cartStore.setState({
+      carts: state.carts.map(c => (c.id === target.id ? newCart : c)),
+      activeCartId: newCart.id,
+    });
+    return true;
+  }
+  if (state.carts.length < MAX_CARTS) {
+    cartStore.setState({ carts: [...state.carts, newCart], activeCartId: newCart.id });
+    return true;
+  }
+  return false;
+}
+
 // This context will provide the store to the components.
 const CartContext = createContext<typeof cartStore | undefined>(undefined);
 
@@ -752,6 +794,7 @@ export const useCart = () => {
       quoteId: activeCart.quoteId, // si vino de una cotización, se marcará convertida
       serviceId: activeCart.serviceId, // si es un caso del taller, la base lo marca cobrado
       restaurantOrderId: activeCart.restaurantOrderId, // si es un pedido del restaurante, la base lo marca cobrado
+      hotelStayId: activeCart.hotelStayId, // si es una estadía del hotel, la base comprueba sus líneas
       couponId: activeCart.coupon?.id, // se canjea en el servidor tras crear la venta
       coupon: activeCart.coupon, // solo para mostrarlo en el recibo
     };

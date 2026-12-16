@@ -79,10 +79,10 @@ export function useCambiarCantidad(): (cartItemId: string, quantity: number) => 
   return useCallback((cartItemId, quantity) => {
     const items = activeCart?.items ?? [];
     const linea = items.find((i) => i.cartItemId === cartItemId);
-    // Lo que el store resuelve solo: una línea de un caso, de un pedido o una moto (no
-    // cambian aquí), y una cantidad de 0 o inválida (quita la línea).
+    // Lo que el store resuelve solo: una línea de un caso, de un pedido, de una estadía o una
+    // moto (no cambian aquí), y una cantidad de 0 o inválida (quita la línea).
     const nueva = linea ? normalizeQty(quantity, linea.presentation ? 'und' : linea.product.unit) : NaN;
-    if (!linea || linea.serviceItemId || linea.restaurantItemId || linea.vehicleId || !(nueva > 0)) {
+    if (!linea || linea.serviceItemId || linea.restaurantItemId || linea.hotelChargeId || linea.vehicleId || !(nueva > 0)) {
       updateQuantity(cartItemId, quantity);
       return;
     }

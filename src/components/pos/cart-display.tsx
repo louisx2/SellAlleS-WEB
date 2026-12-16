@@ -325,6 +325,7 @@ export function CartDisplay() {
                                       {item.serviceItemId && <Badge variant="secondary">{cart.serviceId ? `Orden ${caseNumber(cart.serviceId)}` : 'Orden'}</Badge>}
                                       {item.vehicleId && <Badge variant="secondary">Vehículo</Badge>}
                                       {item.restaurantItemId && <Badge variant="secondary">Pedido</Badge>}
+                                      {item.hotelChargeId && <Badge variant="secondary">Hotel</Badge>}
                                     </div>
                                     {item.product.isVehicle && !item.vehicleId && (
                                       <p className="text-xs text-destructive">Falta elegir el chasis: quítalo y vuelve a agregarlo.</p>
@@ -338,6 +339,10 @@ export function CartDisplay() {
                                     ) : item.restaurantItemId ? (
                                       <p className="text-xs text-muted-foreground">
                                         Cantidad: {formatQuantity(item.quantity, item.product.unit)} · viene del pedido
+                                      </p>
+                                    ) : item.hotelChargeId ? (
+                                      <p className="text-xs text-muted-foreground">
+                                        Cantidad: {formatQuantity(item.quantity, item.product.unit)} · viene de la estadía
                                       </p>
                                     ) : (
                                     <div className="flex items-center gap-1.5">
@@ -378,7 +383,7 @@ export function CartDisplay() {
                                     </div>
                                   </div>
                                   <div className="flex flex-col items-end">
-                                    <PriceEditor cartItem={item} />
+                                    {!item.precioFijo && <PriceEditor cartItem={item} />}
                                   </div>
                                 </div>
                               );

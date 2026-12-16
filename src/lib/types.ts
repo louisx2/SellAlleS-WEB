@@ -354,6 +354,11 @@ export type CartItem = {
   // Plato de un pedido del restaurante (restaurant_order_items.id). Su cantidad
   // viene del pedido y no cambia en el POS; la base exige todos los platos, una vez.
   restaurantItemId?: string;
+  // Cargo de una estadía del hotel (hotel_charges.id). Su cantidad viene de la cuenta y no
+  // cambia en el POS; la base exige las mismas líneas que se abrieron para cobrar.
+  hotelChargeId?: string;
+  // El precio de la línea no se toca en el POS (la habitación y el tiempo extra).
+  precioFijo?: boolean;
   // Cuánto de esta línea ya se devolvió (devolución parcial). Lo que queda es
   // quantity − returnedQuantity. Ausente = nada devuelto.
   returnedQuantity?: number;
@@ -380,6 +385,8 @@ export type Cart = {
   restaurantOrderId?: string;
   // Propina legal del 10 % del pedido que se cobra; `incluida` = va dentro del precio.
   propinaLegal?: { incluida: boolean };
+  // Estadía del hotel que se está cobrando (la base comprueba sus líneas).
+  hotelStayId?: string;
 };
 
 // Plan de financiamiento tal como queda grabado en la venta. Lo arma el
@@ -574,6 +581,7 @@ export type Sale = {
   quoteId?: string; // cotización de origen (se marca convertida al cobrar)
   serviceId?: string; // caso del taller que se cobra (la base lo marca cobrado)
   restaurantOrderId?: string; // pedido del restaurante que se cobra (la base lo marca cobrado)
+  hotelStayId?: string; // estadía del hotel que se cobra (la base comprueba sus líneas)
   couponId?: string; // cupón de fidelidad canjeado en esta venta
   coupon?: Coupon; // objeto completo, solo para mostrarlo en el recibo (no se persiste aparte de couponId)
   // Venta anulada con nota de crédito (RPC annul_sale). La venta no se borra:
@@ -1729,4 +1737,28 @@ export interface HotelStay {
   guest: HotelGuest;
   customerId: string | null;
   notes?: string;
+}
+
+/** Lo que falta por cobrar de una estadía, en líneas de factura. El precio es el de la
+ *  tarifa, antes de impuestos. */
+export interface LineaPendiente {
+  chargeId: string;
+  kind: 'lodging' | 'extra' | 'product';
+  productId: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  itbis: boolean;
+}
+
+/** Saldo de una estadía para el mapa: las que están en casa, y las que ya salieron y les
+ *  anularon una venta. */
+export interface SaldoDeEstadia {
+  stayId: string;
+  roomName: string;
+  number: number;
+  guestName?: string;
+  status: HotelStayStatus;
+  pending: number;
+  overpaid: number;
 }

@@ -589,6 +589,7 @@ export const rowToSale = (r: any): Sale => ({
   ncf: r.ncf ?? undefined, ncfType: r.ncf_type, ncfRequested: !!r.ncf_requested,
   quoteId: r.quote_id ?? undefined,
   restaurantOrderId: r.restaurant_order_id ?? undefined,
+  hotelStayId: r.hotel_stay_id ?? undefined,
   couponId: r.coupon_id ?? undefined,
   cancelledAt: r.cancelled_at ? new Date(r.cancelled_at) : undefined,
   recoveredAt: r.recovered_at ? new Date(r.recovered_at) : undefined,
@@ -688,6 +689,8 @@ export const saleToRow = (s: Omit<Sale, 'id'>, branchUuid: string | null) => ({
   ...(isUuid(s.serviceId) ? { service_id: s.serviceId } : {}),
   // Venta de un pedido del restaurante: la base comprueba sus platos y lo marca cobrado.
   ...(isUuid(s.restaurantOrderId) ? { restaurant_order_id: s.restaurantOrderId } : {}),
+  // Venta de una estadía del hotel: la base comprueba que sus líneas sean las de la cuenta.
+  ...(isUuid(s.hotelStayId) ? { hotel_stay_id: s.hotelStayId } : {}),
   // Propina legal (10 %): solo la lleva un pedido del restaurante; la base la comprueba.
   ...(s.propinaLegal ? { propina_legal: s.propinaLegal } : {}),
 });

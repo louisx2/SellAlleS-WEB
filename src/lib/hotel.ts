@@ -1,7 +1,7 @@
-// Reglas puras del Hotel: salida prevista, tiempo extra, estado de la habitación y
-// conteos. Sin React ni Supabase, y solo `import type` (Node la carga en las pruebas).
+// Reglas puras del Hotel: salida prevista, tiempo extra, estado de la habitación,
+// conteos y líneas del cobro. Sin React ni Supabase, y solo `import type` (Node la carga en las pruebas).
 // La base aplica las mismas reglas: no las cambies sueltas.
-import type { HotelRateKind, HotelRoom, HotelSettings, HotelStay } from './types';
+import type { CartItem, HotelRateKind, HotelRoom, HotelSettings, HotelStay, LineaPendiente, Product } from './types';
 
 const MIN = 60_000;
 const HORA = 60 * MIN;
@@ -126,4 +126,19 @@ export function conteos(rooms: HotelRoom[]): { libres: number; ocupadas: number;
     else r.porLimpiar += 1;
   }
   return r;
+}
+
+/** Las líneas del carrito para cobrar la cuenta; `productos` trae los artículos por id.
+ *  La habitación y el tiempo extra van con su nombre y su precio, fijos: el `customPrice` va
+ *  aunque sea igual, para que el descuento del cliente no los toque. Un producto va como en el
+ *  POS, con `customPrice` solo si en la cuenta entró a otro precio. */
+export function lineasDelCobro(pendientes: LineaPendiente[], productos: Map<string, Product>): CartItem[] {
+  return pendientes.map(({ chargeId, kind, productId, name, quantity, unitPrice }) => {
+    const articulo = productos.get(productId)!;
+    const linea = { cartItemId: `item-${chargeId}`, quantity, hotelChargeId: chargeId };
+    if (kind !== 'product') {
+      return { ...linea, product: { ...articulo, name, price: unitPrice }, customPrice: unitPrice, precioFijo: true };
+    }
+    return { ...linea, product: articulo, ...(unitPrice !== articulo.price ? { customPrice: unitPrice } : {}) };
+  });
 }
