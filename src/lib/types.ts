@@ -1765,8 +1765,9 @@ export interface SaldoDeEstadia {
   number: number;
   guestName?: string;
   status: HotelStayStatus;
-  pending: number;
+  pending: number; // sin el tiempo extra que todavía no se ha contado
   overpaid: number;
+  extraRunning: boolean; // hay tiempo extra que todavía no se ha contado; abrir la cuenta lo cuenta
 }
 
 /** Un cargo de la cuenta. `name` sale como en la factura; `value` es lo que vale (0 si se

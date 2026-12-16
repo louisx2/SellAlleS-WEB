@@ -38,9 +38,9 @@ function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
   const room = dialogo && rooms.find((h) => h.id === dialogo.roomId);
   const cerrar = () => setDialogo((d) => d && { ...d, abierto: false });
 
-  // Las tarifas y los ajustes cambian sin avisar, y un aviso en vivo se puede perder: con la
-  // pantalla a la vista se vuelve a leer cada tanto, y al volver el internet. Al volver a la
-  // pantalla ya lo hace `useRealtimeReload`.
+  // El tiempo extra empieza a correr, y las tarifas y los ajustes cambian, sin avisar; y un aviso
+  // en vivo se puede perder: con la pantalla a la vista se vuelve a leer cada tanto, y al volver
+  // el internet. Al volver a la pantalla ya lo hace `useRealtimeReload`.
   useEffect(() => {
     const leer = () => { if (document.visibilityState === 'visible') void reload(); };
     const t = setInterval(leer, CADA_5_MINUTOS);

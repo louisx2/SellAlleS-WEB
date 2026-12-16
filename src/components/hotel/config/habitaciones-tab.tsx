@@ -16,7 +16,7 @@ import { nombreDePiso } from '@/lib/hotel';
 import { agregarHabitaciones, guardarHabitacion, type DatosDeHabitacion } from '@/lib/hotel-api';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelRoom, HotelRoomType } from '@/lib/types';
-import { CLASE_SELECT, siguienteOrden } from '../campos';
+import { CLASE_SELECT, siguienteOrden, textoDeFallo } from '../campos';
 import { Pendiente } from './pendiente';
 
 type Hotel = ReturnType<typeof useHotel>;
@@ -96,7 +96,11 @@ function HabitacionDialog({ open, habitacion, tipos, habitaciones, branchId, onC
     setSaving(true);
     const r = habitacion ? await guardarHabitacion(habitacion.id, cambios) : await agregarHabitaciones(branchId, [nuevos]);
     // Una ocupada no se apaga ni sale de servicio: el mensaje de la base se queda aquí.
-    if (!r.ok) { setSaving(false); setError(r.error); return; }
+    if (!r.ok) {
+      setSaving(false); setError(textoDeFallo(r));
+      if (r.sinRespuesta) void onSaved(); // la lista dirá si quedó
+      return;
+    }
     toast({ title: habitacion ? 'Habitación guardada' : 'Habitación agregada' });
     // Se cierra primero y `saving` sigue en true: un segundo toque no crea otra habitación.
     onClose();
@@ -211,7 +215,11 @@ function VariasDialog({ open, tipos, habitaciones, branchId, onClose, onSaved }:
     const r = await agregarHabitaciones(branchId, plan.crear.map((name, i) => ({
       typeId, name, floor: piso.trim() || null, position: base + i,
     })));
-    if (!r.ok) { setSaving(false); setError(r.error); return; }
+    if (!r.ok) {
+      setSaving(false); setError(textoDeFallo(r));
+      if (r.sinRespuesta) void onSaved(); // la lista dirá si quedó
+      return;
+    }
     toast({ title: `${plan.crear.length} habitaci${plan.crear.length === 1 ? 'ón agregada' : 'ones agregadas'}` });
     // Se cierra primero y `saving` sigue en true: un segundo toque no repite la tanda.
     onClose();

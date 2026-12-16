@@ -1973,6 +1973,12 @@ begin
   return jsonb_build_array(v->'pendingTotal', v->'overpaid');
 end $$;
 
+-- [por cobrar, ¿corre tiempo extra sin contar?], como sale en el mapa.
+create function pg_temp.en_mapa(p_stay uuid) returns jsonb language plpgsql as $$
+begin
+  return (select jsonb_build_array(pending, extra_running) from hotel_saldos(pg_temp.u('e1b1')) where stay_id = p_stay);
+end $$;
+
 -- Lo que falta por cobrar: [[nombre, cantidad, precio], …].
 create function pg_temp.faltan(p_stay uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -2344,8 +2350,9 @@ begin
 end $$;
 
 -- C8. Quien paga tiene los minutos de gracia para irse. Paga a los 59 minutos de pasado y sale
---     dos después: no debe otra hora; a los 80, sí. Abrir el cobro varias veces no para el
---     reloj, y con el aguante vencido el carrito viejo no entra. Con gracia 0 son 5 minutos.
+--     dos después: no debe otra hora; a los 80, sí, y el mapa lo dice antes de contarla. Abrir
+--     el cobro varias veces no para el reloj, y con el aguante vencido el carrito viejo no
+--     entra. Con gracia 0 son 5 minutos.
 do $$
 declare
   v       uuid;
@@ -2357,10 +2364,13 @@ begin
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
     v := pg_temp.entrar('e142', 'e162');
+    perform pg_temp.vencer(v, '15 minutes');
+    perform pg_temp.igual(pg_temp.en_mapa(v), '[800, false]'::jsonb, 'en el mapa, la gracia no corre');
     perform pg_temp.vencer(v, '59 minutes');
     perform pg_temp.igual(pg_temp.debe(v), '[1000, 0]'::jsonb, 'a los 59 minutos, una hora');
     perform pg_temp.cobrar(v);
     perform pg_temp.pasar(v, '2 minutes');
+    perform pg_temp.igual(pg_temp.en_mapa(v), '[0, false]'::jsonb, 'en el mapa, quien pagó tiene sus minutos');
     perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'a los 61, sin otra hora');
     perform hotel_dar_salida(v);
     perform pg_temp.igual((select count(*)::int from hotel_log where stay_id = v), 0, 'no es una salida tarde sin cobrar');
@@ -2378,7 +2388,10 @@ begin
     perform pg_temp.igual((select jsonb_build_array(hold_at = now() - interval '5 minutes', hold_until = now() + interval '15 minutes')
                              from hotel_stays where id = v_otra), '[true, true]'::jsonb, 'pagar da los minutos de nuevo');
     perform pg_temp.pasar(v_otra, '16 minutes');
+    perform pg_temp.igual(pg_temp.en_mapa(v_otra), '[0, true]'::jsonb, 'en el mapa, a los 80 corre otra hora');
+    perform pg_temp.igual(pg_temp.cargos(v_otra, 'extra'), '1 de 1', 'y mirarlo no la apunta');
     perform pg_temp.igual(pg_temp.debe(v_otra), '[200, 0]'::jsonb, 'a los 80, otra hora');
+    perform pg_temp.igual(pg_temp.en_mapa(v_otra), '[200, false]'::jsonb, 'en el mapa, ya contada');
     perform pg_temp.debe_fallar(format('select hotel_dar_salida(%L)', v_otra), 'Falta por cobrar%');
     v_items := pg_temp.lineas(hotel_preparar_cobro(v_otra, null));
     perform pg_temp.pasar(v_otra, '60 minutes');
@@ -2422,13 +2435,13 @@ begin
     select to_jsonb(s) into v_antes from hotel_stays s where id = v;
     perform pg_temp.igual((select jsonb_agg(to_jsonb(x)) from hotel_saldos(pg_temp.u('e1b1')) x),
       jsonb_build_array(jsonb_build_object('stay_id', v_casa, 'room_name', '101', 'number', 1, 'guest_name', 'Ana Prueba',
-                                           'status', 'in_house', 'pending', 1800, 'overpaid', 0)), 'solo la que está en casa');
+                                           'status', 'in_house', 'pending', 1800, 'overpaid', 0, 'extra_running', false)), 'solo la que está en casa');
 
     perform pg_temp.anular(v_venta);
     perform pg_temp.como(pg_temp.u('e1f2'));
     perform pg_temp.igual((select jsonb_agg(to_jsonb(x)) from hotel_saldos(pg_temp.u('e1b1')) x where x.stay_id = v),
       jsonb_build_array(jsonb_build_object('stay_id', v, 'room_name', '105', 'number', 2, 'guest_name', 'Ana Prueba',
-                                           'status', 'checked_out', 'pending', 2550, 'overpaid', 0)), 'salió y falta por cobrar');
+                                           'status', 'checked_out', 'pending', 2550, 'overpaid', 0, 'extra_running', false)), 'salió y falta por cobrar');
     perform pg_temp.cobrar(v);
     perform pg_temp.igual((select count(*)::int from hotel_saldos(pg_temp.u('e1b1')) where stay_id = v), 0, 'cobrada, ya no sale');
     perform pg_temp.igual((select status from hotel_rooms where id = pg_temp.u('e145')), 'ready', 'la habitación sigue lista');
@@ -2501,6 +2514,7 @@ begin
     perform pg_temp.cobrar(v);
     perform pg_temp.pasar(v, '6 hours');
     perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'no debe nada');
+    perform pg_temp.igual(pg_temp.en_mapa(v), '[0, false]'::jsonb, 'ni corre nada en el mapa');
     perform pg_temp.igual(hotel_cuenta(v)->'overdueMinutes', '120'::jsonb, 'dice cuánto se pasó');
     perform hotel_dar_salida(v);
     perform pg_temp.igual((select jsonb_agg(jsonb_build_array(action, is_reduction, amount_before, amount_after, reason, details)) from hotel_log where stay_id = v),
@@ -2526,7 +2540,9 @@ begin
     v := pg_temp.entrar('e143', 'e162');
     perform pg_temp.cobrar(v);
     perform pg_temp.pasar(v, '5 hours');
+    perform pg_temp.igual(pg_temp.en_mapa(v), '[0, true]'::jsonb, 'en el mapa, la hora sin contar');
     perform hotel_perdonar_extra(v, 'Cortesía');
+    perform pg_temp.igual(pg_temp.en_mapa(v), '[0, false]'::jsonb, 'en el mapa, perdonada');
     perform hotel_dar_salida(v);
     perform pg_temp.igual((select jsonb_agg(action) from hotel_log where stay_id = v), '["waive_extra"]'::jsonb, 'perdonado: una sola nota');
     reset role;
@@ -2660,10 +2676,11 @@ begin
 end $$;
 
 -- C14. Con la empresa suspendida la cuenta se ve, sin correr el reloj (que escribe), y no se
---      cobra, ni se da salida, ni se cierra.
+--      cobra, ni se da salida, ni se cierra. El mapa dice que hay horas, o una noche, sin contar.
 do $$
 declare
   v       uuid;
+  v_noche uuid;
   v_antes companies.status%type;
 begin
   begin
@@ -2672,6 +2689,8 @@ begin
     perform pg_temp.como(pg_temp.u('e1f2'));
     v := pg_temp.entrar('e142', 'e162');
     perform pg_temp.vencer(v, '65 minutes');
+    v_noche := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.vencer(v_noche, '5 hours 30 minutes');
     reset role;
     perform set_config('request.jwt.claims', '', true);
     select status into v_antes from companies where id = pg_temp.u('e1a0');
@@ -2680,7 +2699,8 @@ begin
     perform pg_temp.como(pg_temp.u('e1f3'));
     perform pg_temp.igual(pg_temp.debe(v), '[800, 0]'::jsonb, 'se ve, sin el tiempo extra');
     perform pg_temp.igual(hotel_cuenta(v)->'overdueMinutes', '65'::jsonb, 'y cuánto se pasó');
-    perform pg_temp.igual((select pending from hotel_saldos(pg_temp.u('e1b1')) where stay_id = v), 800::numeric, 'en el mapa');
+    perform pg_temp.igual(pg_temp.en_mapa(v), '[800, true]'::jsonb, 'en el mapa, horas sin contar');
+    perform pg_temp.igual(pg_temp.en_mapa(v_noche), '[1800, true]'::jsonb, 'en el mapa, otra noche sin contar');
     perform pg_temp.debe_fallar(format('select hotel_preparar_cobro(%L, null)', v), '%está suspendida%');
     perform pg_temp.debe_fallar(format('select hotel_dar_salida(%L)', v), '%está suspendida%');
     perform pg_temp.debe_fallar(format('select hotel_cerrar_sin_pagar(%L, %L)', v, 'x'), '%está suspendida%');

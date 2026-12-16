@@ -7,6 +7,10 @@ export const CLASE_SELECT =
 /** Un error en texto. `text-destructive` casi no se lee sobre el fondo oscuro. */
 export const CLASE_ERROR = 'text-sm text-red-700 dark:text-red-400';
 
+/** Por qué no se guardó. Sin respuesta, repetirlo puede dejar dos tarifas o dos tipos iguales. */
+export const textoDeFallo = (r: { error: string; sinRespuesta?: boolean }) =>
+  r.sinRespuesta ? 'No llegó la respuesta. Pudo quedar guardado: revisa la lista antes de repetirlo.' : r.error;
+
 /** Pone el cursor en un campo, cuando ya se pintó, y lo centra: su aviso va debajo. */
 export const enfocar = (id: string) => {
   setTimeout(() => {

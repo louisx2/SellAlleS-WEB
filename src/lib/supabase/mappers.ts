@@ -1615,7 +1615,7 @@ export const hotelGuestToRow = (g: HotelGuest) => ({
 
 export const rowToSaldoDeEstadia = (r: any): SaldoDeEstadia => ({
   stayId: r.stay_id, roomName: r.room_name, number: Number(r.number), guestName: opcional(r.guest_name),
-  status: r.status, pending: Number(r.pending), overpaid: Number(r.overpaid),
+  status: r.status, pending: Number(r.pending), overpaid: Number(r.overpaid), extraRunning: !!r.extra_running,
 });
 
 /** Se lee con `HOTEL_CON_QUIEN`. */

@@ -422,6 +422,44 @@ begin
 end;
 $$;
 
+-- Lo que al reloj le falta por contar: las noches de más y, con la salida ya corrida por ellas,
+-- las horas (`hours`) que pasan de las ya contadas (`counted`). `until_at` es la hora hasta la
+-- que cuenta: ahora, o la del aguante si se está pagando. Solo lee: `_hotel_correr` lo suma, y
+-- el mapa (`hotel_saldos`) solo pregunta si hay algo.
+create or replace function public._hotel_por_contar(p_stay_id uuid)
+returns table (until_at timestamptz, nights int, counted numeric, hours numeric)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_stay  public.hotel_stays%rowtype;
+  v_extra record;
+begin
+  until_at := now();
+  nights := 0;
+  counted := 0;
+  hours := 0;
+  select * into v_stay from public.hotel_stays where id = p_stay_id;
+  if v_stay.status = 'in_house' then
+    if until_at <= v_stay.hold_until then
+      until_at := coalesce(v_stay.hold_at, until_at);
+    end if;
+    if v_stay.charges_overtime then
+      select * into v_extra
+        from public._hotel_extra(v_stay.kind, v_stay.expected_out_at, until_at,
+                                 (public._hotel_ajustes(v_stay.branch_id)).grace_minutes,
+                                 v_stay.extra_hour_price, v_stay.unit_price);
+      nights := v_extra.nights;
+      counted := public._hotel_horas_contadas(p_stay_id, v_stay.expected_out_at + make_interval(hours => 24 * nights));
+      hours := greatest(v_extra.hours - counted, 0);
+    end if;
+  end if;
+  return next;
+end;
+$$;
+
 -- El reloj. Bloquea la estadía y, si sigue en casa y cobra el tiempo extra, suma lo que ya
 -- corrió y no estaba contado. Se puede llamar las veces que sea: solo suma la diferencia.
 -- Devuelve la hora hasta la que contó: ahora, o la del aguante si se está pagando.
@@ -434,37 +472,20 @@ security definer
 set search_path = public
 as $$
 declare
-  v_stay     public.hotel_stays%rowtype;
-  v_at       timestamptz := now();
-  v_extra    record;
-  v_contadas numeric;
-  v_faltan   numeric;
-  v_ultimo   uuid;
+  v_falta  record;
+  v_stay   public.hotel_stays%rowtype;
+  v_ultimo uuid;
 begin
-  select * into v_stay from public.hotel_stays where id = p_stay_id for no key update;
-  if not found or v_stay.status <> 'in_house' then
-    return v_at;
-  end if;
-  if v_at <= v_stay.hold_until then
-    v_at := coalesce(v_stay.hold_at, v_at);
-  end if;
-  if not v_stay.charges_overtime then
-    return v_at;
+  -- Primero el candado: lo que falta se cuenta con lo que dejó guardado quien lo tenía.
+  perform 1 from public.hotel_stays where id = p_stay_id for no key update;
+  select * into v_falta from public._hotel_por_contar(p_stay_id);
+
+  if v_falta.nights > 0 then
+    perform public._hotel_sumar_noches(p_stay_id, v_falta.nights);
   end if;
 
-  select * into v_extra
-    from public._hotel_extra(v_stay.kind, v_stay.expected_out_at, v_at,
-                             (public._hotel_ajustes(v_stay.branch_id)).grace_minutes,
-                             v_stay.extra_hour_price, v_stay.unit_price);
-
-  if v_extra.nights > 0 then
-    perform public._hotel_sumar_noches(p_stay_id, v_extra.nights);
+  if v_falta.hours > 0 then
     select * into v_stay from public.hotel_stays where id = p_stay_id;
-  end if;
-
-  v_contadas := public._hotel_horas_contadas(p_stay_id, v_stay.expected_out_at);
-  v_faltan := v_extra.hours - v_contadas;
-  if v_faltan > 0 then
     select c.id into v_ultimo from public.hotel_charges c
      where c.stay_id = p_stay_id and c.kind = 'extra' and c.status = 'active'
        and c.for_out_at = v_stay.expected_out_at and not public._hotel_en_venta(c.id)
@@ -472,8 +493,8 @@ begin
      limit 1;
     if found then
       update public.hotel_charges
-         set quantity = quantity + v_faltan,
-             to_at = v_stay.expected_out_at + make_interval(hours => v_extra.hours)
+         set quantity = quantity + v_falta.hours,
+             to_at = v_stay.expected_out_at + make_interval(hours => (v_falta.counted + v_falta.hours)::int)
        where id = v_ultimo;
     else
       insert into public.hotel_charges
@@ -481,18 +502,18 @@ begin
          for_out_at, created_by)
       select v_stay.company_id, v_stay.branch_id, v_stay.id, 'extra', r.id, r.product_id,
              case v_stay.kind when 'night' then 'Salida tarde' else 'Hora extra' end,
-             v_faltan, v_stay.extra_hour_price,
-             v_stay.expected_out_at + make_interval(hours => v_contadas::int),
-             v_stay.expected_out_at + make_interval(hours => v_extra.hours),
+             v_falta.hours, v_stay.extra_hour_price,
+             v_stay.expected_out_at + make_interval(hours => v_falta.counted::int),
+             v_stay.expected_out_at + make_interval(hours => (v_falta.counted + v_falta.hours)::int),
              v_stay.expected_out_at, auth.uid()
         from public.hotel_rates r where r.id = v_stay.rate_id;
     end if;
   end if;
 
-  if v_extra.nights > 0 or v_faltan > 0 then
+  if v_falta.nights > 0 or v_falta.hours > 0 then
     update public.hotel_stays set charging = null where id = p_stay_id;
   end if;
-  return v_at;
+  return v_falta.until_at;
 end;
 $$;
 
@@ -788,6 +809,7 @@ revoke all on function public._hotel_cobrado(uuid) from public, anon, authentica
 revoke all on function public._hotel_en_venta(uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_horas_contadas(uuid, timestamptz) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_sumar_noches(uuid, int) from public, anon, authenticated, service_role;
+revoke all on function public._hotel_por_contar(uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_correr(uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_tomar(uuid, text, boolean) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_antes(uuid) from public, anon, authenticated, service_role;

@@ -27,30 +27,33 @@ export function conLimite<T>(hacer: (corte: AbortSignal) => PromiseLike<T>): Pro
   return Promise.race([(async () => hacer(control.signal))(), limite]).finally(() => clearTimeout(reloj));
 }
 
-/** Nunca lanza: quien llama ya apagó sus botones y espera un resultado. */
-async function llamar<T>(
-  fn: string,
-  args: Record<string, unknown>,
-  leer: (data: any) => T,
-): Promise<RpcResult<T>> {
+type Respuesta = { data: any; error: { code?: string; message: string } | null; status: number };
+type Peticion = PromiseLike<Respuesta> & { abortSignal?: (corte: AbortSignal) => PromiseLike<Respuesta> };
+
+/** Envía un cambio y lee lo que contestó la base. Nunca lanza: quien llama ya apagó sus botones y
+ *  espera un resultado. */
+async function enviar<T>(armar: () => Peticion, leer: (r: Respuesta) => RpcResult<T>): Promise<RpcResult<T>> {
   let enviada = false;
   try {
-    const { data, error, status } = await conLimite((corte) => {
-      const peticion = supabase.rpc(fn, args);
-      // Con la empresa en «solo facturación», el cliente la rechaza sin enviarla (client.ts).
-      if (!('abortSignal' in peticion)) return peticion;
+    const r = await conLimite((corte) => {
+      // Con la empresa en «solo facturación», el cliente no la envía (client.ts): por tabla lanza
+      // al armarla, y la RPC vuelve ya rechazada, sin `abortSignal`.
+      const peticion = armar();
+      if (!peticion.abortSignal) return peticion;
       enviada = true;
       return peticion.abortSignal(corte);
     });
-    if (!error) return { ok: true, data: leer(data) };
-    return sinRespuesta(error, status)
-      ? { ok: false, error: NO_LLEGO, sinRespuesta: true }
-      : { ok: false, error: textoDeError(error) };
+    if (r.error && sinRespuesta(r.error, r.status)) return { ok: false, error: NO_LLEGO, sinRespuesta: true };
+    return leer(r);
   } catch (e) {
     if (enviada) return { ok: false, error: NO_LLEGO, sinRespuesta: true };
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
+
+const llamar = <T>(fn: string, args: Record<string, unknown>, leer: (data: any) => T): Promise<RpcResult<T>> =>
+  enviar(() => supabase.rpc(fn, args), ({ data, error }) =>
+    error ? { ok: false, error: textoDeError(error) } : { ok: true, data: leer(data) });
 
 const nada = () => undefined;
 
@@ -79,23 +82,21 @@ const CHECKS: [string, string][] = [
 const textoDeCheck = (mensaje: string) =>
   CHECKS.find(([nombre]) => mensaje.includes(nombre))?.[1] ?? 'Hay un dato que no es válido. Revísalo e inténtalo de nuevo.';
 
-/** Termina un guardado por tabla. Un cambio que la RLS no deja pasar no da error: vuelve sin
- *  filas, y por eso se piden. */
-async function guardar(
-  peticion: PromiseLike<{ data: unknown[] | null; error: { code?: string; message: string } | null }>,
-): Promise<RpcResult<void>> {
-  const { data, error } = await peticion;
-  if (error?.code === '42501' || (!error && !data?.length)) {
-    return { ok: false, error: 'Tu rol no permite configurar el hotel.' };
-  }
-  // El nombre de la habitación es lo único que no se repite en una sucursal.
-  if (error?.code === '23505') return { ok: false, error: 'Ya hay una habitación con ese nombre.' };
-  if (error?.code === '23514') return { ok: false, error: textoDeCheck(error.message) };
-  return error ? { ok: false, error: textoDeError(error) } : { ok: true, data: undefined };
-}
+/** Un guardado por tabla. Un cambio que la RLS no deja pasar no da error: vuelve sin filas, y por
+ *  eso se piden. */
+const guardar = (armar: () => Peticion): Promise<RpcResult<void>> =>
+  enviar(armar, ({ data, error }) => {
+    if (error?.code === '42501' || (!error && !data?.length)) {
+      return { ok: false, error: 'Tu rol no permite configurar el hotel.' };
+    }
+    // El nombre de la habitación es lo único que no se repite en una sucursal.
+    if (error?.code === '23505') return { ok: false, error: 'Ya hay una habitación con ese nombre.' };
+    if (error?.code === '23514') return { ok: false, error: textoDeCheck(error.message) };
+    return error ? { ok: false, error: textoDeError(error) } : { ok: true, data: undefined };
+  });
 
 export const guardarAjustes = (ajustes: HotelSettings): Promise<RpcResult<void>> =>
-  guardar(supabase.from('hotel_settings').upsert(hotelSettingsToRow(ajustes)).select('branch_id'));
+  guardar(() => supabase.from('hotel_settings').upsert(hotelSettingsToRow(ajustes)).select('branch_id'));
 
 export type DatosDeTipo = {
   name: string;
@@ -111,10 +112,10 @@ const tipoToRow = (t: Partial<DatosDeTipo>) => ({
 });
 
 export const agregarTipo = (branchId: string, tipo: DatosDeTipo): Promise<RpcResult<void>> =>
-  guardar(supabase.from('hotel_room_types').insert({ branch_id: branchId, ...tipoToRow(tipo) }).select('id'));
+  guardar(() => supabase.from('hotel_room_types').insert({ branch_id: branchId, ...tipoToRow(tipo) }).select('id'));
 
 export const guardarTipo = (id: string, cambios: Partial<DatosDeTipo>): Promise<RpcResult<void>> =>
-  guardar(supabase.from('hotel_room_types').update(tipoToRow(cambios)).eq('id', id).select('id'));
+  guardar(() => supabase.from('hotel_room_types').update(tipoToRow(cambios)).eq('id', id).select('id'));
 
 export type DatosDeHabitacion = {
   typeId: string;
@@ -133,7 +134,7 @@ const habitacionToRow = (h: Partial<DatosDeHabitacion>) => ({
 
 /** Una o varias: entran todas o ninguna. Nacen listas. */
 export const agregarHabitaciones = (branchId: string, habitaciones: DatosDeHabitacion[]): Promise<RpcResult<void>> =>
-  guardar(supabase.from('hotel_rooms').insert(habitaciones.map((h) => ({
+  guardar(() => supabase.from('hotel_rooms').insert(habitaciones.map((h) => ({
     branch_id: branchId,
     ...habitacionToRow(h),
     // En una lista, lo que falta viaja como null en vez de tomar el valor de fábrica.
@@ -143,7 +144,7 @@ export const agregarHabitaciones = (branchId: string, habitaciones: DatosDeHabit
 
 /** Los datos de la habitación. Lista o por limpiar, con `marcarHabitacion`. */
 export const guardarHabitacion = (id: string, cambios: Partial<DatosDeHabitacion>): Promise<RpcResult<void>> =>
-  guardar(supabase.from('hotel_rooms').update(habitacionToRow(cambios)).eq('id', id).select('id'));
+  guardar(() => supabase.from('hotel_rooms').update(habitacionToRow(cambios)).eq('id', id).select('id'));
 
 export type DatosDeTarifa = {
   roomTypeId: string;
@@ -262,7 +263,8 @@ export const leerCuenta = (stayId: string): Promise<RpcResult<CuentaDeEstadia>> 
   llamar('hotel_cuenta', { p_stay_id: stayId }, (d) => d as CuentaDeEstadia);
 
 /** Lo que falta en cada estadía en casa, y en las que ya salieron y les anularon una venta. No
- *  corre el reloj: el tiempo extra entra cuando algo lo apunta en la cuenta (`leerCuenta`, el cobro). */
+ *  corre el reloj: el tiempo extra entra en `pending` cuando algo lo apunta en la cuenta
+ *  (`leerCuenta`, el cobro), y mientras tanto lo dice `extraRunning`. */
 export const leerSaldos = (branchId: string): Promise<RpcResult<SaldoDeEstadia[]>> =>
   llamar('hotel_saldos', { p_branch_id: branchId }, (d) => (d ?? []).map(rowToSaldoDeEstadia));
 

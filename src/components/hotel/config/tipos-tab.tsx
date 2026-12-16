@@ -18,7 +18,7 @@ import { aLas } from '@/lib/hotel';
 import { formatCurrency } from '@/lib/utils';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelRate, HotelRoomType, HotelSettings } from '@/lib/types';
-import { siguienteOrden } from '../campos';
+import { siguienteOrden, textoDeFallo } from '../campos';
 import { Pendiente } from './pendiente';
 import { TarifaDialog } from './tarifa-dialog';
 
@@ -69,7 +69,11 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
     if (tipo && Object.keys(cambios).length === 0) { onClose(); return; }
     setSaving(true);
     const r = tipo ? await guardarTipo(tipo.id, cambios) : await agregarTipo(branchId, { ...nuevos, position: siguienteOrden(tipos) });
-    if (!r.ok) { setSaving(false); setError(r.error); return; }
+    if (!r.ok) {
+      setSaving(false); setError(textoDeFallo(r));
+      if (r.sinRespuesta) void onSaved(); // la lista dirá si quedó
+      return;
+    }
     toast({ title: tipo ? 'Tipo guardado' : 'Tipo agregado' });
     // Se cierra primero y `saving` sigue en true: un segundo toque no crea otro tipo.
     onClose();
@@ -135,7 +139,7 @@ export function TiposTab({ branchId, hotel, canEdit }: { branchId: string; hotel
 
   const alternar = async (t: HotelRate, v: boolean) => {
     const r = await guardarTarifa({ id: t.id, isActive: v });
-    if (!r.ok) toast({ title: 'No se pudo guardar', description: r.error, variant: 'destructive' });
+    if (!r.ok) toast({ title: r.sinRespuesta ? 'Mira si se guardó' : 'No se pudo guardar', description: r.error, variant: 'destructive' });
     await hotel.reload();
   };
 

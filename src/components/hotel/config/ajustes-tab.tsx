@@ -81,7 +81,12 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
     setSaving(true);
     const r = await guardarAjustes({ ...d, branchId, graceMinutes: g, warnMinutes: w });
     setSaving(false);
-    if (!r.ok) { setError(r.error); return; }
+    if (!r.ok) {
+      setError(r.error);
+      // Si quedó guardado, el formulario se pone al día y el aviso se quita. Repetirlo no duplica nada.
+      if (r.sinRespuesta) void hotel.reload();
+      return;
+    }
     toast({ title: 'Forma de trabajo guardada' });
     await hotel.reload();
   };

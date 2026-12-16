@@ -270,10 +270,11 @@ end;
 $$;
 
 -- Para el mapa: las estadías en casa, y las que ya salieron y les anularon una venta. Una
--- cerrada sin pagar sale solo si falta más de lo que se dio por perdido. Solo lee; el tiempo
--- extra que va corriendo lo calcula la tarjeta.
+-- cerrada sin pagar sale solo si falta más de lo que se dio por perdido. Solo lee: no corre el
+-- reloj, así que el tiempo extra sin contar no está en `pending`; `extra_running` dice si lo hay.
 create or replace function public.hotel_saldos(p_branch_id uuid)
-returns table (stay_id uuid, room_name text, number int, guest_name text, status text, pending numeric, overpaid numeric)
+returns table (stay_id uuid, room_name text, number int, guest_name text, status text, pending numeric, overpaid numeric,
+               extra_running boolean)
 language plpgsql
 stable
 security definer
@@ -296,10 +297,12 @@ begin
      where s.branch_id = p_branch_id and s.status = 'checked_out'
        and exists (select 1 from public.sales v where v.hotel_stay_id = s.id and v.cancelled_at is not null)
   )
-  select e.id, r.name, e.number, e.guest_name, e.status, coalesce(p.monto, 0), public._hotel_de_mas(e.id)
+  select e.id, r.name, e.number, e.guest_name, e.status, coalesce(p.monto, 0), public._hotel_de_mas(e.id),
+         f.nights > 0 or f.hours > 0
     from estadias e
     join public.hotel_rooms r on r.id = e.room_id
     cross join lateral (select public._hotel_por_cobrar(e.id) as monto) p
+    cross join lateral public._hotel_por_contar(e.id) f
    where e.status = 'in_house' or p.monto > coalesce(e.unpaid_amount, 0)
    order by e.number;
 end;

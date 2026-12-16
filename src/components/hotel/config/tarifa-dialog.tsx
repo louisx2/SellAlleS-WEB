@@ -13,7 +13,7 @@ import { guardarTarifa } from '@/lib/hotel-api';
 import { hora12, tiempoExtra } from '@/lib/hotel';
 import { formatCurrency } from '@/lib/utils';
 import type { HotelRate, HotelRateKind, HotelRoomType, HotelSettings } from '@/lib/types';
-import { CLASE_SELECT, dineroDe, siguienteOrden, soloDinero } from '../campos';
+import { CLASE_SELECT, dineroDe, siguienteOrden, soloDinero, textoDeFallo } from '../campos';
 
 type Borrador = {
   kind: HotelRateKind; name: string; price: string; itbis: boolean; hours: string; extra: string;
@@ -110,7 +110,11 @@ export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, ajustes, on
     setSaving(true);
     const r = await guardarTarifa(tarifa ? { id: tarifa.id, ...datos } : { ...datos, position: siguienteOrden(tarifas) });
     // El error se queda aquí, donde se está mirando; un toast se perdería detrás del diálogo.
-    if (!r.ok) { setSaving(false); setError(r.error); return; }
+    if (!r.ok) {
+      setSaving(false); setError(textoDeFallo(r));
+      if (r.sinRespuesta) void onSaved(); // la lista dirá si quedó
+      return;
+    }
     toast({
       title: tarifa ? 'Tarifa guardada' : 'Tarifa agregada',
       description: porHoras && extraAGuardar == null ? 'No tiene precio de hora extra: no cobrará tiempo extra ni dejará agregar horas.' : undefined,

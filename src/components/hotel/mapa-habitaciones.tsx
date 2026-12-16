@@ -158,7 +158,7 @@ export function MapaHabitaciones({ rooms, types, stays, saldos, ajustes, puede, 
             {s.rooms.map((room) => {
               const stay = stays.get(room.id) ?? null;
               const e = estadoDeHabitacion({ room, stay, ahora, ajustes });
-              const ocupada = room.status === 'occupied';
+              const saldo = room.status === 'occupied' && stay ? saldos.get(stay.id) : undefined;
               return (
                 <Tarjeta
                   key={room.id}
@@ -170,7 +170,7 @@ export function MapaHabitaciones({ rooms, types, stays, saldos, ajustes, puede, 
                   titulo={e.titulo}
                   detalle={e.detalle}
                   // Sin monto: el saldo va antes de impuestos y no sería el de la factura.
-                  porCobrar={ocupada && !!stay && (saldos.get(stay.id)?.pending ?? 0) > 0}
+                  porCobrar={!!saldo && (saldo.pending > 0 || saldo.extraRunning)}
                   actualizando={actualizando.has(room.id)}
                   accion={accionDeHabitacion(e.clave, !!stay, puede)}
                   onTocar={onTocar}
