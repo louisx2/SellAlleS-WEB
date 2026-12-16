@@ -3083,13 +3083,89 @@ begin
   end;
 end $$;
 
+-- C23. Lo que se dio por perdido baja si después se paga. Cerrada con 800 de minibar sin pagar,
+--      se anula la venta de la habitación, y el huésped paga las dos cosas: ya no está cerrada
+--      sin pagar, y si se anula la del minibar, vuelve a salir por cobrar. Cobrada solo una
+--      parte, queda perdido lo que falta. Devolver no cambia lo que falta, así que tampoco esto.
+do $$
+declare
+  v         uuid;
+  v_lod     uuid;
+  v_minibar uuid;
+  v_agua    uuid;
+  v_venta   uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 2);
+    perform hotel_agregar_producto(v, pg_temp.u('e172'), 32);
+    v_lod := pg_temp.cargo(v, 'lodging');
+    v_minibar := pg_temp.cargo(v, 'product');
+    v_venta := pg_temp.cobrar(v, array[v_lod]);
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform hotel_cerrar_sin_pagar(v, 'No pagó el minibar');
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v_venta := pg_temp.cobrar(v, array[v_minibar]);
+    perform pg_temp.igual((select unpaid_amount from hotel_stays where id = v), 800::numeric, 'con 3,600 por cobrar, sigue igual');
+    perform pg_temp.cobrar(v);
+    perform pg_temp.igual((select jsonb_build_array(unpaid_amount, closed_reason) from hotel_stays where id = v),
+                          '[null, "No pagó el minibar"]'::jsonb, 'pagado todo, nada perdido');
+    perform pg_temp.igual((select count(*)::int from hotel_saldos(pg_temp.u('e1b1')) where stay_id = v), 0, 'nada por cobrar');
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.igual((select pending from hotel_saldos(pg_temp.u('e1b1')) where stay_id = v), 800::numeric, 'anulado el minibar, sale por cobrar');
+    perform pg_temp.cobrar(v);
+    perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'y se cobra');
+    perform pg_temp.igual((select count(*)::int from hotel_log where stay_id = v), 1, 'la bitácora, como estaba');
+
+    -- Cerrada con 50, anulada la venta de antes, y lo paga todo de una vez.
+    v := pg_temp.entrar('e142', 'e162');
+    perform hotel_agregar_producto(v, pg_temp.u('e172'), 2);
+    v_venta := pg_temp.cobrar(v, array[pg_temp.cargo(v, 'lodging')]);
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform hotel_cerrar_sin_pagar(v, 'Dejó 50');
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.cobrar(v);
+    perform pg_temp.igual((select unpaid_amount from hotel_stays where id = v), null::numeric, 'lo pagó todo');
+
+    -- Cerrada con 75 (agua de 50 y toalla de 25). Paga las noches y el agua: quedan 25.
+    v := pg_temp.entrar('e143', 'e161', 2);
+    v_lod := pg_temp.cargo(v, 'lodging');
+    perform hotel_agregar_producto(v, pg_temp.u('e171'), 1);
+    v_agua := pg_temp.cargo(v, 'product');
+    perform hotel_agregar_producto(v, pg_temp.u('e172'), 1);
+    v_venta := pg_temp.cobrar(v, array[v_lod]);
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform hotel_cerrar_sin_pagar(v, 'Dejó 75');
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v_venta := pg_temp.cobrar(v, array[v_lod, v_agua]);
+    perform pg_temp.igual((select unpaid_amount from hotel_stays where id = v), 25::numeric, 'queda perdida la toalla');
+    perform pg_temp.debe_fallar(format('select hotel_preparar_cobro(%L, null)', v), 'Esta estadía se cerró sin pagar.');
+    perform pg_temp.devolver(v_venta, v_lod, 1);
+    perform pg_temp.devolver(v_venta, v_agua, 1);
+    perform pg_temp.igual(pg_temp.debe(v), '[25, 0]'::jsonb, 'devolver no cambia lo que falta');
+    perform pg_temp.igual((select unpaid_amount from hotel_stays where id = v), 25::numeric, 'ni lo perdido');
+    reset role;
+    update products set stock = 3 where id = pg_temp.u('e171');
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('C23 lo perdido que se paga', null);
+  exception when others then
+    insert into hot_resultado values ('C23 lo perdido que se paga', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 50 then
-    raise exception 'corrieron % casos de 50', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 51 then
+    raise exception 'corrieron % casos de 51', (select count(*) from hot_resultado);
   end if;
 end $$;
 

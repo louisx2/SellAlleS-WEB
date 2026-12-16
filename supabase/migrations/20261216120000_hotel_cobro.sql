@@ -412,9 +412,10 @@ security definer
 set search_path = public
 as $$
 declare
-  v_sale public.sales%rowtype;
-  v_stay public.hotel_stays%rowtype;
-  v_at   timestamptz;
+  v_sale  public.sales%rowtype;
+  v_stay  public.hotel_stays%rowtype;
+  v_at    timestamptz;
+  v_falta numeric;
 begin
   select * into v_sale from public.sales where id = p_sale_id;
   if not found then
@@ -491,9 +492,14 @@ begin
   -- Quien paga tiene otra vez sus minutos, hasta el doble contando desde la hora aguantada: si
   -- no, varias ventas pequeñas seguidas pararían el reloj sin límite. Quien abrió el cobro y paga
   -- en el último minuto los recibe completos.
+  -- Y si estaba cerrada sin pagar, lo perdido no puede ser más que lo que todavía falta: pagado
+  -- todo, deja de estarlo. Si no, anular después una de estas ventas no la volvería a mostrar.
+  v_falta := public._hotel_por_cobrar(v_stay.id);
   update public.hotel_stays
      set charging = null, hold_at = v_at,
-         hold_until = least(now() + public._hotel_aguante(branch_id), v_at + 2 * public._hotel_aguante(branch_id))
+         hold_until = least(now() + public._hotel_aguante(branch_id), v_at + 2 * public._hotel_aguante(branch_id)),
+         unpaid_amount = case when v_falta < unpaid_amount then v_falta
+                              when v_falta is not null then unpaid_amount end
    where id = v_stay.id;
 end;
 $$;
@@ -504,6 +510,7 @@ $$;
 -- Lo que hay que restar es lo que falta por cobrar después de devolver, hasta lo devuelto: lo
 -- que ya faltaba antes, o lo pagado de más, sale solo de esa resta. Va primero a la noche de la
 -- línea; si el dinero estaba pagando otra cosa (las «4 horas» que ya son una noche), a esa.
+-- Como lo que falta queda igual que antes de devolver, `unpaid_amount` tampoco cambia.
 create or replace function public.hotel_devolucion()
 returns trigger
 language plpgsql
