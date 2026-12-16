@@ -83,7 +83,7 @@ export function totalesDePendientes(
 }
 
 /** Abrir el cobro de una estadía y pasar al POS. Si no se pudo, queda el motivo y se llama a
- *  `alFallar`, para volver a leer la cuenta. */
+ *  `alFallar`, para volver a leer la cuenta. `cobrar` dice si se va al POS. */
 export function useCobrar(stayId: string, alFallar: () => void) {
   const router = useRouter();
   const [abriendo, setAbriendo] = useState(false);
@@ -92,19 +92,20 @@ export function useCobrar(stayId: string, alFallar: () => void) {
   const aqui = useRef(false);
   useEffect(() => { aqui.current = true; return () => { aqui.current = false; }; }, []);
 
-  const cobrar = async (chargeIds?: string[]) => {
-    if (enCurso.current) return;
+  const cobrar = async (chargeIds?: string[]): Promise<boolean> => {
+    if (enCurso.current) return false;
     enCurso.current = true;
     setAbriendo(true);
     setError('');
     const r = await abrirCobroDeEstadia(stayId, chargeIds);
     // Quien ya se fue a otra pantalla no se lleva al POS: el cobro lo espera allí.
-    if (!aqui.current) return;
-    if (r.ok) { router.push('/pos'); return; }
+    if (!aqui.current) return false;
+    if (r.ok) { router.push('/pos'); return true; }
     enCurso.current = false;
     setAbriendo(false);
     setError(r.error);
     alFallar();
+    return false;
   };
   return { cobrar, abriendo, error };
 }

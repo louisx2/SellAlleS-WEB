@@ -1,0 +1,108 @@
+'use client';
+
+import type { ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import type { DatosDeLaCuenta } from '@/hooks/use-hotel';
+import { DOCUMENTO, avisoDePasada, cuando, quedaPorCobrar, tiempoDeEstadia, tiempoPasado } from '@/lib/hotel';
+import { cn, formatCurrency } from '@/lib/utils';
+import type { HotelSettings } from '@/lib/types';
+import { useHoraDeLaEstadia } from './use-ahora';
+
+const ESTILO = {
+  ocupada: 'border-blue-600 bg-blue-50 text-blue-950 dark:border-blue-400 dark:bg-blue-950 dark:text-blue-50',
+  'por-vencer': 'border-amber-500 bg-amber-50 text-amber-950 dark:border-amber-400 dark:bg-amber-950 dark:text-amber-50',
+  pasada: 'border-red-600 bg-red-100 text-red-950 dark:border-red-400 dark:bg-red-950 dark:text-red-50',
+  fin: 'border-muted-foreground/60 bg-muted text-foreground',
+};
+
+function Dato({ nombre, children }: { nombre: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{nombre}</dt>
+      <dd className="break-words text-sm font-medium">{children}</dd>
+    </div>
+  );
+}
+
+/** Quién está, con qué tarifa, hasta cuándo y cómo va de tiempo. Si se pasó y nadie lo está
+ *  sumando, arriba va el aviso con lo que se puede hacer. */
+export function EncabezadoEstadia({ estadia, ajustes, tipo, piso, mas, apagado, onAgregar, onCambiarTarifa, onSalida }: {
+  estadia: DatosDeLaCuenta;
+  ajustes: HotelSettings;
+  tipo: string | undefined;
+  piso: string | undefined;
+  /** « + ITBIS», si a los precios se les suma. */
+  mas: string;
+  apagado: boolean;
+  /** Las tres van undefined si el rol no puede. */
+  onAgregar?: (cuantas: number) => void;
+  onCambiarTarifa?: () => void;
+  onSalida?: () => void;
+}) {
+  const { stay, cuenta, cliente } = estadia;
+  const { guest } = stay;
+  const ahora = useHoraDeLaEstadia(estadia);
+  const enCasa = stay.status === 'in_house';
+  const tiempo = enCasa ? tiempoDeEstadia(stay, ahora, ajustes) : null;
+  const minutos = Math.floor((ahora.getTime() - stay.expectedOutAt.getTime()) / 60_000);
+  const pasada = avisoDePasada(stay, minutos, ajustes);
+  const estado = stay.status === 'void' ? 'Anulada'
+    : tiempo ? `En casa · ${tiempo.detalle}`
+      : quedaPorCobrar(stay, cuenta) ? 'Salió · por cobrar'
+        : stay.unpaidAmount != null ? 'Cerrada sin pagar' : 'Salió';
+
+  return (
+    <div className="space-y-4">
+      {pasada && (
+        <div role="alert" className={cn('space-y-3 rounded-lg border-2 p-4', ESTILO.pasada)}>
+          <div className="text-sm">
+            <p className="text-base font-semibold">Se pasó de la hora: {tiempoPasado(minutos)}</p>
+            <p>
+              Ese tiempo no se suma solo, porque {stay.chargesOvertime
+                ? `esta tarifa no tiene precio de ${stay.kind === 'night' ? 'salida tarde' : 'hora extra'}`
+                : 'el tiempo extra está apagado en esta sucursal'}.
+              {!pasada.seAgrega && ' Para cobrarlo, cambia la tarifa.'}
+            </p>
+          </div>
+          {(onAgregar || onSalida) && (
+            <div className="flex flex-wrap gap-2">
+              {pasada.seAgrega
+                ? onAgregar && <Button size="sm" disabled={apagado} onClick={() => onAgregar(pasada.cubre)}>{stay.kind === 'night' ? 'Agregar noche' : 'Agregar horas'}</Button>
+                : onCambiarTarifa && <Button size="sm" disabled={apagado} onClick={onCambiarTarifa}>Cambiar tarifa</Button>}
+              {onSalida && <Button size="sm" variant="outline" className="text-foreground" disabled={apagado} onClick={onSalida}>Dar salida sin cobrar</Button>}
+            </div>
+          )}
+        </div>
+      )}
+
+      <Card>
+        <CardContent className="space-y-4 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="break-words text-lg font-semibold">{guest.name ?? 'Huésped sin nombre'}</p>
+              <p className="break-words text-sm text-muted-foreground">{[`Estadía #${stay.number}`, tipo, piso].filter(Boolean).join(' · ')}</p>
+            </div>
+            <span className={cn('rounded-full border px-3 py-1 text-sm font-semibold', ESTILO[tiempo?.clave ?? 'fin'])}>{estado}</span>
+          </div>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+            <Dato nombre="Tarifa">{stay.rateName}<br />{formatCurrency(stay.unitPrice)}{stay.kind === 'night' && ' por noche'}{mas}</Dato>
+            <Dato nombre="Entrada">{cuando(stay.checkedInAt, ahora)}</Dato>
+            <Dato nombre="Salida prevista">{cuando(stay.expectedOutAt, ahora)}</Dato>
+            {stay.checkedOutAt && <Dato nombre="Salió">{cuando(stay.checkedOutAt, ahora)}</Dato>}
+            <Dato nombre="Facturar a">{cliente?.name ?? 'Consumidor final'}</Dato>
+            {guest.doc && <Dato nombre={DOCUMENTO[guest.docType ?? 'other']}>{guest.doc}</Dato>}
+            {guest.phone && <Dato nombre="Teléfono">{guest.phone}</Dato>}
+            {guest.nationality && <Dato nombre="Nacionalidad">{guest.nationality}</Dato>}
+            {guest.plate && <Dato nombre="Placa">{guest.plate}</Dato>}
+            {guest.companions.length > 0 && (
+              <Dato nombre="Acompañantes">{guest.companions.map((c) => (c.doc ? `${c.name} (${c.doc})` : c.name)).join(', ')}</Dato>
+            )}
+          </dl>
+          {stay.notes && <p className="whitespace-pre-line break-words text-sm"><span className="text-muted-foreground">Notas:</span> {stay.notes}</p>}
+          {stay.closedReason && <p className="break-words text-sm"><span className="text-muted-foreground">Motivo del cierre sin pagar:</span> {stay.closedReason}</p>}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
