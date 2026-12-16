@@ -298,7 +298,8 @@ export type PermissionResource =
   | 'suppliers' | 'company-profile' | 'users' | 'branches' | 'roles' | 'suscripcion'
   | 'service-types' | 'quick-sales' | 'services-all' | 'motos' | 'motos-config'
   | 'cobranza' | 'cobranza-all' | 'cobranza-cuadre'
-  | 'restaurant' | 'restaurant-void' | 'restaurant-tip' | 'restaurant-kitchen' | 'restaurant-config';
+  | 'restaurant' | 'restaurant-void' | 'restaurant-tip' | 'restaurant-kitchen' | 'restaurant-config'
+  | 'hotel' | 'hotel-void' | 'hotel-housekeeping' | 'hotel-config';
 
 // reports_visible: slugs de src/lib/permissions.ts#REPORT_ITEMS que este rol
 // puede ver dentro de "Reportes"; ausente = todos visibles.
@@ -1692,7 +1693,9 @@ export interface HotelRoom {
   isActive: boolean;
   status: HotelRoomStatus;
   outOfServiceReason?: string;
+  // La última vez que se marcó lista, y quién.
   cleanedAt?: Date;
+  cleanedBy?: string;
 }
 
 export interface HotelRate {
@@ -1722,6 +1725,7 @@ export interface HotelGuest {
 
 export interface HotelStay {
   id: string;
+  branchId: string;
   number: number;
   roomId: string;
   rateId: string;
@@ -1737,6 +1741,8 @@ export interface HotelStay {
   guest: HotelGuest;
   customerId: string | null;
   notes?: string;
+  unpaidAmount: number | null; // cerrada sin pagar: lo que sigue perdido hoy
+  closedReason?: string;
 }
 
 /** Lo que falta por cobrar de una estadía, en líneas de factura. El precio es el de la
@@ -1761,4 +1767,44 @@ export interface SaldoDeEstadia {
   status: HotelStayStatus;
   pending: number;
   overpaid: number;
+}
+
+/** Un cargo de la cuenta. `name` sale como en la factura; `value` es lo que vale (0 si se
+ *  quitó o se perdonó) y `billed`, lo cobrado. */
+export interface CargoDeEstadia {
+  id: string;
+  kind: 'lodging' | 'extra' | 'product';
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  value: number;
+  billed: number;
+  status: 'active' | 'waived' | 'void';
+}
+
+/** La cuenta al día, en el precio de la tarifa, antes de impuestos. */
+export interface CuentaDeEstadia {
+  charges: CargoDeEstadia[]; // también los quitados y los perdonados
+  pending: LineaPendiente[];
+  pendingTotal: number;
+  overpaid: number;
+  overdueMinutes: number; // cuánto se pasó de la salida; 0 si no, o si ya salió
+}
+
+export type HotelLogAction =
+  | 'void_stay' | 'remove_nights' | 'change_rate' | 'change_room' | 'change_price' | 'remove_charge'
+  | 'waive_extra' | 'closed_unpaid' | 'late_no_charge' | 'add_nights' | 'add_hours' | 'edit_guest';
+
+/** Algo que hizo una persona con la estadía, y cuánto valía la cuenta antes y después. */
+export interface HotelLogEntry {
+  id: string;
+  stayId: string;
+  action: HotelLogAction;
+  isReduction: boolean;
+  amountBefore: number;
+  amountAfter: number;
+  reason?: string;
+  details: Record<string, any>; // qué había antes y qué queda: `from_room`, `to_room`, `nights`…
+  userName?: string;
+  createdAt: Date;
 }

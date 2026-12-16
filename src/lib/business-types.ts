@@ -1,6 +1,6 @@
 import type { ModuleKey } from '@/lib/modules';
 
-export type BusinessType = 'tienda' | 'ferreteria' | 'lavanderia' | 'reparaciones' | 'salon' | 'mascotas' | 'limpieza' | 'lubricentro' | 'prestamos' | 'motoprestamos' | 'restaurante' | 'otro';
+export type BusinessType = 'tienda' | 'ferreteria' | 'lavanderia' | 'reparaciones' | 'salon' | 'mascotas' | 'limpieza' | 'lubricentro' | 'prestamos' | 'motoprestamos' | 'restaurante' | 'hotel' | 'otro';
 
 export interface BusinessTypePreset {
   label: string;
@@ -18,7 +18,7 @@ export interface BusinessTypePreset {
 
 /** Módulos "verticales" que un preset de rubro puede activar/desactivar
  *  explícitamente al crear la empresa. */
-export const OPTIONAL_VERTICALS: ModuleKey[] = ['services', 'lavanderia', 'prestamos', 'motoprestamos', 'caja', 'customer-portal', 'restaurant'];
+export const OPTIONAL_VERTICALS: ModuleKey[] = ['services', 'lavanderia', 'prestamos', 'motoprestamos', 'caja', 'customer-portal', 'restaurant', 'hotel'];
 
 export const BUSINESS_TYPE_PRESETS: Record<BusinessType, BusinessTypePreset> = {
   tienda: {
@@ -88,6 +88,12 @@ export const BUSINESS_TYPE_PRESETS: Record<BusinessType, BusinessTypePreset> = {
     description: 'Pedidos con mesas opcionales, pantalla de cocina y cobro por el POS.',
     modules: ['restaurant'],
     productCategories: ['Platos', 'Bebidas', 'Entradas', 'Postres'],
+  },
+  hotel: {
+    label: 'Hotel / Hospedaje',
+    description: 'Habitaciones por noche o por horas, con la cuenta del huésped y cobro por el POS.',
+    modules: ['hotel'],
+    productCategories: ['Hospedaje', 'Bebidas'],
   },
   otro: {
     label: 'Otro / no definido',

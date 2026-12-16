@@ -1,8 +1,12 @@
-// Envoltorios tipados de las RPC del Hotel. Devuelven `{ ok: true, data } | { ok: false, error }`
-// con el mensaje que escribió la base, que ya viene en español y listo para mostrar.
+// Lo que el Hotel escribe en la base, con tipos: las RPC, y los ajustes, tipos y habitaciones,
+// que van por tabla. Devuelven `{ ok: true, data } | { ok: false, error }` con el mensaje que
+// escribió la base, que ya viene en español y listo para mostrar.
 // Las `_hotel_*` y `hotel_vincular_venta` no se llaman desde la app.
 import { supabase } from '@/lib/supabase/client';
-import type { LineaPendiente } from '@/lib/types';
+import { hotelGuestToRow, hotelSettingsToRow, rowToHotelStay, rowToSaldoDeEstadia } from '@/lib/supabase/mappers';
+import type {
+  CuentaDeEstadia, HotelGuest, HotelRateKind, HotelSettings, HotelStay, LineaPendiente, SaldoDeEstadia,
+} from '@/lib/types';
 
 export type RpcResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -15,7 +19,205 @@ async function llamar<T>(
   return error ? { ok: false, error: error.message } : { ok: true, data: leer(data) };
 }
 
+const nada = () => undefined;
+
+// ── Configuración (permiso «Hotel: configuración») ───────────────────────────
+
+/** Termina un guardado por tabla. Un cambio que la RLS no deja pasar no da error: vuelve sin
+ *  filas, y por eso se piden. */
+async function guardar(
+  peticion: PromiseLike<{ data: unknown[] | null; error: { code?: string; message: string } | null }>,
+): Promise<RpcResult<void>> {
+  const { data, error } = await peticion;
+  if (error?.code === '42501' || (!error && !data?.length)) {
+    return { ok: false, error: 'Tu rol no permite configurar el hotel.' };
+  }
+  // El nombre de la habitación es lo único que no se repite en una sucursal.
+  if (error?.code === '23505') return { ok: false, error: 'Ya hay una habitación con ese nombre.' };
+  return error ? { ok: false, error: error.message } : { ok: true, data: undefined };
+}
+
+export const guardarAjustes = (ajustes: HotelSettings): Promise<RpcResult<void>> =>
+  guardar(supabase.from('hotel_settings').upsert(hotelSettingsToRow(ajustes)).select('branch_id'));
+
+export type DatosDeTipo = {
+  name: string;
+  description?: string | null;
+  capacity?: number | null;
+  position?: number;
+  isActive?: boolean;
+};
+
+// Lo que viene `undefined` no viaja: al crear vale lo de fábrica, y al cambiar se queda como estaba.
+const tipoToRow = (t: Partial<DatosDeTipo>) => ({
+  name: t.name, description: t.description, capacity: t.capacity, position: t.position, is_active: t.isActive,
+});
+
+export const agregarTipo = (branchId: string, tipo: DatosDeTipo): Promise<RpcResult<void>> =>
+  guardar(supabase.from('hotel_room_types').insert({ branch_id: branchId, ...tipoToRow(tipo) }).select('id'));
+
+export const guardarTipo = (id: string, cambios: Partial<DatosDeTipo>): Promise<RpcResult<void>> =>
+  guardar(supabase.from('hotel_room_types').update(tipoToRow(cambios)).eq('id', id).select('id'));
+
+export type DatosDeHabitacion = {
+  typeId: string;
+  name: string;
+  floor?: string | null;
+  position?: number;
+  isActive?: boolean;
+  /** El motivo de «Fuera de servicio»; null = volver a servicio. */
+  outOfServiceReason?: string | null;
+};
+
+const habitacionToRow = (h: Partial<DatosDeHabitacion>) => ({
+  type_id: h.typeId, name: h.name, floor: h.floor, position: h.position, is_active: h.isActive,
+  out_of_service_reason: h.outOfServiceReason,
+});
+
+/** Una o varias: entran todas o ninguna. Nacen listas. */
+export const agregarHabitaciones = (branchId: string, habitaciones: DatosDeHabitacion[]): Promise<RpcResult<void>> =>
+  guardar(supabase.from('hotel_rooms').insert(habitaciones.map((h) => ({
+    branch_id: branchId,
+    ...habitacionToRow(h),
+    // En una lista, lo que falta viaja como null en vez de tomar el valor de fábrica.
+    position: h.position ?? 0,
+    is_active: h.isActive ?? true,
+  }))).select('id'));
+
+/** Los datos de la habitación. Lista o por limpiar, con `marcarHabitacion`. */
+export const guardarHabitacion = (id: string, cambios: Partial<DatosDeHabitacion>): Promise<RpcResult<void>> =>
+  guardar(supabase.from('hotel_rooms').update(habitacionToRow(cambios)).eq('id', id).select('id'));
+
+export type DatosDeTarifa = {
+  roomTypeId: string;
+  name: string;
+  kind: HotelRateKind;
+  price: number;
+  hours?: number | null;
+  /** La hora extra (por horas) o el recargo por hora de salida tarde (por noche); null = no lleva. */
+  extraHourPrice?: number | null;
+  /** 'HH:MM'; null = la de la sucursal. */
+  checkoutTime?: string | null;
+  itbis?: boolean;
+  isActive?: boolean;
+  position?: number;
+};
+
+/** Crea la tarifa con su artículo o, con `id`, la cambia: lo que no viene se queda como estaba.
+ *  Devuelve el id de la tarifa. */
+export const guardarTarifa = (
+  t: DatosDeTarifa | ({ id: string } & Partial<DatosDeTarifa>),
+): Promise<RpcResult<string>> =>
+  llamar('hotel_guardar_tarifa', {
+    p: {
+      id: 'id' in t ? t.id : undefined,
+      room_type_id: t.roomTypeId, name: t.name, kind: t.kind, price: t.price, hours: t.hours,
+      extra_hour_price: t.extraHourPrice, checkout_time: t.checkoutTime,
+      itbis: t.itbis, is_active: t.isActive, position: t.position,
+    },
+  }, (d) => d.id as string);
+
+// ── Limpieza ─────────────────────────────────────────────────────────────────
+
+/** Lista (`limpia`) o por limpiar. La puede marcar limpieza o recepción. */
+export const marcarHabitacion = (roomId: string, limpia: boolean): Promise<RpcResult<void>> =>
+  llamar('hotel_marcar_habitacion', { p_room_id: roomId, p_limpia: limpia }, nada);
+
+// ── La estadía ───────────────────────────────────────────────────────────────
+
+/** El formulario completo del huésped: lo que no viene queda vacío. */
+export type DatosDeEstadia = {
+  guest: HotelGuest;
+  /** A nombre de quién se factura; null = consumidor final. */
+  customerId?: string | null;
+  notes?: string | null;
+};
+
+export type DarEntrada = DatosDeEstadia & {
+  branchId: string;
+  roomId: string;
+  rateId: string;
+  /** Solo con una tarifa por noche. */
+  noches?: number | null;
+};
+
+export const darEntrada = (e: DarEntrada): Promise<RpcResult<HotelStay>> =>
+  llamar('hotel_dar_entrada', {
+    p_branch_id: e.branchId, p_room_id: e.roomId, p_rate_id: e.rateId, p_noches: e.noches ?? null,
+    p_guest: hotelGuestToRow(e.guest), p_customer_id: e.customerId ?? null, p_notes: e.notes ?? null,
+  }, rowToHotelStay);
+
+export const guardarHuesped = (stayId: string, d: DatosDeEstadia): Promise<RpcResult<void>> =>
+  llamar('hotel_guardar_huesped', {
+    p_stay_id: stayId, p_guest: hotelGuestToRow(d.guest), p_customer_id: d.customerId ?? null, p_notes: d.notes ?? null,
+  }, nada);
+
+export const agregarNoches = (stayId: string, noches: number): Promise<RpcResult<void>> =>
+  llamar('hotel_agregar_noches', { p_stay_id: stayId, p_noches: noches }, nada);
+
+export const agregarHoras = (stayId: string, horas: number): Promise<RpcResult<void>> =>
+  llamar('hotel_agregar_horas', { p_stay_id: stayId, p_horas: horas }, nada);
+
+export const agregarProducto = (stayId: string, productId: string, quantity: number): Promise<RpcResult<void>> =>
+  llamar('hotel_agregar_producto', { p_stay_id: stayId, p_product_id: productId, p_quantity: quantity }, nada);
+
+// Lo que baja la cuenta pide el permiso «Hotel: anular y perdonar» y un motivo. Los cambios de
+// tarifa, de habitación y de precio pueden subirla o bajarla: el motivo hace falta si la bajan.
+
+/** `noches`, solo si la tarifa nueva es por noche. */
+export const cambiarTarifa = (
+  stayId: string, rateId: string, noches?: number | null, reason?: string | null,
+): Promise<RpcResult<void>> =>
+  llamar('hotel_cambiar_tarifa', {
+    p_stay_id: stayId, p_rate_id: rateId, p_noches: noches ?? null, p_reason: reason ?? null,
+  }, nada);
+
+/** Sin `rateId`, la cuenta se va tal cual; con ella, es además un cambio de tarifa. */
+export const cambiarHabitacion = (
+  stayId: string, roomId: string, rateId?: string | null, noches?: number | null, reason?: string | null,
+): Promise<RpcResult<void>> =>
+  llamar('hotel_cambiar_habitacion', {
+    p_stay_id: stayId, p_room_id: roomId, p_rate_id: rateId ?? null, p_noches: noches ?? null, p_reason: reason ?? null,
+  }, nada);
+
+/** El precio de la noche, o el de las horas contratadas. */
+export const cambiarPrecio = (stayId: string, price: number, reason?: string | null): Promise<RpcResult<void>> =>
+  llamar('hotel_cambiar_precio', { p_stay_id: stayId, p_price: price, p_reason: reason ?? null }, nada);
+
+export const quitarNoches = (stayId: string, noches: number, reason: string): Promise<RpcResult<void>> =>
+  llamar('hotel_quitar_noches', { p_stay_id: stayId, p_noches: noches, p_reason: reason }, nada);
+
+/** Quita un producto que no se ha cobrado. */
+export const quitarCargo = (chargeId: string, reason: string): Promise<RpcResult<void>> =>
+  llamar('hotel_quitar_cargo', { p_charge_id: chargeId, p_reason: reason }, nada);
+
+/** Perdona todo el tiempo extra sin cobrar. */
+export const perdonarExtra = (stayId: string, reason: string): Promise<RpcResult<void>> =>
+  llamar('hotel_perdonar_extra', { p_stay_id: stayId, p_reason: reason }, nada);
+
+export const anularEstadia = (stayId: string, reason: string): Promise<RpcResult<void>> =>
+  llamar('hotel_anular_estadia', { p_stay_id: stayId, p_reason: reason }, nada);
+
+// ── La cuenta, el cobro y la salida ──────────────────────────────────────────
+
+/** La cuenta al día: corre el reloj del tiempo extra antes de leerla. */
+export const leerCuenta = (stayId: string): Promise<RpcResult<CuentaDeEstadia>> =>
+  llamar('hotel_cuenta', { p_stay_id: stayId }, (d) => d as CuentaDeEstadia);
+
+/** Lo que falta en cada estadía en casa, y en las que ya salieron y les anularon una venta. No
+ *  corre el reloj: el tiempo extra que va corriendo lo calcula la pantalla (`tiempoExtra`). */
+export const leerSaldos = (branchId: string): Promise<RpcResult<SaldoDeEstadia[]>> =>
+  llamar('hotel_saldos', { p_branch_id: branchId }, (d) => (d ?? []).map(rowToSaldoDeEstadia));
+
 /** Apunta en la estadía lo que se va a cobrar (sin `chargeIds`, todo lo que falta) y lo
  *  devuelve. Para abrirlo en el POS, `abrirCobroDeEstadia`. */
 export const prepararCobro = (stayId: string, chargeIds?: string[]): Promise<RpcResult<LineaPendiente[]>> =>
   llamar('hotel_preparar_cobro', { p_stay_id: stayId, p_charge_ids: chargeIds ?? null }, (d) => d as LineaPendiente[]);
+
+/** Solo sin nada por cobrar. */
+export const darSalida = (stayId: string): Promise<RpcResult<void>> =>
+  llamar('hotel_dar_salida', { p_stay_id: stayId }, nada);
+
+/** Se fue sin pagar. También cierra a quien ya salió y le anularon una venta. */
+export const cerrarSinPagar = (stayId: string, reason: string): Promise<RpcResult<void>> =>
+  llamar('hotel_cerrar_sin_pagar', { p_stay_id: stayId, p_reason: reason }, nada);

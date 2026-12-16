@@ -1,4 +1,4 @@
-import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest } from '@/lib/types';
+import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelStay, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
 import { separarNotas, propinaDeLaNota } from '@/lib/devolucion';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
@@ -1501,4 +1501,127 @@ export const rowToRestaurantQrRequest = (r: any): RestaurantQrRequest => ({
   status: r.status,
   orderId: r.order_id ?? null,
   createdAt: r.created_at,
+});
+
+// ---------- Hotel ----------
+const hora = (v: string) => v.slice(0, 5); // la base la da 'HH:MM:SS'
+
+export const rowToHotelSettings = (r: any): HotelSettings => ({
+  branchId: r.branch_id,
+  rentsNightly: !!r.rents_nightly,
+  rentsHourly: !!r.rents_hourly,
+  checkoutTime: hora(r.checkout_time),
+  nightCutoff: hora(r.night_cutoff),
+  chargeNightly: r.charge_nightly,
+  chargeHourly: r.charge_hourly,
+  overtimeHourly: !!r.overtime_hourly,
+  overtimeNightly: !!r.overtime_nightly,
+  graceMinutes: Number(r.grace_minutes),
+  warnMinutes: Number(r.warn_minutes),
+  guestRequiredNightly: !!r.guest_required_nightly,
+  guestRequiredHourly: !!r.guest_required_hourly,
+  housekeeping: !!r.housekeeping,
+});
+export const hotelSettingsToRow = (s: HotelSettings) => ({
+  branch_id: s.branchId,
+  rents_nightly: s.rentsNightly,
+  rents_hourly: s.rentsHourly,
+  checkout_time: s.checkoutTime,
+  night_cutoff: s.nightCutoff,
+  charge_nightly: s.chargeNightly,
+  charge_hourly: s.chargeHourly,
+  overtime_hourly: s.overtimeHourly,
+  overtime_nightly: s.overtimeNightly,
+  grace_minutes: s.graceMinutes,
+  warn_minutes: s.warnMinutes,
+  guest_required_nightly: s.guestRequiredNightly,
+  guest_required_hourly: s.guestRequiredHourly,
+  housekeeping: s.housekeeping,
+});
+
+/** Lo que valen sin fila de hotel_settings (los mismos de la tabla). */
+export const defaultHotelSettings = (branchId: string): HotelSettings => ({
+  branchId,
+  rentsNightly: true,
+  rentsHourly: true,
+  checkoutTime: '13:00',
+  nightCutoff: '06:00',
+  chargeNightly: 'checkout',
+  chargeHourly: 'checkin',
+  overtimeHourly: false,
+  overtimeNightly: false,
+  graceMinutes: 15,
+  warnMinutes: 15,
+  guestRequiredNightly: true,
+  guestRequiredHourly: false,
+  housekeeping: true,
+});
+
+export const rowToHotelRoomType = (r: any): HotelRoomType => ({
+  id: r.id, name: r.name, description: opcional(r.description),
+  capacity: r.capacity != null ? Number(r.capacity) : null,
+  position: num(r.position), isActive: r.is_active !== false,
+});
+
+/** Una habitación con el nombre de quien la marcó lista, o un renglón de la bitácora con el
+ *  de quien lo hizo. */
+export const HOTEL_CON_QUIEN = '*, profiles(name)';
+export const rowToHotelRoom = (r: any): HotelRoom => ({
+  id: r.id, typeId: r.type_id, name: r.name, floor: opcional(r.floor),
+  position: num(r.position), isActive: r.is_active !== false, status: r.status,
+  outOfServiceReason: opcional(r.out_of_service_reason),
+  cleanedAt: r.cleaned_at ? new Date(r.cleaned_at) : undefined,
+  cleanedBy: opcional(r.profiles?.name),
+});
+
+/** La tarifa con el ITBIS, que vive en su artículo. */
+export const TARIFA_CON_ITBIS = '*, products(itbis)';
+export const rowToHotelRate = (r: any): HotelRate => ({
+  id: r.id, roomTypeId: r.room_type_id, productId: r.product_id, name: r.name, kind: r.kind,
+  price: Number(r.price),
+  hours: r.hours != null ? Number(r.hours) : null,
+  extraHourPrice: r.extra_hour_price != null ? Number(r.extra_hour_price) : null,
+  checkoutTime: r.checkout_time ? hora(r.checkout_time) : null,
+  itbis: !!r.products?.itbis,
+  isActive: r.is_active !== false, position: num(r.position),
+});
+
+export const rowToHotelStay = (r: any): HotelStay => ({
+  id: r.id, branchId: r.branch_id, number: Number(r.number), roomId: r.room_id,
+  rateId: r.rate_id, rateName: r.rate_name, kind: r.kind,
+  unitPrice: Number(r.unit_price),
+  extraHourPrice: r.extra_hour_price != null ? Number(r.extra_hour_price) : null,
+  chargesOvertime: !!r.charges_overtime,
+  status: r.status,
+  checkedInAt: new Date(r.checked_in_at),
+  expectedOutAt: new Date(r.expected_out_at),
+  checkedOutAt: r.checked_out_at ? new Date(r.checked_out_at) : undefined,
+  guest: {
+    name: opcional(r.guest_name), docType: opcional(r.guest_doc_type), doc: opcional(r.guest_doc),
+    nationality: opcional(r.guest_nationality), phone: opcional(r.guest_phone), plate: opcional(r.guest_plate),
+    companions: r.companions ?? [],
+  },
+  customerId: r.customer_id ?? null,
+  notes: opcional(r.notes),
+  unpaidAmount: r.unpaid_amount != null ? Number(r.unpaid_amount) : null,
+  closedReason: opcional(r.closed_reason),
+});
+
+/** `p_guest` de las RPC. Es el formulario completo: lo que no viene queda vacío. */
+export const hotelGuestToRow = (g: HotelGuest) => ({
+  name: g.name, doc_type: g.docType, doc: g.doc, nationality: g.nationality,
+  phone: g.phone, plate: g.plate, companions: g.companions,
+});
+
+export const rowToSaldoDeEstadia = (r: any): SaldoDeEstadia => ({
+  stayId: r.stay_id, roomName: r.room_name, number: Number(r.number), guestName: opcional(r.guest_name),
+  status: r.status, pending: Number(r.pending), overpaid: Number(r.overpaid),
+});
+
+/** Se lee con `HOTEL_CON_QUIEN`. */
+export const rowToHotelLog = (r: any): HotelLogEntry => ({
+  id: r.id, stayId: r.stay_id, action: r.action, isReduction: !!r.is_reduction,
+  amountBefore: Number(r.amount_before), amountAfter: Number(r.amount_after),
+  reason: opcional(r.reason), details: r.details ?? {},
+  userName: opcional(r.profiles?.name), createdAt: new Date(r.created_at),
 });

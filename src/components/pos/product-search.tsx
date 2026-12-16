@@ -22,6 +22,7 @@ import { Separator } from '@/components/ui/separator';
 import { useAuth } from '@/context/auth-provider';
 import { useCanQuickSell } from '@/hooks/use-can-quick-sell';
 import { usePiezasOcultasEnPos } from '@/components/taller/use-piezas-ocultas';
+import { useTarifasOcultasEnPos } from '@/components/hotel/use-tarifas-ocultas';
 import { QuickSaleDialog } from './quick-sale-dialog';
 import { useAgregarAlCarrito, useRecetasDelPos } from './vender-igual-carrito';
 import {
@@ -47,9 +48,13 @@ export function ProductSearch() {
   const { products: catalogo } = useProducts();
   // Materiales de servicios que no se venden en el mostrador (Configuración de Servicios).
   const ubicacionOculta = usePiezasOcultasEnPos();
+  // La habitación del hotel se cobra desde su estadía.
+  const tarifasOcultas = useTarifasOcultasEnPos();
   const allProducts = useMemo(
-    () => (ubicacionOculta ? catalogo.filter((p) => p.locationId !== ubicacionOculta) : catalogo),
-    [catalogo, ubicacionOculta],
+    () => (ubicacionOculta || tarifasOcultas.size > 0
+      ? catalogo.filter((p) => (!ubicacionOculta || p.locationId !== ubicacionOculta) && !tarifasOcultas.has(p.id))
+      : catalogo),
+    [catalogo, ubicacionOculta, tarifasOcultas],
   );
   const { saleCompletionCount, activeCart } = useCart();
   // Como `addItem`, pero un plato con receta o un ingrediente pregunta si no alcanza.

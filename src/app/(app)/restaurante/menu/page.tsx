@@ -20,6 +20,7 @@ import { supabase } from '@/lib/supabase/client';
 import { marcarAgotado } from '@/lib/restaurante-api';
 import { fechaDeNegocio } from '@/lib/restaurante';
 import { formatCurrency } from '@/lib/utils';
+import { useTarifasOcultasEnPos } from '@/components/hotel/use-tarifas-ocultas';
 import { OpcionesDialog } from '@/components/restaurante/opciones-dialog';
 import { RecetaDialog } from '@/components/restaurante/receta-dialog';
 
@@ -36,6 +37,8 @@ export default function RestauranteMenuPage() {
   // Los ingredientes de las recetas de la empresa (sin recetas, ninguno: todo como antes).
   const { ingredientes } = useRecetasDeSucursal();
   const { products } = useProducts();
+  // Una tarifa del hotel no es un plato: la base rechaza cobrarla en un pedido.
+  const tarifasOcultas = useTarifasOcultasEnPos();
   const [categorias, setCategorias] = useState<Map<string, string>>(new Map());
   const [editando, setEditando] = useState<string | null>(null);
   const [conReceta, setConReceta] = useState<string | null>(null);
@@ -69,9 +72,9 @@ export default function RestauranteMenuPage() {
     const enMenu = new Set(items.map((i) => i.product.id));
     const q = busqueda.trim().toLowerCase();
     return products
-      .filter((p) => !enMenu.has(p.id) && (!q || p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q)))
+      .filter((p) => !enMenu.has(p.id) && !tarifasOcultas.has(p.id) && (!q || p.name.toLowerCase().includes(q) || p.code.toLowerCase().includes(q)))
       .slice(0, 50);
-  }, [products, items, busqueda]);
+  }, [products, items, busqueda, tarifasOcultas]);
 
   const ponerEnMenu = async (productId: string) => {
     const pos = items.reduce((m, i) => Math.max(m, i.menu.position), -1) + 1;

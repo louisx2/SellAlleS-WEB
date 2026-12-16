@@ -194,3 +194,52 @@ test('el total del cobro cubre siempre la suma de sus líneas', () => {
     }
   }
 });
+
+// ── Módulo, rubro y permisos ─────────────────────────────────────────────────
+import { APP_MODULES, resolveEnabledModules, moduleForRoute } from '../../src/lib/modules.ts';
+import { BUSINESS_TYPE_PRESETS, OPTIONAL_VERTICALS } from '../../src/lib/business-types.ts';
+import {
+  PERMISSION_RESOURCES, RESOURCE_MODULE, REPORT_ITEMS, DEFAULT_CASHIER_PERMISSIONS, actionsFor, reportSlugForRoute,
+} from '../../src/lib/permissions.ts';
+
+test('el módulo Hotel nace apagado y manda sus rutas', () => {
+  assert.equal(APP_MODULES.find((m) => m.key === 'hotel')?.label, 'Hotel');
+  assert.equal(resolveEnabledModules([]).has('hotel'), false);
+  assert.equal(resolveEnabledModules([{ module_key: 'hotel', enabled: true }]).has('hotel'), true);
+  assert.equal(moduleForRoute('/hotel'), 'hotel');
+  assert.equal(moduleForRoute('/hotel/estadia'), 'hotel');
+  assert.equal(moduleForRoute('/hotel/config'), 'hotel');
+  assert.equal(moduleForRoute('/reports/hotel-anulaciones'), 'hotel'); // y no 'reports'
+  assert.equal(moduleForRoute('/hoteles'), null);
+});
+
+test('el rubro Hotel enciende solo su módulo y siembra sus categorías', () => {
+  const preset = BUSINESS_TYPE_PRESETS.hotel;
+  assert.equal(preset.label, 'Hotel / Hospedaje');
+  assert.deepEqual(preset.modules, ['hotel']);
+  assert.deepEqual(preset.productCategories, ['Hospedaje', 'Bebidas']); // «Hospedaje» es donde la base pone las tarifas
+  // Sin esto, escoger otro rubro no lo dejaría apagado.
+  assert.ok(OPTIONAL_VERTICALS.includes('hotel'));
+});
+
+test('los permisos del Hotel: del módulo, con las acciones que pide la base', () => {
+  const esperado = {
+    hotel: ['view', 'create', 'edit'],
+    'hotel-void': ['edit'],
+    'hotel-housekeeping': ['view', 'edit'],
+    'hotel-config': ['view', 'edit'],
+  };
+  for (const [recurso, acciones] of Object.entries(esperado)) {
+    assert.ok(PERMISSION_RESOURCES.some((r) => r.key === recurso), recurso);
+    assert.deepEqual(actionsFor(recurso), acciones, recurso);
+    assert.equal(RESOURCE_MODULE[recurso], 'hotel', recurso);
+    // Un cajero no trae nada del Hotel: en la base tampoco (hotel_tiene_permiso).
+    assert.equal(DEFAULT_CASHIER_PERMISSIONS[recurso], undefined, recurso);
+  }
+});
+
+test('el reporte de anulaciones sale en los roles solo con el módulo', () => {
+  const reporte = REPORT_ITEMS.find((r) => r.slug === reportSlugForRoute('/reports/hotel-anulaciones'));
+  assert.equal(reporte?.label, 'Anulaciones de Hotel');
+  assert.equal(reporte?.module, 'hotel');
+});

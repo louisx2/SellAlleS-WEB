@@ -90,6 +90,8 @@ export function RoleDialog({ role, companyId, open, onOpenChange, onSaved, isMod
       return { ...prev, reports_visible: Array.from(current) };
     });
   };
+  // Al guardar se usa la lista completa: uno que no sale aquí (módulo apagado) sigue como «todos».
+  const reportesVisibles = REPORT_ITEMS.filter((r) => !r.module || isModuleEnabled(r.module));
   const isReportChecked = (slug: string) => (permissions.reports_visible ?? REPORT_ITEMS.map((r) => r.slug)).includes(slug);
  
   const handleToggleColumn = (action: PermissionAction, checked: boolean) => {
@@ -194,7 +196,7 @@ export function RoleDialog({ role, companyId, open, onOpenChange, onSaved, isMod
                   <div className="flex items-center justify-between border-b pb-2 mb-1">
                     <label className="flex items-center gap-2 text-sm font-semibold cursor-pointer select-none">
                       <Checkbox
-                        checked={REPORT_ITEMS.every((r) => isReportChecked(r.slug))}
+                        checked={reportesVisibles.every((r) => isReportChecked(r.slug))}
                         onCheckedChange={(checked) => {
                           setPermissions((prev) => ({
                             ...prev,
@@ -209,7 +211,7 @@ export function RoleDialog({ role, companyId, open, onOpenChange, onSaved, isMod
                     </p>
                   </div>
                   <div className="grid grid-cols-2 gap-2 pt-1">
-                    {REPORT_ITEMS.map((item) => (
+                    {reportesVisibles.map((item) => (
                       <label key={item.slug} className="flex items-center gap-2 text-sm p-1.5 rounded hover:bg-muted/50 cursor-pointer select-none">
                         <Checkbox
                           checked={isReportChecked(item.slug)}
