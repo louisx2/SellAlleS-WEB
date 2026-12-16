@@ -14,10 +14,11 @@ import {
 import { Pencil, Plus } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { agregarTipo, guardarTarifa, guardarTipo, type DatosDeTipo } from '@/lib/hotel-api';
+import { aLas } from '@/lib/hotel';
 import { formatCurrency } from '@/lib/utils';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelRate, HotelRoomType, HotelSettings } from '@/lib/types';
-import { hora12, siguienteOrden } from './campos';
+import { siguienteOrden } from './campos';
 import { Pendiente } from './pendiente';
 import { TarifaDialog } from './tarifa-dialog';
 
@@ -103,7 +104,7 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
           )}
           {tipo && (
             <p id="htp-activo-nota" className="-mt-2 text-xs text-muted-foreground">
-              Apagado: no sale para habitaciones nuevas. Las que ya tiene siguen igual.
+              Apagado: no sale para habitaciones ni tarifas nuevas. Las que ya tiene siguen igual.
             </p>
           )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -122,7 +123,7 @@ function detalleDeTarifa(t: HotelRate, ajustes: HotelSettings) {
   if (t.kind === 'hours' && t.hours) partes.push(`${t.hours} ${t.hours === 1 ? 'hora' : 'horas'}`);
   // El recargo por noche solo cuenta si la sucursal lo cobra.
   if (t.extraHourPrice != null && (t.kind === 'hours' || ajustes.overtimeNightly)) partes.push(`${t.kind === 'hours' ? 'hora extra' : 'recargo por hora'} ${formatCurrency(t.extraHourPrice)}`);
-  if (t.kind === 'night' && t.checkoutTime) partes.push(`sale a la ${hora12(t.checkoutTime)}`);
+  if (t.kind === 'night' && t.checkoutTime) partes.push(`sale ${aLas(t.checkoutTime)}`);
   return partes.join(' · ');
 }
 

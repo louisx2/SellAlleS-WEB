@@ -4,7 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 
-import { salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos, lineasDelCobro } from '../../src/lib/hotel.ts';
+import {
+  salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos, lineasDelCobro, hora12, aLas,
+} from '../../src/lib/hotel.ts';
 import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
 
@@ -125,6 +127,15 @@ test('estado: libre, limpiar y fuera de servicio', () => {
   assert.deepEqual([fuera.clave, fuera.titulo, fuera.detalle], ['fuera', 'Fuera de servicio', 'Aire dañado']);
   // fuera de servicio gana a todo: nunca queda ocupada
   assert.equal(estado(estadia({}), '2026-12-15T17:00', { ...cuarto, outOfServiceReason: 'Aire dañado' }).clave, 'fuera');
+});
+
+test('la hora en palabras: solo la una es «a la»', () => {
+  assert.equal(hora12('00:00'), '12:00 a. m.');
+  assert.equal(aLas('13:00'), 'a la 1:00 p. m.');
+  assert.equal(aLas('01:30'), 'a la 1:30 a. m.');
+  assert.equal(aLas('11:00'), 'a las 11:00 a. m.');
+  assert.equal(aLas('12:00'), 'a las 12:00 p. m.');
+  assert.equal(aLas('21:00'), 'a las 9:00 p. m.');
 });
 
 test('conteos: solo activas y fuera de servicio no es libre', () => {

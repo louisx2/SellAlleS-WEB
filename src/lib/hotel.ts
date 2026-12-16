@@ -67,6 +67,19 @@ export function tiempoExtra(o: {
   return { noches, horas, monto: (noches * noche + horas * extra) / 100, minutosPasados };
 }
 
+/** 'HH:MM' como se dice en la app: 13:00 es «1:00 p. m.» y 00:00, «12:00 a. m.». */
+export const hora12 = (hhmm: string) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'a. m.' : 'p. m.'}`;
+};
+
+/** «a la 1:00 p. m.», «a las 11:00 a. m.»: solo la una va en singular. */
+export const aLas = (hhmm: string) => {
+  const hora = hora12(hhmm);
+  return `${hora.startsWith('1:') ? 'a la' : 'a las'} ${hora}`;
+};
+
 const hmm = (minutos: number) => `${Math.floor(minutos / 60)}:${String(minutos % 60).padStart(2, '0')}`;
 const dinero = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
 

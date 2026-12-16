@@ -20,10 +20,3 @@ export const dineroDe = (texto: string): number | null => {
 
 /** El siguiente número de orden de una lista. */
 export const siguienteOrden = (xs: { position: number }[]) => xs.reduce((m, x) => Math.max(m, x.position), -1) + 1;
-
-/** 'HH:MM' como se dice en la app: 13:00 es «1:00 p. m.» y 00:00, «12:00 a. m.». */
-export const hora12 = (hhmm: string) => {
-  const [h, m] = hhmm.split(':').map(Number);
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
-  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'a. m.' : 'p. m.'}`;
-};

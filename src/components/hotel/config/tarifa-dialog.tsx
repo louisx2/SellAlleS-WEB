@@ -10,10 +10,10 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { guardarTarifa } from '@/lib/hotel-api';
-import { tiempoExtra } from '@/lib/hotel';
+import { hora12, tiempoExtra } from '@/lib/hotel';
 import { formatCurrency } from '@/lib/utils';
 import type { HotelRate, HotelRateKind, HotelRoomType, HotelSettings } from '@/lib/types';
-import { CLASE_SELECT, dineroDe, hora12, siguienteOrden, soloDinero } from './campos';
+import { CLASE_SELECT, dineroDe, siguienteOrden, soloDinero } from './campos';
 
 type Borrador = {
   kind: HotelRateKind; name: string; price: string; itbis: boolean; hours: string; extra: string;
