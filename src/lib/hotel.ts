@@ -147,8 +147,8 @@ export function conteos(rooms: HotelRoom[]): { libres: number; ocupadas: number;
   return { libres: cuantas('libre'), ocupadas: cuantas('ocupada'), porLimpiar: cuantas('limpiar'), fuera: cuantas('fuera') };
 }
 
-/** «2» es «Piso 2»; «Piso 2» y «Planta baja» se quedan igual. */
-export const nombreDePiso = (piso: string) => (/^\d/.test(piso) ? `Piso ${piso}` : piso);
+/** «2» es «Piso 2»; «2do piso», «Piso 2» y «Planta baja» se quedan igual. */
+export const nombreDePiso = (piso: string) => (/^\d+$/.test(piso) ? `Piso ${piso}` : piso);
 
 /** Los pisos con habitaciones activas, en el orden de las habitaciones; '' (sin piso), al final. */
 export function pisosDelMapa(rooms: HotelRoom[]): string[] {

@@ -105,7 +105,7 @@ export function useCuenta(stayId: string) {
     // Primero la cuenta: el reloj puede sumar una noche, y con eso mover la salida.
     const cuenta = await leerCuenta(stayId);
     if (!cuenta.ok) throw new Error(cuenta.error);
-    const fila = exigir(await supabase.from('hotel_stays').select('*').eq('id', stayId).single());
+    const fila = exigir(await conLimite(() => supabase.from('hotel_stays').select('*').eq('id', stayId).single()));
     return { stay: rowToHotelStay(fila), cuenta: cuenta.data };
   });
 

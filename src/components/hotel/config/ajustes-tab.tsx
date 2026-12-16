@@ -82,8 +82,8 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
     const r = await guardarAjustes({ ...d, branchId, graceMinutes: g, warnMinutes: w });
     setSaving(false);
     if (!r.ok) {
-      setError(r.error);
-      // Si quedó guardado, el formulario se pone al día y el aviso se quita. Repetirlo no duplica nada.
+      // Repetirlo no duplica nada. Si quedó guardado, el formulario se pone al día y el aviso se quita.
+      setError(r.sinRespuesta ? 'No llegó la respuesta. Pudo quedar guardado: puedes guardarlo otra vez.' : r.error);
       if (r.sinRespuesta) void hotel.reload();
       return;
     }

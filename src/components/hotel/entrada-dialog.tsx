@@ -301,7 +301,7 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
         ) : yaNo || error ? (
           <p role="alert" className={CLASE_ERROR}>{yaNo ?? error}</p>
         ) : sinSaber && !paso && (
-          <p role="status" className="text-sm">No llegó la respuesta, y la habitación sigue libre: la entrada no quedó hecha. Puedes intentarlo otra vez.</p>
+          <p role="status" className="text-sm">No llegó la respuesta, y la habitación sigue libre. Parece que la entrada no quedó hecha. Puedes intentarlo otra vez.</p>
         )}
 
         <DialogFooter className="gap-2 sm:space-x-0">

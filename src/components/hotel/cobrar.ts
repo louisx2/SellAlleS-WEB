@@ -11,6 +11,7 @@ import { usePermission } from '@/hooks/use-permission';
 export type CobroResult = { ok: true } | { ok: false; error: string };
 
 export const CARRITOS_LLENOS = 'Los carritos del POS están llenos. Cobra o cierra alguno e inténtalo de nuevo.';
+const TARDO = 'El cobro tardó demasiado en abrir.';
 
 /** Si esta persona puede cobrar una estadía: abrir el cobro la cambia (`hotel` editar, como lo
  *  pide `hotel_preparar_cobro`), y la venta se hace en el POS. */
@@ -43,6 +44,8 @@ async function abrir(stayId: string, chargeIds: string[] | undefined, corte: Abo
   if (error) return { ok: false, error: textoDeError(error) };
   if (!estadia) return { ok: false, error: 'Estadía no encontrada.' };
 
+  // Ya se dijo que no se pudo: ni se prepara en la base ni se abre un carrito que nadie espera.
+  if (corte.aborted) return { ok: false, error: TARDO };
   const pendientes = await prepararCobro(stayId, chargeIds);
   if (!pendientes.ok) return pendientes;
 
@@ -54,8 +57,7 @@ async function abrir(stayId: string, chargeIds: string[] | undefined, corte: Abo
   const falta = pendientes.data.find((l) => !productos.has(l.productId));
   if (falta) return { ok: false, error: `No se encontró el artículo de «${falta.name}».` };
 
-  // Ya se dijo que no se pudo: un carrito que aparece después solo confunde.
-  if (corte.aborted) return { ok: false, error: 'El cobro tardó demasiado en abrir.' };
+  if (corte.aborted) return { ok: false, error: TARDO };
   const cliente = (estadia as any).customers;
   const ok = openHotelCart(lineasDelCobro(pendientes.data, productos), stayId, cliente ? rowToCustomer(cliente) : undefined);
   return ok ? { ok: true } : { ok: false, error: CARRITOS_LLENOS };

@@ -184,10 +184,10 @@ test('el mapa: los filtros reparten igual que los conteos y que la tarjeta', () 
   }
 });
 
-test('el piso: «Piso» va solo delante de un número', () => {
+test('el piso: «Piso» va solo delante de un número entero', () => {
   assert.equal(nombreDePiso('2'), 'Piso 2');
-  assert.equal(nombreDePiso('2do'), 'Piso 2do');
-  for (const igual of ['Piso 2', 'piso 2', 'Pisos altos', 'Planta baja', 'Jardín']) assert.equal(nombreDePiso(igual), igual);
+  assert.equal(nombreDePiso('12'), 'Piso 12');
+  for (const igual of ['2do', '2do piso', '1er nivel', 'Piso 2', 'piso 2', 'Pisos altos', 'Planta baja', 'Jardín']) assert.equal(nombreDePiso(igual), igual);
 });
 
 test('qué pasa al tocar una habitación, según el permiso', () => {
