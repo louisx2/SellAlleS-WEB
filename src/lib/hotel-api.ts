@@ -16,10 +16,15 @@ async function llamar<T>(
   leer: (data: any) => T,
 ): Promise<RpcResult<T>> {
   const { data, error } = await supabase.rpc(fn, args);
-  return error ? { ok: false, error: error.message } : { ok: true, data: leer(data) };
+  return error ? { ok: false, error: textoDeError(error) } : { ok: true, data: leer(data) };
 }
 
 const nada = () => undefined;
+
+/** Lo que dice la base; un número que no cabe (22003) sale en español. */
+function textoDeError(error: { code?: string; message: string }) {
+  return error.code === '22003' ? 'Ese número es demasiado grande. Escribe uno más pequeño.' : error.message;
+}
 
 // ── Configuración (permiso «Hotel: configuración») ───────────────────────────
 
@@ -50,7 +55,7 @@ async function guardar(
   // El nombre de la habitación es lo único que no se repite en una sucursal.
   if (error?.code === '23505') return { ok: false, error: 'Ya hay una habitación con ese nombre.' };
   if (error?.code === '23514') return { ok: false, error: textoDeCheck(error.message) };
-  return error ? { ok: false, error: error.message } : { ok: true, data: undefined };
+  return error ? { ok: false, error: textoDeError(error) } : { ok: true, data: undefined };
 }
 
 export const guardarAjustes = (ajustes: HotelSettings): Promise<RpcResult<void>> =>

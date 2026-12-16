@@ -1,6 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ESTADO_INICIAL, SIN_TURNOS, iniciarTurno, recibirAcierto, recibirFallo, type EstadoLectura, type Turnos,
+} from '@/lib/lectura-turnos';
 
 /** Lo que devolvió la base, o el error lanzado. */
 export function exigir<T>(r: { data: T; error: { message: string } | null }): T {
@@ -11,37 +14,33 @@ export function exigir<T>(r: { data: T; error: { message: string } | null }): T 
 /**
  * Carga algo para una clave (la sucursal, la estadía) y lo vuelve a cargar con `reload`.
  * - Con la clave vacía no lee nada.
- * - Lo de una clave nunca se ve con otra, y una respuesta más vieja nunca pisa a una más nueva: se
- *   acepta cualquier acierto más nuevo que lo ya escrito, aunque haya otra carga en camino.
- * - Un fallo se avisa solo si es de la última carga pedida.
+ * - Lo de una clave nunca se ve con otra, y quién gana entre lecturas que se cruzan lo decide
+ *   `lectura-turnos.ts` (con sus pruebas).
  * - `loading` es true solo hasta la primera respuesta de la clave: una recarga no parpadea.
  * - Si una carga falla, queda lo último que se leyó bien y el mensaje en `error`.
  */
 export function useLectura<T>(clave: string, leer: () => Promise<T>) {
-  const [estado, setEstado] = useState<{ clave: string; datos: T | null; error: string | null }>(
-    { clave: '', datos: null, error: null },
-  );
-  const turno = useRef(0);
-  // El turno más alto que ya se escribió.
-  const escrito = useRef(0);
+  const [estado, setEstado] = useState<EstadoLectura<T>>(ESTADO_INICIAL);
+  // Lo que decide `lectura-turnos`: va en una referencia para que dos respuestas seguidas lo vean al día.
+  const interno = useRef<{ turnos: Turnos; estado: EstadoLectura<T> }>({ turnos: SIN_TURNOS, estado: ESTADO_INICIAL });
   const actual = useRef({ clave, leer });
   actual.current = { clave, leer };
 
   const reload = useCallback(async () => {
     // Un `reload` de la clave anterior, guardado por una pantalla, no pisa la carga de la nueva.
     if (!clave || clave !== actual.current.clave) return;
-    const este = ++turno.current;
+    const { turnos, turno } = iniciarTurno(interno.current.turnos);
+    interno.current.turnos = turnos;
+    let resultado;
     try {
       const datos = await actual.current.leer();
-      if (este <= escrito.current) return;
-      escrito.current = este;
-      setEstado({ clave, datos, error: null });
+      resultado = recibirAcierto(interno.current.turnos, interno.current.estado, turno, clave, actual.current.clave, datos);
     } catch (e: any) {
-      // Un fallo viejo no tapa lo que llegó bien, y uno que ya no es el último no avisa.
-      if (este !== turno.current || este < escrito.current) return;
       const error = e?.message || 'Revisa la conexión.';
-      setEstado((antes) => ({ clave, datos: antes.clave === clave ? antes.datos : null, error }));
+      resultado = recibirFallo(interno.current.turnos, interno.current.estado, turno, clave, actual.current.clave, error);
     }
+    interno.current = resultado;
+    setEstado(resultado.estado);
   }, [clave]);
 
   useEffect(() => { void reload(); }, [reload]);

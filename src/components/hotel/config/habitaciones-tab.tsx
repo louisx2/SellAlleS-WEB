@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,10 +12,11 @@ import {
 } from '@/components/ui/dialog';
 import { Pencil, Plus } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { agregarHabitaciones, guardarHabitacion } from '@/lib/hotel-api';
+import { agregarHabitaciones, guardarHabitacion, type DatosDeHabitacion } from '@/lib/hotel-api';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelRoom, HotelRoomType } from '@/lib/types';
 import { CLASE_SELECT, siguienteOrden } from './campos';
+import { Pendiente } from './pendiente';
 
 type Hotel = ReturnType<typeof useHotel>;
 
@@ -47,10 +48,15 @@ function HabitacionDialog({ open, habitacion, tipos, habitaciones, branchId, onC
   const [motivo, setMotivo] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // Cómo estaba la habitación al abrir: lo que se compara para mandar solo lo que la persona cambió.
+  const alAbrir = useRef<HotelRoom | null>(null);
+  // Un tipo apagado no se ofrece para habitaciones nuevas; la que ya lo tiene lo sigue mostrando.
+  const opciones = tipos.filter((t) => t.isActive || t.id === habitacion?.typeId);
 
   useEffect(() => {
     if (!open) return;
-    setName(habitacion?.name ?? ''); setTypeId(habitacion?.typeId ?? (tipos.length === 1 ? tipos[0].id : ''));
+    alAbrir.current = habitacion; setSaving(false);
+    setName(habitacion?.name ?? ''); setTypeId(habitacion?.typeId ?? (opciones.length === 1 ? opciones[0].id : ''));
     setPiso(habitacion?.floor ?? ''); setOrden(String(habitacion?.position ?? siguienteOrden(habitaciones)));
     setActiva(habitacion?.isActive ?? true); setFuera(!!habitacion?.outOfServiceReason);
     setMotivo(habitacion?.outOfServiceReason ?? ''); setError('');
@@ -66,19 +72,34 @@ function HabitacionDialog({ open, habitacion, tipos, habitaciones, branchId, onC
       : '';
     setError(falla);
     if (falla) return;
-    const datos = {
-      typeId, name: name.trim(), floor: piso.trim() || null, position: orden === '' ? 0 : Number(orden), isActive: activa,
+    const antes = alAbrir.current;
+    // Vacío = lo que ya tenía, o el siguiente número si es nueva.
+    const posicion = orden === '' ? (antes?.position ?? siguienteOrden(habitaciones)) : Number(orden);
+    const nuevos: DatosDeHabitacion = {
+      typeId, name: name.trim(), floor: piso.trim() || null, position: posicion, isActive: activa,
       // null = volver a servicio.
       outOfServiceReason: fuera ? motivo.trim() : null,
     };
+    // Al editar se manda solo lo que la persona cambió: no se deshace lo que otro cambió mientras tanto.
+    const cambios: Partial<DatosDeHabitacion> = {};
+    if (!habitacion || !antes) Object.assign(cambios, nuevos);
+    else {
+      if (nuevos.typeId !== antes.typeId) cambios.typeId = nuevos.typeId;
+      if (nuevos.name !== antes.name) cambios.name = nuevos.name;
+      if (nuevos.floor !== (antes.floor ?? null)) cambios.floor = nuevos.floor;
+      if (nuevos.position !== antes.position) cambios.position = nuevos.position;
+      if (nuevos.isActive !== antes.isActive) cambios.isActive = nuevos.isActive;
+      if (nuevos.outOfServiceReason !== (antes.outOfServiceReason ?? null)) cambios.outOfServiceReason = nuevos.outOfServiceReason;
+      if (Object.keys(cambios).length === 0) { onClose(); return; }
+    }
     setSaving(true);
-    const r = habitacion ? await guardarHabitacion(habitacion.id, datos) : await agregarHabitaciones(branchId, [datos]);
-    setSaving(false);
+    const r = habitacion ? await guardarHabitacion(habitacion.id, cambios) : await agregarHabitaciones(branchId, [nuevos]);
     // Una ocupada no se apaga ni sale de servicio: el mensaje de la base se queda aquí.
-    if (!r.ok) { setError(r.error); return; }
+    if (!r.ok) { setSaving(false); setError(r.error); return; }
     toast({ title: habitacion ? 'Habitación guardada' : 'Habitación agregada' });
-    await onSaved();
+    // Se cierra primero y `saving` sigue en true: un segundo toque no crea otra habitación.
     onClose();
+    void onSaved();
   };
 
   return (
@@ -95,7 +116,7 @@ function HabitacionDialog({ open, habitacion, tipos, habitaciones, branchId, onC
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="hh-tipo">Tipo de habitación</Label>
-            <SelectorDeTipo id="hh-tipo" tipos={tipos} valor={typeId} onChange={setTypeId} />
+            <SelectorDeTipo id="hh-tipo" tipos={opciones} valor={typeId} onChange={setTypeId} />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -149,10 +170,12 @@ function VariasDialog({ open, tipos, habitaciones, branchId, onClose, onSaved }:
   const [piso, setPiso] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const opciones = tipos.filter((t) => t.isActive);
 
   useEffect(() => {
     if (!open) return;
-    setDesde(''); setHasta(''); setPiso(''); setError(''); setTypeId(tipos.length === 1 ? tipos[0].id : '');
+    setSaving(false);
+    setDesde(''); setHasta(''); setPiso(''); setError(''); setTypeId(opciones.length === 1 ? opciones[0].id : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -164,7 +187,9 @@ function VariasDialog({ open, tipos, habitaciones, branchId, onClose, onSaved }:
     const total = b - a + 1;
     if (total > MAXIMO_VARIAS) return { a, b, total, crear: [] as string[], existentes: [] as string[], demasiadas: true };
     const hay = new Set(habitaciones.map((h) => h.name.trim().toLowerCase()));
-    const nombres = Array.from({ length: total }, (_, i) => String(a + i));
+    // Con ceros al principio («01»), todos salen con el mismo largo: 01, 02… 20.
+    const largo = desde.length > 1 && desde.startsWith('0') ? desde.length : 0;
+    const nombres = Array.from({ length: total }, (_, i) => String(a + i).padStart(largo, '0'));
     return {
       a, b, total, demasiadas: false,
       crear: nombres.filter((n) => !hay.has(n)), existentes: nombres.filter((n) => hay.has(n)),
@@ -185,11 +210,11 @@ function VariasDialog({ open, tipos, habitaciones, branchId, onClose, onSaved }:
     const r = await agregarHabitaciones(branchId, plan.crear.map((name, i) => ({
       typeId, name, floor: piso.trim() || null, position: base + i,
     })));
-    setSaving(false);
-    if (!r.ok) { setError(r.error); return; }
+    if (!r.ok) { setSaving(false); setError(r.error); return; }
     toast({ title: `${plan.crear.length} habitaci${plan.crear.length === 1 ? 'ón agregada' : 'ones agregadas'}` });
-    await onSaved();
+    // Se cierra primero y `saving` sigue en true: un segundo toque no repite la tanda.
     onClose();
+    void onSaved();
   };
 
   return (
@@ -212,7 +237,7 @@ function VariasDialog({ open, tipos, habitaciones, branchId, onClose, onSaved }:
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="hv-tipo">Tipo de habitación</Label>
-            <SelectorDeTipo id="hv-tipo" tipos={tipos} valor={typeId} onChange={setTypeId} />
+            <SelectorDeTipo id="hv-tipo" tipos={opciones} valor={typeId} onChange={setTypeId} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="hv-piso">Piso (opcional)</Label>
@@ -221,7 +246,11 @@ function VariasDialog({ open, tipos, habitaciones, branchId, onClose, onSaved }:
           {plan && !plan.demasiadas && (
             <div className="rounded-md bg-muted p-3 text-sm" aria-live="polite">
               <p className="font-medium">
-                {plan.crear.length === 0 ? 'No se crea ninguna.' : `Se crearán ${plan.crear.length} habitaci${plan.crear.length === 1 ? 'ón' : 'ones'}.`}
+                {plan.crear.length === 0
+                  ? 'No se crea ninguna.'
+                  : plan.crear.length === 1
+                    ? `Se creará 1 habitación: la ${plan.crear[0]}.`
+                    : `Se crearán ${plan.crear.length} habitaciones, de la ${plan.crear[0]} a la ${plan.crear[plan.crear.length - 1]}.`}
               </p>
               {plan.existentes.length > 0 && (
                 <p className="text-xs text-muted-foreground break-words">Ya existen y se saltan: {plan.existentes.join(', ')}.</p>
@@ -241,10 +270,14 @@ function VariasDialog({ open, tipos, habitaciones, branchId, onClose, onSaved }:
 }
 
 export function HabitacionesTab({ branchId, hotel, canEdit }: { branchId: string; hotel: Hotel; canEdit: boolean }) {
-  const { types, rooms } = hotel;
+  const { types, rooms, settings } = hotel;
   const [dialogo, setDialogo] = useState<{ habitacion: HotelRoom | null } | null>(null);
   const [varias, setVarias] = useState(false);
   const nombreDelTipo = new Map(types.map((t) => [t.id, t.name]));
+
+  // Sin haber leído la sucursal, «no hay tipos» sería mentira.
+  if (settings.branchId !== branchId) return <Pendiente error={hotel.error} que="las habitaciones" />;
+  const hayActivos = types.some((t) => t.isActive);
 
   return (
     <Card>
@@ -255,20 +288,20 @@ export function HabitacionesTab({ branchId, hotel, canEdit }: { branchId: string
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        {types.length === 0 && <p className="text-sm text-muted-foreground">Primero crea un tipo de habitación en la pestaña «Tipos y tarifas».</p>}
+        {!hayActivos && <p className="text-sm text-muted-foreground">Primero crea un tipo de habitación en la pestaña «Tipos y tarifas».</p>}
         {types.length > 0 && rooms.length === 0 && <p className="text-sm text-muted-foreground">Todavía no hay habitaciones.</p>}
         {rooms.map((h) => (
           <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2">
             <div className="min-w-0">
               <p className="text-sm font-medium break-words">{h.name}</p>
               <p className="text-xs text-muted-foreground break-words">
-                {nombreDelTipo.get(h.typeId) ?? 'Sin tipo'}{h.floor ? ` · Piso ${h.floor}` : ''}
+                {nombreDelTipo.get(h.typeId) ?? 'Sin tipo'}{h.floor ? ` · ${/^piso\b/i.test(h.floor) ? h.floor : `Piso ${h.floor}`}` : ''}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {h.status === 'occupied' && <Badge variant="secondary">Ocupada</Badge>}
               {!h.isActive && <Badge variant="outline">Apagada</Badge>}
-              {h.outOfServiceReason && <Badge variant="destructive" className="max-w-[16rem] truncate">Fuera de servicio: {h.outOfServiceReason}</Badge>}
+              {h.outOfServiceReason && <Badge variant="destructive" className="max-w-full whitespace-normal break-words text-left">Fuera de servicio: {h.outOfServiceReason}</Badge>}
               {canEdit && (
                 <Button variant="ghost" size="icon" onClick={() => setDialogo({ habitacion: h })} aria-label={`Editar la habitación ${h.name}`}>
                   <Pencil className="h-4 w-4" />
@@ -277,7 +310,7 @@ export function HabitacionesTab({ branchId, hotel, canEdit }: { branchId: string
             </div>
           </div>
         ))}
-        {canEdit && types.length > 0 && (
+        {canEdit && hayActivos && (
           <div className="flex flex-wrap gap-2 pt-1">
             <Button onClick={() => setDialogo({ habitacion: null })}><Plus className="mr-1 h-4 w-4" /> Agregar habitación</Button>
             <Button variant="secondary" onClick={() => setVarias(true)}>Agregar varias</Button>

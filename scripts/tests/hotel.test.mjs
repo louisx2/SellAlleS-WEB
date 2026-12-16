@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 
 import { salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos, lineasDelCobro } from '../../src/lib/hotel.ts';
+import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
 
 const rd = (s, segundos = ':00') => new Date(s + segundos + '-04:00');
@@ -279,4 +280,89 @@ test('las RPC de hotel-api.ts llevan los mismos nombres y argumentos que las fun
     assert.ok(enLaBase.has(m[1]), `${m[1]}: la base no tiene esa función`);
     assert.deepEqual(claves, enLaBase.get(m[1]), `${m[1]}: los argumentos no coinciden con la base`);
   }
+});
+
+// Lecturas que se cruzan (lo que decide useLectura). Un banco de pruebas mínimo con la misma
+// mecánica que el hook: pedir una lectura da un turno; después llega su acierto o su fallo.
+function banco(claveInicial) {
+  const b = { turnos: SIN_TURNOS, estado: ESTADO_INICIAL, clave: claveInicial };
+  b.pedir = (clave = b.clave) => {
+    b.clave = clave;
+    const r = iniciarTurno(b.turnos);
+    b.turnos = r.turnos;
+    return { turno: r.turno, clave };
+  };
+  const aplicar = (r) => { b.turnos = r.turnos; b.estado = r.estado; };
+  b.acierto = (l, datos) => aplicar(recibirAcierto(b.turnos, b.estado, l.turno, l.clave, b.clave, datos));
+  b.fallo = (l, msg = 'falló') => aplicar(recibirFallo(b.turnos, b.estado, l.turno, l.clave, b.clave, msg));
+  // Lo que ve la pantalla para la clave actual.
+  b.ve = () => (b.estado.clave === b.clave ? { datos: b.estado.datos, error: b.estado.error } : { datos: null, error: null });
+  return b;
+}
+
+test('lecturas cruzadas: 1 y luego 2', () => {
+  const b = banco('A');
+  const l1 = b.pedir(); const l2 = b.pedir();
+  b.acierto(l1, 'uno'); assert.deepEqual(b.ve(), { datos: 'uno', error: null }); // la 1 sirve aunque la 2 siga en camino
+  b.acierto(l2, 'dos'); assert.deepEqual(b.ve(), { datos: 'dos', error: null });
+});
+
+test('lecturas cruzadas: la 2 llega y la 1 tardía no la pisa', () => {
+  const b = banco('A');
+  const l1 = b.pedir(); const l2 = b.pedir();
+  b.acierto(l2, 'dos'); b.acierto(l1, 'uno');
+  assert.deepEqual(b.ve(), { datos: 'dos', error: null });
+});
+
+test('lecturas cruzadas: 2 bien, 1 tardía, 3 falla: quedan los datos de la 2 con el aviso', () => {
+  const b = banco('A');
+  const l1 = b.pedir(); const l2 = b.pedir();
+  b.acierto(l2, 'dos'); b.acierto(l1, 'uno');
+  const l3 = b.pedir(); b.fallo(l3, 'sin red');
+  assert.deepEqual(b.ve(), { datos: 'dos', error: 'sin red' });
+});
+
+test('lecturas cruzadas: 1 en camino, la 2 falla y la 1 llega: datos de la 1 y el aviso sigue', () => {
+  const b = banco('A');
+  const l1 = b.pedir(); const l2 = b.pedir();
+  b.fallo(l2, 'sin red'); assert.deepEqual(b.ve(), { datos: null, error: 'sin red' });
+  b.acierto(l1, 'uno');
+  assert.deepEqual(b.ve(), { datos: 'uno', error: 'sin red' });
+  const l3 = b.pedir(); b.acierto(l3, 'tres'); // uno más nuevo que el fallo sí lo quita
+  assert.deepEqual(b.ve(), { datos: 'tres', error: null });
+});
+
+test('lecturas cruzadas: un fallo que ya no es el último no avisa', () => {
+  const b = banco('A');
+  const l1 = b.pedir(); const l2 = b.pedir();
+  b.fallo(l1); b.acierto(l2, 'dos');
+  assert.deepEqual(b.ve(), { datos: 'dos', error: null });
+});
+
+test('lecturas cruzadas: A, B, A: la de B no tapa lo de A y un fallo de A no lo pierde', () => {
+  const b = banco('A');
+  const a1 = b.pedir(); b.acierto(a1, 'datos A');
+  const lb = b.pedir('B'); const a2 = b.pedir('A');
+  b.acierto(lb, 'datos B'); // llega primero, pero ya no es la sucursal actual
+  assert.deepEqual(b.ve(), { datos: 'datos A', error: null });
+  b.fallo(a2, 'sin red');
+  assert.deepEqual(b.ve(), { datos: 'datos A', error: 'sin red' });
+});
+
+test('lecturas cruzadas: una A tardía después de pasar a B no se ve en B', () => {
+  const b = banco('A');
+  const a1 = b.pedir(); const lb = b.pedir('B');
+  b.acierto(a1, 'datos A');
+  assert.deepEqual(b.ve(), { datos: null, error: null });
+  b.acierto(lb, 'datos B');
+  assert.deepEqual(b.ve(), { datos: 'datos B', error: null });
+});
+
+test('lecturas cruzadas: la primera carga que llega bien no la descarta nadie', () => {
+  const b = banco('A');
+  const l1 = b.pedir(); b.acierto(l1, 'uno');
+  assert.deepEqual(b.ve(), { datos: 'uno', error: null });
+  // y si la primera carga de una clave falla, el aviso se ve con la clave vigente
+  const c = banco('B'); c.fallo(c.pedir(), 'sin red');
+  assert.deepEqual(c.ve(), { datos: null, error: 'sin red' });
 });

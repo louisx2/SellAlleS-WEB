@@ -11,6 +11,7 @@ import { guardarAjustes } from '@/lib/hotel-api';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelSettings } from '@/lib/types';
 import { CLASE_SELECT } from './campos';
+import { Pendiente } from './pendiente';
 
 type Hotel = ReturnType<typeof useHotel>;
 
@@ -87,7 +88,7 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
 
   // Guardar sin haber leído los ajustes pondría los de fábrica encima.
   if (s.branchId !== branchId) {
-    return <Card><CardContent className="p-6 text-sm text-muted-foreground">Cargando la forma de trabajo…</CardContent></Card>;
+    return <Pendiente error={hotel.error} que="la forma de trabajo" />;
   }
 
   const unaSola = d.rentsNightly !== d.rentsHourly; // la forma que queda no se puede apagar
@@ -169,16 +170,22 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
         <div className="space-y-3">
           <p className="text-sm font-medium">Huésped y limpieza</p>
           {d.rentsNightly && (
-            <div className="flex items-center justify-between gap-3 rounded-md border p-3 max-w-md">
-              <Label htmlFor="h-huesped-noche">Pedir los datos del huésped en la noche</Label>
-              <Switch id="h-huesped-noche" disabled={!canEdit} checked={d.guestRequiredNightly} onCheckedChange={(v) => poner({ guestRequiredNightly: v })} />
-            </div>
+            <Interruptor
+              id="h-huesped-noche" titulo="Pedir nombre y documento al dar entrada por noche" disabled={!canEdit}
+              checked={d.guestRequiredNightly} onChange={(v) => poner({ guestRequiredNightly: v })}
+              ayuda={d.guestRequiredNightly
+                ? 'Sin el nombre y el documento del huésped no se puede dar entrada.'
+                : 'Se puede dar entrada sin datos del huésped.'}
+            />
           )}
           {d.rentsHourly && (
-            <div className="flex items-center justify-between gap-3 rounded-md border p-3 max-w-md">
-              <Label htmlFor="h-huesped-horas">Pedir los datos del huésped por horas</Label>
-              <Switch id="h-huesped-horas" disabled={!canEdit} checked={d.guestRequiredHourly} onCheckedChange={(v) => poner({ guestRequiredHourly: v })} />
-            </div>
+            <Interruptor
+              id="h-huesped-horas" titulo="Pedir nombre y documento al dar entrada por horas" disabled={!canEdit}
+              checked={d.guestRequiredHourly} onChange={(v) => poner({ guestRequiredHourly: v })}
+              ayuda={d.guestRequiredHourly
+                ? 'Sin el nombre y el documento del huésped no se puede dar entrada.'
+                : 'Se puede dar entrada sin datos del huésped.'}
+            />
           )}
           <Interruptor
             id="h-limpieza" titulo="Mandar a limpiar al dar salida" disabled={!canEdit}

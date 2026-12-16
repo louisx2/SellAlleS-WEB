@@ -1,22 +1,24 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Pencil, Plus } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { agregarTipo, guardarTarifa, guardarTipo } from '@/lib/hotel-api';
+import { agregarTipo, guardarTarifa, guardarTipo, type DatosDeTipo } from '@/lib/hotel-api';
 import { formatCurrency } from '@/lib/utils';
 import type { useHotel } from '@/hooks/use-hotel';
-import type { HotelRate, HotelRoomType } from '@/lib/types';
-import { siguienteOrden } from './campos';
+import type { HotelRate, HotelRoomType, HotelSettings } from '@/lib/types';
+import { hora12, siguienteOrden } from './campos';
+import { Pendiente } from './pendiente';
 import { TarifaDialog } from './tarifa-dialog';
 
 type Hotel = ReturnType<typeof useHotel>;
@@ -27,14 +29,18 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
 }) {
   const { toast } = useToast();
   const [name, setName] = useState('');
+  const [descripcion, setDescripcion] = useState('');
   const [capacidad, setCapacidad] = useState('');
   const [activo, setActivo] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // Cómo estaba el tipo al abrir: lo que se compara para mandar solo lo que la persona cambió.
+  const alAbrir = useRef<HotelRoomType | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setName(tipo?.name ?? ''); setCapacidad(tipo?.capacity != null ? String(tipo.capacity) : '');
+    alAbrir.current = tipo;
+    setName(tipo?.name ?? ''); setDescripcion(tipo?.description ?? ''); setSaving(false); setCapacidad(tipo?.capacity != null ? String(tipo.capacity) : '');
     setActivo(tipo?.isActive ?? true); setError('');
     // Solo al abrir: una recarga en vivo no borra lo que se está escribiendo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -48,14 +54,25 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
       : '';
     setError(falla);
     if (falla) return;
+    const nuevos: DatosDeTipo = { name: name.trim(), description: descripcion.trim() || null, capacity: cap, isActive: activo };
+    // Al editar se manda solo lo que la persona cambió: así no se deshace lo que otro cambió mientras tanto.
+    const antes = alAbrir.current;
+    const cambios: Partial<DatosDeTipo> = {};
+    if (!tipo || !antes) Object.assign(cambios, nuevos);
+    else {
+      if (nuevos.name !== antes.name) cambios.name = nuevos.name;
+      if (nuevos.description !== (antes.description ?? null)) cambios.description = nuevos.description;
+      if (nuevos.capacity !== antes.capacity) cambios.capacity = nuevos.capacity;
+      if (nuevos.isActive !== antes.isActive) cambios.isActive = nuevos.isActive;
+    }
+    if (tipo && Object.keys(cambios).length === 0) { onClose(); return; }
     setSaving(true);
-    const datos = { name: name.trim(), capacity: cap, isActive: activo };
-    const r = tipo ? await guardarTipo(tipo.id, datos) : await agregarTipo(branchId, { ...datos, position: siguienteOrden(tipos) });
-    setSaving(false);
-    if (!r.ok) { setError(r.error); return; }
+    const r = tipo ? await guardarTipo(tipo.id, cambios) : await agregarTipo(branchId, { ...nuevos, position: siguienteOrden(tipos) });
+    if (!r.ok) { setSaving(false); setError(r.error); return; }
     toast({ title: tipo ? 'Tipo guardado' : 'Tipo agregado' });
-    await onSaved();
+    // Se cierra primero y `saving` sigue en true: un segundo toque no crea otro tipo.
     onClose();
+    void onSaved();
   };
 
   return (
@@ -71,14 +88,23 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
             <Input id="htp-nombre" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div className="space-y-1.5">
+            <Label htmlFor="htp-desc">Descripción (opcional)</Label>
+            <Textarea id="htp-desc" rows={2} value={descripcion} onChange={(e) => setDescripcion(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
             <Label htmlFor="htp-cap">Cuántas personas caben (opcional)</Label>
             <Input id="htp-cap" inputMode="numeric" className="max-w-[140px]" value={capacidad} onChange={(e) => setCapacidad(e.target.value.replace(/\D/g, ''))} />
           </div>
           {tipo && (
             <div className="flex items-center justify-between gap-3 rounded-md border p-3">
               <Label htmlFor="htp-activo">Activo</Label>
-              <Switch id="htp-activo" checked={activo} onCheckedChange={setActivo} />
+              <Switch id="htp-activo" aria-describedby="htp-activo-nota" checked={activo} onCheckedChange={setActivo} />
             </div>
+          )}
+          {tipo && (
+            <p id="htp-activo-nota" className="-mt-2 text-xs text-muted-foreground">
+              Apagado: no sale para habitaciones nuevas. Las que ya tiene siguen igual.
+            </p>
           )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
@@ -91,11 +117,12 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
   );
 }
 
-function detalleDeTarifa(t: HotelRate) {
+function detalleDeTarifa(t: HotelRate, ajustes: HotelSettings) {
   const partes = [formatCurrency(t.price)];
   if (t.kind === 'hours' && t.hours) partes.push(`${t.hours} ${t.hours === 1 ? 'hora' : 'horas'}`);
-  if (t.extraHourPrice != null) partes.push(`${t.kind === 'hours' ? 'hora extra' : 'recargo por hora'} ${formatCurrency(t.extraHourPrice)}`);
-  if (t.kind === 'night' && t.checkoutTime) partes.push(`sale a las ${t.checkoutTime}`);
+  // El recargo por noche solo cuenta si la sucursal lo cobra.
+  if (t.extraHourPrice != null && (t.kind === 'hours' || ajustes.overtimeNightly)) partes.push(`${t.kind === 'hours' ? 'hora extra' : 'recargo por hora'} ${formatCurrency(t.extraHourPrice)}`);
+  if (t.kind === 'night' && t.checkoutTime) partes.push(`sale a la ${hora12(t.checkoutTime)}`);
   return partes.join(' · ');
 }
 
@@ -113,7 +140,7 @@ export function TiposTab({ branchId, hotel, canEdit }: { branchId: string; hotel
 
   // Guardar sin haber leído los ajustes dejaría escoger formas que quizá la sucursal no usa.
   if (settings.branchId !== branchId) {
-    return <Card><CardContent className="p-6 text-sm text-muted-foreground">Cargando los tipos…</CardContent></Card>;
+    return <Pendiente error={hotel.error} que="los tipos y las tarifas" />;
   }
   const formaApagada = (t: HotelRate) => (t.kind === 'night' ? !settings.rentsNightly : !settings.rentsHourly);
 
@@ -136,6 +163,7 @@ export function TiposTab({ branchId, hotel, canEdit }: { branchId: string; hotel
                   <p className="font-medium break-words">
                     {tipo.name} {!tipo.isActive && <Badge variant="secondary">Apagado</Badge>}
                   </p>
+                  {tipo.description && <p className="text-xs text-muted-foreground break-words">{tipo.description}</p>}
                   {tipo.capacity != null && <p className="text-xs text-muted-foreground">Caben {tipo.capacity}</p>}
                 </div>
                 {canEdit && (
@@ -152,9 +180,9 @@ export function TiposTab({ branchId, hotel, canEdit }: { branchId: string; hotel
                     <p className="text-sm font-medium break-words">
                       {t.name} <span className="font-normal text-muted-foreground">· {t.kind === 'night' ? 'por noche' : 'por horas'}</span>
                     </p>
-                    <p className="text-xs text-muted-foreground">{detalleDeTarifa(t)}</p>
+                    <p className="text-xs text-muted-foreground">{detalleDeTarifa(t, settings)}</p>
                     {formaApagada(t) && (
-                      <p className="text-xs text-amber-700">No se puede usar: la forma «{t.kind === 'night' ? 'por noche' : 'por horas'}» está apagada en Forma de trabajo.</p>
+                      <p className="text-xs text-amber-700 dark:text-amber-400">No se puede usar: la forma «{t.kind === 'night' ? 'por noche' : 'por horas'}» está apagada en Forma de trabajo.</p>
                     )}
                   </div>
                   {canEdit && (
@@ -167,7 +195,7 @@ export function TiposTab({ branchId, hotel, canEdit }: { branchId: string; hotel
                   )}
                 </div>
               ))}
-              {canEdit && (
+              {canEdit && tipo.isActive && (
                 <Button variant="secondary" size="sm" onClick={() => setTarifaDialog({ tipo, tarifa: null })}>
                   <Plus className="mr-1 h-4 w-4" /> Agregar tarifa
                 </Button>
