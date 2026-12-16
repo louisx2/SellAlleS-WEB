@@ -19,7 +19,8 @@
 -- definición VIVA (comprobada por huella md5 antes y después) y solo se le suma: la columna
 -- hotel_stay_id, hotel_charge_id en las líneas, la marca de que se está grabando una venta y
 -- la llamada a hotel_vincular_venta. Una venta sin estadía sale igual que antes (caso C12).
--- `create or replace` conserva el dueño y los grants que ya tiene.
+-- `create or replace` conserva el dueño y los grants que ya tiene. Su texto se ejecuta sin
+-- retornos de carro, para que quede igual aunque el archivo venga con finales de línea CRLF.
 --
 -- Candados. Una venta toma lo suyo (comprobante, cliente, productos) y al final la estadía; una
 -- devolución, la venta, los productos y al final la estadía; las RPC de Hotel, la estadía y
@@ -140,7 +141,8 @@ as $$
    order by c.orden
 $$;
 
--- Las mismas líneas como las lee la app: todas, o solo las de esos cargos.
+-- Las mismas líneas como las lee la app: todas, o solo las de esos cargos. Si todas valen
+-- RD$0, ninguna: una factura en cero no existe. Con algo más que cobrar, van en la factura.
 create or replace function public._hotel_pendiente(p_stay_id uuid, p_charge_ids uuid[])
 returns jsonb
 language sql
@@ -148,15 +150,16 @@ stable
 security definer
 set search_path = public
 as $$
-  select coalesce(jsonb_agg(jsonb_build_object(
+  select case when sum(round(l.quantity * l.unit_price, 2)) > 0 then jsonb_agg(jsonb_build_object(
            'chargeId', l.charge_id, 'kind', l.kind, 'productId', l.product_id, 'name', l.name,
-           'quantity', l.quantity, 'unitPrice', l.unit_price, 'itbis', p.itbis) order by l.n), '[]'::jsonb)
+           'quantity', l.quantity, 'unitPrice', l.unit_price, 'itbis', p.itbis) order by l.n)
+         else '[]'::jsonb end
     from public._hotel_lineas(p_stay_id) with ordinality l(charge_id, kind, product_id, name, quantity, unit_price, n)
     join public.products p on p.id = l.product_id
    where p_charge_ids is null or l.charge_id = any (p_charge_ids)
 $$;
 
--- Cuánto suma lo que falta; null si no falta ninguna línea.
+-- Cuánto suma lo que falta; null si no falta nada, o si lo que falta vale RD$0.
 create or replace function public._hotel_por_cobrar(p_stay_id uuid)
 returns numeric
 language sql
@@ -164,7 +167,7 @@ stable
 security definer
 set search_path = public
 as $$
-  select sum(round(l.quantity * l.unit_price, 2)) from public._hotel_lineas(p_stay_id) l
+  select nullif(sum(round(l.quantity * l.unit_price, 2)), 0) from public._hotel_lineas(p_stay_id) l
 $$;
 
 -- Lo «pagado de más»: el crédito que queda después de descontar lo que faltaba.
@@ -266,9 +269,9 @@ begin
 end;
 $$;
 
--- Para el mapa: las estadías en casa, y las que ya salieron y les anularon una venta. Las
--- cerradas sin pagar no: eso ya se dio por perdido. Solo lee; el tiempo extra que va corriendo
--- lo calcula la tarjeta.
+-- Para el mapa: las estadías en casa, y las que ya salieron y les anularon una venta. Una
+-- cerrada sin pagar sale solo si falta más de lo que se dio por perdido. Solo lee; el tiempo
+-- extra que va corriendo lo calcula la tarjeta.
 create or replace function public.hotel_saldos(p_branch_id uuid)
 returns table (stay_id uuid, room_name text, number int, guest_name text, status text, pending numeric, overpaid numeric)
 language plpgsql
@@ -290,21 +293,22 @@ begin
      where s.branch_id = p_branch_id and s.status = 'in_house'
     union all
     select s.* from public.hotel_stays s
-     where s.branch_id = p_branch_id and s.status = 'checked_out' and s.unpaid_amount is null
+     where s.branch_id = p_branch_id and s.status = 'checked_out'
        and exists (select 1 from public.sales v where v.hotel_stay_id = s.id and v.cancelled_at is not null)
   )
   select e.id, r.name, e.number, e.guest_name, e.status, coalesce(p.monto, 0), public._hotel_de_mas(e.id)
     from estadias e
     join public.hotel_rooms r on r.id = e.room_id
     cross join lateral (select public._hotel_por_cobrar(e.id) as monto) p
-   where e.status = 'in_house' or p.monto is not null
+   where e.status = 'in_house' or p.monto > coalesce(e.unpaid_amount, 0)
    order by e.number;
 end;
 $$;
 
 -- Apunta lo que se va a cobrar (null = todo lo que falta) y lo devuelve para el carrito. Desde
 -- aquí el reloj se aguanta para que la cuenta no cambie mientras se paga. Un aguante que sigue
--- vivo se queda como está: abrir el cobro muchas veces no para el reloj.
+-- vivo se queda como está: abrir el cobro muchas veces no para el reloj. Una estadía cerrada sin
+-- pagar se vuelve a cobrar si falta más de lo que se dio por perdido (se anuló una venta suya).
 create or replace function public.hotel_preparar_cobro(p_stay_id uuid, p_charge_ids uuid[])
 returns jsonb
 language plpgsql
@@ -317,7 +321,7 @@ declare
   v_lineas jsonb;
 begin
   v_stay := public._hotel_tomar(p_stay_id, 'hotel', false);
-  if v_stay.unpaid_amount is not null then
+  if public._hotel_por_cobrar(p_stay_id) <= v_stay.unpaid_amount then
     raise exception 'Esta estadía se cerró sin pagar.';
   end if;
   v_at := public._hotel_correr(p_stay_id);
@@ -355,7 +359,8 @@ $$;
 
 -- Se fue sin pagar: con el permiso de anular y perdonar, y el motivo. Lo que faltó queda en la
 -- estadía, y en la bitácora como una rebaja de la cuenta: lo que valía antes, y después lo que
--- sí se cobró.
+-- sí se cobró. También cierra a quien ya salió y le anularon una venta: ahí no se tocan ni la
+-- habitación ni la salida, y lo que ya se había dado por perdido no se anota dos veces.
 create or replace function public.hotel_cerrar_sin_pagar(p_stay_id uuid, p_reason text)
 returns void
 language plpgsql
@@ -368,22 +373,27 @@ declare
   v_valor  numeric;
   v_falta  numeric;
 begin
-  v_stay := public._hotel_tomar(p_stay_id, 'hotel-void', true);
+  v_stay := public._hotel_tomar(p_stay_id, 'hotel-void', false);
   if v_reason is null then
     raise exception 'Escribe el motivo.';
   end if;
   v_valor := public._hotel_valor(p_stay_id);
   v_falta := public._hotel_por_cobrar(p_stay_id);
-  if v_falta is null then
-    raise exception 'No hay nada por cobrar: usa «Dar salida».';
+  if v_stay.status = 'in_house' then
+    if v_falta is null then
+      raise exception 'No hay nada por cobrar: usa «Dar salida».';
+    end if;
+    perform public._hotel_cerrar(p_stay_id, public._hotel_correr(p_stay_id));
+  elsif v_falta is null or v_falta <= v_stay.unpaid_amount then
+    raise exception 'Este huésped ya salió y no queda nada más por cobrar.';
   end if;
 
-  perform public._hotel_cerrar(p_stay_id, public._hotel_correr(p_stay_id));
-  update public.hotel_stays set unpaid_amount = v_falta, closed_reason = v_reason where id = p_stay_id;
+  update public.hotel_stays set unpaid_amount = v_falta, closed_reason = v_reason, charging = null where id = p_stay_id;
   insert into public.hotel_log
     (company_id, branch_id, stay_id, action, is_reduction, amount_before, amount_after, reason, user_id)
   values
-    (v_stay.company_id, v_stay.branch_id, p_stay_id, 'closed_unpaid', true, v_valor, v_valor - v_falta, v_reason, auth.uid());
+    (v_stay.company_id, v_stay.branch_id, p_stay_id, 'closed_unpaid', true, v_valor - coalesce(v_stay.unpaid_amount, 0),
+     v_valor - v_falta, v_reason, auth.uid());
 end;
 $$;
 
@@ -393,8 +403,8 @@ $$;
 
 -- La llama create_sale_with_items como el usuario (por eso authenticated la puede ejecutar).
 -- En una venta sin estadía solo comprueba que no traiga nada de Hotel. Con estadía, exige que
--- sus líneas sean las apuntadas y suelta el cobro; eso, solo mientras se graba la venta: llamada
--- directo por la API no cambia nada.
+-- sus líneas sean las apuntadas y que el total las cubra, y suelta el cobro; eso, solo mientras
+-- se graba la venta: llamada directo por la API no cambia nada.
 create or replace function public.hotel_vincular_venta(p_sale_id uuid)
 returns void
 language plpgsql
@@ -445,7 +455,9 @@ begin
   if v_stay.status = 'void' then
     raise exception 'Esta estadía está anulada.';
   end if;
-  if v_stay.unpaid_amount is not null then
+  -- Cerrarla sin pagar borra `charging`, y hotel_preparar_cobro solo lo vuelve a apuntar si
+  -- falta más de lo que se dio por perdido.
+  if v_stay.unpaid_amount is not null and v_stay.charging is null then
     raise exception 'Esta estadía se cerró sin pagar.';
   end if;
 
@@ -466,8 +478,22 @@ begin
     raise exception 'La cuenta de la habitación cambió. Vuelve a abrir el cobro desde Hotel.';
   end if;
 
+  -- El total tampoco puede ser menor que sus líneas, con las que se sumen en el POS. El carrito
+  -- manda en cada línea el precio ya rebajado (descuento del cliente, mayoreo), así que su total
+  -- es esa suma, o más si el ITBIS va aparte. El centavo es por el redondeo. Una línea en negativo
+  -- no rebaja nada, y un total que no es un número no vale.
+  if v_sale.total = 'NaN' or v_sale.total + 0.01 < (
+    select round(sum(greatest(quantity * coalesce(custom_price, price), 0)), 2) from public.sale_items where sale_id = p_sale_id
+  ) then
+    raise exception 'El total de la venta es menor que la suma de sus líneas. Vuelve a abrir el cobro desde Hotel.';
+  end if;
+
+  -- Quien paga tiene otra vez sus minutos, hasta el doble contando desde la hora aguantada: si
+  -- no, varias ventas pequeñas seguidas pararían el reloj sin límite. Quien abrió el cobro y paga
+  -- en el último minuto los recibe completos.
   update public.hotel_stays
-     set charging = null, hold_at = v_at, hold_until = now() + public._hotel_aguante(branch_id)
+     set charging = null, hold_at = v_at,
+         hold_until = least(now() + public._hotel_aguante(branch_id), v_at + 2 * public._hotel_aguante(branch_id))
    where id = v_stay.id;
 end;
 $$;
@@ -593,7 +619,9 @@ create trigger trg_hotel_devolucion after update of returned_quantity on public.
 -- -----------------------------------------------------------------------------
 -- 5. create_sale_with_items: la definición viva + la estadía del hotel
 -- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.create_sale_with_items(p_sale jsonb, p_items jsonb)
+do $parche$
+begin
+  execute replace($def$CREATE OR REPLACE FUNCTION public.create_sale_with_items(p_sale jsonb, p_items jsonb)
  RETURNS sales
  LANGUAGE plpgsql
  SET search_path TO 'public'
@@ -751,7 +779,9 @@ begin
 
   return v_sale;
 end;
-$function$;
+$function$$def$, chr(13), '');
+end;
+$parche$;
 
 do $$
 begin

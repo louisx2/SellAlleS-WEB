@@ -317,8 +317,11 @@ const cartStore = create<CartStore>()(
               return cart;
             }
             if (itemToUpdate.hotelChargeId) {
-              set({ toast: 'La cantidad viene de la estadía: cámbiala en Hotel.' });
-              setTimeout(() => set({ toast: null }), 3000);
+              // El editor de precio manda siempre la cantidad: si es la misma, nada que avisar.
+              if (quantity !== itemToUpdate.quantity) {
+                set({ toast: 'La cantidad viene de la estadía: cámbiala en Hotel.' });
+                setTimeout(() => set({ toast: null }), 3000);
+              }
               return cart;
             }
             // La unidad manda: contables se redondean a entero, medibles a 3
@@ -611,11 +614,20 @@ export function openRestaurantCart(
   return false;
 }
 
+// Si hay dónde abrir el cobro de esa estadía: su carrito, el activo si está vacío, o uno
+// nuevo. Se mira antes de pedirle el cobro a la base (ver abrirCobroDeEstadia).
+export function cabeCarritoDeHotel(stayId: string): boolean {
+  const { carts, activeCartId } = cartStore.getState();
+  return carts.length < MAX_CARTS
+    || carts.some(c => c.hotelStayId === stayId || (c.id === activeCartId && c.items.length === 0));
+}
+
 // Carga la cuenta de una estadía del hotel como carrito activo para cobrarla (como
 // openServiceCart). Si ya hay un carrito con esa estadía, lo reemplaza: la base solo acepta
 // las líneas de la última vez que se abrió el cobro.
 // Devuelve false si ya hay MAX_CARTS carritos con artículos.
 export function openHotelCart(items: CartItem[], stayId: string, customer?: Customer): boolean {
+  if (!cabeCarritoDeHotel(stayId)) return false;
   const state = cartStore.getState();
   const newCart: Cart = {
     id: `cart-${Date.now()}-${Math.random()}`,
@@ -626,18 +638,11 @@ export function openHotelCart(items: CartItem[], stayId: string, customer?: Cust
   const existing = state.carts.find(c => c.hotelStayId === stayId);
   const active = state.carts.find(c => c.id === state.activeCartId);
   const target = existing ?? (active && active.items.length === 0 ? active : undefined);
-  if (target) {
-    cartStore.setState({
-      carts: state.carts.map(c => (c.id === target.id ? newCart : c)),
-      activeCartId: newCart.id,
-    });
-    return true;
-  }
-  if (state.carts.length < MAX_CARTS) {
-    cartStore.setState({ carts: [...state.carts, newCart], activeCartId: newCart.id });
-    return true;
-  }
-  return false;
+  cartStore.setState({
+    carts: target ? state.carts.map(c => (c.id === target.id ? newCart : c)) : [...state.carts, newCart],
+    activeCartId: newCart.id,
+  });
+  return true;
 }
 
 // This context will provide the store to the components.

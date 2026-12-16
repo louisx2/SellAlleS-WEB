@@ -430,7 +430,8 @@ export function CartDisplay() {
                 <Button className="w-full" size="lg" onClick={() => setCheckoutOpen(true)} disabled={hasStockError}>
                 Proceder al Pago
                 </Button>
-                {isModuleEnabled('quotes') && (
+                {/* Lo de una estadía no se vende desde una cotización: la base lo rechaza. */}
+                {isModuleEnabled('quotes') && !activeCart.hotelStayId && (
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>

@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos, lineasDelCobro } from '../../src/lib/hotel.ts';
+import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
 
 const rd = (s, segundos = ':00') => new Date(s + segundos + '-04:00');
 
@@ -168,4 +169,28 @@ test('líneas del cobro: la habitación con su precio fijo, el producto como en 
 
   const ids = [noche, extra, resto, agua, aguaVieja].map((i) => i.cartItemId);
   assert.equal(new Set(ids).size, 5);
+});
+
+// hotel_vincular_venta rechaza la venta de una estadía si `total + 0.01` es menor que la suma de
+// sus líneas (cantidad × precio guardado). Aquí: el total del POS nunca cae en eso.
+test('el total del cobro cubre siempre la suma de sus líneas', () => {
+  const round2 = (n) => Math.round(n * 100) / 100; // como getEffectiveUnitPrice con descuento
+  const modos = [[true, false], [false, false], [true, true], [false, true]]; // [ITBIS incluido, exenta]
+  for (let lista = 1005; lista < 9000; lista += 37) {
+    for (const descuento of [0, 7, 12.5, 33.33]) {
+      for (let cantidad = 1; cantidad < 400; cantidad += 13) {
+        const precio = round2((lista / 100) * (1 - descuento / 100));
+        const lineas = [
+          { bruto: 1333.33 * 3, itbis: true },
+          { bruto: precio * (cantidad / 100), itbis: cantidad % 2 === 0 },
+        ];
+        // En diezmilésimas enteras, redondeado al centavo como `round` de la base.
+        const suma = Math.floor((133333 * 3 * 100 + Math.round(precio * 100) * cantidad + 50) / 100);
+        for (const [itbisIncluido, exenta] of modos) {
+          const { total } = totalesDeCobro(lineas, { itbisIncluido }, exenta);
+          assert.ok(Math.round(total * 100) + 1 >= suma, `${total} no cubre ${suma / 100}`);
+        }
+      }
+    }
+  }
 });

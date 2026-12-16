@@ -1936,7 +1936,8 @@ begin
 end $$;
 
 -- Una venta como la arma el POS: en efectivo, pagada, con los precios con ITBIS incluido.
-create function pg_temp.vender(p_stay uuid, p_items jsonb, p_branch uuid default null) returns uuid language plpgsql as $$
+-- `p_venta` pisa los datos de la venta.
+create function pg_temp.vender(p_stay uuid, p_items jsonb, p_branch uuid default null, p_venta jsonb default '{}') returns uuid language plpgsql as $$
 declare
   v_total numeric;
   v_itbis numeric;
@@ -1949,7 +1950,7 @@ begin
   return (create_sale_with_items(
     jsonb_build_object('branch_id', coalesce(p_branch, pg_temp.u('e1b1')), 'subtotal', v_total - v_itbis, 'itbis_amount', v_itbis,
                        'total', v_total, 'itbis_included', true, 'payment_method', 'cash', 'payment_status', 'paid',
-                       'amount_paid', v_total, 'ncf_type', 'consumer', 'hotel_stay_id', p_stay), p_items)).id;
+                       'amount_paid', v_total, 'ncf_type', 'consumer', 'hotel_stay_id', p_stay) || p_venta, p_items)).id;
 end $$;
 
 -- Cobra la estadía (o esos cargos) y devuelve la venta.
@@ -2106,8 +2107,8 @@ begin
 end $$;
 
 -- C3. El carrito viejo no entra si la cuenta cambió, y las líneas tienen que ser las mismas:
---     ni otro precio o cantidad en la habitación, ni otro artículo, ni de menos, ni repetidas.
---     El precio de un producto sí se puede cambiar en el POS.
+--     ni otro precio o cantidad en la habitación, ni otro artículo, ni de menos, ni repetidas,
+--     ni las buenas con otro total. El precio de un producto sí se puede cambiar en el POS.
 do $$
 declare
   v       uuid;
@@ -2137,6 +2138,8 @@ begin
     loop
       perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L)', v, v_malas), v_error);
     end loop;
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v, v_items, '{"total": 1, "amount_paid": 1}'),
+                                'El total de la venta es menor que la suma de sus líneas.%');
     perform pg_temp.igual(pg_temp.debe(v), '[3700, 0]'::jsonb, 'sigue todo por cobrar');
 
     perform pg_temp.vender(v, jsonb_set(v_items, '{1,custom_price}', '40'));
@@ -2440,7 +2443,8 @@ begin
 end $$;
 
 -- C10. Cerrar sin pagar pide el permiso y el motivo. Guarda lo que faltó (el agua sí se
---      cobró), libera la habitación, y ya ni sale por cobrar ni se puede cobrar.
+--      cobró), libera la habitación, y ya ni sale por cobrar ni se puede cobrar, mientras no se
+--      anule lo que sí se cobró (ver C21).
 do $$
 declare
   v       uuid;
@@ -2466,7 +2470,7 @@ begin
     perform pg_temp.igual((select count(*)::int from hotel_saldos(pg_temp.u('e1b1'))), 0, 'no sale por cobrar');
     perform pg_temp.debe_fallar(format('select hotel_preparar_cobro(%L, null)', v), 'Esta estadía se cerró sin pagar.');
     perform pg_temp.anular(v_venta);
-    perform pg_temp.igual((select count(*)::int from hotel_saldos(pg_temp.u('e1b1'))), 0, 'ni anulando la del agua');
+    perform pg_temp.igual((select pending from hotel_saldos(pg_temp.u('e1b1')) where stay_id = v), 1850::numeric, 'anulando la del agua, vuelve');
 
     -- Sin deuda no hay nada que cerrar así.
     perform pg_temp.como(pg_temp.u('e1f3'));
@@ -2846,13 +2850,246 @@ begin
   end;
 end $$;
 
+-- C19. Ventas pequeñas en cadena no paran el reloj. Cada una daba otros quince minutos desde la
+--      hora aguantada: con un agua a RD$1 de vez en cuando se salía horas tarde sin deber nada
+--      ni dejar rastro. Pagar en el último minuto sí da los suyos completos.
+do $$
+declare
+  v       uuid;
+  v_items jsonb;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e142', 'e162');
+    perform pg_temp.cobrar(v);
+    perform pg_temp.pasar(v, '4 hours 14 minutes');
+    perform hotel_agregar_producto(v, pg_temp.u('e172'), 1);
+    v_items := jsonb_set(pg_temp.lineas(hotel_preparar_cobro(v, null)), '{0,custom_price}', '1');
+    perform pg_temp.pasar(v, '15 minutes');
+    perform pg_temp.vender(v, v_items);
+    perform pg_temp.igual((select hold_until from hotel_stays where id = v), now() + interval '15 minutes', 'pagar en el último minuto');
+    perform pg_temp.pasar(v, '14 minutes');
+    perform hotel_agregar_producto(v, pg_temp.u('e172'), 1);
+    perform pg_temp.vender(v, jsonb_set(pg_temp.lineas(hotel_preparar_cobro(v, null)), '{0,custom_price}', '1'));
+    perform pg_temp.igual((select hold_until from hotel_stays where id = v), now() + interval '1 minute', 'la segunda venta no lo alarga');
+    perform pg_temp.pasar(v, '1 minute');
+    perform hotel_agregar_producto(v, pg_temp.u('e172'), 1);
+    perform pg_temp.vender(v, jsonb_set(pg_temp.lineas(hotel_preparar_cobro(v, null)), '{0,custom_price}', '1'));
+    perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'a los 44 minutos todavía se puede ir');
+    perform pg_temp.pasar(v, '1 minute');
+    perform pg_temp.igual(pg_temp.debe(v), '[200, 0]'::jsonb, 'a los 45, la hora');
+    perform pg_temp.pasar(v, '2 hours 15 minutes');
+    perform pg_temp.igual(pg_temp.debe(v), '[600, 0]'::jsonb, 'a las 3 horas, las tres');
+    perform pg_temp.debe_fallar(format('select hotel_dar_salida(%L)', v), 'Falta por cobrar%');
+
+    -- Sin cobro de tiempo extra no debe nada, pero queda anotado.
+    reset role;
+    update hotel_settings set overtime_hourly = false where branch_id = pg_temp.u('e1b1');
+    set local role authenticated;
+    v := pg_temp.entrar('e143', 'e162');
+    perform pg_temp.cobrar(v);
+    perform pg_temp.pasar(v, '4 hours');
+    for i in 1..3 loop
+      perform pg_temp.pasar(v, '14 minutes');
+      perform hotel_agregar_producto(v, pg_temp.u('e172'), 1);
+      perform pg_temp.vender(v, jsonb_set(pg_temp.lineas(hotel_preparar_cobro(v, null)), '{0,custom_price}', '1'));
+    end loop;
+    perform pg_temp.pasar(v, '13 minutes');
+    perform hotel_dar_salida(v);
+    perform pg_temp.igual((select jsonb_agg(jsonb_build_array(action, details)) from hotel_log where stay_id = v),
+                          '[["late_no_charge", {"minutes": 55}]]'::jsonb, 'la salida tarde, anotada');
+    reset role;
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('C19 ventas en cadena', null);
+  exception when others then
+    insert into hot_resultado values ('C19 ventas en cadena', sqlerrm);
+  end;
+end $$;
+
+-- C20. El total de la venta no puede ser menor que sus líneas: con las líneas exactas y un total
+--      de 1, la habitación quedaba pagada por un peso. Los totales buenos los calculó el POS
+--      (`totalesDeCobro`): una noche de 1,800 y 2.25 toallas de 47.25 con 7 % de descuento del
+--      cliente (43.94), con el ITBIS incluido, aparte y exenta. Tampoco vale cuadrarlo con una
+--      línea en negativo, ni un total que no es un número.
+do $$
+declare
+  v       record;
+  v_stay  uuid;
+  v_items jsonb;
+  v_error text := 'El total de la venta es menor que la suma de sus líneas. Vuelve a abrir el cobro desde Hotel.';
+begin
+  begin
+    perform pg_temp.vaciar();
+    update products set price = 47.25 where id = pg_temp.u('e172');
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    for v in select * from (values
+      ('e141', true, '{"subtotal": 1624.29, "itbis_amount": 274.58, "total": 1898.87, "amount_paid": 1898.87, "itbis_included": true}'::jsonb),
+      ('e142', true, '{"subtotal": 1898.87, "itbis_amount": 324, "total": 2222.86, "amount_paid": 2222.86, "itbis_included": false}'),
+      ('e143', false, '{"subtotal": 1898.87, "itbis_amount": 0, "total": 1898.87, "amount_paid": 1898.87, "itbis_included": false, "ncf_type": "regimen_especial"}')
+    ) x(cuarto, itbis, venta)
+    loop
+      v_stay := pg_temp.entrar(v.cuarto, 'e161', 1);
+      perform hotel_agregar_producto(v_stay, pg_temp.u('e172'), 2.25);
+      select jsonb_agg(case when x.l->>'product_id' = pg_temp.u('e172')::text
+                            then x.l || '{"custom_price": 43.94, "itbis": false}' else x.l || jsonb_build_object('itbis', v.itbis) end order by x.n)
+        into v_items
+        from jsonb_array_elements(pg_temp.lineas(hotel_preparar_cobro(v_stay, null))) with ordinality x(l, n);
+      perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v_stay, v_items, v.venta || '{"total": 1}'), v_error);
+      perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v_stay, v_items, v.venta || '{"total": 1898.85}'), v_error);
+      -- También cuenta lo que se sume en el POS.
+      perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v_stay, v_items || pg_temp.toalla(), v.venta || '{"total": 1898.87}'), v_error);
+      perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v_stay,
+        v_items || jsonb_set(pg_temp.toalla(), '{0,custom_price}', '-1897.87'), v.venta || '{"total": 1}'), v_error);
+      perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v_stay, v_items, v.venta || '{"total": "NaN"}'), v_error);
+      perform pg_temp.vender(v_stay, v_items, null, v.venta);
+      perform pg_temp.igual(pg_temp.debe(v_stay), '[0, 0]'::jsonb, 'el total del POS entra en la ' || v.cuarto);
+    end loop;
+
+    -- Una venta sin estadía sigue como siempre: la base no mira su total.
+    perform pg_temp.vender(null, pg_temp.toalla(), null, '{"total": 1}');
+    reset role;
+    update products set price = 25 where id = pg_temp.u('e172');
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('C20 el total de la venta', null);
+  exception when others then
+    insert into hot_resultado values ('C20 el total de la venta', sqlerrm);
+  end;
+end $$;
+
+-- C21. Cerrada debiendo un agua de 50 y, al otro día, se anula su venta de 3,600 para rehacerla
+--      con comprobante: vuelve a salir por cobrar y se cobra. Cobrada, solo quedan los 50 que ya
+--      se dieron por perdidos y se esconde sola. Si no vuelve a pagar, se cierra otra vez: con el
+--      mismo permiso y motivo, sin tocar la habitación (ya tiene otro huésped) ni la salida.
+do $$
+declare
+  v       uuid;
+  v_otra  uuid;
+  v_lod   uuid;
+  v_venta uuid;
+  v_items jsonb;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 2);
+    perform hotel_agregar_producto(v, pg_temp.u('e171'), 1);
+    v_lod := pg_temp.cargo(v, 'lodging');
+    v_venta := pg_temp.cobrar(v, array[v_lod]);
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform hotel_cerrar_sin_pagar(v, 'Dejó el agua');
+    reset role;
+    update hotel_stays set checked_out_at = now() - interval '1 day' where id = v;
+    update hotel_rooms set status = 'ready' where id = pg_temp.u('e141');
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.entrar('e141', 'e162');
+
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.igual((select jsonb_build_array(status, pending) from hotel_saldos(pg_temp.u('e1b1')) where stay_id = v),
+                          '["checked_out", 3650]'::jsonb, 'anulada, vuelve a salir por cobrar');
+    v_items := pg_temp.lineas(hotel_preparar_cobro(v, array[v_lod]));
+    v_venta := pg_temp.vender(v, v_items);
+    perform pg_temp.igual(pg_temp.faltan(v), '[["Agua", 1, 50]]'::jsonb, 'queda el agua');
+    perform pg_temp.igual((select count(*)::int from hotel_saldos(pg_temp.u('e1b1')) where stay_id = v), 0, 'cobrada, se esconde sola');
+    perform pg_temp.debe_fallar(format('select hotel_preparar_cobro(%L, null)', v), 'Esta estadía se cerró sin pagar.');
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L)', v, v_items), 'Esta estadía se cerró sin pagar.');
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform pg_temp.debe_fallar(format('select hotel_cerrar_sin_pagar(%L, %L)', v, 'x'), 'Este huésped ya salió y no queda nada más por cobrar.');
+
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v_items := pg_temp.lineas(hotel_preparar_cobro(v, null));
+    perform pg_temp.debe_fallar(format('select hotel_cerrar_sin_pagar(%L, %L)', v, 'x'), 'Esto pide el permiso de anular y perdonar.');
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform pg_temp.debe_fallar(format('select hotel_cerrar_sin_pagar(%L, %L)', v, ' '), 'Escribe el motivo.');
+    perform hotel_cerrar_sin_pagar(v, 'No volvió a pagar');
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L)', v, v_items), 'Esta estadía se cerró sin pagar.');
+    perform pg_temp.igual((select jsonb_build_array(status, checked_out_at = now() - interval '1 day', unpaid_amount, closed_reason) from hotel_stays where id = v),
+                          '["checked_out", true, 3650, "No volvió a pagar"]'::jsonb, 'cerrada otra vez');
+    perform pg_temp.igual((select status from hotel_rooms where id = pg_temp.u('e141')), 'occupied', 'la habitación, con su otro huésped');
+    perform pg_temp.igual((select count(*)::int from hotel_saldos(pg_temp.u('e1b1')) where stay_id = v), 0, 'ya no sale');
+    perform pg_temp.igual(
+      (select jsonb_agg(jsonb_build_array(action, is_reduction, amount_before, amount_after, reason) order by amount_after desc) from hotel_log where stay_id = v),
+      '[["closed_unpaid", true, 3650, 3600, "Dejó el agua"], ["closed_unpaid", true, 3600, 0, "No volvió a pagar"]]'::jsonb,
+      'en la bitácora, los 50 cuentan una sola vez');
+
+    -- Una que salió pagada y le anularon la venta.
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v_otra := pg_temp.entrar('e142', 'e162');
+    v_venta := pg_temp.cobrar(v_otra);
+    perform hotel_dar_salida(v_otra);
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform pg_temp.debe_fallar(format('select hotel_cerrar_sin_pagar(%L, %L)', v_otra, 'x'), 'Este huésped ya salió y no queda nada más por cobrar.');
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform hotel_cerrar_sin_pagar(v_otra, 'No aparece');
+    perform pg_temp.igual((select jsonb_build_array(unpaid_amount, closed_reason) from hotel_stays where id = v_otra), '[800, "No aparece"]'::jsonb, 'sin pagar');
+    perform pg_temp.igual((select count(*)::int from hotel_saldos(pg_temp.u('e1b1')) where stay_id = v_otra), 0, 'tampoco sale');
+    reset role;
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('C21 reabrir y cerrar', null);
+  exception when others then
+    insert into hot_resultado values ('C21 reabrir y cerrar', sqlerrm);
+  end;
+end $$;
+
+-- C22. Lo que vale RD$0 no frena la salida ni cuenta como por cobrar: ni una toalla gratis ni
+--      una noche que la encargada puso en 0. Con algo más que cobrar, la toalla va en la
+--      factura; sola no, que una factura en cero no existe.
+do $$
+declare
+  v       uuid;
+  v_venta uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    update products set price = 0 where id = pg_temp.u('e172');
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e142', 'e162');
+    perform pg_temp.cobrar(v);
+    perform hotel_agregar_producto(v, pg_temp.u('e172'), 1);
+    perform pg_temp.igual((hotel_cuenta(v) - 'charges' - 'overdueMinutes'), '{"pending": [], "pendingTotal": 0, "overpaid": 0}'::jsonb, 'no hay nada por cobrar');
+    perform pg_temp.debe_fallar(format('select hotel_preparar_cobro(%L, null)', v), 'No hay nada por cobrar en esta habitación.');
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform pg_temp.debe_fallar(format('select hotel_cerrar_sin_pagar(%L, %L)', v, 'x'), 'No hay nada por cobrar: usa «Dar salida».');
+    perform hotel_dar_salida(v);
+
+    v := pg_temp.entrar('e143', 'e162');
+    perform hotel_agregar_producto(v, pg_temp.u('e172'), 2);
+    perform pg_temp.debe_fallar(format('select hotel_preparar_cobro(%L, %L)', v, array[pg_temp.cargo(v, 'product')]), 'No hay nada por cobrar en esta habitación.');
+    v_venta := pg_temp.cobrar(v);
+    perform pg_temp.igual((select jsonb_agg(jsonb_build_array(quantity, coalesce(custom_price, price)) order by price) from sale_items where sale_id = v_venta),
+                          '[[2, 0], [1, 800]]'::jsonb, 'con la habitación, va en la factura');
+    perform pg_temp.igual(pg_temp.faltan(v), '[]'::jsonb, 'y no queda nada');
+    perform hotel_dar_salida(v);
+
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform hotel_cambiar_precio(v, 0, 'Cortesía');
+    perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'noche en 0');
+    perform pg_temp.debe_fallar(format('select hotel_preparar_cobro(%L, null)', v), 'No hay nada por cobrar en esta habitación.');
+    perform hotel_dar_salida(v);
+    reset role;
+    update products set price = 25 where id = pg_temp.u('e172');
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('C22 lo que vale cero', null);
+  exception when others then
+    insert into hot_resultado values ('C22 lo que vale cero', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 46 then
-    raise exception 'corrieron % casos de 46', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 50 then
+    raise exception 'corrieron % casos de 50', (select count(*) from hot_resultado);
   end if;
 end $$;
 
