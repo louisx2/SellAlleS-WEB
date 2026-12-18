@@ -331,6 +331,7 @@ export default function CobrosPage() {
           // Con precios por sucursal, lo del mes sale de la cuenta, no de tarifa × sucursales.
           mensualReal: cuentas[pagosDe.id]?.preciosEspeciales ? cuentas[pagosDe.id].mensual : undefined,
         } : undefined}
+        cuenta={pagosDe ? cuentas[pagosDe.id] : undefined}
         pendiente={pagosDe ? filas.find((f) => f.company.id === pagosDe.id)?.cobro.pagarPendiente ?? null : null}
         onOpenChange={(o) => { if (!o) setPagosDe(null); }}
         onRecorded={load}
