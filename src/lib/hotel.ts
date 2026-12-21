@@ -251,7 +251,20 @@ export function faltaDelHuesped(g: HotelGuest, obligatorio: boolean): FaltaDelHu
   return null;
 }
 
+/** Lo que la persona cambió en el formulario. Lo demás se guarda como esté en ese momento: otra caja
+ *  pudo corregirlo mientras tanto. */
+export function cambiosDelFormulario(antes: HotelGuest, despues: HotelGuest): Partial<HotelGuest> {
+  const claves = Object.keys(despues) as (keyof HotelGuest)[];
+  return Object.fromEntries(claves.filter((k) => despues[k] !== antes[k]).map((k) => [k, despues[k]]));
+}
+
 // ── La estadía ───────────────────────────────────────────────────────────────
+
+// Los dos mensajes de la base que la pantalla reconoce, tal como están en las migraciones.
+/** `_hotel_registrar`: la cuenta baja y no vino el motivo. */
+export const FALTA_MOTIVO = 'Escribe el motivo.';
+/** `hotel_cuenta`: no existe, o la base no la deja ver. */
+export const ESTADIA_NO_ENCONTRADA = 'Estadía no encontrada.';
 
 const centavos = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -298,9 +311,10 @@ export function accionesDeEstadia(
 export const nochesDeLaCuenta = (cuenta: CuentaDeEstadia) =>
   cuenta.charges.reduce((s, c) => (c.kind === 'lodging' && c.status === 'active' ? s + c.quantity : s), 0);
 
-/** El tiempo extra que todavía se puede perdonar. */
+/** El tiempo extra que todavía se puede perdonar. Uno cobrado y devuelto entero también tiene RD$0
+ *  cobrados, pero ya no vale nada: no hay qué perdonar. */
 export const extraSinCobrar = (cuenta: CuentaDeEstadia) =>
-  cuenta.charges.filter((c) => c.kind === 'extra' && c.status === 'active' && c.billed === 0);
+  cuenta.charges.filter((c) => c.kind === 'extra' && c.status === 'active' && c.billed === 0 && c.value > 0);
 
 /** De un cargo: lo que falta por cobrar, lo que se devolvió y lo que cubre algo pagado de más en
  *  otro cargo (pagó 4 horas y se cambió a noche). */
@@ -327,16 +341,25 @@ export function avisoDePasada(
   return { cubre: Math.ceil(minutos / (porNoche ? 1440 : 60)), seAgrega: porNoche || stay.extraHourPrice != null };
 }
 
-/** La hora con que se cuenta el tiempo de una estadía: la de la base, porque el reloj de este
- *  equipo puede estar mal. `pasados` son los minutos que la base dijo hace `desde` ms. */
-export function horaDeLaEstadia(salida: Date, pasados: number, ahora: Date, desde: number): Date {
+/** La hora con que se cuenta el tiempo de una estadía en casa: la de la base, porque el reloj de este
+ *  equipo puede estar mal. `pasados` son los minutos que la base dijo hace `desde` ms. De la que ya
+ *  no está en casa la base no los cuenta: ahí es la de este equipo. */
+export function horaDeLaEstadia(
+  stay: Pick<HotelStay, 'status' | 'expectedOutAt'>, pasados: number, ahora: Date, desde: number,
+): Date {
+  if (stay.status !== 'in_house') return ahora;
+  const salida = stay.expectedOutAt;
   if (pasados > 0) return new Date(salida.getTime() + pasados * MIN + desde);
   return new Date(Math.min(ahora.getTime(), salida.getTime() + desde));
 }
 
+/** Horas extra perdonadas, y de qué salida eran (`for_out_at`). */
+export type HorasPerdonadas = { horas: number; salida: Date };
+
 /** Cómo quedaría la habitación con otra tarifa, contada desde la entrada (`_hotel_poner_tarifa`
  *  y el reloj). `antes` y `despues` son la habitación y el tiempo extra, sin los productos, en el
- *  precio de la tarifa. `extra`, lo que el reloj vuelve a sumar. */
+ *  precio de la tarifa. `extra`, lo que el reloj vuelve a sumar: las horas ya perdonadas de esa
+ *  misma salida, no. */
 export function cuentaConTarifa(o: {
   stay: Pick<HotelStay, 'checkedInAt'>;
   cuenta: CuentaDeEstadia;
@@ -344,6 +367,7 @@ export function cuentaConTarifa(o: {
   noches: number | null;
   ajustes: Pick<HotelSettings, 'checkoutTime' | 'nightCutoff' | 'graceMinutes' | 'overtimeHourly' | 'overtimeNightly'>;
   ahora: Date;
+  perdonadas: HorasPerdonadas[];
 }): { salida: Date; antes: number; despues: number; extra: number; baja: boolean } {
   const { stay, cuenta, tarifa, ajustes, ahora } = o;
   const porNoche = tarifa.kind === 'night';
@@ -357,8 +381,9 @@ export function cuentaConTarifa(o: {
     const t = tiempoExtra({
       kind: tarifa.kind, salida, ahora, gracia: ajustes.graceMinutes, precioExtra: tarifa.extraHourPrice, precioNoche: tarifa.price,
     });
-    extra = t.monto;
     salida = new Date(salida.getTime() + t.noches * DIA);
+    const contadas = o.perdonadas.reduce((s, p) => (p.salida.getTime() === salida.getTime() ? s + p.horas : s), 0);
+    extra = centavos(t.noches * tarifa.price + Math.max(t.horas - contadas, 0) * (tarifa.extraHourPrice ?? 0));
   }
   const antes = centavos(cuenta.charges.reduce((s, c) => (c.kind === 'product' ? s : s + c.value), 0));
   const despues = centavos(tarifa.price * (porNoche ? cantidad : 1) + extra);
@@ -387,9 +412,10 @@ export function cantidadDe(texto: string, conDecimales: boolean): number | null 
 }
 
 /** Lo que un cambio de la estadía mueve, en un texto que se compara: si después de un envío sin
- *  respuesta no es el mismo, el cambio pudo quedar hecho. Lo cobrado no cuenta. */
+ *  respuesta no es el mismo, el cambio pudo quedar hecho. Lo cobrado no cuenta. `unpaidAmount` es lo
+ *  único que mueve cerrar sin pagar una que ya salió. */
 export const huellaDeEstadia = (s: HotelStay, cuenta: CuentaDeEstadia): string => JSON.stringify([
-  s.status, s.roomId, s.rateId, s.unitPrice, s.expectedOutAt.getTime(),
+  s.status, s.roomId, s.rateId, s.unitPrice, s.expectedOutAt.getTime(), s.unpaidAmount ?? null,
   cuenta.charges.map((c) => [c.id, c.quantity, c.unitPrice, c.status]),
 ]);
 
@@ -438,6 +464,10 @@ export function renglonDeBitacora(
     case 'closed_unpaid': return { titulo: 'Cerró sin pagar', detalles: [`Faltaron ${dinero(centavos(e.amountBefore - e.amountAfter))}`] };
     case 'void_stay': return { titulo: 'Anuló la estadía', detalles: [] };
     case 'edit_guest': return { titulo: 'Cambió los datos del huésped', detalles: conHuesped ? cambiosDelHuesped(d.from ?? {}) : [] };
+    default:
+      // Una acción de otra entrega que este navegador, con código viejo, todavía no conoce.
+      e.action satisfies never;
+      return { titulo: 'Hizo otro cambio en la estadía', detalles: [] };
   }
 }
 

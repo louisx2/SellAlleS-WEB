@@ -13,7 +13,7 @@ import type { HotelRate, HotelRoom, HotelRoomType, HotelSettings } from '@/lib/t
 import { CampoCuantas } from './campo-cuantas';
 import { CLASE_ERROR, CLASE_SELECT, enfocar } from './campos';
 import { CambioDialog, useCambio, type PropsDeCambio } from './cambio';
-import { HuespedCampos, enfocarHuesped } from './huesped-campos';
+import { HuespedCampos, enfocarHuesped, useHuespedEditado } from './huesped-campos';
 import { CampoMotivo, enfocarMotivo } from './motivo-dialog';
 import { TarifaOpciones, masItbis } from './tarifa-opciones';
 import { useHoraDeLaEstadia } from './use-ahora';
@@ -37,8 +37,7 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
   const [destinoId, setDestinoId] = useState('');
   const [tarifaId, setTarifaId] = useState('');
   const [noches, setNoches] = useState(() => String(stay.kind === 'night' ? Math.max(1, nochesDeLaCuenta(cuenta)) : 1));
-  const [guest, setGuest] = useState(stay.guest);
-  const [notas, setNotas] = useState(stay.notes ?? '');
+  const { guest, notas, onGuest, onNotas } = useHuespedEditado(stay);
   const [faltaHuesped, setFaltaHuesped] = useState<FaltaDelHuesped | null>(null);
   const [motivo, setMotivo] = useState('');
   const [faltaMotivo, setFaltaMotivo] = useState(false);
@@ -48,8 +47,10 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
   const suya = rooms.find((h) => h.id === stay.roomId);
   const destino = deHabitacion ? rooms.find((h) => h.id === destinoId) : suya;
   const libres = rooms.filter((h) => h.isActive && h.id !== stay.roomId && grupoDeHabitacion(h) === 'libre');
+  // El cambio quedó hecho y no llegó la respuesta: la ocupada es la suya.
+  const yaEsta = deHabitacion && destinoId === stay.roomId;
   // Otro la ocupó con el diálogo abierto. Mientras se guarda no cuenta: la ocupó este cambio.
-  const yaNo = deHabitacion && destino && !cambio.guardando ? noSePuedeEntrar(destino) : null;
+  const yaNo = deHabitacion && destino && !yaEsta && !cambio.guardando ? noSePuedeEntrar(destino) : null;
   const otroTipo = deHabitacion && destino?.typeId !== suya?.typeId;
   const nombreDelTipo = (id: string | undefined) => types.find((t) => t.id === id)?.name ?? '';
 
@@ -57,7 +58,7 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
   const tarifa = tarifas.find((t) => t.id === tarifaId);
   const porNoche = tarifa?.kind === 'night';
   const n = porNoche ? nochesDe(noches) : null;
-  const queda = tarifa && (!porNoche || n != null) ? cuentaConTarifa({ stay, cuenta, tarifa, noches: n, ajustes, ahora }) : null;
+  const queda = tarifa && (!porNoche || n != null) ? cuentaConTarifa({ stay, cuenta, tarifa, noches: n, ajustes, ahora, perdonadas: props.estadia.perdonadas }) : null;
   const mas = masItbis(itbisIncluido, tarifa?.itbis);
   // Una tarifa puede llevar ITBIS y la otra no: lo de antes se dice con el suyo.
   const masDeAntes = masItbis(itbisIncluido, rates.find((t) => t.id === stay.rateId)?.itbis);
@@ -72,7 +73,7 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
 
   const guardar = async () => {
     cambio.setError('');
-    const falla = !destino ? 'Escoge la habitación.' : !deHabitacion && !tarifa ? 'Escoge una tarifa.' : '';
+    const falla = !destino ? 'Escoge la habitación.' : !tarifa && (!deHabitacion || tarifaId) ? 'Escoge una tarifa.' : '';
     const suFalta = pideHuesped ? faltaDelHuesped(guest, true) : null;
     const sinMotivo = pideMotivo && !motivo.trim();
     setAviso(falla);
@@ -122,7 +123,7 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
           >
             <option value="">Escoge una…</option>
             {/* La escogida sigue en la lista aunque la ocupen: si no, se vería otra en su lugar. */}
-            {(destino && yaNo ? [destino, ...libres] : libres).map((h) => (
+            {(destino && !libres.includes(destino) ? [destino, ...libres] : libres).map((h) => (
               <option key={h.id} value={h.id}>{[h.name, nombreDelTipo(h.typeId), h.floor && nombreDePiso(h.floor)].filter(Boolean).join(' · ')}</option>
             ))}
           </select>
@@ -131,7 +132,7 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
       ))}
       {!deHabitacion && tarifas.length === 0 && <p className="text-sm">Este tipo de habitación no tiene tarifas que se puedan usar.</p>}
 
-      {deHabitacion && destino && tarifas.length === 0 && <p className="text-sm">Sigue con «{stay.rateName}» al mismo precio.</p>}
+      {deHabitacion && destino && !yaEsta && !tarifaId && tarifas.length === 0 && <p className="text-sm">Sigue con «{stay.rateName}» al mismo precio.</p>}
       {tarifas.length > 0 && (
         <div className="space-y-2">
           <p id="hc-tarifas" className="text-sm font-medium leading-none">
@@ -147,7 +148,7 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
                 )}
               >
                 <span className="block font-medium">Dejar el mismo precio</span>
-                <span className="block break-words text-xs opacity-80">{stay.rateName}, {formatCurrency(stay.unitPrice)}</span>
+                <span className="block break-words text-xs opacity-80">{stay.rateName}, {formatCurrency(stay.unitPrice)}{masDeAntes}</span>
               </button>
             )}
             <TarifaOpciones
@@ -157,7 +158,7 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
           </div>
         </div>
       )}
-      {tarifaId && !tarifa && <p role="status" className={CLASE_ERROR}>La tarifa que escogiste ya no se puede usar. Escoge otra.</p>}
+      {tarifaId && !tarifa && !yaEsta && <p role="status" className={CLASE_ERROR}>La tarifa que escogiste ya no se puede usar. Escoge otra.</p>}
 
       {porNoche && (
         <CampoCuantas id="hc-noches" etiqueta="Noches desde la entrada" forma="noche" max={MAX_NOCHES} valor={noches} onValor={setNoches} />
@@ -177,7 +178,7 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
         <div className="space-y-3 border-t pt-4">
           <p className="text-sm font-medium">Esta tarifa pide los datos del huésped.</p>
           <HuespedCampos
-            guest={guest} onGuest={(g) => { setGuest(g); setFaltaHuesped(null); }} notas={notas} onNotas={setNotas}
+            guest={guest} onGuest={(g) => { onGuest(g); setFaltaHuesped(null); }} notas={notas} onNotas={onNotas}
             obligatorio falta={faltaHuesped}
           />
         </div>

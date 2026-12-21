@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import { useModules } from '@/context/modules-provider';
 import { exigir, useLectura } from '@/hooks/use-lectura';
 import { usePermission } from '@/hooks/use-permission';
+import { ESTADIA_NO_ENCONTRADA, type HorasPerdonadas } from '@/lib/hotel';
 import { conLimite, leerCuenta, leerSaldos, textoDeError } from '@/lib/hotel-api';
 import { supabase } from '@/lib/supabase/client';
 import {
@@ -108,6 +109,7 @@ export type DatosDeLaCuenta = {
   bitacora: HotelLogEntry[];
   /** De dónde puede salir lo «pagado de más»; sin eso, vacío. */
   ventas: VentaDeEstadia[];
+  perdonadas: HorasPerdonadas[];
   /** Cuándo se pidió esta lectura (`performance.now()`): trae todo lo que se guardó antes. */
   pedidaEn: number;
 };
@@ -143,7 +145,7 @@ export function useCuenta(stayId: string) {
     if (!r.ok) throw new Error(r.error);
     const cuenta = r.data;
     const articulos = [...new Set(cuenta.pending.map((l) => l.productId))];
-    const [estadia, renglones, productos, ventas] = await conLimite(() => Promise.all([
+    const [estadia, renglones, productos, ventas, perdonadas] = await conLimite(() => Promise.all([
       supabase.from('hotel_stays').select('*, customers(*)').eq('id', stayId).single(),
       supabase.from('hotel_log').select(HOTEL_CON_QUIEN).eq('stay_id', stayId).order('created_at', { ascending: false }),
       // Sin filtrar los activos, como el cobro: el artículo de una tarifa apagada queda archivado.
@@ -152,6 +154,10 @@ export function useCuenta(stayId: string) {
         ? supabase.from('sales')
           .select('id, ncf, created_at, itbis_amount, sale_items(hotel_charge_id, itbis, quantity, returned_quantity)')
           .eq('hotel_stay_id', stayId).is('cancelled_at', null).order('created_at', { ascending: false })
+        : null,
+      // De qué salida eran las horas perdonadas: con otra tarifa que sale a esa hora no se cobran.
+      cuenta.charges.some((c) => c.status === 'waived')
+        ? supabase.from('hotel_charges').select('quantity, for_out_at').eq('stay_id', stayId).eq('kind', 'extra').eq('status', 'waived')
         : null,
     ]));
     const fila = exigir(estadia);
@@ -162,6 +168,9 @@ export function useCuenta(stayId: string) {
       productos: new Map(productos ? (exigir(productos) ?? []).map((p) => [p.id as string, rowToProduct(p)]) : []),
       bitacora: (exigir(renglones) ?? []).map(rowToHotelLog),
       ventas: ventas ? ventasDeHabitacion(exigir(ventas) ?? [], cuenta) : [],
+      perdonadas: (perdonadas ? exigir(perdonadas) ?? [] : [])
+        .filter((c) => c.for_out_at) // las que se agregaron a mano no son de ninguna salida
+        .map((c) => ({ horas: Number(c.quantity), salida: new Date(c.for_out_at) })),
       pedidaEn,
     };
   });
@@ -177,7 +186,7 @@ export function useCuenta(stayId: string) {
     datos,
     loading: cargandoModulos || loading,
     error: !recepcion ? 'Tu rol no permite ver las estadías.'
-      : !stayId ? 'Estadía no encontrada.'
+      : !stayId ? ESTADIA_NO_ENCONTRADA
         : error && `No se pudo cargar la cuenta: ${textoDeError({ message: error })}`,
     reload,
   };

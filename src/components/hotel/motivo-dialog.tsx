@@ -4,8 +4,9 @@ import { useState, type ReactNode } from 'react';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
+import { FALTA_MOTIVO } from '@/lib/hotel';
 import type { RpcResult } from '@/lib/hotel-api';
-import { CambioDialog, FALTA_MOTIVO, useCambio, type PropsDeCambio } from './cambio';
+import { CambioDialog, useCambio, type PropsDeCambio } from './cambio';
 import { CLASE_ERROR, enfocar } from './campos';
 
 const ID = 'hm-motivo';

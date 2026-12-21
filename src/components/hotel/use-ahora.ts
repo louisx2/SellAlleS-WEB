@@ -24,8 +24,8 @@ export function useAhora(cadaMs: number, conDatos?: unknown): Date {
   return ahora;
 }
 
-/** La hora con que se mira una estadía en casa, según la última lectura de la base. */
+/** La hora con que se mira una estadía: en casa, según la última lectura de la base. */
 export function useHoraDeLaEstadia(e: DatosDeLaCuenta): Date {
   const ahora = useAhora(15_000, e);
-  return horaDeLaEstadia(e.stay.expectedOutAt, e.cuenta.overdueMinutes, ahora, performance.now() - e.pedidaEn);
+  return horaDeLaEstadia(e.stay, e.cuenta.overdueMinutes, ahora, performance.now() - e.pedidaEn);
 }

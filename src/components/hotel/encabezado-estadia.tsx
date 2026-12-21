@@ -62,7 +62,7 @@ export function EncabezadoEstadia({ estadia, ajustes, tipo, piso, mas, apagado, 
             <p>
               Ese tiempo no se suma solo, porque {stay.chargesOvertime
                 ? `esta tarifa no tiene precio de ${stay.kind === 'night' ? 'salida tarde' : 'hora extra'}`
-                : 'el tiempo extra está apagado en esta sucursal'}.
+                : 'esta estadía se abrió, o cambió de tarifa, con el tiempo extra apagado'}.
               {!pasada.seAgrega && ' Para cobrarlo, cambia la tarifa.'}
             </p>
           </div>

@@ -1,11 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
 import { rowToCustomer, rowToProduct } from '@/lib/supabase/mappers';
 import { conLimite, prepararCobro, textoDeError } from '@/lib/hotel-api';
-import { lineasDelCobro } from '@/lib/hotel';
+import { ESTADIA_NO_ENCONTRADA, lineasDelCobro } from '@/lib/hotel';
 import { cabeCarritoDeHotel, lineaDeTotales, openHotelCart } from '@/context/cart-provider';
 import { useModules } from '@/context/modules-provider';
 import type { DatosDeLaCuenta } from '@/hooks/use-hotel';
@@ -13,6 +13,7 @@ import { usePermission } from '@/hooks/use-permission';
 import { totalesDeCobro } from '@/lib/totales-venta';
 import { formatCurrency } from '@/lib/utils';
 import type { Customer, LineaPendiente, Product } from '@/lib/types';
+import { useAqui } from './use-aqui';
 
 export type CobroResult = { ok: true } | { ok: false; error: string };
 
@@ -48,7 +49,7 @@ async function abrir(stayId: string, chargeIds: string[] | undefined, corte: Abo
 
   const { data: estadia, error } = await supabase.from('hotel_stays').select('customers(*)').eq('id', stayId).maybeSingle();
   if (error) return { ok: false, error: textoDeError(error) };
-  if (!estadia) return { ok: false, error: 'Estadía no encontrada.' };
+  if (!estadia) return { ok: false, error: ESTADIA_NO_ENCONTRADA };
 
   // Ya se dijo que no se pudo: ni se prepara en la base ni se abre un carrito que nadie espera.
   if (corte.aborted) return { ok: false, error: TARDO };
@@ -89,8 +90,7 @@ export function useCobrar(stayId: string, alFallar: () => void) {
   const [abriendo, setAbriendo] = useState(false);
   const [error, setError] = useState('');
   const enCurso = useRef(false);
-  const aqui = useRef(false);
-  useEffect(() => { aqui.current = true; return () => { aqui.current = false; }; }, []);
+  const aqui = useAqui();
 
   const cobrar = async (chargeIds?: string[]): Promise<boolean> => {
     if (enCurso.current) return false;
@@ -107,8 +107,14 @@ export function useCobrar(stayId: string, alFallar: () => void) {
     alFallar();
     return false;
   };
-  return { cobrar, abriendo, error };
+  return { cobrar, abriendo, error, olvidar: () => setError('') };
 }
+
+export type Cobro = ReturnType<typeof useCobrar>;
+
+/** Lo que se dice si el POS ya tiene un carrito de la estadía (`hayCarritoDeHotel`). */
+export const YA_HAY_COBRO =
+  'Ya hay un cobro de esta estadía abierto en el POS. Al cobrar desde aquí se cambia por la cuenta de ahora.';
 
 /** Lo «pagado de más», con los impuestos con que se cobró: es lo que se devolvería. Si a unas
  *  líneas se les cobró ITBIS y a otras no, no se sabe de cuál sale, y se dice sin inventarlo. */

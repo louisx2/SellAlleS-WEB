@@ -10,6 +10,7 @@ import {
   tarifasParaEntrar, huespedObligatorio, cobraAlEntrar, faltaDelHuesped, nochesDe, sinRespuesta,
   accionesDeEstadia, restoDeCargo, nochesDeLaCuenta, avisoDePasada, horaDeLaEstadia, cuentaConTarifa,
   salidaAlAgregar, cantidadDe, enteroHasta, huellaDeEstadia, renglonDeBitacora, tiempoPasado,
+  cambiosDelFormulario, FALTA_MOTIVO, ESTADIA_NO_ENCONTRADA,
 } from '../../src/lib/hotel.ts';
 import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
@@ -374,6 +375,9 @@ test('acciones: quitar noches, perdonar y cobrar, solo si hay qué', () => {
   assert.equal(con([noches, extra()]).has('perdonar'), true);
   assert.equal(con([noches, extra({ billed: 400 })]).has('perdonar'), false);
   assert.equal(con([noches, extra({ status: 'waived', value: 0 })]).has('perdonar'), false);
+  // Se cobró y se devolvió todo: la venta sigue ahí y la base dice «No hay tiempo extra por perdonar».
+  assert.equal(con([noches, extra({ value: 0 })]).has('perdonar'), false);
+  assert.equal(con([noches, extra({ value: 200 })]).has('perdonar'), true); // la devolución de otro cargo le quitó una parte
   assert.equal(con([noches], []).has('cobrar'), false);
   assert.equal(con([noches], []).has('sin-pagar'), false); // sin deuda se usa «Dar salida»
   assert.equal(con([noches], []).has('salida'), true);
@@ -428,7 +432,7 @@ test('«Se pasó de la hora»: solo cuando nadie lo está sumando', () => {
 
 test('la hora de la estadía la pone la base, aunque el reloj del equipo esté mal', () => {
   const salida = rd('2026-12-15T18:00');
-  const de = (pasados, ahora, desde = 0) => horaDeLaEstadia(salida, pasados, rd(ahora), desde);
+  const de = (pasados, ahora, desde = 0) => horaDeLaEstadia(estadia({ expectedOutAt: salida }), pasados, rd(ahora), desde);
   assert.deepEqual(de(22, '2026-12-15T17:00'), rd('2026-12-15T18:22')); // equipo atrasado
   assert.deepEqual(de(22, '2026-12-15T21:00', 60_000), rd('2026-12-15T18:23')); // adelantado, y un minuto después de leer
   assert.deepEqual(de(0, '2026-12-15T17:30'), rd('2026-12-15T17:30'));
@@ -436,12 +440,23 @@ test('la hora de la estadía la pone la base, aunque el reloj del equipo esté m
   assert.deepEqual(de(0, '2026-12-15T21:00', 60_000), rd('2026-12-15T18:01'));
 });
 
+test('la hora de una estadía que ya no está en casa es la de ahora', () => {
+  // De esa la base no cuenta minutos: la salida prevista no dice nada de qué día es hoy.
+  const ahora = rd('2026-12-21T09:00');
+  for (const status of ['checked_out', 'void']) {
+    const s = estadia({ status, checkedInAt: rd('2026-12-10T08:40'), expectedOutAt: rd('2026-12-10T12:40') });
+    const vista = horaDeLaEstadia(s, 0, ahora, 5_000);
+    assert.deepEqual(vista, ahora, status);
+    assert.equal(cuando(rd('2026-12-10T12:40'), vista), 'el jue 10 de dic. a las 12:40 p. m.', status);
+  }
+});
+
 test('cambiar la tarifa: cuánto queda y si baja', () => {
   const sucursal = { checkoutTime: '13:00', nightCutoff: '06:00', graceMinutes: 15, overtimeHourly: true, overtimeNightly: false };
   const t4 = { id: 'r4', kind: 'hours', hours: 4, price: 800, extraHourPrice: 200, checkoutTime: null };
   const tn = { id: 'rn', kind: 'night', hours: null, price: 1800, extraHourPrice: 300, checkoutTime: null };
   const de = (tarifa, noches, charges, ahora, ajustes = sucursal) =>
-    cuentaConTarifa({ stay: estadia({}), cuenta: laCuenta(charges), tarifa, noches, ajustes, ahora: rd(ahora) });
+    cuentaConTarifa({ stay: estadia({}), cuenta: laCuenta(charges), tarifa, noches, ajustes, ahora: rd(ahora), perdonadas: [] });
   // De 4 horas con 2 horas extra (1,200) a una noche de 1,800; el agua no cuenta.
   const horas = [cargo({}), cargo({ id: 'x', kind: 'extra', quantity: 2, unitPrice: 200, value: 400 }), cargo({ id: 'a', kind: 'product', value: 50, unitPrice: 50 })];
   assert.deepEqual(de(tn, 1, horas, '2026-12-15T19:30'), { salida: rd('2026-12-16T13:00'), antes: 1200, despues: 1800, extra: 0, baja: false });
@@ -456,6 +471,26 @@ test('cambiar la tarifa: cuánto queda y si baja', () => {
   // Por noche con su hora de salida, y las noches de más corren la salida.
   const conExtra = de({ ...tn, checkoutTime: '08:00' }, 1, [cargo({})], '2026-12-17T09:00', { ...sucursal, overtimeNightly: true });
   assert.deepEqual(conExtra, { salida: rd('2026-12-17T08:00'), antes: 800, despues: 3900, extra: 2100, baja: false });
+});
+
+test('cambiar la tarifa: lo perdonado no se vuelve a cobrar, si es de esa misma salida', () => {
+  // `_hotel_horas_contadas`: cuentan las horas perdonadas con `for_out_at` igual a la salida nueva.
+  const sucursal = { checkoutTime: '13:00', nightCutoff: '06:00', graceMinutes: 15, overtimeHourly: true, overtimeNightly: true };
+  const otra4 = { kind: 'hours', hours: 4, price: 700, extraHourPrice: 200, checkoutTime: null };
+  const charges = [cargo({}), cargo({ id: 'x', kind: 'extra', quantity: 2, unitPrice: 200, value: 0, status: 'waived' })];
+  const de = (perdonadas, ahora = '2026-12-15T19:30', tarifa = otra4, noches = null) =>
+    cuentaConTarifa({ stay: estadia({}), cuenta: laCuenta(charges), tarifa, noches, ajustes: sucursal, ahora: rd(ahora), perdonadas });
+  const dos = [{ horas: 2, salida: rd('2026-12-15T18:00') }];
+  // Entró a las 14:00, 2 horas perdonadas, y pasa a otra de 4 horas a 700: quedan 700.
+  assert.deepEqual(de(dos), { salida: rd('2026-12-15T18:00'), antes: 800, despues: 700, extra: 0, baja: true });
+  assert.equal(de([]).despues, 1100);
+  assert.equal(de(dos, '2026-12-15T20:30').despues, 900); // ya va por la tercera hora: esa sí
+  assert.equal(de(dos, '2026-12-15T19:30', { ...otra4, hours: 3 }).despues, 1300); // sale a las 17:00: son otras horas
+  assert.equal(de([{ horas: 5, salida: rd('2026-12-15T18:00') }]).despues, 700); // nunca resta
+  // Por noche: la salida que se compara es la corrida por las noches de más.
+  const deNoche = { kind: 'night', hours: null, price: 1800, extraHourPrice: 300, checkoutTime: null };
+  assert.deepEqual(de([{ horas: 1, salida: rd('2026-12-17T13:00') }], '2026-12-17T14:30', deNoche, 1),
+    { salida: rd('2026-12-17T13:00'), antes: 800, despues: 3900, extra: 2100, baja: false });
 });
 
 test('agregar noches u horas: a qué hora sale', () => {
@@ -482,7 +517,7 @@ test('la huella cambia con lo que cambia la cuenta, y no con lo que la cobra', (
   assert.equal(con({}), base);
   assert.equal(con({}, [cargo({ billed: 800 })]), base); // otra caja cobró
   assert.equal(con({ guest: { name: 'Ana', companions: [] } }), base); // se guardó antes de cambiar la tarifa
-  for (const s of [{ roomId: 'r2' }, { rateId: 'a2' }, { unitPrice: 700 }, { expectedOutAt: rd('2026-12-15T19:00') }, { status: 'void' }]) {
+  for (const s of [{ roomId: 'r2' }, { rateId: 'a2' }, { unitPrice: 700 }, { expectedOutAt: rd('2026-12-15T19:00') }, { status: 'void' }, { unpaidAmount: 800 }]) {
     assert.notEqual(con(s), base, JSON.stringify(s));
   }
   assert.notEqual(con({}, [cargo(), cargo({ id: 'c2' })]), base);
@@ -512,6 +547,17 @@ test('la bitácora en palabras', () => {
   assert.deepEqual(de('late_no_charge', { minutes: 135 }), ['Dio salida tarde sin cobrar', 'Se pasó 2:15']);
   assert.deepEqual(de('closed_unpaid', {}, { amountBefore: 1800, amountAfter: 800 }), ['Cerró sin pagar', 'Faltaron $1000']);
   assert.deepEqual(de('void_stay'), ['Anuló la estadía']);
+  // Algo de una entrega que este navegador todavía no tiene.
+  assert.deepEqual(de('move_booking', { x: 1 }), ['Hizo otro cambio en la estadía']);
+});
+
+test('del formulario solo se toma lo que la persona cambió', () => {
+  const antes = { name: 'Ana', docType: 'cedula', doc: '001', phone: '809', companions: [{ name: 'Luis' }] };
+  assert.deepEqual(cambiosDelFormulario(antes, { ...antes, name: 'Ana María' }), { name: 'Ana María' });
+  assert.deepEqual(cambiosDelFormulario(antes, { ...antes, phone: '' }), { phone: '' }); // borrarlo es cambiarlo
+  assert.deepEqual(cambiosDelFormulario(antes, { ...antes, companions: [] }), { companions: [] });
+  assert.deepEqual(cambiosDelFormulario(antes, { ...antes }), {});
+  assert.deepEqual(cambiosDelFormulario({ companions: [] }, { companions: [], docType: 'cedula', doc: '1' }).doc, '1');
 });
 
 test('la bitácora: los datos del huésped, solo a quien los puede ver', () => {
@@ -578,15 +624,31 @@ test('el reporte de anulaciones sale en los roles solo con el módulo', () => {
   assert.equal(reporte?.module, 'hotel');
 });
 
+function sqlDelHotel() {
+  const carpeta = new URL('../../supabase/migrations/', import.meta.url);
+  return readdirSync(carpeta)
+    .filter((f) => /^202612161\d*_hotel_.*\.sql$/.test(f))
+    .map((f) => readFileSync(new URL(f, carpeta), 'utf8'))
+    .join('\n');
+}
+
+// La pantalla decide con dos mensajes de la base: si cambian allá, tiene que romper aquí.
+test('los mensajes de la base que la pantalla reconoce están en las migraciones', () => {
+  const sql = sqlDelHotel();
+  const funcion = (nombre) => {
+    const desde = sql.indexOf(`create or replace function public.${nombre}(`);
+    assert.ok(desde >= 0, nombre);
+    return sql.slice(desde, sql.indexOf('$$;', desde));
+  };
+  assert.ok(funcion('_hotel_registrar').includes(`raise exception '${FALTA_MOTIVO}'`));
+  assert.ok(funcion('hotel_cuenta').includes(`raise exception '${ESTADIA_NO_ENCONTRADA}'`));
+});
+
 // Las RPC se llaman con los nombres de la base. Esta prueba lee el texto de las dos partes (sin
 // resolver `@/`) para que renombrar un argumento en un lado y no en el otro rompa aquí y no en
 // la caja de recepción.
 test('las RPC de hotel-api.ts llevan los mismos nombres y argumentos que las funciones de la base', () => {
-  const carpeta = new URL('../../supabase/migrations/', import.meta.url);
-  const sql = readdirSync(carpeta)
-    .filter((f) => /^202612161\d*_hotel_.*\.sql$/.test(f))
-    .map((f) => readFileSync(new URL(f, carpeta), 'utf8'))
-    .join('\n');
+  const sql = sqlDelHotel();
   const enLaBase = new Map();
   for (const m of sql.matchAll(/create or replace function public\.(hotel_\w+)\(([^)]*)\)/g)) {
     const args = m[2].split(',').map((a) => a.trim().split(/\s+/)[0]).filter(Boolean);

@@ -13,7 +13,7 @@ import { formatQty } from '@/lib/units';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { CargoDeEstadia } from '@/lib/types';
 import { CLASE_ERROR } from './campos';
-import { textoDePagadoDeMas, totalesDePendientes, useCobrar } from './cobrar';
+import { YA_HAY_COBRO, textoDePagadoDeMas, totalesDePendientes, type Cobro } from './cobrar';
 
 /** Un cargo: lo que vale y en qué va. Los montos, en el precio de la tarifa. */
 function Cargo({ cargo, estadia, marcado, apagado, conEquis, onMarcar, onQuitar }: {
@@ -64,20 +64,19 @@ function Renglon({ nombre, monto }: { nombre: string; monto: string }) {
 
 /** La cuenta: los cargos, lo que falta con impuestos como lo cobrará el POS, y cobrar todo o lo
  *  marcado. */
-export function CuentaEstadia({ estadia, itbisIncluido, puede, apagado, releer, onQuitar, verVentas }: {
+export function CuentaEstadia({ estadia, itbisIncluido, puede, cobro, apagado, onQuitar, verVentas }: {
   estadia: DatosDeLaCuenta;
   /** undefined hasta saber cómo son los precios de la sucursal: entonces no se dice un total. */
   itbisIncluido: boolean | undefined;
   puede: { cobrar: boolean; quitar: boolean };
-  /** Algo cambió y la cuenta se está leyendo otra vez. */
+  cobro: Cobro;
+  /** Algo cambió y la cuenta se está leyendo otra vez, o se está abriendo un cobro. */
   apagado: boolean;
-  releer: () => Promise<void>;
   onQuitar: (chargeId: string) => void;
   verVentas: boolean;
 }) {
   const { stay, cuenta, productos, cliente } = estadia;
   const { charges, pending } = cuenta;
-  const cobro = useCobrar(stay.id, () => void releer());
   const [marcas, setMarcas] = useState<ReadonlySet<string>>(new Set());
   const debe = quedaPorCobrar(stay, cuenta);
   const totales = (lineas: typeof pending) => (itbisIncluido === undefined ? null : totalesDePendientes(lineas, productos, cliente, itbisIncluido));
@@ -91,7 +90,6 @@ export function CuentaEstadia({ estadia, itbisIncluido, puede, apagado, releer, 
   const todo = pending.length > 0 ? totales(pending) : null;
   const parte = escogidos.length > 0 ? totales(escogidos) : null;
   const conMonto = (t: typeof todo) => (t ? ` ${formatCurrency(t.total)}` : '');
-  const apagar = apagado || cobro.abriendo;
 
   return (
     <Card>
@@ -104,7 +102,7 @@ export function CuentaEstadia({ estadia, itbisIncluido, puede, apagado, releer, 
           <ul className="divide-y">
             {visibles.map((c) => (
               <Cargo
-                key={c.id} cargo={c} estadia={estadia} marcado={marcas.has(c.id)} apagado={apagar}
+                key={c.id} cargo={c} estadia={estadia} marcado={marcas.has(c.id)} apagado={apagado}
                 onMarcar={seEscoge && sueltos.some((l) => l.chargeId === c.id) ? (si) => setMarcas((m) => {
                   const nuevas = new Set(m);
                   if (si) nuevas.add(c.id); else nuevas.delete(c.id);
@@ -140,16 +138,16 @@ export function CuentaEstadia({ estadia, itbisIncluido, puede, apagado, releer, 
               {puede.cobrar && debe && (
                 <div className="grid gap-2">
                   {escogidos.length > 0 && (
-                    <Button disabled={apagar} onClick={() => void cobro.cobrar(escogidos.map((l) => l.chargeId))}>
+                    <Button disabled={apagado} onClick={() => void cobro.cobrar(escogidos.map((l) => l.chargeId))}>
                       {cobro.abriendo ? 'Abriendo el cobro…' : `Cobrar lo marcado${conMonto(parte)}`}
                     </Button>
                   )}
-                  <Button variant={escogidos.length > 0 ? 'outline' : 'default'} disabled={apagar} onClick={() => void cobro.cobrar()}>
+                  <Button variant={escogidos.length > 0 ? 'outline' : 'default'} disabled={apagado} onClick={() => void cobro.cobrar()}>
                     {cobro.abriendo && escogidos.length === 0 ? 'Abriendo el cobro…' : `Cobrar${seEscoge ? ' todo' : ''}${conMonto(todo)}`}
                   </Button>
                   {seEscoge && escogidos.length === 0 && <p className="text-xs text-muted-foreground">Para cobrar solo una parte, marca los cargos.</p>}
                   {hayCarritoDeHotel(stay.id) && (
-                    <p className="text-xs text-muted-foreground">Ya hay un cobro de esta estadía abierto en el POS. Al cobrar desde aquí se cambia por la cuenta de ahora.</p>
+                    <p className="text-xs text-muted-foreground">{YA_HAY_COBRO}</p>
                   )}
                 </div>
               )}

@@ -7,12 +7,23 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Plus, X } from 'lucide-react';
 import { formatCedula } from '@/lib/format';
-import { DOCUMENTO, type FaltaDelHuesped } from '@/lib/hotel';
-import type { HotelGuest } from '@/lib/types';
+import { DOCUMENTO, cambiosDelFormulario, type FaltaDelHuesped } from '@/lib/hotel';
+import type { HotelGuest, HotelStay } from '@/lib/types';
 import { CLASE_ERROR, CLASE_SELECT, enfocar } from './campos';
 
 /** Pone el cursor en lo que falta. */
 export const enfocarHuesped = (campo: FaltaDelHuesped['campo']) => enfocar(`hg-${campo}`);
+
+/** Los datos de una estadía que ya existe, para corregirlos. La base guarda el formulario entero, así
+ *  que aquí solo se recuerda lo que la persona cambió: lo demás es siempre lo de la última lectura,
+ *  y guardar no deshace lo que otra caja corrigió mientras tanto. */
+export function useHuespedEditado(stay: Pick<HotelStay, 'guest' | 'notes'>) {
+  const [cambios, setCambios] = useState<Partial<HotelGuest>>({});
+  const [notas, onNotas] = useState<string>();
+  const guest: HotelGuest = { ...stay.guest, ...cambios };
+  const onGuest = (g: HotelGuest) => setCambios((c) => ({ ...c, ...cambiosDelFormulario(guest, g) }));
+  return { guest, onGuest, notas: notas ?? stay.notes ?? '', onNotas };
+}
 
 /** Los datos del huésped y las notas de la estadía. Guarda lo que se escribe en quien lo usa;
  *  `autoComplete` va apagado: en la PC de recepción, el navegador no debe recordar huéspedes. */

@@ -7,12 +7,10 @@ import {
 } from '@/components/ui/dialog';
 import type { DatosDeLaCuenta } from '@/hooks/use-hotel';
 import type { RpcResult } from '@/lib/hotel-api';
-import { huellaDeEstadia } from '@/lib/hotel';
+import { estadoDelCambio } from '@/lib/estado-del-cambio';
+import { FALTA_MOTIVO, huellaDeEstadia } from '@/lib/hotel';
 import { cn } from '@/lib/utils';
 import { CLASE_ERROR } from './campos';
-
-/** Lo que contesta la base (`_hotel_registrar`) cuando la cuenta baja y no vino el motivo. */
-export const FALTA_MOTIVO = 'Escribe el motivo.';
 
 /** Lo que recibe todo diálogo de la estadía. Se montan de nuevo en cada apertura (`key`): lo que
  *  llega en vivo no borra lo que se está escribiendo. */
@@ -29,7 +27,8 @@ export type PropsDeCambio = {
 };
 
 /** El envío de un cambio de la estadía: uno a la vez y, si no llegó la respuesta, no se repite hasta
- *  volver a leer la cuenta y ver si ya quedó hecho. `huella` es lo que ese cambio mueve. */
+ *  volver a leer la cuenta y ver si ya quedó hecho (`estadoDelCambio`). `huella` es lo que ese
+ *  cambio mueve. */
 export function useCambio(
   { estadia, alDia, releer, disponible }: PropsDeCambio, huella = huellaDeEstadia(estadia.stay, estadia.cuenta),
 ) {
@@ -44,8 +43,7 @@ export function useCambio(
   const [pideMotivo, setPideMotivo] = useState(false);
 
   const revisar = async () => { setRevisando(true); await releer(); setRevisando(false); };
-  const porRevisar = enDuda != null && !guardando && !alDia;
-  const pudoQuedar = enDuda != null && !guardando && alDia && huella !== enDuda;
+  const { aviso, apagado } = estadoDelCambio({ guardando, enDuda, huella, alDia, disponible, error });
 
   /** El resultado, o null si no quedó guardado. El motivo se queda en el diálogo. */
   const enviar = async <T,>(hacer: () => Promise<RpcResult<T>>): Promise<{ data: T } | null> => {
@@ -66,9 +64,8 @@ export function useCambio(
   };
 
   return {
-    enviar, revisar, guardando, error, setError, revisando, porRevisar, pudoQuedar, pideMotivo, enDuda: enDuda != null,
+    enviar, revisar, guardando, error, setError, revisando, aviso, apagado, pideMotivo, enDuda: enDuda != null,
     ya: !disponible && !guardando,
-    apagado: guardando || porRevisar || pudoQuedar || !disponible,
   };
 }
 
@@ -90,7 +87,7 @@ export function CambioDialog({ open, onClose, cambio, titulo, descripcion, boton
   /** No hay nada que guardar (falta otra cosa primero). */
   sinBoton?: boolean;
 }) {
-  const { guardando, error, revisando, porRevisar, pudoQuedar, enDuda, ya, apagado } = cambio;
+  const { guardando, error, revisando, aviso, enDuda, ya, apagado } = cambio;
   const nada = sinBoton || ya;
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !guardando && onClose()}>
@@ -102,22 +99,22 @@ export function CambioDialog({ open, onClose, cambio, titulo, descripcion, boton
         </DialogHeader>
         {!ya && children && <fieldset disabled={guardando} className="min-w-0 space-y-4">{children}</fieldset>}
 
-        {porRevisar ? (
+        {aviso === 'por-revisar' && (
           <div role="alert" className={cn('flex flex-wrap items-center gap-x-3 gap-y-1', CLASE_ERROR)}>
             <p>No llegó la respuesta: el cambio pudo quedar hecho.{!revisando && ' No se pudo ver cómo quedó la cuenta.'}</p>
             <Button type="button" variant="outline" size="sm" disabled={revisando} onClick={() => void cambio.revisar()}>
               {revisando ? 'Revisando…' : 'Revisar otra vez'}
             </Button>
           </div>
-        ) : pudoQuedar ? (
+        )}
+        {aviso === 'pudo-quedar' && (
           <p role="alert" className={CLASE_ERROR}>
             No llegó la respuesta, pero la estadía ya cambió: parece que sí quedó hecho. Cierra y mírala antes de repetirlo.
           </p>
-        ) : ya ? (
-          <p role="alert" className={CLASE_ERROR}>La estadía cambió mientras tanto y esto ya no se puede hacer.</p>
-        ) : error ? (
-          <p role="alert" className={CLASE_ERROR}>{error}</p>
-        ) : enDuda && !guardando && (
+        )}
+        {aviso === 'ya-no' && <p role="alert" className={CLASE_ERROR}>La estadía cambió mientras tanto y esto ya no se puede hacer.</p>}
+        {aviso === 'error' && <p role="alert" className={CLASE_ERROR}>{error}</p>}
+        {aviso === 'sigue-igual' && (
           <p role="status" className="text-sm">No llegó la respuesta, y la estadía sigue igual. Parece que no quedó hecho. Puedes intentarlo otra vez.</p>
         )}
 

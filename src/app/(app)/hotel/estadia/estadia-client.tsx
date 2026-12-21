@@ -12,14 +12,14 @@ import { useBranches } from '@/context/branch-provider';
 import { useModules } from '@/context/modules-provider';
 import { useCuenta, useHotel } from '@/hooks/use-hotel';
 import { usePermission } from '@/hooks/use-permission';
-import { accionesDeEstadia, nombreDePiso, type AccionDeEstadia } from '@/lib/hotel';
+import { ESTADIA_NO_ENCONTRADA, accionesDeEstadia, nombreDePiso, type AccionDeEstadia } from '@/lib/hotel';
 import { formatCurrency, isUuid } from '@/lib/utils';
 import { AccionesEstadia } from '@/components/hotel/acciones-estadia';
 import { AgregarProductoDialog } from '@/components/hotel/agregar-producto-dialog';
 import { AvisoDeCarga } from '@/components/hotel/aviso-de-carga';
 import { CambiarDialog } from '@/components/hotel/cambiar-dialog';
 import type { PropsDeCambio } from '@/components/hotel/cambio';
-import { totalesDePendientes, usePuedeCobrarEstadias } from '@/components/hotel/cobrar';
+import { totalesDePendientes, useCobrar, usePuedeCobrarEstadias } from '@/components/hotel/cobrar';
 import { CuentaEstadia } from '@/components/hotel/cuenta-estadia';
 import { EncabezadoEstadia } from '@/components/hotel/encabezado-estadia';
 import { HistorialEstadia } from '@/components/hotel/historial-estadia';
@@ -69,9 +69,13 @@ function LaEstadia({ stayId, branchId }: { stayId: string; branchId: string }) {
 
   const estadia = lectura.datos;
   const recargar = async () => { await Promise.all([lectura.reload(), hotel.reload()]); };
+  const releer = () => { setCambiadaEn(performance.now()); return recargar(); };
+  // Uno solo para la cuenta y para «Dar salida»: mientras se abre, lo demás se apaga. Un cambio en
+  // esos segundos dejaría viejo el carrito que se está abriendo.
+  const cobro = useCobrar(stayId, () => void releer());
   const error = lectura.error ?? hotel.error;
 
-  if (!estadia && lectura.error && /no encontrada/.test(lectura.error)) {
+  if (!estadia && lectura.error?.includes(ESTADIA_NO_ENCONTRADA)) {
     return <NoEsta />;
   }
   if (estadia && estadia.stay.branchId !== branchId) {
@@ -106,9 +110,10 @@ function LaEstadia({ stayId, branchId }: { stayId: string; branchId: string }) {
 
   const acciones = accionesDeEstadia(stay, cuenta, { editar, cobrar, bajar });
   const alDia = estadia.pedidaEn >= cambiadaEn;
-  const releer = () => { setCambiadaEn(performance.now()); return recargar(); };
+  const apagado = !alDia || cobro.abriendo;
   const abrir = (accion: AccionDeEstadia, con?: Pick<Dialogo, 'chargeId' | 'cuantas'>) => {
     setDialogo((d) => ({ vez: (d?.vez ?? 0) + 1, abierto: true, accion, ...con }));
+    cobro.olvidar();
     void recargar(); // con la cuenta, los precios y las habitaciones de ahora
   };
   const si = (accion: AccionDeEstadia, hacer: () => void) => (acciones.has(accion) ? hacer : undefined);
@@ -142,7 +147,7 @@ function LaEstadia({ stayId, branchId }: { stayId: string; branchId: string }) {
       case 'salida': return (
         <SalidaDialog
           key={dialogo.vez} {...props} roomName={roomName} ajustes={settings} falta={falta} itbisIncluido={!!itbisIncluido}
-          puede={{ cobrar, bajar }}
+          puede={{ cobrar, bajar }} cobro={cobro}
         />
       );
       default: return (
@@ -164,17 +169,17 @@ function LaEstadia({ stayId, branchId }: { stayId: string; branchId: string }) {
         <div className="min-w-0 space-y-4">
           <EncabezadoEstadia
             estadia={estadia} ajustes={settings} tipo={types.find((t) => t.id === room?.typeId)?.name}
-            piso={room?.floor && nombreDePiso(room.floor)} mas={mas} apagado={!alDia}
+            piso={room?.floor && nombreDePiso(room.floor)} mas={mas} apagado={apagado}
             onAgregar={acciones.has('tiempo') ? (cuantas) => abrir('tiempo', { cuantas }) : undefined}
             onCambiarTarifa={si('tarifa', () => abrir('tarifa'))} onSalida={si('salida', () => abrir('salida'))}
           />
-          <AccionesEstadia acciones={acciones} kind={stay.kind} apagado={!alDia} onAccion={(a) => abrir(a)} />
+          <AccionesEstadia acciones={acciones} kind={stay.kind} apagado={apagado} onAccion={(a) => abrir(a)} />
           {!alDia && <p role="status" className="text-sm text-muted-foreground">{error ? 'No se pudo ver cómo quedó la estadía.' : 'Actualizando la cuenta…'}</p>}
         </div>
         <div className="min-w-0 lg:row-span-2">
           <CuentaEstadia
             estadia={estadia} itbisIncluido={itbisIncluido} puede={{ cobrar, quitar: acciones.has('quitar-producto') }}
-            apagado={!alDia} releer={releer} onQuitar={(chargeId) => abrir('quitar-producto', { chargeId })} verVentas={verVentas}
+            cobro={cobro} apagado={apagado} onQuitar={(chargeId) => abrir('quitar-producto', { chargeId })} verVentas={verVentas}
           />
         </div>
         <HistorialEstadia bitacora={estadia.bitacora} conHuesped sinItbis={itbisIncluido === false} />

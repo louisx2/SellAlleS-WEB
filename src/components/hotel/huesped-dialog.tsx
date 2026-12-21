@@ -7,18 +7,17 @@ import { faltaDelHuesped, huespedObligatorio, type FaltaDelHuesped } from '@/lib
 import type { Customer, HotelSettings } from '@/lib/types';
 import { CambioDialog, useCambio, type PropsDeCambio } from './cambio';
 import { FacturarA } from './facturar-a';
-import { HuespedCampos, enfocarHuesped } from './huesped-campos';
+import { HuespedCampos, enfocarHuesped, useHuespedEditado } from './huesped-campos';
 
 /** Los datos del huésped, a nombre de quién se factura y las notas. La cuenta no cambia. */
 export function HuespedDialog({ ajustes, ...props }: PropsDeCambio & { ajustes: HotelSettings }) {
   const { stay, cliente: suCliente } = props.estadia;
   const { toast } = useToast();
   const cambio = useCambio(props, JSON.stringify([stay.guest, stay.customerId, stay.notes ?? '']));
-  const [guest, setGuest] = useState(stay.guest);
-  const [notas, setNotas] = useState(stay.notes ?? '');
-  const [cliente, setCliente] = useState<Customer | null>(suCliente);
-  // Su cliente existe y este rol no lo puede leer: guardar sin tocarlo no lo quita.
-  const [tocado, setTocado] = useState(false);
+  const { guest, notas, onGuest, onNotas } = useHuespedEditado(stay);
+  // undefined: no lo ha tocado, y se queda el que tenga la estadía al guardar, aunque este rol no
+  // lo pueda leer.
+  const [escogido, setEscogido] = useState<Customer | null>();
   const [falta, setFalta] = useState<FaltaDelHuesped | null>(null);
   const obligatorio = huespedObligatorio(stay.kind, ajustes);
 
@@ -28,7 +27,7 @@ export function HuespedDialog({ ajustes, ...props }: PropsDeCambio & { ajustes: 
     setFalta(suFalta);
     if (suFalta) { enfocarHuesped(suFalta.campo); return; }
     const r = await cambio.enviar(() => guardarHuesped(stay.id, {
-      guest, notes: notas, customerId: tocado ? cliente?.id ?? null : stay.customerId,
+      guest, notes: notas, customerId: escogido === undefined ? stay.customerId : escogido?.id ?? null,
     }));
     if (!r) return;
     props.onClose();
@@ -42,10 +41,10 @@ export function HuespedDialog({ ajustes, ...props }: PropsDeCambio & { ajustes: 
       descripcion="Lo que se cambie aquí queda en el historial de la estadía." onGuardar={() => void guardar()}
     >
       <HuespedCampos
-        guest={guest} onGuest={(g) => { setGuest(g); setFalta(null); }} notas={notas} onNotas={setNotas}
+        guest={guest} onGuest={(g) => { onGuest(g); setFalta(null); }} notas={notas} onNotas={onNotas}
         obligatorio={obligatorio} falta={falta}
       />
-      <FacturarA cliente={cliente} onCliente={(c) => { setCliente(c); setTocado(true); }} />
+      <FacturarA cliente={escogido === undefined ? suCliente : escogido} onCliente={setEscogido} />
     </CambioDialog>
   );
 }
