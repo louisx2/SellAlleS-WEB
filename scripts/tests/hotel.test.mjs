@@ -10,7 +10,7 @@ import {
   tarifasParaEntrar, huespedObligatorio, cobraAlEntrar, faltaDelHuesped, nochesDe, sinRespuesta,
   accionesDeEstadia, restoDeCargo, nochesDeLaCuenta, avisoDePasada, horaDeLaEstadia, cuentaConTarifa,
   salidaAlAgregar, cantidadDe, enteroHasta, huellaDeEstadia, renglonDeBitacora, tiempoPasado,
-  cambiosDelFormulario, FALTA_MOTIVO, ESTADIA_NO_ENCONTRADA,
+  cambiosDelFormulario, FALTA_MOTIVO, ESTADIA_NO_ENCONTRADA, resumenAnulaciones, notasDeCierres,
 } from '../../src/lib/hotel.ts';
 import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
@@ -759,4 +759,54 @@ test('lecturas cruzadas: la primera carga que llega bien no la descarta nadie', 
   // y si la primera carga de una clave falla, el aviso se ve con la clave vigente
   const c = banco('B'); c.fallo(c.pedir(), 'sin red');
   assert.deepEqual(c.ve(), { datos: null, error: 'sin red' });
+});
+
+// ── Reporte de anulaciones ───────────────────────────────────────────────────
+
+test('resumen de anulaciones', () => {
+  const r = resumenAnulaciones([
+    { action: 'remove_nights', isReduction: true, before: 3600, after: 1800 },
+    { action: 'void_stay', isReduction: true, before: 800, after: 0 },
+    { action: 'closed_unpaid', isReduction: true, before: 1500, after: 1000 },
+    { action: 'late_no_charge', isReduction: false, before: 900, after: 900 },
+    { action: 'add_nights', isReduction: false, before: 900, after: 1800 }, // sube: no cuenta
+  ]);
+  assert.deepEqual(r, { anuladas: 1, rebajado: 1800, sinPagar: 500, tardeSinCobrar: 1 });
+  assert.deepEqual(resumenAnulaciones([]), { anuladas: 0, rebajado: 0, sinPagar: 0, tardeSinCobrar: 0 });
+});
+
+test('resumen de anulaciones: lo sin pagar es lo que sigue perdido hoy, una vez por estadía', () => {
+  const cierre = (stayId, before, after, extra) => ({ action: 'closed_unpaid', isReduction: true, before, after, stayId, ...extra });
+  // Pagó después: lo perdido ya no lo es.
+  assert.equal(resumenAnulaciones([cierre('a', 1500, 1000, { unpaidNow: null, stayStatus: 'checked_out' })]).sinPagar, 0);
+  // Pagó una parte.
+  assert.equal(resumenAnulaciones([cierre('a', 1500, 1000, { unpaidNow: 200, stayStatus: 'checked_out' })]).sinPagar, 200);
+  // Sigue igual.
+  assert.equal(resumenAnulaciones([cierre('a', 1500, 1000, { unpaidNow: 500, stayStatus: 'checked_out' })]).sinPagar, 500);
+  // Cerrada dos veces por el mismo dinero (pagó, anularon la venta, la cerraron otra vez): una sola vez.
+  const dos = [cierre('a', 1500, 1000, { unpaidNow: 500, stayStatus: 'checked_out' }),
+    cierre('a', 1500, 1000, { unpaidNow: 500, stayStatus: 'checked_out' })];
+  assert.equal(resumenAnulaciones(dos).sinPagar, 500);
+  // Dos estadías distintas suman.
+  assert.equal(resumenAnulaciones([...dos, cierre('b', 300, 100, { unpaidNow: 200, stayStatus: 'checked_out' })]).sinPagar, 700);
+  // Anulada después de cerrarla sin pagar: `unpaid_amount` no se borra, pero ya no es dinero perdido.
+  const anulada = resumenAnulaciones([cierre('a', 1500, 1000, { unpaidNow: 500, stayStatus: 'void' }),
+    { action: 'void_stay', isReduction: true, before: 1000, after: 0, stayId: 'a', stayStatus: 'void', unpaidNow: 500 }]);
+  assert.deepEqual(anulada, { anuladas: 1, rebajado: 0, sinPagar: 0, tardeSinCobrar: 0 });
+  // Nunca más que lo que se registró en el período.
+  assert.equal(resumenAnulaciones([cierre('a', 1500, 1000, { unpaidNow: 900, stayStatus: 'checked_out' })]).sinPagar, 500);
+});
+
+test('notas de lo cerrado sin pagar', () => {
+  const d = (n) => `RD$${n}`;
+  const f = (id, stayId, extra) => ({ id, action: 'closed_unpaid', isReduction: true, before: 1500, after: 1000, stayId, stayStatus: 'checked_out', ...extra });
+  assert.equal(notasDeCierres([f('1', 'a', { unpaidNow: 500 })], d).get('1'), undefined);
+  assert.equal(notasDeCierres([f('1', 'a', { unpaidNow: null })], d).get('1'), 'Se cobró después.');
+  assert.equal(notasDeCierres([f('1', 'a', { unpaidNow: 200 })], d).get('1'), 'Se cobró una parte después: hoy faltan RD$200.');
+  assert.equal(notasDeCierres([f('1', 'a', { unpaidNow: 500, stayStatus: 'void' })], d).get('1'), 'La estadía se anuló después.');
+  const dos = notasDeCierres([f('1', 'a', { unpaidNow: 500 }), f('2', 'a', { unpaidNow: 500 })], d);
+  assert.match(dos.get('1'), /2 veces/);
+  assert.match(dos.get('2'), /2 veces/);
+  // Sin datos de la estadía no hay nota.
+  assert.equal(notasDeCierres([{ id: '1', action: 'closed_unpaid', isReduction: true, before: 5, after: 0 }], d).size, 0);
 });

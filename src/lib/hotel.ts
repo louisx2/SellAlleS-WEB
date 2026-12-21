@@ -471,6 +471,62 @@ export function renglonDeBitacora(
   }
 }
 
+// ── Reporte de anulaciones ───────────────────────────────────────────────────
+
+/** Un renglón de `hotel_log` para sumar. Los campos de la estadía son opcionales: con ellos, lo
+ *  «sin pagar» es lo que sigue perdido hoy (`unpaidNow` = `hotel_stays.unpaid_amount`; null =
+ *  ya se cobró todo) y se cuenta una sola vez por estadía; sin ellos, lo que dice cada renglón. */
+export interface FilaDeAnulacion {
+  action: string; isReduction: boolean; before: number; after: number;
+  stayId?: string; stayStatus?: string; unpaidNow?: number | null;
+}
+
+/** Lo que se perdió de verdad según la estadía: 0 si se anuló o se cobró; si no, lo que falta hoy,
+ *  sin pasar de lo que se dio por perdido en los renglones. */
+const perdidoHoy = (registrado: number, f: { stayStatus?: string; unpaidNow?: number | null }) =>
+  f.stayStatus === 'void' ? 0 : Math.min(registrado, Math.max(0, f.unpaidNow ?? 0));
+
+export function resumenAnulaciones(filas: FilaDeAnulacion[]):
+  { anuladas: number; rebajado: number; sinPagar: number; tardeSinCobrar: number } {
+  let anuladas = 0, rebajado = 0, sinPagar = 0, tardeSinCobrar = 0;
+  const porEstadia = new Map<string, { registrado: number; f: FilaDeAnulacion }>();
+  for (const f of filas) {
+    if (f.action === 'void_stay') anuladas++;
+    else if (f.action === 'late_no_charge') tardeSinCobrar++;
+    else if (f.action === 'closed_unpaid') {
+      const perdido = f.before - f.after;
+      if (f.stayId == null || f.unpaidNow === undefined) sinPagar += perdido;
+      else {
+        const antes = porEstadia.get(f.stayId);
+        porEstadia.set(f.stayId, { registrado: (antes?.registrado ?? 0) + perdido, f: antes?.f ?? f });
+      }
+    } else if (f.isReduction) rebajado += f.before - f.after;
+  }
+  for (const { registrado, f } of porEstadia.values()) sinPagar += perdidoHoy(registrado, f);
+  return { anuladas, rebajado: centavos(rebajado), sinPagar: centavos(sinPagar), tardeSinCobrar };
+}
+
+/** Qué decirle a cada cierre sin pagar (por id de renglón) cuando la estadía ya dice otra cosa:
+ *  se cobró, se anuló o se cerró dos veces. El renglón no cambia; esto solo lo aclara. */
+export function notasDeCierres(filas: (FilaDeAnulacion & { id: string })[], dinero: (n: number) => string): Map<string, string> {
+  const cierres = filas.filter((f) => f.action === 'closed_unpaid' && f.stayId != null && f.unpaidNow !== undefined);
+  const porEstadia = new Map<string, typeof cierres>();
+  for (const f of cierres) porEstadia.set(f.stayId!, [...(porEstadia.get(f.stayId!) ?? []), f]);
+  const notas = new Map<string, string>();
+  for (const grupo of porEstadia.values()) {
+    const { stayStatus, unpaidNow } = grupo[0];
+    const registrado = centavos(grupo.reduce((s, f) => s + f.before - f.after, 0));
+    const partes: string[] = [];
+    if (stayStatus === 'void') partes.push('La estadía se anuló después.');
+    else if (unpaidNow == null || unpaidNow <= 0) partes.push('Se cobró después.');
+    // Con dos cierres lo perdido es el total de la estadía, no la suma de los renglones.
+    else if (grupo.length === 1 && unpaidNow < registrado) partes.push(`Se cobró una parte después: hoy faltan ${dinero(unpaidNow)}.`);
+    if (grupo.length > 1) partes.push(`Se cerró sin pagar ${grupo.length} veces: el dinero se cuenta una sola vez.`);
+    if (partes.length) for (const f of grupo) notas.set(f.id, partes.join(' '));
+  }
+  return notas;
+}
+
 // ── El cobro ─────────────────────────────────────────────────────────────────
 
 /** Las líneas del carrito para cobrar la cuenta; `productos` trae los artículos por id.

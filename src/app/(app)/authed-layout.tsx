@@ -387,7 +387,8 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
     // El de servicios, solo con el módulo encendido.
     if (slug === 'taller' && !isModuleEnabled('services')) return false;
     if ((slug === 'camareros' || slug === 'cocina' || slug === 'ingredientes' || slug === 'platos-anulados' || slug === 'propina-legal') && !isModuleEnabled('restaurant')) return false;
-    if (slug === 'hotel-anulaciones' && !isModuleEnabled('hotel')) return false;
+    // Y solo quien puede ver Hotel: la base no le da la bitácora a nadie más.
+    if (slug === 'hotel-anulaciones' && (!isModuleEnabled('hotel') || !hasExtra('hotel'))) return false;
     if ((slug === 'vehiculos' || slug === 'cobranza' || slug === 'cuadres' || slug === 'recuperaciones') && !isModuleEnabled('motoprestamos')) return false;
     return isReportVisible(effectivePermissions, slug);
   });
