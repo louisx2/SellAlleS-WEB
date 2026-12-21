@@ -111,8 +111,8 @@ export default function HotelAnulacionesReportPage() {
         return q as any;
       });
       // Las ventas anuladas de las estadías cerradas sin pagar: si una se anuló después del cierre,
-      // `unpaid_amount` puede decir que ya se cobró cuando la cuenta volvió a deber. Si esta
-      // lectura falla, falla todo el reporte.
+      // la cuenta volvió a deber y `unpaid_amount` no lo dice. Si esta lectura falla, falla todo
+      // el reporte.
       const anuladas = new Map<string, Date[]>();
       const cerradas = [...new Set(rows.filter((r) => r.action === 'closed_unpaid').map((r) => r.stay_id as string))];
       if (puedeVerVentas && cerradas.length) {
@@ -228,7 +228,7 @@ export default function HotelAnulacionesReportPage() {
 
       {listo && porRevisar.size > 0 && (
         <p className="text-sm font-medium text-amber-700 dark:text-amber-400">
-          {porRevisar.size === 1 ? 'Una estadía tiene' : `${porRevisar.size} estadías tienen`} una venta anulada después de darla por cobrada: la cifra de arriba puede quedarse corta. Mira la nota de sus renglones.
+          {porRevisar.size === 1 ? 'Una estadía cerrada sin pagar tiene' : `${porRevisar.size} estadías cerradas sin pagar tienen`} una venta que se anuló después: la cifra de arriba puede quedarse corta. Mira la nota de sus renglones.
         </p>
       )}
       {listo && hayCierres && !puedeVerVentas && (

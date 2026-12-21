@@ -514,7 +514,7 @@ export const valorAnulado = (filas: FilaDeAnulacion[]): number =>
   centavos(filas.filter((f) => f.action === 'void_stay').reduce((s, f) => s + f.before, 0));
 
 /** Lo que dice la estadía sobre sus cierres sin pagar: la nota de cada renglón y si hay que
- *  mirarla porque, después de dar el dinero por cobrado, se anuló una venta suya. */
+ *  mirarla porque después del último se anuló una venta suya. */
 function notaDeEstadia(grupo: FilaDeAnulacion[], dinero: (n: number) => string): { texto?: string; revisar: boolean } {
   const { stayStatus, unpaidNow } = grupo[0];
   const registrado = centavos(grupo.reduce((s, f) => s + f.before - f.after, 0));
@@ -529,14 +529,16 @@ function notaDeEstadia(grupo: FilaDeAnulacion[], dinero: (n: number) => string):
       : { texto: 'Se cobró después.', revisar: false };
   }
   const falta = dinero(Math.min(registrado, unpaidNow));
-  const parte = unpaidNow < registrado;
-  const revisar = anulada && parte;
+  // La venta anulada puede ser de antes del cierre: lo que cobró no está en `unpaidNow`.
+  const despues = 'Después se anuló una venta de esta estadía. Mira la estadía: puede estar por cobrar más.';
   // Cada cierre anota solo lo que se sumó, así que el total de la estadía es lo que ella dice.
   if (grupo.length > 1) {
-    return { texto: `Se cerró sin pagar ${grupo.length} veces. Hoy faltan ${falta} en total.${revisar ? ` Se anuló una venta de esta estadía.${aviso}` : ''}`, revisar };
+    return { texto: `Se cerró sin pagar ${grupo.length} veces. Hoy faltan ${falta} en total.${anulada ? ` ${despues}` : ''}`, revisar: anulada };
   }
-  if (parte) return { texto: `Se cobró una parte después${revisar ? ', pero se anuló una venta de esta estadía' : ''}: hoy faltan ${falta}.${revisar ? aviso : ''}`, revisar };
-  return { revisar: false };
+  if (unpaidNow < registrado) {
+    return { texto: `Se cobró una parte después${anulada ? ', pero se anuló una venta de esta estadía' : ''}: hoy faltan ${falta}.${anulada ? aviso : ''}`, revisar: anulada };
+  }
+  return anulada ? { texto: despues, revisar: true } : { revisar: false };
 }
 
 const porEstadia = (filas: (FilaDeAnulacion & { id: string })[]) => {
@@ -549,7 +551,8 @@ const porEstadia = (filas: (FilaDeAnulacion & { id: string })[]) => {
 };
 
 /** Qué decirle a cada cierre sin pagar (por id de renglón) cuando la estadía ya dice otra cosa:
- *  se cobró, se anuló o se cerró varias veces. El renglón no cambia; esto solo lo aclara. */
+ *  se cobró, se anuló (ella o una venta suya) o se cerró varias veces. El renglón no cambia;
+ *  esto solo lo aclara. */
 export function notasDeCierres(filas: (FilaDeAnulacion & { id: string })[], dinero: (n: number) => string): Map<string, string> {
   const notas = new Map<string, string>();
   for (const grupo of porEstadia(filas).values()) {
@@ -559,7 +562,7 @@ export function notasDeCierres(filas: (FilaDeAnulacion & { id: string })[], dine
   return notas;
 }
 
-/** Las estadías con una venta anulada después de darlas por cobradas (en todo o en parte). */
+/** Las estadías cerradas sin pagar con una venta anulada después: pueden deber más de lo que dicen. */
 export function estadiasPorRevisar(filas: (FilaDeAnulacion & { id: string })[], dinero: (n: number) => string): Set<string> {
   const r = new Set<string>();
   for (const [id, grupo] of porEstadia(filas)) if (notaDeEstadia(grupo, dinero).revisar) r.add(id);

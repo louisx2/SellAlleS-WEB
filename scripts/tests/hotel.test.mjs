@@ -854,6 +854,37 @@ test('venta anulada después del cierre: se avisa en lugar de decir que se cobr�
   assert.deepEqual([...estadiasPorRevisar([f('1', 1, { unpaidNow: null, voidedSales: [t(3)] }), f('2', 1, { stayId: 'b', unpaidNow: null })], d)], ['a']);
 });
 
+// Lo cobrado antes del cierre no está en `unpaid_amount`: si se anula después, la cuenta debe más de lo que él dice.
+test('venta de antes del cierre, anulada después: se avisa aunque nada se cobrara luego', () => {
+  const d = (n) => `RD$${n}`;
+  const t = (h) => new Date(`2026-12-${String(10 + h).padStart(2, '0')}T12:00:00Z`);
+  const f = (id, h, extra) => ({ id, action: 'closed_unpaid', isReduction: true, before: 4400, after: 3600, stayId: 'a', stayStatus: 'checked_out', unpaidNow: 800, at: t(h), ...extra });
+  const aviso = 'Después se anuló una venta de esta estadía. Mira la estadía: puede estar por cobrar más.';
+  const una = [f('1', 1, { voidedSales: [t(3)] })];
+  assert.equal(notasDeCierres(una, d).get('1'), aviso);
+  assert.deepEqual([...estadiasPorRevisar(una, d)], ['a']);
+  // La tarjeta sigue diciendo `unpaid_amount`.
+  assert.equal(resumenAnulaciones(una).sinPagar, 800);
+  // Anulada antes del cierre: ya está contada.
+  const antes = [f('1', 5, { voidedSales: [t(3)] })];
+  assert.equal(notasDeCierres(antes, d).get('1'), undefined);
+  assert.equal(estadiasPorRevisar(antes, d).size, 0);
+  // Con dos cierres cuenta el último, y el aviso va después de lo que falta en total.
+  const dos = (h, unpaidNow) => [
+    f('1', 1, { unpaidNow, voidedSales: [t(h)] }),
+    f('2', 5, { before: 3600, after: 0, unpaidNow, voidedSales: [t(h)] }),
+  ];
+  assert.equal(notasDeCierres(dos(3, 4400), d).get('2'), 'Se cerró sin pagar 2 veces. Hoy faltan RD$4400 en total.');
+  assert.equal(estadiasPorRevisar(dos(3, 4400), d).size, 0);
+  assert.equal(notasDeCierres(dos(7, 4400), d).get('2'), `Se cerró sin pagar 2 veces. Hoy faltan RD$4400 en total. ${aviso}`);
+  assert.equal(notasDeCierres(dos(7, 800), d).get('1'), `Se cerró sin pagar 2 veces. Hoy faltan RD$800 en total. ${aviso}`);
+  assert.deepEqual([...estadiasPorRevisar(dos(7, 4400), d)], ['a']);
+  // Si la estadía se anuló, no hay nada que mirar.
+  const anulada = [f('1', 1, { stayStatus: 'void', voidedSales: [t(3)] })];
+  assert.equal(notasDeCierres(anulada, d).get('1'), 'La estadía se anuló después.');
+  assert.equal(estadiasPorRevisar(anulada, d).size, 0);
+});
+
 test('valor de las estadías anuladas', () => {
   assert.equal(valorAnulado([
     { action: 'void_stay', isReduction: true, before: 800, after: 0 },

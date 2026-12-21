@@ -271,7 +271,9 @@ $$;
 
 -- Para el mapa: las estadías en casa, y las que ya salieron y les anularon una venta. Una
 -- cerrada sin pagar sale solo si falta más de lo que se dio por perdido. Solo lee: no corre el
--- reloj, así que el tiempo extra sin contar no está en `pending`; `extra_running` dice si lo hay.
+-- reloj, así que el tiempo extra sin contar no está en `pending`; `extra_running` dice si al
+-- contarlo habría más que cobrar: si lo que subiría la cuenta pasa de lo «pagado de más». Una
+-- noche nueva quita las horas ya contadas de esa salida (`_hotel_sumar_noches`): se restan.
 create or replace function public.hotel_saldos(p_branch_id uuid)
 returns table (stay_id uuid, room_name text, number int, guest_name text, status text, pending numeric, overpaid numeric,
                extra_running boolean)
@@ -297,12 +299,17 @@ begin
      where s.branch_id = p_branch_id and s.status = 'checked_out'
        and exists (select 1 from public.sales v where v.hotel_stay_id = s.id and v.cancelled_at is not null)
   )
-  select e.id, r.name, e.number, e.guest_name, e.status, coalesce(p.monto, 0), public._hotel_de_mas(e.id),
-         f.nights > 0 or f.hours > 0
+  select e.id, r.name, e.number, e.guest_name, e.status, coalesce(p.monto, 0), p.de_mas, x.sube > p.de_mas
     from estadias e
     join public.hotel_rooms r on r.id = e.room_id
-    cross join lateral (select public._hotel_por_cobrar(e.id) as monto) p
+    cross join lateral (select public._hotel_por_cobrar(e.id) as monto, public._hotel_de_mas(e.id) as de_mas) p
     cross join lateral public._hotel_por_contar(e.id) f
+    cross join lateral (
+      select f.nights * e.unit_price + f.hours * coalesce(e.extra_hour_price, 0)
+             - coalesce(sum(round(c.quantity * c.unit_price, 2) - c.returned_value), 0) as sube
+        from public.hotel_charges c
+       where f.nights > 0 and c.stay_id = e.id and c.kind = 'extra' and c.status = 'active'
+         and c.for_out_at = e.expected_out_at) x
    where e.status = 'in_house' or p.monto > coalesce(e.unpaid_amount, 0)
    order by e.number;
 end;
@@ -571,14 +578,16 @@ grant execute on function public.hotel_vincular_venta(uuid) to authenticated, se
 -- 4. Lo de Hotel en una venta no se escribe a mano
 -- -----------------------------------------------------------------------------
 
--- Quien trabaja en la sucursal puede crear ventas y escribir `sale_items` por la API. En una
--- línea de Hotel eso marcaría una noche como pagada sin cobrarla. Aquí solo pasan:
+-- Quien trabaja en la sucursal puede crear ventas y sus líneas por la API (INSERT, que es lo que
+-- usa create_sale_with_items). Una línea de Hotel creada así marcaría una noche como pagada sin
+-- cobrarla. Cambiar o borrar, ni `sales` ni `sale_items`: `authenticated` no tiene ese permiso
+-- (20260830150000 y 20261216090000). Las líneas se cuidan igual aquí, por si vuelve o por si lo
+-- hace una función con SECURITY DEFINER. Solo pasan:
 --   * crear, mientras create_sale_with_items graba la venta (la marca `sellalles.vendiendo`, como
 --     `sellalles.devolviendo` en las devoluciones);
 --   * borrar, el super administrador al borrar la empresa o la sucursal, o un proceso sin usuario;
 --   * soltar el enlace de la línea, cuando el cargo ya no existe (la llave foránea).
--- Anular y devolver no entran aquí: no tocan ninguna de esas columnas. Cambiar o borrar una
--- venta (`sales`) por la API no se puede: `authenticated` no tiene ese permiso.
+-- Anular y devolver no entran aquí: no tocan ninguna de esas columnas.
 create or replace function public.hotel_proteger_venta()
 returns trigger
 language plpgsql

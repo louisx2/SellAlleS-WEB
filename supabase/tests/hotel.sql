@@ -2246,7 +2246,8 @@ end $$;
 
 -- C6. Dos noches pagadas y la encargada quita una: 1,800 pagados de más, que no frenan la
 --     salida. Devueltos, queda a mano; otra noche después se cobra entera. Una noche agregada
---     antes de devolver se paga sola con lo que sobraba.
+--     antes de devolver se paga sola con lo que sobraba. El tiempo extra también, y el mapa no
+--     dice que corre algo por cobrar hasta que pasa de lo que sobra.
 do $$
 declare
   v       uuid;
@@ -2277,6 +2278,27 @@ begin
       raise exception 'deshacer';
     exception when others then
       perform pg_temp.igual(sqlerrm, 'deshacer', 'usar lo que sobraba');
+    end;
+    begin
+      perform pg_temp.vencer(v, '5 hours');
+      perform pg_temp.igual(pg_temp.en_mapa(v), '[0, false]'::jsonb, 'en el mapa, 1,500 de tiempo extra caben en lo que sobra');
+      perform pg_temp.igual(pg_temp.debe(v), '[0, 300]'::jsonb, 'contadas las 5 horas, sobran 300');
+      -- A las 6 horas entra una noche (1,800) y se van las 5 contadas (1,500): son justo los 300.
+      perform pg_temp.vencer(v, '6 hours');
+      perform pg_temp.igual(pg_temp.en_mapa(v), '[0, false]'::jsonb, 'en el mapa, la noche nueva sin las horas que quita');
+      perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'contada la noche, a mano');
+      perform pg_temp.vencer(v, '1 hour');
+      perform pg_temp.igual(pg_temp.en_mapa(v), '[0, true]'::jsonb, 'en el mapa, ya no sobra: la hora corre');
+      perform pg_temp.igual(pg_temp.debe(v), '[300, 0]'::jsonb, 'contada la hora');
+      -- Debe esa hora y una toalla, y otra noche quita la hora: suben 1,500.
+      perform hotel_agregar_producto(v, pg_temp.u('e172'), 1);
+      perform pg_temp.igual(pg_temp.en_mapa(v), '[325, false]'::jsonb, 'en el mapa, debe y no corre nada');
+      perform pg_temp.vencer(v, '6 hours');
+      perform pg_temp.igual(pg_temp.en_mapa(v), '[325, true]'::jsonb, 'en el mapa, debe y además corre');
+      perform pg_temp.igual(pg_temp.debe(v), '[1825, 0]'::jsonb, 'contada la otra noche');
+      raise exception 'deshacer';
+    exception when others then
+      perform pg_temp.igual(sqlerrm, 'deshacer', 'lo que sobra y el tiempo extra');
     end;
 
     perform pg_temp.devolver(v_venta, v_lod, 1);
@@ -2555,11 +2577,10 @@ end $$;
 
 -- C12. Una venta normal de una empresa sin Hotel sale igual que siempre, columna por columna.
 --      (Este caso pasa también con la función de antes: lo esperado es lo que ella grababa.)
---      Y sus líneas se siguen editando y borrando por tabla como hasta ahora.
+--      Cambiar o borrar sus líneas por la API no lo deja el permiso de la tabla (20261216090000).
 do $$
 declare
-  v_sale  sales;
-  v_linea uuid;
+  v_sale sales;
 begin
   begin
     set local role authenticated;
@@ -2593,10 +2614,8 @@ begin
          from (values (2, null), (1, 45)) l(q, c)), 'sus líneas');
     perform pg_temp.igual((select stock from products where id = pg_temp.u('e271')), 7::numeric, 'las existencias');
 
-    update sale_items set price = 61, quantity = 3 where sale_id = v_sale.id and custom_price is null returning id into v_linea;
-    perform pg_temp.igual((select jsonb_build_array(price, quantity) from sale_items where id = v_linea), '[61, 3]'::jsonb, 'una línea se edita');
-    delete from sale_items where id = v_linea;
-    perform pg_temp.igual((select count(*)::int from sale_items where sale_id = v_sale.id), 1, 'y se borra');
+    perform pg_temp.debe_fallar(format('update sale_items set price = 61, quantity = 3 where sale_id = %L', v_sale.id), 'permission denied for table sale_items');
+    perform pg_temp.debe_fallar(format('delete from sale_items where sale_id = %L', v_sale.id), 'permission denied for table sale_items');
     reset role;
     perform pg_temp.igual((select jsonb_build_array(prosecdef, proconfig, pg_get_userbyid(proowner)) from pg_proc
                             where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
@@ -2609,20 +2628,25 @@ begin
   end;
 end $$;
 
--- C13. Nadie marca una estadía como cobrada a mano. Por tabla no se puede poner, cambiar ni
---      borrar una línea de Hotel, ni crear una venta con estadía, aunque la tabla deje escribir
---      a la sucursal; las demás líneas de esa venta, como siempre. Cambiar o borrar una venta
---      no lo deja el permiso de la tabla. Llamar hotel_vincular_venta directo no cobra nada.
+-- C13. Nadie marca una estadía como cobrada a mano. Crear una línea de Hotel, o una venta con
+--      estadía, lo para el trigger. Cambiar o borrar, el permiso de la tabla (el de `sale_items`,
+--      desde 20261216090000), que se mira antes que los triggers. Llamar hotel_vincular_venta
+--      directo no cobra nada.
+--      Por si ese permiso vuelve, los mismos cambios se repiten como el dueño de las tablas, con
+--      la sesión de recepción puesta: así corre una función SECURITY DEFINER. Tiene el permiso y
+--      no lo filtra la RLS; y el trigger no lo deja pasar, porque hay usuario y no es el super
+--      administrador. Las demás líneas de esa venta sí se cambian y se borran.
 do $$
 declare
-  v        uuid;
-  v_casa   uuid;
-  v_venta  uuid;
-  v_normal uuid;
-  v_lod    uuid;
-  v_linea  uuid;
-  v_suelta uuid;
-  v_sql    text;
+  v         uuid;
+  v_casa    uuid;
+  v_venta   uuid;
+  v_normal  uuid;
+  v_lod     uuid;
+  v_linea   uuid;
+  v_suelta  uuid;
+  v_cambios text[];
+  v_sql     text;
 begin
   begin
     perform pg_temp.vaciar();
@@ -2639,7 +2663,11 @@ begin
 
     foreach v_sql in array array[
       format('insert into sales (branch_id, total, hotel_stay_id) values (%L, 1800, %L)', pg_temp.u('e1b1'), v_casa),
-      format('insert into sale_items (sale_id, product_name, quantity, price, hotel_charge_id) values (%L, ''x'', 1, 1800, %L)', v_normal, v_lod),
+      format('insert into sale_items (sale_id, product_name, quantity, price, hotel_charge_id) values (%L, ''x'', 1, 1800, %L)', v_normal, v_lod)]
+    loop
+      perform pg_temp.debe_fallar(v_sql, '%de Hotel no se cambia a mano%');
+    end loop;
+    v_cambios := array[
       format('update sale_items set hotel_charge_id = %L where id = %L', v_lod, v_suelta),
       format('update sale_items set hotel_charge_id = %L where id = %L', v_lod, v_linea),
       format('update sale_items set hotel_charge_id = null where id = %L', v_linea),
@@ -2648,9 +2676,9 @@ begin
       format('update sale_items set quantity = 9 where id = %L', v_linea),
       format('update sale_items set price = 1 where id = %L', v_linea),
       format('update sale_items set custom_price = 1 where id = %L', v_linea),
-      format('delete from sale_items where id = %L', v_linea)]
-    loop
-      perform pg_temp.debe_fallar(v_sql, '%de Hotel no se cambia a mano%');
+      format('delete from sale_items where id = %L', v_linea)];
+    foreach v_sql in array v_cambios loop
+      perform pg_temp.debe_fallar(v_sql, 'permission denied for table sale_items');
     end loop;
     perform pg_temp.debe_fallar(format('update sales set hotel_stay_id = %L where id = %L', v_casa, v_normal), 'permission denied for table sales');
     perform pg_temp.debe_fallar(format('delete from sales where id = %L', v_venta), 'permission denied for table sales');
@@ -2660,12 +2688,16 @@ begin
     perform pg_temp.igual(pg_temp.debe(v_casa), '[1800, 0]'::jsonb, 'y la otra por cobrar');
     perform pg_temp.igual((select charging is not null from hotel_stays where id = v_casa), true, 'con su cobro abierto');
 
-    -- Lo que no es de Hotel, aunque vaya en la misma venta, sigue como estaba.
+    -- El dueño de las tablas, con la sesión de recepción: ahora los para el trigger.
+    reset role;
+    foreach v_sql in array v_cambios loop
+      perform pg_temp.debe_fallar(v_sql, '%de Hotel no se cambia a mano%');
+    end loop;
+    -- Lo que no es de Hotel, aunque vaya en la misma venta, no lo para.
     update sale_items set price = 26 where id = v_suelta;
     perform pg_temp.igual((select price from sale_items where id = v_suelta), 26::numeric, 'la toalla se edita');
     delete from sale_items where id = v_suelta;
     perform pg_temp.igual((select count(*)::int from sale_items where id = v_suelta), 0, 'y se borra');
-    reset role;
     perform pg_temp.vaciar();
     perform pg_temp.igual((select jsonb_build_array(s.hotel_stay_id, i.hotel_charge_id) from sales s join sale_items i on i.sale_id = s.id where i.id = v_linea),
                           '[null, null]'::jsonb, 'borrada la estadía, la venta queda sin el enlace');
@@ -3060,7 +3092,8 @@ end $$;
 
 -- C22. Lo que vale RD$0 no frena la salida ni cuenta como por cobrar: ni una toalla gratis ni
 --      una noche que la encargada puso en 0. Con algo más que cobrar, la toalla va en la
---      factura; sola no, que una factura en cero no existe.
+--      factura; sola no, que una factura en cero no existe. Si la noche en 0 se pasa de la hora,
+--      la que sigue también vale 0: el mapa no dice que corre algo por cobrar.
 do $$
 declare
   v       uuid;
@@ -3092,6 +3125,10 @@ begin
     v := pg_temp.entrar('e141', 'e161', 1);
     perform hotel_cambiar_precio(v, 0, 'Cortesía');
     perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'noche en 0');
+    perform pg_temp.vencer(v, '2 hours');
+    perform pg_temp.igual(pg_temp.en_mapa(v), '[0, false]'::jsonb, 'en el mapa, otra noche en 0 no es por cobrar');
+    perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'contada la otra noche en 0');
+    perform pg_temp.igual(pg_temp.cargos(v, 'lodging'), '1 de 2', 'y está en la cuenta');
     perform pg_temp.debe_fallar(format('select hotel_preparar_cobro(%L, null)', v), 'No hay nada por cobrar en esta habitación.');
     perform hotel_dar_salida(v);
     reset role;

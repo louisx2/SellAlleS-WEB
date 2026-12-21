@@ -425,7 +425,7 @@ $$;
 -- Lo que al reloj le falta por contar: las noches de más y, con la salida ya corrida por ellas,
 -- las horas (`hours`) que pasan de las ya contadas (`counted`). `until_at` es la hora hasta la
 -- que cuenta: ahora, o la del aguante si se está pagando. Solo lee: `_hotel_correr` lo suma, y
--- el mapa (`hotel_saldos`) solo pregunta si hay algo.
+-- el mapa (`hotel_saldos`) solo pregunta si dejaría algo por cobrar.
 create or replace function public._hotel_por_contar(p_stay_id uuid)
 returns table (until_at timestamptz, nights int, counted numeric, hours numeric)
 language plpgsql
