@@ -10,7 +10,7 @@ import {
   tarifasParaEntrar, huespedObligatorio, cobraAlEntrar, faltaDelHuesped, nochesDe, sinRespuesta,
   accionesDeEstadia, restoDeCargo, nochesDeLaCuenta, avisoDePasada, horaDeLaEstadia, cuentaConTarifa,
   salidaAlAgregar, cantidadDe, enteroHasta, huellaDeEstadia, renglonDeBitacora, tiempoPasado,
-  cambiosDelFormulario, FALTA_MOTIVO, ESTADIA_NO_ENCONTRADA, resumenAnulaciones, notasDeCierres,
+  cambiosDelFormulario, FALTA_MOTIVO, ESTADIA_NO_ENCONTRADA, resumenAnulaciones, notasDeCierres, estadiasPorRevisar, valorAnulado,
 } from '../../src/lib/hotel.ts';
 import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
@@ -804,9 +804,60 @@ test('notas de lo cerrado sin pagar', () => {
   assert.equal(notasDeCierres([f('1', 'a', { unpaidNow: null })], d).get('1'), 'Se cobró después.');
   assert.equal(notasDeCierres([f('1', 'a', { unpaidNow: 200 })], d).get('1'), 'Se cobró una parte después: hoy faltan RD$200.');
   assert.equal(notasDeCierres([f('1', 'a', { unpaidNow: 500, stayStatus: 'void' })], d).get('1'), 'La estadía se anuló después.');
-  const dos = notasDeCierres([f('1', 'a', { unpaidNow: 500 }), f('2', 'a', { unpaidNow: 500 })], d);
-  assert.match(dos.get('1'), /2 veces/);
-  assert.match(dos.get('2'), /2 veces/);
   // Sin datos de la estadía no hay nota.
   assert.equal(notasDeCierres([{ id: '1', action: 'closed_unpaid', isReduction: true, before: 5, after: 0 }], d).size, 0);
+});
+
+// C21 de la suite SQL: cada cierre anota solo lo que se sumó (50 y luego 3,600): son dineros distintos.
+test('dos cierres: cada renglón es dinero distinto y la estadía dice lo que falta en total', () => {
+  const d = (n) => `RD$${n}`;
+  const c21 = (extra) => [
+    { id: '1', action: 'closed_unpaid', isReduction: true, before: 3650, after: 3600, stayId: 'a', stayStatus: 'checked_out', ...extra },
+    { id: '2', action: 'closed_unpaid', isReduction: true, before: 3600, after: 0, stayId: 'a', stayStatus: 'checked_out', ...extra },
+  ];
+  const dice = 'Se cerró sin pagar 2 veces. Hoy faltan RD$3650 en total.';
+  assert.equal(resumenAnulaciones(c21({ unpaidNow: 3650 })).sinPagar, 3650);
+  assert.equal(notasDeCierres(c21({ unpaidNow: 3650 }), d).get('1'), dice);
+  assert.equal(notasDeCierres(c21({ unpaidNow: 3650 }), d).get('2'), dice);
+  // Cobraron 3,600 después: quedan 50.
+  assert.equal(resumenAnulaciones(c21({ unpaidNow: 50 })).sinPagar, 50);
+  assert.equal(notasDeCierres(c21({ unpaidNow: 50 }), d).get('1'), 'Se cerró sin pagar 2 veces. Hoy faltan RD$50 en total.');
+  // Pagado todo: nada perdido y ninguna frase de «una sola vez».
+  assert.equal(resumenAnulaciones(c21({ unpaidNow: null })).sinPagar, 0);
+  assert.equal(notasDeCierres(c21({ unpaidNow: null }), d).get('1'), 'Se cobró después.');
+  // Anulada.
+  assert.equal(resumenAnulaciones(c21({ unpaidNow: 3650, stayStatus: 'void' })).sinPagar, 0);
+  assert.equal(notasDeCierres(c21({ unpaidNow: 3650, stayStatus: 'void' }), d).get('1'), 'La estadía se anuló después.');
+  for (const n of [3650, 50, null]) assert.doesNotMatch(notasDeCierres(c21({ unpaidNow: n }), d).get('1'), /una sola vez/);
+});
+
+// C23: se cobró, se tomó el efectivo y se anuló la venta. `unpaid_amount` queda en null pero la cuenta vuelve a deber.
+test('venta anulada después del cierre: se avisa en lugar de decir que se cobró', () => {
+  const d = (n) => `RD$${n}`;
+  const t = (h) => new Date(`2026-12-${String(10 + h).padStart(2, '0')}T12:00:00Z`);
+  const f = (id, h, extra) => ({ id, action: 'closed_unpaid', isReduction: true, before: 800, after: 0, stayId: 'a', stayStatus: 'checked_out', at: t(h), ...extra });
+  const aviso = 'Se cobró después, pero se anuló una venta de esta estadía. Mira la estadía: puede estar por cobrar.';
+  // Anulada después del cierre.
+  assert.equal(notasDeCierres([f('1', 1, { unpaidNow: null, voidedSales: [t(3)] })], d).get('1'), aviso);
+  // Anulada antes del cierre (la que lo provocó): ya está contada.
+  assert.equal(notasDeCierres([f('1', 5, { unpaidNow: null, voidedSales: [t(3)] })], d).get('1'), 'Se cobró después.');
+  // Con dos cierres cuenta el último.
+  assert.equal(notasDeCierres([f('1', 1, { unpaidNow: null, voidedSales: [t(3)] }), f('2', 5, { unpaidNow: null, voidedSales: [t(3)] })], d).get('1'), 'Se cobró después.');
+  // Cobrada solo una parte.
+  assert.equal(notasDeCierres([f('1', 1, { unpaidNow: 300, voidedSales: [t(3)] })], d).get('1'),
+    'Se cobró una parte después, pero se anuló una venta de esta estadía: hoy faltan RD$300. Mira la estadía: puede estar por cobrar.');
+  // Sin ventas anuladas no cambia nada.
+  assert.equal(notasDeCierres([f('1', 1, { unpaidNow: null, voidedSales: [] })], d).get('1'), 'Se cobró después.');
+  // La tarjeta sigue diciendo `unpaid_amount`.
+  assert.equal(resumenAnulaciones([f('1', 1, { unpaidNow: null, voidedSales: [t(3)] })]).sinPagar, 0);
+  // Qué estadías hay que revisar.
+  assert.deepEqual([...estadiasPorRevisar([f('1', 1, { unpaidNow: null, voidedSales: [t(3)] }), f('2', 1, { stayId: 'b', unpaidNow: null })], d)], ['a']);
+});
+
+test('valor de las estadías anuladas', () => {
+  assert.equal(valorAnulado([
+    { action: 'void_stay', isReduction: true, before: 800, after: 0 },
+    { action: 'void_stay', isReduction: true, before: 1000.5, after: 0 },
+    { action: 'closed_unpaid', isReduction: true, before: 700, after: 0 },
+  ]), 1800.5);
 });
