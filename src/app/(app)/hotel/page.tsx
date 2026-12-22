@@ -9,13 +9,17 @@ import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { useHotel } from '@/hooks/use-hotel';
+import { useReservas } from '@/hooks/use-reservas';
 import { rutaDeEstadia, type AccionDeHabitacion } from '@/lib/hotel';
+import { diaDe, sumarDias } from '@/lib/hotel-reservas';
 import { AvisoDeCarga } from '@/components/hotel/aviso-de-carga';
 import { usePuedeCobrarEstadias } from '@/components/hotel/cobrar';
 import { EntradaDialog } from '@/components/hotel/entrada-dialog';
+import { LleganHoy } from '@/components/hotel/llegan-hoy';
 import { LimpiezaDialog } from '@/components/hotel/limpieza-dialog';
 import { MapaHabitaciones } from '@/components/hotel/mapa-habitaciones';
 import { SalidasPorCobrar } from '@/components/hotel/salidas-por-cobrar';
+import { useAhora } from '@/components/hotel/use-ahora';
 
 const CADA_5_MINUTOS = 5 * 60_000;
 
@@ -23,6 +27,10 @@ function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
   const router = useRouter();
   const hotel = useHotel(branchId);
   const { rooms, types, rates, stays, saldos, settings, pedidaEn, reload } = hotel;
+  // Desde ayer, por quien no ha llegado, y dos semanas adelante, para avisar al dar entrada.
+  const hoy = diaDe(useAhora(60_000));
+  const reservas = useReservas(branchId, sumarDias(hoy, -1), sumarDias(hoy, 14));
+  const releerReservas = reservas.reload;
   const { branches } = useBranches();
   const ver = usePermission('hotel', 'view');
   const crear = usePermission('hotel', 'create') && ver;
@@ -42,14 +50,14 @@ function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
   // en vivo se puede perder: con la pantalla a la vista se vuelve a leer cada tanto, y al volver
   // el internet. Al volver a la pantalla ya lo hace `useRealtimeReload`.
   useEffect(() => {
-    const leer = () => { if (document.visibilityState === 'visible') void reload(); };
+    const leer = () => { if (document.visibilityState === 'visible') { void reload(); void releerReservas(); } };
     const t = setInterval(leer, CADA_5_MINUTOS);
     window.addEventListener('online', leer);
     return () => {
       clearInterval(t);
       window.removeEventListener('online', leer);
     };
-  }, [reload]);
+  }, [reload, releerReservas]);
 
   const tocar = useCallback((roomId: string, accion: AccionDeHabitacion, stayId?: string) => {
     if (accion === 'estadia') {
@@ -57,8 +65,9 @@ function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
       return;
     }
     setDialogo((d) => ({ vez: (d?.vez ?? 0) + 1, abierto: true, roomId, accion }));
-    if (accion === 'entrada') void reload(); // con los precios de ahora
-  }, [router, reload]);
+    // Con los precios y las reservas de ahora.
+    if (accion === 'entrada') { void reload(); void releerReservas(); }
+  }, [router, reload, releerReservas]);
 
   // Lo que se acaba de cambiar aquí no se toca hasta que el mapa lo vuelva a leer: con la red
   // lenta o caída, la habitación que se acaba de ocupar seguiría saliendo «Libre». Sirve cualquier
@@ -68,13 +77,14 @@ function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
     () => new Set([...cambiadas].filter(([, cuando]) => pedidaEn < cuando).map(([id]) => id)),
     [cambiadas, pedidaEn],
   );
+  const recargar = async () => { await Promise.all([reload(), releerReservas()]); };
   const refrescar = (roomId: string) => {
     const cuando = performance.now();
     setCambiadas((m) => new Map(m).set(roomId, cuando));
-    return reload();
+    return recargar();
   };
 
-  const aviso = <AvisoDeCarga error={hotel.error} onReintentar={reload} />;
+  const aviso = <AvisoDeCarga error={hotel.error ?? reservas.error} onReintentar={recargar} />;
   // Los ajustes llevan la sucursal solo cuando ya se leyó todo.
   if (settings.branchId !== branchId) {
     return hotel.error ? aviso : (
@@ -86,13 +96,19 @@ function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
   }
 
   const sucursal = branches.find((b) => b.id === branchId);
+  const itbisIncluido = sucursal && !!sucursal.itbisIncluded;
   return (
     <div className="space-y-4">
       {aviso}
       <SalidasPorCobrar porCobrar={hotel.porCobrar} puedeCobrar={cobrar} onCambio={() => void reload()} />
+      <LleganHoy
+        datos={reservas} branchId={branchId} rooms={rooms} types={types} rates={rates} stays={stays} ajustes={settings}
+        itbisIncluido={itbisIncluido} puede={{ crear, editar: editar && ver, cobrar }} onCambio={recargar}
+      />
       {rooms.some((h) => h.isActive) ? (
         <MapaHabitaciones
           rooms={rooms} types={types} stays={stays} saldos={saldos} ajustes={settings}
+          reservas={ver && !reservas.loading && !reservas.error ? reservas.reservas : undefined}
           puede={{ ver, crear, marcar }} actualizando={actualizando} onTocar={tocar}
         />
       ) : (
@@ -109,7 +125,7 @@ function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
           key={dialogo.vez} open={dialogo.abierto} room={room} tipo={types.find((t) => t.id === room.typeId)}
           stayId={stays.get(room.id)?.id} alDia={!actualizando.has(room.id)}
           rates={rates} ajustes={settings} branchId={branchId}
-          itbisIncluido={sucursal && !!sucursal.itbisIncluded} puede={{ cobrar, marcar, configurar }}
+          itbisIncluido={itbisIncluido} puede={{ cobrar, marcar, configurar }} tomadas={reservas}
           onClose={cerrar} onCambio={() => refrescar(room.id)}
         />
       ) : (

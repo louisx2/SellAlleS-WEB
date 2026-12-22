@@ -6,8 +6,9 @@ import {
   accionDeHabitacion, conteos, estadoDeHabitacion, nombreDePiso, pisosDelMapa, seccionesDelMapa,
   type AccionDeHabitacion, type ClaveEstado, type GrupoDeHabitacion,
 } from '@/lib/hotel';
+import { conteosDelDia, horaDe, ocupadaHasta, reservaDeHoy, reservaEnEspera } from '@/lib/hotel-reservas';
 import { cn } from '@/lib/utils';
-import type { HotelRoom, HotelRoomType, HotelSettings, HotelStay, SaldoDeEstadia } from '@/lib/types';
+import type { HotelReservation, HotelRoom, HotelRoomType, HotelSettings, HotelStay, SaldoDeEstadia } from '@/lib/types';
 import { CLASE_SELECT } from './campos';
 import { useAhora } from './use-ahora';
 
@@ -40,9 +41,13 @@ const GRUPOS: { grupo: GrupoDeHabitacion; texto: string; punto: string; cuantas:
 type AlTocar = (roomId: string, accion: AccionDeHabitacion, stayId?: string) => void;
 
 // Solo datos sueltos: así, cuando el reloj avanza, se repinta la tarjeta que cambió y no las 60.
-const Tarjeta = memo(function Tarjeta({ roomId, nombre, tipo, clave, titulo, detalle, porCobrar, actualizando, accion, onTocar, stayId }: {
+const Tarjeta = memo(function Tarjeta({ roomId, nombre, tipo, clave, titulo, detalle, porCobrar, reservada, espera, actualizando, accion, onTocar, stayId }: {
   roomId: string; stayId?: string; nombre: string; tipo: string; clave: ClaveEstado; titulo: string; detalle: string;
   porCobrar: boolean;
+  /** «Reservada · 3:00 p. m.», en una libre que tiene reserva hoy. */
+  reservada?: string;
+  /** «Reserva R-1 en espera»: quien está no ha salido y la que viene no cabe. */
+  espera?: string;
   /** Se acaba de cambiar aquí y el mapa todavía no lo ha vuelto a leer. */
   actualizando: boolean;
   accion: AccionDeHabitacion | null;
@@ -51,7 +56,7 @@ const Tarjeta = memo(function Tarjeta({ roomId, nombre, tipo, clave, titulo, det
   const linea = actualizando ? 'Actualizando…' : clave === 'por-vencer' ? `${PALABRA[clave]} · ${detalle}` : detalle;
   const dicho = [
     `Habitación ${nombre}`, tipo, PALABRA[clave], titulo !== PALABRA[clave] && titulo, detalle,
-    porCobrar && 'Por cobrar', accion && QUE_HACE[accion],
+    reservada, espera, porCobrar && 'Por cobrar', accion && QUE_HACE[accion],
   ].filter(Boolean).join(', ');
   return (
     <button
@@ -70,6 +75,8 @@ const Tarjeta = memo(function Tarjeta({ roomId, nombre, tipo, clave, titulo, det
       <span className="w-full truncate text-xs opacity-80">{tipo}</span>
       <span className="line-clamp-2 w-full break-words text-sm font-medium leading-tight">{titulo}</span>
       {linea && <span className="line-clamp-2 w-full break-words text-xs">{linea}</span>}
+      {reservada && <span className="w-full break-words text-xs font-semibold">{reservada}</span>}
+      {espera && <span className="mt-0.5 max-w-full break-words rounded bg-red-600 px-1.5 text-[11px] font-semibold text-white">{espera}</span>}
       {porCobrar && <span className="mt-0.5 rounded bg-amber-300 px-1.5 text-[11px] font-semibold text-amber-950">Por cobrar</span>}
     </button>
   );
@@ -93,11 +100,13 @@ function Filtro({ activo, onClick, children }: { activo: boolean; onClick: () =>
 
 /** Las habitaciones activas por piso, con sus conteos, que también son el filtro. Quien no ve las
  *  estadías (limpieza) recibe `stays` y `saldos` vacíos: ni nombres ni dinero. */
-export function MapaHabitaciones({ rooms, types, stays, saldos, ajustes, puede, actualizando, onTocar }: {
+export function MapaHabitaciones({ rooms, types, stays, saldos, reservas, ajustes, puede, actualizando, onTocar }: {
   rooms: HotelRoom[];
   types: HotelRoomType[];
   stays: Map<string, HotelStay>;
   saldos: Map<string, SaldoDeEstadia>;
+  /** undefined mientras no se sepan, o si este rol no las ve: ni conteos del día ni avisos. */
+  reservas: HotelReservation[] | undefined;
   ajustes: HotelSettings;
   puede: { ver: boolean; crear: boolean; marcar: boolean };
   actualizando: ReadonlySet<string>;
@@ -114,10 +123,17 @@ export function MapaHabitaciones({ rooms, types, stays, saldos, ajustes, puede, 
   const secciones = useMemo(() => seccionesDelMapa(rooms, { piso, grupo }), [rooms, piso, grupo]);
   const cuenta = useMemo(() => conteos(piso == null ? rooms : rooms.filter((h) => (h.floor ?? '') === piso)), [rooms, piso]);
   const nombreDelTipo = useMemo(() => new Map(types.map((t) => [t.id, t.name])), [types]);
+  const delDia = reservas && conteosDelDia({ reservas, stays: [...stays.values()], ahora });
   const tituloDelPiso = (p: string) => (p ? nombreDePiso(p) : 'Sin piso');
 
   return (
     <div className="space-y-4">
+      {delDia && (
+        <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <span>Llegan hoy <span className="font-semibold tabular-nums">{delDia.lleganHoy}</span></span>
+          <span>Salen hoy <span className="font-semibold tabular-nums">{delDia.salenHoy}</span></span>
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label="Filtrar por estado" className="flex flex-wrap gap-2">
           <Filtro activo={grupo == null} onClick={() => setGrupo(null)}>
@@ -159,6 +175,8 @@ export function MapaHabitaciones({ rooms, types, stays, saldos, ajustes, puede, 
               const stay = stays.get(room.id) ?? null;
               const e = estadoDeHabitacion({ room, stay, ahora, ajustes });
               const saldo = room.status === 'occupied' && stay ? saldos.get(stay.id) : undefined;
+              const deHoy = reservas && e.clave === 'libre' ? reservaDeHoy(reservas, room.id, ahora) : undefined;
+              const enEspera = reservas && stay ? reservaEnEspera(reservas, room.id, ocupadaHasta(stay, ahora), ahora) : undefined;
               return (
                 <Tarjeta
                   key={room.id}
@@ -171,6 +189,8 @@ export function MapaHabitaciones({ rooms, types, stays, saldos, ajustes, puede, 
                   detalle={e.detalle}
                   // Sin monto: el saldo va antes de impuestos y no sería el de la factura.
                   porCobrar={!!saldo && (saldo.pending > 0 || saldo.extraRunning)}
+                  reservada={deHoy && `Reservada · ${horaDe(deHoy.arrivesAt)}`}
+                  espera={enEspera && `Reserva R-${enEspera.number} en espera`}
                   actualizando={actualizando.has(room.id)}
                   accion={accionDeHabitacion(e.clave, !!stay, puede)}
                   onTocar={onTocar}

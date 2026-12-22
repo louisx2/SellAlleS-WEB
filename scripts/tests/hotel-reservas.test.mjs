@@ -7,7 +7,7 @@ import {
   llegadaYSalida, apartadoDeBloqueo, seCruzan, hastaCuandoSePuede, nochesQueQuedan, estadoDeReserva,
   conteosDelDia, columnas, diasDelCalendario, mensajeDeConfirmacion, rowToHotelReservation, apartadosDe,
   enSuVentana, ubicarBarras, fechas, conQueChoca, diaDe, hhmmDe, horaDe, sumarDias, ocupadaHasta, rutaDeReserva,
-  columnasDeEstadia,
+  columnasDeEstadia, cabeHasta, llegadasDeHoy, reservaDeHoy, reservaEnEspera,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -283,4 +283,36 @@ test('columnas de una estadía: quien sale hoy no ocupa esta noche; quien se pas
   assert.deepEqual(c('2026-12-20T10:00', salio), { primera: '2026-12-17', ultima: '2026-12-18' });
   // Con varias noches por delante no cambia nada.
   assert.deepEqual(c('2026-12-18T10:00', { ...stay, expectedOutAt: rd('2026-12-21T13:00') }), { primera: '2026-12-17', ultima: '2026-12-20' });
+});
+
+test('una salida cabe antes del apartado que viene, al minuto', () => {
+  const hasta = rd('2026-12-18T15:00');
+  assert.equal(cabeHasta(rd('2026-12-18T15:00', ':30'), hasta), true); // justo a la hora, al minuto
+  assert.equal(cabeHasta(rd('2026-12-18T15:01'), hasta), false);
+  assert.equal(cabeHasta(rd('2026-12-30T13:00'), null), true);
+});
+
+test('llegan hoy: las de hoy y las que no han llegado, por hora de llegada', () => {
+  const tarde = { ...reserva, id: 'r0', arrivesAt: rd('2026-12-17T15:00'), departsAt: rd('2026-12-20T13:00'), roomId: 'h2' };
+  const futura = { ...reserva, id: 'r2', arrivesAt: rd('2026-12-19T15:00') };
+  const cancelada = { ...reserva, id: 'r3', status: 'cancelled' };
+  const l = (ahora, ocupada = () => null) => llegadasDeHoy({ reservas: [reserva, futura, cancelada, tarde], ahora: rd(ahora), ajustes, ocupada })
+    .map((x) => [x.r.id, x.estado.clave]);
+  assert.deepEqual(l('2026-12-18T10:00'), [['r0', 'no-ha-llegado'], ['r1', 'llega-hoy']]);
+  // Con la habitación ocupada sigue en la lista, ahora para moverla.
+  assert.deepEqual(l('2026-12-18T16:00', (id) => (id === 'h2' ? rd('2026-12-18T16:00') : null)),
+    [['r0', 'en-conflicto'], ['r1', 'llega-hoy']]);
+});
+
+test('tarjeta: la reserva de hoy y la que está en espera', () => {
+  const de = (ahora, roomId = 'h1') => reservaDeHoy([reserva], roomId, rd(ahora))?.id ?? null;
+  assert.equal(de('2026-12-17T10:00'), null);
+  assert.equal(de('2026-12-18T10:00'), 'r1');
+  assert.equal(de('2026-12-19T10:00'), 'r1'); // llegó ayer y la habitación sigue apartada
+  assert.equal(de('2026-12-20T13:00'), null);
+  assert.equal(de('2026-12-18T10:00', 'h2'), null);
+  const espera = (ocupada) => reservaEnEspera([reserva], 'h1', ocupada && rd(ocupada), rd('2026-12-18T10:00'))?.id ?? null;
+  assert.equal(espera('2026-12-18T16:00'), 'r1');
+  assert.equal(espera('2026-12-18T15:00'), null);
+  assert.equal(espera(null), null);
 });

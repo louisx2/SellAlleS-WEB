@@ -16,6 +16,8 @@ import {
   MAX_NOCHES, cobraAlEntrar, cuando, enNoches, faltaDelHuesped, grupoDeHabitacion, huespedObligatorio, noSePuedeEntrar,
   nochesDe, rutaDeEstadia, salidaPrevista, tarifasParaEntrar, type FaltaDelHuesped,
 } from '@/lib/hotel';
+import { cabeHasta, conQueChoca, hastaCuandoSePuede, rutaDeReserva } from '@/lib/hotel-reservas';
+import type { useReservas } from '@/hooks/use-reservas';
 import { cn, formatCurrency, round2 } from '@/lib/utils';
 import type { Customer, HotelGuest, HotelRate, HotelRoom, HotelRoomType, HotelSettings } from '@/lib/types';
 import { CARRITOS_LLENOS, abrirCobroDeEstadia } from './cobrar';
@@ -32,10 +34,7 @@ function Resumen({ tarifa, noches, ajustes, mas }: {
 }) {
   const ahora = useAhora(15_000);
   const porNoche = tarifa.kind === 'night';
-  const salida = salidaPrevista({
-    kind: tarifa.kind, entrada: ahora, cantidad: porNoche ? noches : tarifa.hours ?? 0,
-    horaSalida: tarifa.checkoutTime ?? ajustes.checkoutTime, corte: ajustes.nightCutoff,
-  });
+  const salida = saleCon(tarifa, noches, ahora, ajustes);
   return (
     <div className="space-y-1 rounded-md bg-muted p-3 text-sm">
       <p>Sale <span className="font-semibold">{cuando(salida, ahora)}</span></p>
@@ -47,10 +46,16 @@ function Resumen({ tarifa, noches, ajustes, mas }: {
   );
 }
 
+/** Cuándo saldría quien entra ahora. */
+const saleCon = (tarifa: HotelRate, noches: number, ahora: Date, ajustes: HotelSettings) => salidaPrevista({
+  kind: tarifa.kind, entrada: ahora, cantidad: tarifa.kind === 'night' ? noches : tarifa.hours ?? 0,
+  horaSalida: tarifa.checkoutTime ?? ajustes.checkoutTime, corte: ajustes.nightCutoff,
+});
+
 /** Dar entrada a una habitación libre. Se monta de nuevo en cada apertura (`key`): lo escrito no
  *  pasa de una habitación a otra, y lo que llega en vivo (la habitación, las tarifas, los
  *  ajustes) no borra lo que se está escribiendo. */
-export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes, branchId, itbisIncluido, puede, onClose, onCambio }: {
+export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes, branchId, itbisIncluido, puede, tomadas, onClose, onCambio }: {
   open: boolean;
   room: HotelRoom;
   /** La estadía que hay en la habitación, si se ocupó con el diálogo abierto. */
@@ -65,6 +70,8 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
   /** undefined mientras no se sepa: entonces no se dice nada del ITBIS. */
   itbisIncluido: boolean | undefined;
   puede: { cobrar: boolean; marcar: boolean; configurar: boolean };
+  /** Las reservas y bloqueos que vienen, para no dar entrada encima de uno. */
+  tomadas: ReturnType<typeof useReservas>;
   onClose: () => void;
   /** Esta habitación cambió, o pudo cambiar: vuelve a leer el mapa, y termina al acabar. */
   onCambio: () => Promise<void>;
@@ -102,13 +109,25 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
   const conCobro = alEntrar && puede.cobrar;
   // Otro se adelantó, o la sacaron de servicio. Mientras se guarda no cuenta: la ocupó esta entrada.
   const yaNo = paso ? null : noSePuedeEntrar(room);
+  // Lo que viene en esta habitación. Las estadías no: está libre, y una que se lea todavía en casa
+  // acaba de salir.
+  const ahora = useAhora(15_000, tomadas.apartados);
+  const vienen = tomadas.apartados.filter((a) => a.tipo !== 'estadia');
+  const hasta = hastaCuandoSePuede(vienen, room.id, ahora);
+  const apartado = hasta && vienen.find((a) => a.roomId === room.id && a.hasta > ahora
+    && a.desde >= hasta && a.desde.getTime() - hasta.getTime() < 60_000);
+  const reserva = apartado?.tipo === 'reserva' ? tomadas.reservas.find((r) => r.id === apartado.id) : undefined;
+  // Ya empezó: ahora mismo no se puede entrar.
+  const tomada = !paso && !!hasta && hasta <= ahora;
+  const noCabe = (t: HotelRate, cuantas = 1) => !cabeHasta(saleCon(t, cuantas, ahora, ajustes), hasta);
+  const seCorta = !paso && !!tarifa && noCabe(tarifa, porNoche ? n ?? 1 : 1);
   const quizasEsta = sinSaber && !!yaNo && grupoDeHabitacion(room) === 'ocupada';
   // Repetirla sin haber mirado cómo quedó la habitación podría dejar dos entradas.
   const porRevisar = sinSaber && !paso && !yaNo && !alDia;
-  const apagado = !!paso || !!yaNo || porRevisar;
+  const apagado = !!paso || !!yaNo || porRevisar || tomada || seCorta;
 
   const entrar = async (cobrar: boolean) => {
-    if (enCurso.current) return;
+    if (enCurso.current || (tarifa && noCabe(tarifa, porNoche ? n ?? 1 : 1))) return;
     const suFalta = tarifa ? faltaDelHuesped(huesped, obligatorio) : null;
     const malLasNoches = porNoche && n == null; // el campo ya dice por qué
     const falla = !tarifa ? 'Escoge una tarifa.'
@@ -185,6 +204,20 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
           </DialogDescription>
         </DialogHeader>
 
+        {apartado && hasta && !paso && !yaNo && (
+          <div role="status" className="space-y-1 rounded-md border border-amber-500 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-50">
+            <p className="break-words font-medium">
+              {tomada
+                ? <>La habitación {room.name} {conQueChoca(apartado, tomadas)}</>
+                : `${reserva ? 'Reservada' : 'Bloqueada'} desde ${cuando(hasta, ahora)}${reserva ? ` (R-${reserva.number})` : ''}: por horas, hasta esa hora.`}
+            </p>
+            {!tomada && tarifas.every((t) => noCabe(t)) && <p>Ninguna de sus tarifas termina antes.</p>}
+            {reserva && <Link href={rutaDeReserva(reserva.id)} prefetch={false} className="font-medium underline">Ver la reserva R-{reserva.number}</Link>}
+          </div>
+        )}
+        {tomadas.loading && <p role="status" className="text-sm text-muted-foreground">Revisando las reservas…</p>}
+        {tomadas.error && <p role="status" className="text-sm text-muted-foreground">{tomadas.error}</p>}
+
         {tarifas.length === 0 ? (
           <p className="text-sm">
             Esta habitación no tiene tarifas que se puedan usar.{' '}
@@ -198,10 +231,15 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
               <p id="he-tarifas" className="text-sm font-medium leading-none">Tarifa</p>
               <div role="group" aria-labelledby="he-tarifas" className="grid gap-2 sm:grid-cols-2">
                 <TarifaOpciones
-                  tarifas={tarifas} escogidaId={escogida?.id} itbisIncluido={itbisIncluido}
+                  tarifas={tarifas} escogidaId={escogida?.id} itbisIncluido={itbisIncluido} noCabe={(t) => noCabe(t)}
                   onEscoger={(t) => { setEscogida({ id: t.id, precio: t.price }); setError(''); setFalta(null); }}
                 />
               </div>
+              {seCorta && !tomada && (
+                <p role="alert" className={CLASE_ERROR}>
+                  {porNoche && !noCabe(tarifa!) ? 'Con esas noches saldría después: pon menos noches.' : 'La tarifa escogida saldría después. Escoge otra.'}
+                </p>
+              )}
               {escogida && !tarifa && <p role="status" className={CLASE_ERROR}>La tarifa que escogiste ya no se puede usar. Escoge otra.</p>}
               {escogida && tarifa && escogida.precio !== tarifa.price && (
                 <p role="status" className="text-sm font-medium text-amber-700 dark:text-amber-400">Esta tarifa acaba de cambiar de precio: ahora es {formatCurrency(tarifa.price)}.</p>
@@ -262,7 +300,7 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
         )}
 
         <DialogFooter className="gap-2 sm:space-x-0">
-          <Button variant="outline" onClick={onClose} disabled={!!paso}>{tarifas.length === 0 || yaNo || sinSaber ? 'Cerrar' : 'Cancelar'}</Button>
+          <Button variant="outline" onClick={onClose} disabled={!!paso}>{tarifas.length === 0 || yaNo || sinSaber || tomada ? 'Cerrar' : 'Cancelar'}</Button>
           {tarifas.length > 0 && (
             <Button variant={conCobro ? 'secondary' : 'default'} disabled={apagado} onClick={() => void entrar(false)}>
               {paso === 'entrada' ? 'Dando entrada…' : 'Dar entrada'}

@@ -227,6 +227,39 @@ export function ubicarBarras<T extends { primera: string; ultima: string }>(barr
   });
 }
 
+/** Si una salida cabe antes del apartado que viene (`hastaCuandoSePuede`), al minuto como la base. */
+export const cabeHasta = (sale: Date, hasta: Date | null): boolean => !hasta || alMinuto(sale) <= alMinuto(hasta);
+
+/** Las confirmadas de una habitación que no han terminado, por hora de llegada. */
+const porVenir = (reservas: HotelReservation[], roomId: string, ahora: Date): HotelReservation[] =>
+  reservas.filter((r) => r.status === 'confirmed' && r.roomId === roomId && r.departsAt > ahora)
+    .sort((a, b) => a.arrivesAt.getTime() - b.arrivesAt.getTime());
+
+/** La reserva que tiene apartada hoy la habitación: llega hoy, o ya debió llegar. */
+export const reservaDeHoy = (reservas: HotelReservation[], roomId: string, ahora: Date): HotelReservation | undefined =>
+  porVenir(reservas, roomId, ahora).find((r) => r.arrivesAt <= ahora || diaDe(r.arrivesAt) === diaDe(ahora));
+
+/** La reserva que no cabe porque quien está no ha salido (`ocupadaHasta`). */
+export const reservaEnEspera = (
+  reservas: HotelReservation[], roomId: string, ocupada: Date | null, ahora: Date,
+): HotelReservation | undefined =>
+  (ocupada ? porVenir(reservas, roomId, ahora).find((r) => alMinuto(ocupada) > alMinuto(r.arrivesAt)) : undefined);
+
+/** La lista «Llegan hoy»: las confirmadas que llegan hoy y las que todavía no han llegado, por hora
+ *  de llegada. `ocupada` es el `ocupadaHasta` de cada habitación. */
+export function llegadasDeHoy(o: {
+  reservas: HotelReservation[]; ahora: Date; ajustes: Pick<HotelSettings, 'graceMinutes' | 'nightCutoff'>;
+  ocupada: (roomId: string) => Date | null;
+}): { r: HotelReservation; estado: ReturnType<typeof estadoDeReserva> }[] {
+  const { ahora, ajustes } = o;
+  return o.reservas
+    // Sin mirar quién está: una atrasada con la habitación ocupada sigue en la lista.
+    .filter((r) => r.status === 'confirmed' && (diaDe(r.arrivesAt) === diaDe(ahora)
+      || estadoDeReserva({ r, ahora, ajustes, ocupadaHasta: null }).clave === 'no-ha-llegado'))
+    .sort((a, b) => a.arrivesAt.getTime() - b.arrivesAt.getTime())
+    .map((r) => ({ r, estado: estadoDeReserva({ r, ahora, ajustes, ocupadaHasta: r.roomId ? o.ocupada(r.roomId) : null }) }));
+}
+
 // Los mismos textos de hotel.ts (`hora12` y `_hotel_fecha`).
 const MESES = ['ene.', 'feb.', 'mar.', 'abr.', 'may.', 'jun.', 'jul.', 'ago.', 'sept.', 'oct.', 'nov.', 'dic.'];
 const fecha = (d: Date) => `${aLocal(d).getUTCDate()} de ${MESES[aLocal(d).getUTCMonth()]}`;
