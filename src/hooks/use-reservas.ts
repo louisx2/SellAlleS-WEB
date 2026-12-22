@@ -9,6 +9,7 @@ import { usePermission } from '@/hooks/use-permission';
 import { conLimite, textoDeError } from '@/lib/hotel-api';
 import { apartadosDe } from '@/lib/hotel-reservas';
 import { supabase } from '@/lib/supabase/client';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import {
   defaultHotelSettings, rowToHotelBlock, rowToHotelReservation, rowToHotelSettings, rowToHotelStay,
 } from '@/lib/supabase/mappers';
@@ -40,23 +41,26 @@ export function useReservas(branchId: string, desde: string, hasta: string) {
   const { datos, error, loading, reload } = useLectura<DatosDeReservas>(clave, async () => {
     const inicio = comienzo(desde);
     const fin = comienzo(sumarDias(hasta, 1));
+    // PostgREST corta en 1000 filas sin avisar: un hotel por horas las pasa en dos semanas, y lo que
+    // faltara se vería como habitación libre. Por eso las tres listas van por páginas.
     const [ajustes, reservadas, bloqueadas, hospedadas] = await conLimite(() => Promise.all([
       supabase.from('hotel_settings').select('*').eq('branch_id', branchId).maybeSingle(),
-      supabase.from('hotel_reservations').select('*').eq('branch_id', branchId).in('status', ['confirmed', 'checked_in'])
-        .lt('arrives_at', fin).gt('departs_at', inicio).order('arrives_at').order('id'),
+      fetchAllRows((d, h) => supabase.from('hotel_reservations').select('*').eq('branch_id', branchId)
+        .in('status', ['confirmed', 'checked_in']).lt('arrives_at', fin).gt('departs_at', inicio)
+        .order('arrives_at').order('id').range(d, h)),
       // Desde el día anterior: un bloqueo que terminó ayer llega hasta hoy a la hora de salida.
-      supabase.from('hotel_room_blocks').select('*').eq('branch_id', branchId).is('removed_at', null)
-        .lte('starts_on', hasta).gte('ends_on', sumarDias(desde, -1)).order('starts_on').order('id'),
-      supabase.from('hotel_stays').select('*').eq('branch_id', branchId).neq('status', 'void')
+      fetchAllRows((d, h) => supabase.from('hotel_room_blocks').select('*').eq('branch_id', branchId).is('removed_at', null)
+        .lte('starts_on', hasta).gte('ends_on', sumarDias(desde, -1)).order('starts_on').order('id').range(d, h)),
+      fetchAllRows((d, h) => supabase.from('hotel_stays').select('*').eq('branch_id', branchId).neq('status', 'void')
         .lt('checked_in_at', fin).or(`status.eq.in_house,expected_out_at.gt."${inicio}"`)
-        .order('checked_in_at').order('id'),
+        .order('checked_in_at').order('id').range(d, h)),
     ]));
 
     const fila = exigir(ajustes);
     const { checkoutTime } = fila ? rowToHotelSettings(fila) : defaultHotelSettings(branchId);
-    const reservas = (exigir(reservadas) ?? []).map(rowToHotelReservation);
-    const bloqueos = (exigir(bloqueadas) ?? []).map(rowToHotelBlock);
-    const estadias = (exigir(hospedadas) ?? []).map(rowToHotelStay);
+    const reservas = reservadas.map(rowToHotelReservation);
+    const bloqueos = bloqueadas.map(rowToHotelBlock);
+    const estadias = hospedadas.map(rowToHotelStay);
     return {
       reservas, bloqueos, estadias,
       apartados: apartadosDe({ reservas, stays: estadias, bloqueos, horaSalida: checkoutTime }),
