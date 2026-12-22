@@ -7,7 +7,7 @@ import {
   llegadaYSalida, apartadoDeBloqueo, seCruzan, hastaCuandoSePuede, nochesQueQuedan, estadoDeReserva,
   conteosDelDia, columnas, diasDelCalendario, mensajeDeConfirmacion, rowToHotelReservation, apartadosDe,
   enSuVentana, ubicarBarras, fechas, conQueChoca, diaDe, hhmmDe, horaDe, sumarDias, ocupadaHasta, rutaDeReserva,
-  columnasDeEstadia, cabeHasta, llegadasDeHoy, reservaDeHoy, reservaEnEspera,
+  columnasDeEstadia, cabeHasta, llegadasDeHoy, reservaDeHoy, reservaEnEspera, avisoDeApartado,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -315,4 +315,18 @@ test('tarjeta: la reserva de hoy y la que está en espera', () => {
   assert.equal(espera('2026-12-18T16:00'), 'r1');
   assert.equal(espera('2026-12-18T15:00'), null);
   assert.equal(espera(null), null);
+});
+
+test('aviso al dar entrada: «por horas» solo si el apartado empieza hoy', () => {
+  const aviso = (desde, cuando, numero) => avisoDeApartado({ desde: rd(desde), ahora: rd('2026-12-18T11:00'), cuando, numero });
+  assert.equal(aviso('2026-12-18T15:00', 'hoy a las 3:00 p. m.', 1),
+    'Reservada desde hoy a las 3:00 p. m. (R-1): por horas, hasta esa hora.');
+  assert.equal(aviso('2026-12-19T15:00', 'mañana a las 3:00 p. m.', 1),
+    'Reservada desde mañana a las 3:00 p. m. (R-1): la salida no puede pasar de ahí.');
+  assert.equal(aviso('2026-12-28T15:00', 'el lun 28 de dic. a las 3:00 p. m.', 1),
+    'Reservada desde el lun 28 de dic. a las 3:00 p. m. (R-1): la salida no puede pasar de ahí.');
+  assert.equal(aviso('2026-12-18T13:00', 'hoy a la 1:00 p. m.'),
+    'Bloqueada desde hoy a la 1:00 p. m.: por horas, hasta esa hora.');
+  assert.equal(aviso('2026-12-19T13:00', 'mañana a la 1:00 p. m.'),
+    'Bloqueada desde mañana a la 1:00 p. m.: la salida no puede pasar de ahí.');
 });

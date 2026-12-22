@@ -16,7 +16,7 @@ import {
   MAX_NOCHES, cobraAlEntrar, cuando, enNoches, faltaDelHuesped, grupoDeHabitacion, huespedObligatorio, noSePuedeEntrar,
   nochesDe, rutaDeEstadia, salidaPrevista, tarifasParaEntrar, type FaltaDelHuesped,
 } from '@/lib/hotel';
-import { cabeHasta, conQueChoca, hastaCuandoSePuede, rutaDeReserva } from '@/lib/hotel-reservas';
+import { avisoDeApartado, cabeHasta, conQueChoca, hastaCuandoSePuede, rutaDeReserva } from '@/lib/hotel-reservas';
 import type { useReservas } from '@/hooks/use-reservas';
 import { cn, formatCurrency, round2 } from '@/lib/utils';
 import type { Customer, HotelGuest, HotelRate, HotelRoom, HotelRoomType, HotelSettings } from '@/lib/types';
@@ -209,7 +209,7 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
             <p className="break-words font-medium">
               {tomada
                 ? <>La habitación {room.name} {conQueChoca(apartado, tomadas)}</>
-                : `${reserva ? 'Reservada' : 'Bloqueada'} desde ${cuando(hasta, ahora)}${reserva ? ` (R-${reserva.number})` : ''}: por horas, hasta esa hora.`}
+                : avisoDeApartado({ desde: hasta, ahora, cuando: cuando(hasta, ahora), numero: reserva?.number })}
             </p>
             {!tomada && tarifas.every((t) => noCabe(t)) && <p>Ninguna de sus tarifas termina antes.</p>}
             {reserva && <Link href={rutaDeReserva(reserva.id)} prefetch={false} className="font-medium underline">Ver la reserva R-{reserva.number}</Link>}

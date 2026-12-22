@@ -260,6 +260,16 @@ export function llegadasDeHoy(o: {
     .map((r) => ({ r, estado: estadoDeReserva({ r, ahora, ajustes, ocupadaHasta: r.roomId ? o.ocupada(r.roomId) : null }) }));
 }
 
+/** El aviso de la entrada directa cuando la habitación tiene algo más tarde: una reserva si trae
+ *  `numero`, si no un bloqueo. `cuando` es «hoy a las 3:00 p. m.» (de hotel.ts). «Por horas» solo si
+ *  empieza hoy: para otro día también caben noches. */
+export function avisoDeApartado(o: { desde: Date; ahora: Date; cuando: string; numero?: number }): string {
+  const que = o.numero == null ? 'Bloqueada' : 'Reservada';
+  const cual = o.numero == null ? '' : ` (R-${o.numero})`;
+  const resto = diaDe(o.desde) === diaDe(o.ahora) ? 'por horas, hasta esa hora' : 'la salida no puede pasar de ahí';
+  return `${que} desde ${o.cuando}${cual}: ${resto}.`;
+}
+
 // Los mismos textos de hotel.ts (`hora12` y `_hotel_fecha`).
 const MESES = ['ene.', 'feb.', 'mar.', 'abr.', 'may.', 'jun.', 'jul.', 'ago.', 'sept.', 'oct.', 'nov.', 'dic.'];
 const fecha = (d: Date) => `${aLocal(d).getUTCDate()} de ${MESES[aLocal(d).getUTCMonth()]}`;
