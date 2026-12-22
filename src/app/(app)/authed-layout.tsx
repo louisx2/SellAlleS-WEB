@@ -106,6 +106,7 @@ const reportsNavItems = [
     { href: '/reports/platos-anulados', label: 'Platos anulados' },
     { href: '/reports/propina-legal', label: 'Propina legal (10 %)' },
     { href: '/reports/hotel-anulaciones', label: 'Anulaciones de Hotel' },
+    { href: '/reports/hotel-huespedes', label: 'Registro de huéspedes' },
 ];
 
 const adminNavItems: NavItem[] = [
@@ -390,7 +391,8 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
     if (slug === 'taller' && !isModuleEnabled('services')) return false;
     if ((slug === 'camareros' || slug === 'cocina' || slug === 'ingredientes' || slug === 'platos-anulados' || slug === 'propina-legal') && !isModuleEnabled('restaurant')) return false;
     // La base le deja leer la bitácora a quien ve Hotel y al administrador de la empresa; el menú y la página piden el permiso de ver Hotel.
-    if (slug === 'hotel-anulaciones' && (!isModuleEnabled('hotel') || !hasExtra('hotel'))) return false;
+    // El registro de huéspedes, igual: son datos de quien se quedó.
+    if ((slug === 'hotel-anulaciones' || slug === 'hotel-huespedes') && (!isModuleEnabled('hotel') || !hasExtra('hotel'))) return false;
     if ((slug === 'vehiculos' || slug === 'cobranza' || slug === 'cuadres' || slug === 'recuperaciones') && !isModuleEnabled('motoprestamos')) return false;
     return isReportVisible(effectivePermissions, slug);
   });

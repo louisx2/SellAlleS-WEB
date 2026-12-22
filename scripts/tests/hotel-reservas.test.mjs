@@ -8,6 +8,7 @@ import {
   conteosDelDia, columnas, diasDelCalendario, mensajeDeConfirmacion, rowToHotelReservation, apartadosDe,
   enSuVentana, ubicarBarras, fechas, conQueChoca, diaDe, hhmmDe, horaDe, sumarDias, ocupadaHasta, rutaDeReserva,
   columnasDeEstadia, cabeHasta, llegadasDeHoy, reservaDeHoy, reservaEnEspera, avisoDeApartado,
+  filasDelRegistro,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -329,4 +330,33 @@ test('aviso al dar entrada: «por horas» solo si el apartado empieza hoy', () =
     'Bloqueada desde hoy a la 1:00 p. m.: por horas, hasta esa hora.');
   assert.equal(aviso('2026-12-19T13:00', 'mañana a la 1:00 p. m.'),
     'Bloqueada desde mañana a la 1:00 p. m.: la salida no puede pasar de ahí.');
+});
+
+test('registro de huéspedes: una fila por estadía, por orden de entrada', () => {
+  const habitaciones = new Map([['h1', { id: 'h1', name: '101' }], ['h2', { id: 'h2', name: '102' }]]);
+  const enCasa = {
+    number: 7, roomId: 'h1', status: 'in_house',
+    checkedInAt: rd('2026-12-17T15:00'), expectedOutAt: rd('2026-12-18T13:00'),
+    guest: {
+      name: 'Ana Pérez', doc: '001-1111111-1', nationality: 'Dominicana', phone: '809-555-0000', plate: 'A123456',
+      companions: [{ name: 'Ana Pérez', doc: '001-0000000-1' }, { name: 'Luis' }],
+    },
+  };
+  // Ya salió, entró antes y no dio más que el nombre.
+  const salida = {
+    number: 6, roomId: 'h2', status: 'checked_out',
+    checkedInAt: rd('2026-12-15T20:30'), expectedOutAt: rd('2026-12-16T13:00'), checkedOutAt: rd('2026-12-16T12:05'),
+    guest: { name: 'John Smith', companions: [] },
+  };
+  assert.deepEqual(filasDelRegistro([enCasa, salida], habitaciones, rd('2026-12-18T10:00')), [
+    {
+      estadia: 6, habitacion: '102', huesped: 'John Smith', documento: '', nacionalidad: '', telefono: '',
+      acompanantes: '', placa: '', entrada: rd('2026-12-15T20:30'), salida: '16 de dic., 12:05 p. m.',
+    },
+    {
+      estadia: 7, habitacion: '101', huesped: 'Ana Pérez', documento: '001-1111111-1', nacionalidad: 'Dominicana',
+      telefono: '809-555-0000', acompanantes: 'Ana Pérez (001-0000000-1); Luis', placa: 'A123456',
+      entrada: rd('2026-12-17T15:00'), salida: 'En casa · sale el 18 de dic., 1:00 p. m.',
+    },
+  ]);
 });

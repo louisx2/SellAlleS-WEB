@@ -1,8 +1,8 @@
 // Reglas puras de las reservas del Hotel: horas de llegada y salida, choques entre apartados,
-// estado de la reserva, calendario, mensaje de confirmación y la fila de una reserva. Sin React ni
-// Supabase, y solo `import type` (Node la carga en las pruebas). La base aplica las mismas horas:
-// no las cambies sueltas.
-import type { Apartado, HotelBlock, HotelRateKind, HotelReservation, HotelSettings, HotelStay } from './types';
+// estado de la reserva, calendario, mensaje de confirmación, la fila de una reserva y el registro de
+// huéspedes. Sin React ni Supabase, y solo `import type` (Node la carga en las pruebas). La base
+// aplica las mismas horas: no las cambies sueltas.
+import type { Apartado, HotelBlock, HotelRateKind, HotelReservation, HotelRoom, HotelSettings, HotelStay } from './types';
 
 const MIN = 60_000;
 const HORA = 60 * MIN;
@@ -337,4 +337,29 @@ export function mensajeDeConfirmacion(o: {
     `Total: ${o.dinero(o.total)}`,
     ...(deposito ? [`Depósito ${deposito.pagado ? 'pagado' : 'pendiente'}: ${o.dinero(deposito.monto)}`] : []),
   ].join('\n');
+}
+
+/** «18 de dic., 1:00 p. m.», en la hora de RD. */
+export const fechaYHora = (d: Date) => `${fecha(d)}, ${hora12(d)}`;
+
+/** El registro de huéspedes: una fila por estadía, por orden de entrada. `rooms` va por id. */
+export function filasDelRegistro(stays: HotelStay[], rooms: Map<string, HotelRoom>, _ahora: Date): {
+  estadia: number; habitacion: string; huesped: string; documento: string; nacionalidad: string; telefono: string;
+  acompanantes: string; placa: string; entrada: Date; salida: string;
+}[] {
+  return [...stays]
+    .sort((a, b) => a.checkedInAt.getTime() - b.checkedInAt.getTime())
+    .map((s) => ({
+      estadia: s.number,
+      habitacion: rooms.get(s.roomId)?.name ?? '',
+      huesped: s.guest.name ?? '',
+      documento: s.guest.doc ?? '',
+      nacionalidad: s.guest.nationality ?? '',
+      telefono: s.guest.phone ?? '',
+      acompanantes: s.guest.companions.map((c) => (c.doc ? `${c.name} (${c.doc})` : c.name)).join('; '),
+      placa: s.guest.plate ?? '',
+      entrada: s.checkedInAt,
+      // La hora en que salió o, si sigue en casa, la prevista.
+      salida: s.checkedOutAt ? fechaYHora(s.checkedOutAt) : `En casa · sale el ${fechaYHora(s.expectedOutAt)}`,
+    }));
 }
