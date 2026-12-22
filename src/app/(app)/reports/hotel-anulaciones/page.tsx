@@ -17,9 +17,10 @@ import {
   estadiasPorRevisar, notasDeCierres, renglonDeBitacora, resumenAnulaciones, rutaDeEstadia, valorAnulado,
   type FilaDeAnulacion,
 } from '@/lib/hotel';
+import { leerSaldos } from '@/lib/hotel-api';
 import { supabase } from '@/lib/supabase/client';
 import { rowToHotelLog } from '@/lib/supabase/mappers';
-import { fetchAllByIds, fetchAllRows } from '@/lib/supabase/paginate';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import { formatCurrency } from '@/lib/utils';
 import type { HotelLogEntry } from '@/lib/types';
 
@@ -37,11 +38,11 @@ type Fila = HotelLogEntry & {
   guestName?: string;
   stayStatus: string;
   unpaidNow: number | null;
-  /** Cuándo se anularon las ventas de la estadía (solo se buscan para las cerradas sin pagar). */
-  ventasAnuladas: Date[];
+  /** Salió y hoy debe más de lo que dice `unpaidNow`: está en `hotel_saldos`. */
+  debeMas: boolean;
 };
 
-const aFila = (r: any, anuladas: Map<string, Date[]>): Fila => ({
+const aFila = (r: any, debenMas: Set<string>): Fila => ({
   ...rowToHotelLog(r),
   branchId: r.branch_id,
   branchName: r.branches?.name ?? '',
@@ -50,12 +51,12 @@ const aFila = (r: any, anuladas: Map<string, Date[]>): Fila => ({
   guestName: r.hotel_stays?.guest_name || undefined,
   stayStatus: r.hotel_stays?.status ?? '',
   unpaidNow: r.hotel_stays?.unpaid_amount != null ? Number(r.hotel_stays.unpaid_amount) : null,
-  ventasAnuladas: anuladas.get(r.stay_id) ?? [],
+  debeMas: debenMas.has(r.stay_id),
 });
 
 const aResumen = (f: Fila): FilaDeAnulacion & { id: string } => ({
   id: f.id, action: f.action, isReduction: f.isReduction, before: f.amountBefore, after: f.amountAfter,
-  stayId: f.stayId, stayStatus: f.stayStatus, unpaidNow: f.unpaidNow, at: f.createdAt, voidedSales: f.ventasAnuladas,
+  stayId: f.stayId, stayStatus: f.stayStatus, unpaidNow: f.unpaidNow, debeMas: f.debeMas,
 });
 
 const fecha = (d: Date) => format(d, 'dd/MM/yyyy h:mm a');
@@ -65,7 +66,6 @@ const quien = (f: Fila) => f.userName || 'Usuario eliminado';
 
 export default function HotelAnulacionesReportPage() {
   const puedeVer = usePermission('hotel', 'view');
-  const puedeVerVentas = usePermission('sales', 'view');
   const { appUser } = useAuth();
   const { branches } = useBranches();
   const [rango, setRango] = React.useState<DateRange | undefined>(rangoMesActual);
@@ -110,18 +110,16 @@ export default function HotelAnulacionesReportPage() {
         if (branchId !== 'all') q = q.eq('branch_id', branchId);
         return q as any;
       });
-      // Las ventas anuladas de las estadías cerradas sin pagar: si una se anuló después del cierre,
-      // la cuenta volvió a deber y `unpaid_amount` no lo dice. Si esta lectura falla, falla todo
-      // el reporte.
-      const anuladas = new Map<string, Date[]>();
-      const cerradas = [...new Set(rows.filter((r) => r.action === 'closed_unpaid').map((r) => r.stay_id as string))];
-      if (puedeVerVentas && cerradas.length) {
-        const ventas = await fetchAllByIds<{ hotel_stay_id: string; cancelled_at: string }>(cerradas, (lote, ini, fin) =>
-          supabase.from('sales').select('id, hotel_stay_id, cancelled_at')
-            .in('hotel_stay_id', lote).not('cancelled_at', 'is', null).order('id').range(ini, fin) as any);
-        for (const v of ventas) anuladas.set(v.hotel_stay_id, [...(anuladas.get(v.hotel_stay_id) ?? []), new Date(v.cancelled_at)]);
+      // Las que salieron y deben más de lo que dice `unpaid_amount`: se les anuló una venta y no se
+      // ha vuelto a cobrar. `hotel_saldos` las devuelve, por sucursal; cobradas otra vez, ya no. Si
+      // esta lectura falla, falla todo el reporte.
+      const debenMas = new Set<string>();
+      const sucursales = [...new Set(rows.filter((r) => r.action === 'closed_unpaid').map((r) => r.branch_id as string))];
+      for (const saldos of await Promise.all(sucursales.map((b) => leerSaldos(b)))) {
+        if (!saldos.ok) throw new Error(saldos.error);
+        for (const s of saldos.data) if (s.status === 'checked_out') debenMas.add(s.stayId);
       }
-      return rows.map((r) => aFila(r, anuladas));
+      return rows.map((r) => aFila(r, debenMas));
     })()
       .then((f) => { if (!cancelado) setFilas(f); })
       .catch(() => {
@@ -131,14 +129,13 @@ export default function HotelAnulacionesReportPage() {
       })
       .finally(() => { if (!cancelado) setLoading(false); });
     return () => { cancelado = true; };
-  }, [puedeVer, puedeVerVentas, desdeIso, hastaIso, branchId]);
+  }, [puedeVer, desdeIso, hastaIso, branchId]);
 
   const listo = !loading && !error;
   const resumen = React.useMemo(() => resumenAnulaciones(filas.map(aResumen)), [filas]);
   const valorDeLoAnulado = React.useMemo(() => valorAnulado(filas.map(aResumen)), [filas]);
   const notas = React.useMemo(() => notasDeCierres(filas.map(aResumen), formatCurrency), [filas]);
   const porRevisar = React.useMemo(() => estadiasPorRevisar(filas.map(aResumen), formatCurrency), [filas]);
-  const hayCierres = filas.some((f) => f.action === 'closed_unpaid');
   const enPalabras = (f: Fila) => renglonDeBitacora(f, formatCurrency, false);
   const queHizo = (f: Fila) => { const r = enPalabras(f); return [r.titulo, ...r.detalles].join('. '); };
   const habitacion = (f: Fila) => `${f.roomName || 'Habitación'} · Estadía ${f.stayNumber}`;
@@ -229,11 +226,6 @@ export default function HotelAnulacionesReportPage() {
       {listo && porRevisar.size > 0 && (
         <p className="text-sm font-medium text-amber-700 dark:text-amber-400">
           {porRevisar.size === 1 ? 'Una estadía cerrada sin pagar tiene' : `${porRevisar.size} estadías cerradas sin pagar tienen`} una venta que se anuló después: la cifra de arriba puede quedarse corta. Mira la nota de sus renglones.
-        </p>
-      )}
-      {listo && hayCierres && !puedeVerVentas && (
-        <p className="text-sm text-muted-foreground">
-          Tu rol no ve las ventas: no se puede comprobar si se anuló alguna venta de las estadías cerradas sin pagar.
         </p>
       )}
 

@@ -58,9 +58,11 @@ const priceSuffix = (item: CartItem) =>
 // + 7 sueltas) contra el stock, que también está en unidades base.
 // Una pieza de un caso del taller ya salió del inventario: no se compara. Un plato con
 // receta o un ingrediente (según las recetas) tampoco: la venta no se cae por ellos y
-// ya se preguntó al ponerlos; ni una línea aceptada con «Vender igual».
+// ya se preguntó al ponerlos; ni una línea aceptada con «Vender igual». Ni lo de la cuenta
+// de una estadía: el huésped ya se lo llevó, y la base lo baja aunque quede en negativo.
 const exceedsStock = (item: CartItem, items: CartItem[], recetas: RecetasDelCarrito) =>
   !item.serviceItemId
+  && !item.hotelChargeId
   && !item.sinTope
   && !vaPorRecetas(item.product.id, recetas)
   && item.product.tracksStock && roundQty(baseQtyInCart(item.product.id, items)) > item.product.stock;

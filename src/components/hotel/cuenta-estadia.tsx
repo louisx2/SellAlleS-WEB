@@ -8,7 +8,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { hayCarritoDeHotel } from '@/context/cart-provider';
 import type { DatosDeLaCuenta, VentaDeEstadia } from '@/hooks/use-hotel';
-import { quedaPorCobrar, restoDeCargo } from '@/lib/hotel';
+import { quedaPorCobrar, restoDeCargo, seCobra } from '@/lib/hotel';
 import { formatQty } from '@/lib/units';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { CargoDeEstadia } from '@/lib/types';
@@ -79,13 +79,15 @@ export function CuentaEstadia({ estadia, itbisIncluido, puede, cobro, apagado, o
   const { charges, pending } = cuenta;
   const [marcas, setMarcas] = useState<ReadonlySet<string>>(new Set());
   const debe = quedaPorCobrar(stay, cuenta);
-  const totales = (lineas: typeof pending) => (itbisIncluido === undefined ? null : totalesDePendientes(lineas, productos, cliente, itbisIncluido));
+  // Una cerrada sin pagar no «debe», pero se cobra si el huésped vuelve a pagar.
+  const cobrable = puede.cobrar && seCobra(stay, cuenta);
+  const totales =(lineas: typeof pending) => (itbisIncluido === undefined ? null : totalesDePendientes(lineas, productos, cliente, itbisIncluido));
 
   // Lo quitado sin cobrar ya lo cuenta el historial. En una anulada es lo único que hay.
   const visibles = charges.filter((c) => stay.status === 'void' || c.status !== 'void' || c.billed > 0);
   const seQuita = (c: CargoDeEstadia) => puede.quitar && c.kind === 'product' && c.status === 'active' && c.billed === 0;
   const sueltos = pending.filter((l) => l.quantity * l.unitPrice > 0); // lo que vale RD$0 no hace factura solo
-  const seEscoge = puede.cobrar && debe && sueltos.length > 1;
+  const seEscoge = cobrable && sueltos.length > 1;
   const escogidos = seEscoge ? pending.filter((l) => marcas.has(l.chargeId)) : [];
   const todo = pending.length > 0 ? totales(pending) : null;
   const parte = escogidos.length > 0 ? totales(escogidos) : null;
@@ -126,7 +128,7 @@ export function CuentaEstadia({ estadia, itbisIncluido, puede, cobro, apagado, o
                   <Renglon nombre="Subtotal" monto={formatCurrency(todo.subtotal)} />
                   <Renglon nombre="ITBIS" monto={formatCurrency(todo.itbisAmount)} />
                   <div className="flex items-baseline justify-between gap-3">
-                    <dt className="font-medium">{debe ? 'Por cobrar' : 'Quedó sin pagar'}</dt>
+                    <dt className="font-medium">{debe ? 'Por cobrar' : 'Por cobrar (se cerró sin pagar)'}</dt>
                     <dd className="text-xl font-bold tabular-nums">{formatCurrency(todo.total)}</dd>
                   </div>
                 </dl>
@@ -135,7 +137,7 @@ export function CuentaEstadia({ estadia, itbisIncluido, puede, cobro, apagado, o
                   {itbisIncluido === undefined ? 'Calculando el total…' : 'No se pudo calcular el total: falta el artículo de un cargo.'}
                 </p>
               )}
-              {puede.cobrar && debe && (
+              {cobrable && (
                 <div className="grid gap-2">
                   {escogidos.length > 0 && (
                     <Button disabled={apagado} onClick={() => void cobro.cobrar(escogidos.map((l) => l.chargeId))}>

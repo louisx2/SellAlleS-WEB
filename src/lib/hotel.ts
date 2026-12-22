@@ -273,14 +273,20 @@ export type AccionDeEstadia =
   // Bajan la cuenta o la cierran: piden `hotel-void`.
   | 'quitar-producto' | 'quitar-noches' | 'precio' | 'perdonar' | 'sin-pagar' | 'anular';
 
-/** Si la estadía debe algo que todavía se puede cobrar. Una cerrada sin pagar, solo si falta más de
- *  lo que se dio por perdido: se le anuló una venta después. */
+/** Si la estadía sale por cobrar, en los textos y las listas. Una cerrada sin pagar, solo si falta
+ *  más de lo que se dio por perdido: se le anuló una venta después. (Cobrarla se puede siempre que
+ *  falte algo: `seCobra`.) */
 export const quedaPorCobrar = (stay: Pick<HotelStay, 'status' | 'unpaidAmount'>, cuenta: CuentaDeEstadia) =>
   stay.status !== 'void' && cuenta.pendingTotal > (stay.unpaidAmount ?? 0);
 
+/** Si hay algo que cobrar por el POS. También en una cerrada sin pagar: el huésped volvió a pagar,
+ *  y lo que se dio por perdido baja al grabar la venta. */
+export const seCobra = (stay: Pick<HotelStay, 'status'>, cuenta: CuentaDeEstadia) =>
+  stay.status !== 'void' && cuenta.pendingTotal > 0;
+
 /** Lo que se le puede hacer ahora a la estadía, según cómo está y el rol: `editar` es `hotel`
  *  editar; `cobrar` le suma el POS; `bajar` es `hotel-void`. La que ya salió solo ofrece algo si
- *  quedó por cobrar. Es lo que pide la base en cada RPC. */
+ *  quedó por cobrar, y cobrar también si se cerró sin pagar. Es lo que pide la base en cada RPC. */
 export function accionesDeEstadia(
   stay: Pick<HotelStay, 'status' | 'kind' | 'unpaidAmount'>, cuenta: CuentaDeEstadia,
   puede: { editar: boolean; cobrar: boolean; bajar: boolean },
@@ -289,7 +295,7 @@ export function accionesDeEstadia(
   const debe = quedaPorCobrar(stay, cuenta);
   const rebaja = puede.editar && puede.bajar && enCasa;
   const reglas: Record<AccionDeEstadia, boolean> = {
-    cobrar: puede.cobrar && debe,
+    cobrar: puede.cobrar && seCobra(stay, cuenta),
     producto: puede.editar && enCasa,
     tiempo: puede.editar && enCasa,
     tarifa: puede.editar && enCasa,
@@ -479,9 +485,9 @@ export function renglonDeBitacora(
 export interface FilaDeAnulacion {
   action: string; isReduction: boolean; before: number; after: number;
   stayId?: string; stayStatus?: string; unpaidNow?: number | null;
-  /** Cuándo se anotó el renglón y cuándo se anularon las ventas de la estadía: una anulada
-   *  después del cierre puede dejar la cuenta por cobrar sin que `unpaidNow` lo diga. */
-  at?: Date; voidedSales?: Date[];
+  /** La estadía debe hoy más de lo que dice `unpaidNow`: después del último cierre o pago se le
+   *  anuló una venta y no se ha vuelto a cobrar. Es estar en `hotel_saldos` habiendo salido. */
+  debeMas?: boolean;
 }
 
 /** Lo que se perdió de verdad según la estadía: 0 si se anuló o se cobró; si no, lo que falta hoy,
@@ -514,29 +520,28 @@ export const valorAnulado = (filas: FilaDeAnulacion[]): number =>
   centavos(filas.filter((f) => f.action === 'void_stay').reduce((s, f) => s + f.before, 0));
 
 /** Lo que dice la estadía sobre sus cierres sin pagar: la nota de cada renglón y si hay que
- *  mirarla porque después del último se anuló una venta suya. */
+ *  mirarla porque debe más de lo que dice (se le anuló una venta y no se ha vuelto a cobrar). */
 function notaDeEstadia(grupo: FilaDeAnulacion[], dinero: (n: number) => string): { texto?: string; revisar: boolean } {
   const { stayStatus, unpaidNow } = grupo[0];
   const registrado = centavos(grupo.reduce((s, f) => s + f.before - f.after, 0));
-  // Una venta anulada después del último cierre: nadie la volvió a cerrar ni a cobrar.
-  const ultimo = Math.max(...grupo.map((f) => f.at?.getTime() ?? -Infinity));
-  const anulada = grupo.some((f) => f.voidedSales?.some((d) => d.getTime() > ultimo));
-  const aviso = ' Mira la estadía: puede estar por cobrar.';
+  // Cobrada otra vez, deja de estar: el aviso se apaga solo.
+  const anulada = grupo.some((f) => f.debeMas);
+  const mira = 'Mira la estadía: puede estar por cobrar';
   if (stayStatus === 'void') return { texto: 'La estadía se anuló después.', revisar: false };
   if (unpaidNow == null || unpaidNow <= 0) {
     return anulada
-      ? { texto: `Se cobró después, pero se anuló una venta de esta estadía.${aviso}`, revisar: true }
+      ? { texto: `Se cobró después, pero se anuló una venta de esta estadía. ${mira}.`, revisar: true }
       : { texto: 'Se cobró después.', revisar: false };
   }
+  // Con una venta anulada, lo que falta es más que esto: lo que ella cobró no está en `unpaidNow`.
   const falta = dinero(Math.min(registrado, unpaidNow));
-  // La venta anulada puede ser de antes del cierre: lo que cobró no está en `unpaidNow`.
-  const despues = 'Después se anuló una venta de esta estadía. Mira la estadía: puede estar por cobrar más.';
+  const despues = `Después se anuló una venta de esta estadía. ${mira} más.`;
   // Cada cierre anota solo lo que se sumó, así que el total de la estadía es lo que ella dice.
   if (grupo.length > 1) {
     return { texto: `Se cerró sin pagar ${grupo.length} veces. Hoy faltan ${falta} en total.${anulada ? ` ${despues}` : ''}`, revisar: anulada };
   }
   if (unpaidNow < registrado) {
-    return { texto: `Se cobró una parte después${anulada ? ', pero se anuló una venta de esta estadía' : ''}: hoy faltan ${falta}.${anulada ? aviso : ''}`, revisar: anulada };
+    return { texto: `Se cobró una parte después${anulada ? ', pero se anuló una venta de esta estadía' : ''}: hoy faltan ${falta}.${anulada ? ` ${mira} más.` : ''}`, revisar: anulada };
   }
   return anulada ? { texto: despues, revisar: true } : { revisar: false };
 }
@@ -562,7 +567,8 @@ export function notasDeCierres(filas: (FilaDeAnulacion & { id: string })[], dine
   return notas;
 }
 
-/** Las estadías cerradas sin pagar con una venta anulada después: pueden deber más de lo que dicen. */
+/** Las estadías cerradas sin pagar que deben hoy más de lo que dicen: se les anuló una venta y no
+ *  se han vuelto a cobrar. */
 export function estadiasPorRevisar(filas: (FilaDeAnulacion & { id: string })[], dinero: (n: number) => string): Set<string> {
   const r = new Set<string>();
   for (const [id, grupo] of porEstadia(filas)) if (notaDeEstadia(grupo, dinero).revisar) r.add(id);

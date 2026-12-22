@@ -11,6 +11,7 @@ import {
   accionesDeEstadia, restoDeCargo, nochesDeLaCuenta, avisoDePasada, horaDeLaEstadia, cuentaConTarifa,
   salidaAlAgregar, cantidadDe, enteroHasta, huellaDeEstadia, renglonDeBitacora, tiempoPasado,
   cambiosDelFormulario, FALTA_MOTIVO, ESTADIA_NO_ENCONTRADA, resumenAnulaciones, notasDeCierres, estadiasPorRevisar, valorAnulado,
+  quedaPorCobrar, seCobra,
 } from '../../src/lib/hotel.ts';
 import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
@@ -388,9 +389,22 @@ test('acciones: la que ya salió solo tiene algo si quedó por cobrar', () => {
   assert.deepEqual(de({ status: 'checked_out', unpaidAmount: null }), []);
   const porCobrar = ['anular', 'cobrar', 'huesped', 'sin-pagar'];
   assert.deepEqual(de({ status: 'checked_out', unpaidAmount: null }, [linea()]), porCobrar); // le anularon la venta
-  assert.deepEqual(de({ status: 'checked_out', unpaidAmount: 800 }, [linea()]), []); // cerrada sin pagar
+  // Cerrada sin pagar: no sale por cobrar, pero si el huésped vuelve a pagar, se cobra.
+  assert.deepEqual(de({ status: 'checked_out', unpaidAmount: 800 }, [linea()]), ['cobrar']);
   assert.deepEqual(de({ status: 'checked_out', unpaidAmount: 500 }, [linea()]), porCobrar); // y después le anularon otra venta
   assert.deepEqual(de({ status: 'void', unpaidAmount: null }, [linea()]), []);
+});
+
+test('cobrar una cerrada sin pagar: lo pide el permiso y que quede algo', () => {
+  const cerrada = estadia({ status: 'checked_out', unpaidAmount: 800 });
+  const debe = laCuenta([cargo()], [linea()]);
+  assert.equal(seCobra(cerrada, debe), true);
+  assert.equal(quedaPorCobrar(cerrada, debe), false); // los textos y las listas siguen diciendo «sin pagar»
+  assert.equal(seCobra(cerrada, laCuenta([cargo({ billed: 800 })], [])), false); // ya lo pagó todo
+  assert.equal(seCobra(estadia({ status: 'void', unpaidAmount: 800 }), debe), false);
+  assert.deepEqual([...accionesDeEstadia(cerrada, debe, { editar: true, cobrar: false, bajar: true })], []);
+  // Pagó una parte: lo que falta sigue siendo menos de lo perdido, y se puede cobrar el resto.
+  assert.equal(seCobra(estadia({ status: 'checked_out', unpaidAmount: 800 }), laCuenta([cargo()], [linea({ unitPrice: 300 })])), true);
 });
 
 test('lo que falta, lo devuelto y lo cubierto de un cargo', () => {
@@ -831,56 +845,58 @@ test('dos cierres: cada renglón es dinero distinto y la estadía dice lo que fa
   for (const n of [3650, 50, null]) assert.doesNotMatch(notasDeCierres(c21({ unpaidNow: n }), d).get('1'), /una sola vez/);
 });
 
-// C23: se cobró, se tomó el efectivo y se anuló la venta. `unpaid_amount` queda en null pero la cuenta vuelve a deber.
-test('venta anulada después del cierre: se avisa en lugar de decir que se cobró', () => {
+// C23: se cobró, se tomó el efectivo y se anuló la venta. `unpaid_amount` queda en null pero la cuenta vuelve a
+// deber, y `hotel_saldos` la devuelve (`debeMas`). Cobrada otra vez, ya no: el aviso se apaga.
+test('venta anulada después del cierre: se avisa mientras no se vuelva a cobrar', () => {
   const d = (n) => `RD$${n}`;
-  const t = (h) => new Date(`2026-12-${String(10 + h).padStart(2, '0')}T12:00:00Z`);
-  const f = (id, h, extra) => ({ id, action: 'closed_unpaid', isReduction: true, before: 800, after: 0, stayId: 'a', stayStatus: 'checked_out', at: t(h), ...extra });
+  const f = (id, extra) => ({ id, action: 'closed_unpaid', isReduction: true, before: 800, after: 0, stayId: 'a', stayStatus: 'checked_out', ...extra });
   const aviso = 'Se cobró después, pero se anuló una venta de esta estadía. Mira la estadía: puede estar por cobrar.';
-  // Anulada después del cierre.
-  assert.equal(notasDeCierres([f('1', 1, { unpaidNow: null, voidedSales: [t(3)] })], d).get('1'), aviso);
-  // Anulada antes del cierre (la que lo provocó): ya está contada.
-  assert.equal(notasDeCierres([f('1', 5, { unpaidNow: null, voidedSales: [t(3)] })], d).get('1'), 'Se cobró después.');
-  // Con dos cierres cuenta el último.
-  assert.equal(notasDeCierres([f('1', 1, { unpaidNow: null, voidedSales: [t(3)] }), f('2', 5, { unpaidNow: null, voidedSales: [t(3)] })], d).get('1'), 'Se cobró después.');
-  // Cobrada solo una parte.
-  assert.equal(notasDeCierres([f('1', 1, { unpaidNow: 300, voidedSales: [t(3)] })], d).get('1'),
-    'Se cobró una parte después, pero se anuló una venta de esta estadía: hoy faltan RD$300. Mira la estadía: puede estar por cobrar.');
-  // Sin ventas anuladas no cambia nada.
-  assert.equal(notasDeCierres([f('1', 1, { unpaidNow: null, voidedSales: [] })], d).get('1'), 'Se cobró después.');
+  // Debe más de lo que dice.
+  assert.equal(notasDeCierres([f('1', { unpaidNow: null, debeMas: true })], d).get('1'), aviso);
+  // Se volvió a cobrar, o la anulada era de antes del cierre (ya está contada): se cobró.
+  assert.equal(notasDeCierres([f('1', { unpaidNow: null, debeMas: false })], d).get('1'), 'Se cobró después.');
+  assert.equal(notasDeCierres([f('1', { unpaidNow: null })], d).get('1'), 'Se cobró después.');
+  // Con dos cierres la estadía es una sola: lo que diga ella vale para los dos renglones.
+  const dos = (debeMas) => [f('1', { unpaidNow: null, debeMas }), f('2', { unpaidNow: null, debeMas })];
+  assert.equal(notasDeCierres(dos(false), d).get('1'), 'Se cobró después.');
+  assert.equal(notasDeCierres(dos(true), d).get('2'), aviso);
+  // Cobrada solo una parte: lo que falta puede ser más que eso.
+  assert.equal(notasDeCierres([f('1', { unpaidNow: 300, debeMas: true })], d).get('1'),
+    'Se cobró una parte después, pero se anuló una venta de esta estadía: hoy faltan RD$300. Mira la estadía: puede estar por cobrar más.');
+  assert.equal(notasDeCierres([f('1', { unpaidNow: 300, debeMas: false })], d).get('1'), 'Se cobró una parte después: hoy faltan RD$300.');
   // La tarjeta sigue diciendo `unpaid_amount`.
-  assert.equal(resumenAnulaciones([f('1', 1, { unpaidNow: null, voidedSales: [t(3)] })]).sinPagar, 0);
-  // Qué estadías hay que revisar.
-  assert.deepEqual([...estadiasPorRevisar([f('1', 1, { unpaidNow: null, voidedSales: [t(3)] }), f('2', 1, { stayId: 'b', unpaidNow: null })], d)], ['a']);
+  assert.equal(resumenAnulaciones([f('1', { unpaidNow: null, debeMas: true })]).sinPagar, 0);
+  // Qué estadías hay que revisar: solo las que deben más.
+  assert.deepEqual([...estadiasPorRevisar([f('1', { unpaidNow: null, debeMas: true }), f('2', { stayId: 'b', unpaidNow: null, debeMas: false })], d)], ['a']);
+  assert.equal(estadiasPorRevisar(dos(false), d).size, 0);
 });
 
 // Lo cobrado antes del cierre no está en `unpaid_amount`: si se anula después, la cuenta debe más de lo que él dice.
 test('venta de antes del cierre, anulada después: se avisa aunque nada se cobrara luego', () => {
   const d = (n) => `RD$${n}`;
-  const t = (h) => new Date(`2026-12-${String(10 + h).padStart(2, '0')}T12:00:00Z`);
-  const f = (id, h, extra) => ({ id, action: 'closed_unpaid', isReduction: true, before: 4400, after: 3600, stayId: 'a', stayStatus: 'checked_out', unpaidNow: 800, at: t(h), ...extra });
+  const f = (id, extra) => ({ id, action: 'closed_unpaid', isReduction: true, before: 4400, after: 3600, stayId: 'a', stayStatus: 'checked_out', unpaidNow: 800, ...extra });
   const aviso = 'Después se anuló una venta de esta estadía. Mira la estadía: puede estar por cobrar más.';
-  const una = [f('1', 1, { voidedSales: [t(3)] })];
+  const una = [f('1', { debeMas: true })];
   assert.equal(notasDeCierres(una, d).get('1'), aviso);
   assert.deepEqual([...estadiasPorRevisar(una, d)], ['a']);
   // La tarjeta sigue diciendo `unpaid_amount`.
   assert.equal(resumenAnulaciones(una).sinPagar, 800);
-  // Anulada antes del cierre: ya está contada.
-  const antes = [f('1', 5, { voidedSales: [t(3)] })];
-  assert.equal(notasDeCierres(antes, d).get('1'), undefined);
-  assert.equal(estadiasPorRevisar(antes, d).size, 0);
-  // Con dos cierres cuenta el último, y el aviso va después de lo que falta en total.
-  const dos = (h, unpaidNow) => [
-    f('1', 1, { unpaidNow, voidedSales: [t(h)] }),
-    f('2', 5, { before: 3600, after: 0, unpaidNow, voidedSales: [t(h)] }),
+  // Ya no debe más (se volvió a cobrar, o la anulada era de antes del cierre): sin nota.
+  const cobrada = [f('1', { debeMas: false })];
+  assert.equal(notasDeCierres(cobrada, d).get('1'), undefined);
+  assert.equal(estadiasPorRevisar(cobrada, d).size, 0);
+  // Con dos cierres, el aviso va después de lo que falta en total.
+  const dos = (debeMas, unpaidNow) => [
+    f('1', { unpaidNow, debeMas }),
+    f('2', { before: 3600, after: 0, unpaidNow, debeMas }),
   ];
-  assert.equal(notasDeCierres(dos(3, 4400), d).get('2'), 'Se cerró sin pagar 2 veces. Hoy faltan RD$4400 en total.');
-  assert.equal(estadiasPorRevisar(dos(3, 4400), d).size, 0);
-  assert.equal(notasDeCierres(dos(7, 4400), d).get('2'), `Se cerró sin pagar 2 veces. Hoy faltan RD$4400 en total. ${aviso}`);
-  assert.equal(notasDeCierres(dos(7, 800), d).get('1'), `Se cerró sin pagar 2 veces. Hoy faltan RD$800 en total. ${aviso}`);
-  assert.deepEqual([...estadiasPorRevisar(dos(7, 4400), d)], ['a']);
+  assert.equal(notasDeCierres(dos(false, 4400), d).get('2'), 'Se cerró sin pagar 2 veces. Hoy faltan RD$4400 en total.');
+  assert.equal(estadiasPorRevisar(dos(false, 4400), d).size, 0);
+  assert.equal(notasDeCierres(dos(true, 4400), d).get('2'), `Se cerró sin pagar 2 veces. Hoy faltan RD$4400 en total. ${aviso}`);
+  assert.equal(notasDeCierres(dos(true, 800), d).get('1'), `Se cerró sin pagar 2 veces. Hoy faltan RD$800 en total. ${aviso}`);
+  assert.deepEqual([...estadiasPorRevisar(dos(true, 4400), d)], ['a']);
   // Si la estadía se anuló, no hay nada que mirar.
-  const anulada = [f('1', 1, { stayStatus: 'void', voidedSales: [t(3)] })];
+  const anulada = [f('1', { stayStatus: 'void', debeMas: true })];
   assert.equal(notasDeCierres(anulada, d).get('1'), 'La estadía se anuló después.');
   assert.equal(estadiasPorRevisar(anulada, d).size, 0);
 });

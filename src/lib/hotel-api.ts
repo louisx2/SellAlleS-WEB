@@ -264,7 +264,8 @@ export const leerCuenta = (stayId: string): Promise<RpcResult<CuentaDeEstadia>> 
 
 /** Lo que falta en cada estadía en casa, y en las que ya salieron y les anularon una venta. No
  *  corre el reloj: el tiempo extra entra en `pending` cuando algo lo apunta en la cuenta
- *  (`leerCuenta`, el cobro), y mientras tanto lo dice `extraRunning`. */
+ *  (`leerCuenta`, el cobro). `extraRunning` dice si ese tiempo que el reloj no ha contado
+ *  dejaría más por cobrar: si pasa de lo pagado de más. */
 export const leerSaldos = (branchId: string): Promise<RpcResult<SaldoDeEstadia[]>> =>
   llamar('hotel_saldos', { p_branch_id: branchId }, (d) => (d ?? []).map(rowToSaldoDeEstadia));
 
