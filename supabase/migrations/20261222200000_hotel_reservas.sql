@@ -23,16 +23,18 @@ set local lock_timeout = '5s';
 -- `nochesQueQuedan`): hora de RD, ratos [desde, hasta) y al minuto. Si cambias una, cambia la
 -- otra.
 --
--- Se rehacen dos funciones de la entrega 1 desde su definición VIVA, con huella antes y
--- después: `_hotel_correr` (la marca del reloj) y `_hotel_ajustes` (la hora de entrada de
--- fábrica, para que los ajustes sin fila sigan siendo los `default` de la tabla). Su texto se
--- ejecuta sin retornos de carro, para que quede igual aunque el archivo venga con CRLF.
+-- Se rehacen tres funciones de la entrega 1 desde su definición VIVA, con huella antes y
+-- después: `_hotel_correr` (la marca del reloj), `_hotel_ajustes` (la hora de entrada de
+-- fábrica, para que los ajustes sin fila sigan siendo los `default` de la tabla) y
+-- `_hotel_poner_huesped` (la regla del cliente pasa a `_hotel_exigir_cliente`, que comparte con
+-- las reservas). Su texto se ejecuta sin retornos de carro, para que quede igual aunque el
+-- archivo venga con CRLF.
 --
 -- Candados: la reserva (o el bloqueo) y luego lo que tome hotel_dar_entrada (la habitación).
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
--- 0. Huellas de las dos funciones que se rehacen
+-- 0. Huellas de las tres funciones que se rehacen
 -- -----------------------------------------------------------------------------
 do $$
 begin
@@ -43,6 +45,10 @@ begin
   if md5(pg_get_functiondef('public._hotel_ajustes(uuid)'::regprocedure)) <> '25171bf9646314d6cee103df03aafe93' then
     raise exception '_hotel_ajustes cambió desde que se escribió esta migración (md5 %). Revísala antes de aplicar.',
       md5(pg_get_functiondef('public._hotel_ajustes(uuid)'::regprocedure));
+  end if;
+  if md5(pg_get_functiondef('public._hotel_poner_huesped(uuid, jsonb, uuid, text)'::regprocedure)) <> 'b4c77f04caacfbb6a058e2d6aa511e25' then
+    raise exception '_hotel_poner_huesped cambió desde que se escribió esta migración (md5 %). Revísala antes de aplicar.',
+      md5(pg_get_functiondef('public._hotel_poner_huesped(uuid, jsonb, uuid, text)'::regprocedure));
   end if;
 end;
 $$;
@@ -331,8 +337,8 @@ begin
 end;
 $$;
 
--- El cliente a quien se factura, con la regla de `_hotel_poner_huesped` (y del POS): de la
--- empresa, de la sucursal, o de una que comparte sus clientes con ella.
+-- El cliente a quien se factura, con la regla del POS: de la empresa, de la sucursal, o de una
+-- que comparte sus clientes con ella. La usan las reservas y `_hotel_poner_huesped` (sección 3b).
 create or replace function public._hotel_exigir_cliente(p_customer_id uuid, p_company_id uuid, p_branch_id uuid)
 returns void
 language plpgsql
@@ -555,6 +561,56 @@ revoke all on function public._hotel_apartar(uuid, timestamptz, timestamptz, uui
 revoke all on function public._hotel_exigir_cliente(uuid, uuid, uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_tomar_reserva(uuid, text) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_guardar_reserva(uuid, jsonb) from public, anon, authenticated, service_role;
+
+-- -----------------------------------------------------------------------------
+-- 3b. `_hotel_poner_huesped`: la definición viva, con la regla del cliente en
+--     `_hotel_exigir_cliente`. Mismos mensajes y mismo comportamiento; dueño, grants
+--     (ninguno) y search_path se quedan (create or replace).
+-- -----------------------------------------------------------------------------
+do $parche$
+begin
+  execute replace($def$CREATE OR REPLACE FUNCTION public._hotel_poner_huesped(p_stay_id uuid, p_guest jsonb, p_customer_id uuid, p_notes text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_stay public.hotel_stays%rowtype;
+  v_tipo text := nullif(btrim(p_guest->>'doc_type'), '');
+begin
+  select * into v_stay from public.hotel_stays where id = p_stay_id;
+  if v_tipo not in ('cedula', 'passport', 'other') then
+    raise exception 'Escoge el tipo de documento: cédula, pasaporte u otro.';
+  end if;
+
+  -- El cliente, con la misma regla que el POS (`_hotel_exigir_cliente`): de la empresa, o de la
+  -- sucursal, o de una que comparte sus clientes con ella. El que ya tenía se queda.
+  if p_customer_id is distinct from v_stay.customer_id then
+    perform public._hotel_exigir_cliente(p_customer_id, v_stay.company_id, v_stay.branch_id);
+  end if;
+
+  update public.hotel_stays
+     set guest_name = nullif(btrim(p_guest->>'name'), ''),
+         guest_doc_type = v_tipo,
+         guest_doc = nullif(btrim(p_guest->>'doc'), ''),
+         guest_nationality = nullif(btrim(p_guest->>'nationality'), ''),
+         guest_phone = nullif(btrim(p_guest->>'phone'), ''),
+         guest_plate = nullif(btrim(p_guest->>'plate'), ''),
+         companions = (
+           select coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                    'name', btrim(e.value->>'name'), 'doc', nullif(btrim(e.value->>'doc'), ''))) order by e.n), '[]'::jsonb)
+             from jsonb_array_elements(case when jsonb_typeof(p_guest->'companions') = 'array'
+                                            then p_guest->'companions' else '[]'::jsonb end) with ordinality e(value, n)
+            where btrim(e.value->>'name') <> ''),
+         customer_id = p_customer_id,
+         notes = nullif(btrim(p_notes), '')
+   where id = p_stay_id;
+  perform public._hotel_exigir_huesped(p_stay_id);
+end;
+$function$$def$, chr(13), '');
+end;
+$parche$;
 
 -- -----------------------------------------------------------------------------
 -- 4. Los triggers que mantienen los apartados
@@ -958,6 +1014,10 @@ begin
   if md5(pg_get_functiondef('public._hotel_ajustes(uuid)'::regprocedure)) <> '746bd6684af73414b30da3cc1e165bc5' then
     raise exception '_hotel_ajustes no quedó como se esperaba (md5 %).',
       md5(pg_get_functiondef('public._hotel_ajustes(uuid)'::regprocedure));
+  end if;
+  if md5(pg_get_functiondef('public._hotel_poner_huesped(uuid, jsonb, uuid, text)'::regprocedure)) <> '5f8d0ab8fa5d6360df8ce24157be33fe' then
+    raise exception '_hotel_poner_huesped no quedó como se esperaba (md5 %).',
+      md5(pg_get_functiondef('public._hotel_poner_huesped(uuid, jsonb, uuid, text)'::regprocedure));
   end if;
 end;
 $$;
