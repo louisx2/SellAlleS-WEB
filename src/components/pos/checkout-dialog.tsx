@@ -51,9 +51,15 @@ interface CheckoutDialogProps {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   /** `incluirDatosCliente`: lo que el cajero marcó en la casilla; la factura que
-   *  se abre después arranca con eso. */
-  onSaleComplete: (sale: Sale, opciones: { incluirDatosCliente: boolean }) => void;
+   *  se abre después arranca con eso. `hotel`: el cobro era de una estadía, y si se
+   *  abrió desde «Dar salida» (el recibo lleva de vuelta a la habitación). */
+  onSaleComplete: (sale: Sale, opciones: OpcionesDelRecibo) => void;
 }
+
+export type OpcionesDelRecibo = {
+  incluirDatosCliente: boolean;
+  hotel?: { stayId: string; darSalida: boolean };
+};
 
 export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: CheckoutDialogProps) {
   const {
@@ -377,7 +383,12 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
       // copia, y la dirección pudo agregarse en Clientes después de elegirlo.
       onSaleComplete(
         { ...savedSale, customer: clienteVigente(customers, savedSale.customer) },
-        { incluirDatosCliente },
+        {
+          incluirDatosCliente,
+          hotel: activeCart?.hotelStayId
+            ? { stayId: activeCart.hotelStayId, darSalida: !!activeCart.hotelDarSalida }
+            : undefined,
+        },
       );
       completeSale(); // Signal that a sale has been completed, this will clear the active cart
       onOpenChange(false);

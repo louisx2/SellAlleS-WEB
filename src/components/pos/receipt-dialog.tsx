@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import type { Sale } from '@/lib/types';
 import { useReactToPrint } from 'react-to-print';
 import {
@@ -12,7 +13,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { CalendarClock, ArrowLeft } from 'lucide-react';
+import { CalendarClock, ArrowLeft, BedDouble } from 'lucide-react';
 import { ReceiptBarcode, ReceiptContent, ReceiptEcf, ReceiptHeader, ReceiptItems, ReceiptTotals } from './receipt-content';
 import { IncluirDatosCliente } from './incluir-datos-cliente';
 import { PaymentPlanDialog } from '@/components/financing/payment-plan-dialog';
@@ -26,6 +27,8 @@ import {
 } from '@/components/sharing/compartir-documento';
 import { useCompartirDocumento } from '@/hooks/use-compartir-documento';
 import { esperarQrEcf } from '@/lib/ecf';
+import { useModules } from '@/context/modules-provider';
+import { usePermission } from '@/hooks/use-permission';
 
 interface ReceiptDialogProps {
   sale: Sale | null;
@@ -33,6 +36,9 @@ interface ReceiptDialogProps {
   onOpenChange: (isOpen: boolean) => void;
   /** Lo que el cajero marcó al cobrar; aquí se puede volver a cambiar. */
   incluirDatosClienteInicial?: boolean;
+  /** La venta cobró una estadía del hotel: un botón lleva de vuelta a la habitación y, si el
+   *  cobro se abrió desde «Dar salida», abre otra vez la salida para terminarla. */
+  volverAHotel?: { stayId: string; darSalida: boolean };
 }
 
 type ActiveScreen = 'receipt' | 'email_confirm' | 'whatsapp_confirm';
@@ -48,7 +54,11 @@ function ReceiptDialogDeVenta({
   isOpen,
   onOpenChange,
   incluirDatosClienteInicial = false,
+  volverAHotel,
 }: ReceiptDialogProps & { sale: Sale }) {
+  const router = useRouter();
+  const { isModuleEnabled } = useModules();
+  const verHotel = usePermission('hotel', 'view') && isModuleEnabled('hotel');
   const printRef = useRef<HTMLDivElement>(null);
   const pdfContentRef = useRef<HTMLDivElement>(null);
 
@@ -116,6 +126,18 @@ function ReceiptDialogDeVenta({
                 onCorreo={() => setActiveScreen('email_confirm')}
                 onPdf={compartir.descargarPdf}
               />
+              {volverAHotel && verHotel && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    onOpenChange(false);
+                    router.push(`/hotel/estadia?id=${volverAHotel.stayId}${volverAHotel.darSalida ? '&salida=1' : ''}`);
+                  }}
+                >
+                  <BedDouble className="mr-1.5 h-4 w-4" />
+                  {volverAHotel.darSalida ? 'Terminar la salida' : 'Volver a la habitación'}
+                </Button>
+              )}
               <div className="flex items-center gap-2">
                 {sale.paymentMethod === 'financing' && (
                   <Button variant="outline" size="sm" className="flex-1" onClick={() => setPlanOpen(true)}>
@@ -123,7 +145,7 @@ function ReceiptDialogDeVenta({
                     Plan de pagos
                   </Button>
                 )}
-                <Button size="sm" onClick={() => onOpenChange(false)} className="flex-1">
+                <Button size="sm" variant={volverAHotel && verHotel ? 'outline' : 'default'} onClick={() => onOpenChange(false)} className="flex-1">
                   Cerrar
                 </Button>
               </div>

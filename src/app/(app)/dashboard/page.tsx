@@ -14,6 +14,7 @@ import { FlexChart } from '@/components/dashboard/flex-chart';
 import { DashboardConfigDialog } from '@/components/dashboard/dashboard-config-dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useSales } from '@/context/sales-provider';
+import { useProducts } from '@/context/product-provider';
 import { useBranches } from '@/context/branch-provider';
 import { useAuth } from '@/context/auth-provider';
 import { supabase } from '@/lib/supabase/client';
@@ -214,7 +215,14 @@ export default function DashboardPage() {
     return delMes.filter((s) => allowedNames.includes(s.branchId));
   }, [allSales, selectedBranch, allowedBranches, appUser]);
   const clienteEstrella = useMemo(() => rankingClientes(salesMonth)[0], [salesMonth]);
-  const productoEstrella = useMemo(() => rankingProductos(salesMonth, 'ingresos')[0], [salesMonth]);
+  // Con el nombre del artículo, como el reporte de productos: el de la línea puede ser otro (la
+  // hora extra de Hotel sale con el artículo de su tarifa y se llama «Habitación 102 · hora extra»).
+  const { products } = useProducts();
+  const nombres = useMemo(() => new Map(products.map((p) => [p.id, p.name])), [products]);
+  const productoEstrella = useMemo(
+    () => rankingProductos(salesMonth, 'ingresos', (id) => nombres.get(id))[0],
+    [salesMonth, nombres],
+  );
 
   const v = config.visible;
   const anyKpi = v.kpi_revenue || v.kpi_sales_count || v.kpi_credit || v.kpi_credit_tx || v.kpi_collected;

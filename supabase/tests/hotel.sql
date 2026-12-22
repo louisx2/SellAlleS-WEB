@@ -1302,9 +1302,9 @@ begin
     perform pg_temp.igual((select charging from hotel_stays where id = v), null::jsonb, 'suelta el cobro a medias');
     perform pg_temp.igual((select jsonb_build_array(name, quantity, unit_price, rate_id, from_at, created_by) from hotel_charges where stay_id = v and kind = 'product'),
                           jsonb_build_array('Agua', 2, 50, null, null, pg_temp.u('e1f2')), 'su cargo');
-    perform pg_temp.debe_fallar(format($q$select hotel_agregar_producto(%L, pg_temp.u('e171'), 2)$q$, v2), 'Solo quedan 1 de «Agua».');
+    perform pg_temp.debe_fallar(format($q$select hotel_agregar_producto(%L, pg_temp.u('e171'), 2)$q$, v2), 'Solo queda 1 de «Agua».');
     perform hotel_agregar_producto(v2, pg_temp.u('e171'), 1);
-    perform pg_temp.debe_fallar(format($q$select hotel_agregar_producto(%L, pg_temp.u('e171'), 1)$q$, v), 'Solo quedan 0 de «Agua».');
+    perform pg_temp.debe_fallar(format($q$select hotel_agregar_producto(%L, pg_temp.u('e171'), 1)$q$, v), 'Ya no queda «Agua».');
     perform pg_temp.igual((select stock from products where id = pg_temp.u('e171')), 3::numeric, 'las existencias bajan al cobrar');
     perform pg_temp.igual(pg_temp.corre(v), 1900::numeric, 'la cuenta');
 

@@ -8,7 +8,7 @@ import { Separator } from '@/components/ui/separator';
 import { formatCurrency } from '@/lib/utils';
 import { ProductImage } from '@/components/products/product-image';
 import { MinusCircle, PlusCircle, ShoppingCart, Trash2, UserSearch, X, Plus, FileText } from 'lucide-react';
-import { CheckoutDialog } from './checkout-dialog';
+import { CheckoutDialog, type OpcionesDelRecibo } from './checkout-dialog';
 import { CreateQuoteDialog } from './create-quote-dialog';
 import { useModules } from '@/context/modules-provider';
 import type { Sale, Customer } from '@/lib/types';
@@ -109,6 +109,7 @@ export function CartDisplay() {
   const [isQuoteOpen, setQuoteOpen] = useState(false);
   const [completedSale, setCompletedSale] = useState<Sale | null>(null);
   const [incluirDatosCliente, setIncluirDatosCliente] = useState(false);
+  const [volverAHotel, setVolverAHotel] = useState<OpcionesDelRecibo['hotel']>(undefined);
   const [isCustomerSearchOpen, setCustomerSearchOpen] = useState(false);
   const [isCouponSearchOpen, setCouponSearchOpen] = useState(false);
   const isMobile = useIsMobile();
@@ -121,8 +122,9 @@ export function CartDisplay() {
   const activeCart = carts.find(cart => cart.id === activeCartId);
   const hasStockError = activeCart?.items.some(item => exceedsStock(item, activeCart.items, recetas)) || false;
   
-  const handleSaleComplete = (sale: Sale, opciones: { incluirDatosCliente: boolean }) => {
+  const handleSaleComplete = (sale: Sale, opciones: OpcionesDelRecibo) => {
     setIncluirDatosCliente(opciones.incluirDatosCliente);
+    setVolverAHotel(opciones.hotel);
     setCompletedSale(sale);
   };
   
@@ -483,6 +485,7 @@ export function CartDisplay() {
         isOpen={!!completedSale} 
         onOpenChange={() => setCompletedSale(null)} 
         incluirDatosClienteInicial={incluirDatosCliente}
+        volverAHotel={volverAHotel}
       />
       <CustomerSearchDialog
         isOpen={isCustomerSearchOpen}

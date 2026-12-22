@@ -419,7 +419,7 @@ const cartStore = create<CartStore>()(
       clearCart: () => set(state => ({
         carts: state.carts.map(cart =>
           cart.id === state.activeCartId
-            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined, entrega: undefined, restaurantOrderId: undefined, propinaLegal: undefined, hotelStayId: undefined }
+            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined, entrega: undefined, restaurantOrderId: undefined, propinaLegal: undefined, hotelStayId: undefined, hotelDarSalida: undefined }
             : cart
         ),
       })),
@@ -630,7 +630,8 @@ export const hayCarritoDeHotel = (stayId: string): boolean =>
 // openServiceCart). Si ya hay un carrito con esa estadía, lo reemplaza: la base solo acepta
 // las líneas de la última vez que se abrió el cobro.
 // Devuelve false si ya hay MAX_CARTS carritos con artículos.
-export function openHotelCart(items: CartItem[], stayId: string, customer?: Customer): boolean {
+// `darSalida`: el cobro se abrió desde «Dar salida» (ver Cart.hotelDarSalida).
+export function openHotelCart(items: CartItem[], stayId: string, customer?: Customer, darSalida = false): boolean {
   if (!cabeCarritoDeHotel(stayId)) return false;
   const state = cartStore.getState();
   const newCart: Cart = {
@@ -638,6 +639,7 @@ export function openHotelCart(items: CartItem[], stayId: string, customer?: Cust
     items,
     selectedCustomer: customer ?? getGenericCustomer(),
     hotelStayId: stayId,
+    ...(darSalida ? { hotelDarSalida: true } : {}),
   };
   const existing = state.carts.find(c => c.hotelStayId === stayId);
   const active = state.carts.find(c => c.id === state.activeCartId);
