@@ -124,6 +124,8 @@ const hora12 = (d: Date) => {
   return `${h % 12 === 0 ? 12 : h % 12}:${String(aLocal(d).getUTCMinutes()).padStart(2, '0')} ${h < 12 ? 'a. m.' : 'p. m.'}`;
 };
 const aLas = (d: Date) => `${hora12(d).startsWith('1:') ? 'a la' : 'a las'} ${hora12(d)}`;
+/** «desde las 3:00 p. m.», «desde la 1:00 p. m.». */
+const desdeLas = (d: Date) => `${hora12(d).startsWith('1:') ? 'la' : 'las'} ${hora12(d)}`;
 const cuantas = (n: number, una: string, varias: string) => `${n} ${n === 1 ? una : varias}`;
 
 /** El texto que recepción manda por WhatsApp. `dinero` le da formato a un monto. */
@@ -136,7 +138,7 @@ export function mensajeDeConfirmacion(o: {
   const cuando = r.kind === 'night'
     ? [
       `Del ${fecha(r.arrivesAt)} al ${fecha(r.departsAt)} (${cuantas(r.nights ?? 1, 'noche', 'noches')})`,
-      `Entrada desde ${aLas(r.arrivesAt)}; salida ${aLas(r.departsAt)}`,
+      `Entrada desde ${desdeLas(r.arrivesAt)}; salida ${aLas(r.departsAt)}`,
     ]
     : [`El ${fecha(r.arrivesAt)}, de ${hora12(r.arrivesAt)} a ${hora12(r.departsAt)} (${cuantas(r.hours ?? 0, 'hora', 'horas')})`];
   return [

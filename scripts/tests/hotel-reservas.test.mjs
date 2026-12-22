@@ -117,6 +117,20 @@ test('mensaje de confirmación', () => {
   const m = mensajeDeConfirmacion({ negocio: 'Hotel Prueba', r: reserva, tipo: 'Doble', habitacion: '101', total: 3600, dinero: rd$ });
   assert.match(m, /Reserva R-1/); assert.match(m, /18 de dic\..*20 de dic\./); assert.match(m, /3:00 p\. m\./); assert.match(m, /RD\$3,600\.00/);
   assert.doesNotMatch(m, /[Dd]epósito/);
+  assert.deepEqual(m.split('\n'), [
+    'Hola Ana, tu reserva en Hotel Prueba está confirmada.',
+    'Reserva R-1',
+    'Habitación 101 (Doble)',
+    'Del 18 de dic. al 20 de dic. (2 noches)',
+    'Entrada desde las 3:00 p. m.; salida a la 1:00 p. m.',
+    'Total: RD$3,600.00',
+  ]);
+});
+
+test('mensaje de confirmación: la una va en singular', () => {
+  const r = { ...reserva, arrivesAt: rd('2026-12-18T13:00'), departsAt: rd('2026-12-20T11:00') };
+  const m = mensajeDeConfirmacion({ negocio: 'Hotel Prueba', r, tipo: 'Doble', habitacion: '101', total: 3600, dinero: rd$ });
+  assert.equal(m.split('\n')[4], 'Entrada desde la 1:00 p. m.; salida a las 11:00 a. m.');
 });
 
 test('mensaje de confirmación: por horas y con depósito', () => {
