@@ -74,7 +74,7 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
     const falla = !d.rentsNightly && !d.rentsHourly ? 'Deja encendida al menos una forma de alquilar: por noche o por horas.'
       : !enRango(g) ? 'Los minutos de gracia van de 0 a 120.'
       : !enRango(w) ? 'Los minutos de aviso van de 0 a 120.'
-      : !d.checkoutTime || !d.nightCutoff ? 'Escribe las dos horas.'
+      : !d.checkinTime || !d.checkoutTime || !d.nightCutoff ? 'Escribe las tres horas.'
       : '';
     setError(falla);
     if (falla) return;
@@ -119,6 +119,11 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 max-w-md">
+          <div className="space-y-1.5">
+            <Label htmlFor="h-entrada">Hora de entrada</Label>
+            <Input id="h-entrada" type="time" disabled={!canEdit} value={d.checkinTime} onChange={(e) => poner({ checkinTime: e.target.value })} />
+            <p className="text-xs text-muted-foreground">Desde esta hora queda apartada una reserva por noche.</p>
+          </div>
           <div className="space-y-1.5">
             <Label htmlFor="h-salida">Hora de salida</Label>
             <Input id="h-salida" type="time" disabled={!canEdit} value={d.checkoutTime} onChange={(e) => poner({ checkoutTime: e.target.value })} />

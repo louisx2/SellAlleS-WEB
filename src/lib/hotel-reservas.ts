@@ -1,7 +1,8 @@
 // Reglas puras de las reservas del Hotel: horas de llegada y salida, choques entre apartados,
-// estado de la reserva, calendario y mensaje de confirmación. Sin React ni Supabase, y solo
-// `import type` (Node la carga en las pruebas). La base aplica las mismas horas: no las cambies sueltas.
-import type { Apartado, HotelRateKind, HotelReservation, HotelSettings, HotelStay } from './types';
+// estado de la reserva, calendario, mensaje de confirmación y la fila de una reserva. Sin React ni
+// Supabase, y solo `import type` (Node la carga en las pruebas). La base aplica las mismas horas:
+// no las cambies sueltas.
+import type { Apartado, HotelBlock, HotelRateKind, HotelReservation, HotelSettings, HotelStay } from './types';
 
 const MIN = 60_000;
 const HORA = 60 * MIN;
@@ -40,6 +41,44 @@ export function llegadaYSalida(o: {
 export const apartadoDeBloqueo = (o: { desde: string; hasta: string; horaSalida: string }): { desde: Date; hasta: Date } => ({
   desde: instante(o.desde, o.horaSalida),
   hasta: instante(sumarDias(o.hasta, 1), o.horaSalida),
+});
+
+/** Lo que tiene tomadas las habitaciones, con las mismas horas que los apartados de la base (la
+ *  app no puede leer esa tabla). `horaSalida` es la de la sucursal. */
+export function apartadosDe(o: {
+  reservas: HotelReservation[]; stays: HotelStay[]; bloqueos: HotelBlock[]; horaSalida: string;
+}): Apartado[] {
+  return [
+    ...o.reservas.flatMap((r): Apartado[] => (r.status === 'confirmed' && r.roomId
+      ? [{ desde: r.arrivesAt, hasta: r.departsAt, tipo: 'reserva', id: r.id, roomId: r.roomId }] : [])),
+    ...o.stays.filter((s) => s.status === 'in_house')
+      .map((s): Apartado => ({ desde: s.checkedInAt, hasta: s.expectedOutAt, tipo: 'estadia', id: s.id, roomId: s.roomId })),
+    ...o.bloqueos.filter((b) => !b.removedAt)
+      .map((b): Apartado => ({
+        ...apartadoDeBloqueo({ desde: b.startsOn, hasta: b.endsOn, horaSalida: o.horaSalida }),
+        tipo: 'bloqueo', id: b.id, roomId: b.roomId,
+      })),
+  ];
+}
+
+/** Una fila de `hotel_reservations`. Vive aquí, y no en mappers.ts, para que Node la pruebe;
+ *  mappers.ts la vuelve a exportar. */
+export const rowToHotelReservation = (r: any): HotelReservation => ({
+  id: r.id, number: Number(r.number), roomId: r.room_id ?? null, rateId: r.rate_id, rateName: r.rate_name, kind: r.kind,
+  nights: r.nights != null ? Number(r.nights) : null,
+  hours: r.hours != null ? Number(r.hours) : null,
+  arrivesAt: new Date(r.arrives_at),
+  departsAt: new Date(r.departs_at),
+  unitPrice: Number(r.unit_price),
+  guestName: r.guest_name,
+  guestPhone: r.guest_phone ?? undefined,
+  people: r.people != null ? Number(r.people) : null,
+  customerId: r.customer_id ?? null,
+  notes: r.notes ?? undefined,
+  status: r.status,
+  stayId: r.stay_id ?? null,
+  closedReason: r.closed_reason ?? undefined,
+  closedAt: r.closed_at ? new Date(r.closed_at) : undefined,
 });
 
 /** Si dos ratos [desde, hasta) se pisan, contados al minuto como en la base. */

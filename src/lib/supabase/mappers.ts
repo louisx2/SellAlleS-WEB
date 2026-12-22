@@ -1,4 +1,4 @@
-import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelStay, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
+import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelStay, HotelBlock, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
 import { separarNotas, propinaDeLaNota } from '@/lib/devolucion';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
@@ -1527,6 +1527,7 @@ export const hotelSettingsToRow = (s: HotelSettings) => ({
   branch_id: s.branchId,
   rents_nightly: s.rentsNightly,
   rents_hourly: s.rentsHourly,
+  checkin_time: s.checkinTime,
   checkout_time: s.checkoutTime,
   night_cutoff: s.nightCutoff,
   charge_nightly: s.chargeNightly,
@@ -1607,6 +1608,13 @@ export const rowToHotelStay = (r: any): HotelStay => ({
   notes: opcional(r.notes),
   unpaidAmount: r.unpaid_amount != null ? Number(r.unpaid_amount) : null,
   closedReason: opcional(r.closed_reason),
+});
+
+export { rowToHotelReservation } from '@/lib/hotel-reservas';
+
+export const rowToHotelBlock = (r: any): HotelBlock => ({
+  id: r.id, roomId: r.room_id, startsOn: r.starts_on, endsOn: r.ends_on, reason: r.reason,
+  removedAt: r.removed_at ? new Date(r.removed_at) : undefined,
 });
 
 /** `p_guest` de las RPC. Es el formulario completo: lo que no viene queda vacío. */

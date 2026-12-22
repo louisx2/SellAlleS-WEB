@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 
 import {
   llegadaYSalida, apartadoDeBloqueo, seCruzan, hastaCuandoSePuede, nochesQueQuedan, estadoDeReserva,
-  conteosDelDia, columnas, diasDelCalendario, mensajeDeConfirmacion,
+  conteosDelDia, columnas, diasDelCalendario, mensajeDeConfirmacion, rowToHotelReservation, apartadosDe,
 } from '../../src/lib/hotel-reservas.ts';
+import { moduleForRoute } from '../../src/lib/modules.ts';
 
 const rd = (s, segundos = ':00') => new Date(s + segundos + '-04:00');
 const rd$ = (n) => `RD$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -138,4 +139,58 @@ test('mensaje de confirmación: por horas y con depósito', () => {
   assert.match(m(), /18 de dic\., de 3:00 p\. m\. a 7:00 p\. m\. \(4 horas\)/);
   assert.match(m({ monto: 500, pagado: true }), /Depósito pagado: RD\$500\.00/);
   assert.match(m({ monto: 500, pagado: false }), /Depósito pendiente: RD\$500\.00/);
+});
+
+test('el registro de huéspedes es del módulo Hotel, no de Reportes', () => {
+  assert.equal(moduleForRoute('/reports/hotel-huespedes'), 'hotel');
+  assert.equal(moduleForRoute('/hotel/calendario'), 'hotel');
+  assert.equal(moduleForRoute('/hotel/reserva'), 'hotel');
+});
+
+// Como la devuelve PostgREST.
+const fila = {
+  id: 'r1', company_id: 'c1', branch_id: 'b1', number: 7, room_id: 'h1', rate_id: 't1', rate_name: 'Noche', kind: 'night',
+  nights: 2, hours: null, arrives_at: '2026-12-18T19:00:00+00:00', departs_at: '2026-12-20T17:00:00+00:00',
+  unit_price: '1800.00', guest_name: 'Ana Pérez', guest_phone: '809-555-0101', people: 2, customer_id: null,
+  notes: 'Cuna', status: 'confirmed', stay_id: null, closed_reason: null, closed_at: null,
+};
+
+test('una fila de hotel_reservations, con las fechas como Date', () => {
+  assert.deepEqual(rowToHotelReservation(fila), {
+    id: 'r1', number: 7, roomId: 'h1', rateId: 't1', rateName: 'Noche', kind: 'night', nights: 2, hours: null,
+    arrivesAt: rd('2026-12-18T15:00'), departsAt: rd('2026-12-20T13:00'), unitPrice: 1800, guestName: 'Ana Pérez',
+    guestPhone: '809-555-0101', people: 2, customerId: null, notes: 'Cuna', status: 'confirmed', stayId: null,
+    closedReason: undefined, closedAt: undefined,
+  });
+});
+
+test('una reserva cerrada, sin habitación ni datos opcionales', () => {
+  const r = rowToHotelReservation({
+    ...fila, room_id: null, kind: 'hours', nights: null, hours: 4, guest_phone: null, people: null, notes: null,
+    customer_id: 'cl1', status: 'cancelled', closed_reason: 'No viene', closed_at: '2026-12-17T12:00:00+00:00',
+  });
+  assert.equal(r.roomId, null);
+  assert.equal(r.hours, 4);
+  assert.equal(r.nights, null);
+  assert.equal(r.people, null);
+  assert.equal(r.guestPhone, undefined);
+  assert.equal(r.notes, undefined);
+  assert.equal(r.customerId, 'cl1');
+  assert.equal(r.closedReason, 'No viene');
+  assert.deepEqual(r.closedAt, rd('2026-12-17T08:00'));
+});
+
+test('apartados: reservas confirmadas, estadías en casa y bloqueos sin quitar', () => {
+  const stay = { id: 's1', roomId: 'h2', status: 'in_house', checkedInAt: rd('2026-12-18T11:00'), expectedOutAt: rd('2026-12-19T13:00') };
+  const bloqueo = { id: 'b1', roomId: 'h3', startsOn: '2026-12-18', endsOn: '2026-12-20', reason: 'Pintura' };
+  assert.deepEqual(apartadosDe({
+    reservas: [reserva, { ...reserva, id: 'r2', status: 'checked_in' }, { ...reserva, id: 'r3', status: 'cancelled' }],
+    stays: [stay, { ...stay, id: 's2', status: 'checked_out' }],
+    bloqueos: [bloqueo, { ...bloqueo, id: 'b2', removedAt: rd('2026-12-17T10:00') }],
+    horaSalida: '13:00',
+  }), [
+    { desde: rd('2026-12-18T15:00'), hasta: rd('2026-12-20T13:00'), tipo: 'reserva', id: 'r1', roomId: 'h1' },
+    { desde: rd('2026-12-18T11:00'), hasta: rd('2026-12-19T13:00'), tipo: 'estadia', id: 's1', roomId: 'h2' },
+    { desde: rd('2026-12-18T13:00'), hasta: rd('2026-12-21T13:00'), tipo: 'bloqueo', id: 'b1', roomId: 'h3' },
+  ]);
 });

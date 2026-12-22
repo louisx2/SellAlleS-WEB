@@ -641,7 +641,7 @@ test('el reporte de anulaciones sale en los roles solo con el módulo', () => {
 function sqlDelHotel() {
   const carpeta = new URL('../../supabase/migrations/', import.meta.url);
   return readdirSync(carpeta)
-    .filter((f) => /^202612161\d*_hotel_.*\.sql$/.test(f))
+    .filter((f) => /^202612\d+_hotel_.*\.sql$/.test(f))
     .map((f) => readFileSync(new URL(f, carpeta), 'utf8'))
     .join('\n');
 }

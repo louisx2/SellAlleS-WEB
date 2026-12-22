@@ -135,6 +135,7 @@ export const REPORT_ITEMS: { slug: string; label: string; module?: ModuleKey }[]
   { slug: 'platos-anulados', label: 'Platos anulados (restaurante)' },
   { slug: 'propina-legal', label: 'Propina legal (10 %)' },
   { slug: 'hotel-anulaciones', label: 'Anulaciones de Hotel', module: 'hotel' },
+  { slug: 'hotel-huespedes', label: 'Registro de huéspedes', module: 'hotel' },
 ];
 
 // Red de seguridad: si por algún motivo no aparece la fila del rol de
