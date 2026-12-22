@@ -52,7 +52,7 @@ type DatosDeLaReserva = {
 
 /** Una reserva, en vivo; null si no existe o la base no la deja ver. */
 function useReserva(id: string) {
-  const { isModuleEnabled } = useModules();
+  const { isModuleEnabled, loading: cargandoModulos } = useModules();
   const recepcion = usePermission('hotel', 'view');
   const clave = recepcion && isModuleEnabled('hotel') ? id : '';
   const lectura = useLectura<DatosDeLaReserva | null>(clave, async () => {
@@ -68,7 +68,12 @@ function useReserva(id: string) {
     };
   });
   useRealtimeReload(clave ? ['hotel_reservations'] : [], lectura.reload);
-  return { ...lectura, error: lectura.error && `No se pudo cargar la reserva: ${textoDeError({ message: lectura.error })}` };
+  return {
+    ...lectura,
+    // Mientras se leen los módulos la clave va vacía: eso no es «no existe».
+    loading: cargandoModulos || lectura.loading,
+    error: lectura.error && `No se pudo cargar la reserva: ${textoDeError({ message: lectura.error })}`,
+  };
 }
 
 const AlCalendario = () => (

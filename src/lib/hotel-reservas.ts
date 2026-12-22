@@ -177,6 +177,19 @@ export function columnas(o: { desde: Date; hasta: Date; corte: string }): { prim
   return { primera, ultima: antes < primera ? primera : antes };
 }
 
+/** Las columnas de una estadía: de la entrada a la salida prevista, o a la de verdad si ya salió.
+ *  Quien sigue en casa con la salida ya pasada sigue en la habitación: llega hasta la noche de hoy.
+ *  Quien sale hoy y todavía no es la hora, no. */
+export function columnasDeEstadia(o: {
+  stay: Pick<HotelStay, 'status' | 'checkedInAt' | 'expectedOutAt' | 'checkedOutAt'>; ahora: Date; corte: string;
+}): { primera: string; ultima: string } {
+  const { stay: s, ahora, corte } = o;
+  const c = columnas({ desde: s.checkedInAt, hasta: s.checkedOutAt ?? s.expectedOutAt, corte });
+  if (s.status !== 'in_house' || s.expectedOutAt.getTime() >= ahora.getTime()) return c;
+  const hoy = diaBase(ahora, corte);
+  return { primera: c.primera, ultima: c.ultima < hoy ? hoy : c.ultima };
+}
+
 export const diasDelCalendario = (desde: string, cuantos: number): string[] =>
   Array.from({ length: cuantos }, (_, i) => sumarDias(desde, i));
 

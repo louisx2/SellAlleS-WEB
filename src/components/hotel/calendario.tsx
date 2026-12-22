@@ -11,7 +11,7 @@ import { useToast } from '@/hooks/use-toast';
 import { nombreDePiso, pisosDelMapa, rutaDeEstadia } from '@/lib/hotel';
 import { quitarBloqueo } from '@/lib/hotel-api';
 import {
-  columnas, diaDe, estadoDeReserva, fechas, horaDe, ocupadaHasta, rutaDeReserva, ubicarBarras,
+  columnas, columnasDeEstadia, diaDe, estadoDeReserva, fechas, horaDe, ocupadaHasta, rutaDeReserva, ubicarBarras,
 } from '@/lib/hotel-reservas';
 import { cn } from '@/lib/utils';
 import type {
@@ -92,7 +92,6 @@ export function Calendario({ dias, hoy, ahora, rooms, types, reservas, bloqueos,
   const cerrar = () => setDetalle((d) => d && { ...d, abierto: false });
 
   const corte = ajustes.nightCutoff;
-  const nocheDeHoy = columnas({ desde: ahora, hasta: ahora, corte }).primera;
   const nombreDelTipo = useMemo(() => new Map(types.map((t) => [t.id, t.name])), [types]);
   const pisos = useMemo(() => pisosDelMapa(rooms), [rooms]);
 
@@ -119,11 +118,10 @@ export function Calendario({ dias, hoy, ahora, rooms, types, reservas, bloqueos,
         });
         continue;
       }
-      const c = columnas({ desde: s.checkedInAt, hasta, corte });
-      // Quien se pasó de la salida sigue en la habitación: la barra llega hasta hoy.
-      const ultima = enCasaAhora && c.ultima < nocheDeHoy ? nocheDeHoy : c.ultima;
+      // Quien se pasó de la salida sigue en la habitación: la barra llega hasta esta noche.
+      const c = columnasDeEstadia({ stay: s, ahora, corte });
       poner(s.roomId, {
-        clave: `e${s.id}`, primera: c.primera, ultima, texto: nombre, color: enCasaAhora ? 'estadia' : 'salio', href: rutaDeEstadia(s.id),
+        clave: `e${s.id}`, ...c, texto: nombre, color: enCasaAhora ? 'estadia' : 'salio', href: rutaDeEstadia(s.id),
         dicho: `Estadía, ${nombre}, ${fechas(diaDe(s.checkedInAt), diaDe(hasta))}, ${estado}`,
       });
     }
@@ -156,10 +154,13 @@ export function Calendario({ dias, hoy, ahora, rooms, types, reservas, bloqueos,
       });
     }
     return { barras, deHoras };
-  }, [estadias, reservas, bloqueos, enCasa, ahora, corte, nocheDeHoy, ajustes]);
+  }, [estadias, reservas, bloqueos, enCasa, ahora, corte, ajustes]);
 
-  // Una columna de la habitación y las de los días: en el teléfono no caben, y se desliza.
+  // Una columna de la habitación y las de los días: en el teléfono no caben, y se desliza. El
+  // ancho no lo deciden los textos (que se cortan): ocupa lo que haya, y nunca menos que 3.5rem
+  // por día.
   const columnasDeLaFila = { gridTemplateColumns: `5.5rem repeat(${dias.length}, minmax(3.5rem, 1fr))` };
+  const anchoMinimo = { minWidth: `calc(5.5rem + ${dias.length} * 3.5rem)` };
   const nombreDe = (roomId: string) => rooms.find((h) => h.id === roomId)?.name ?? '';
 
   const elDetalle = () => {
@@ -217,7 +218,7 @@ export function Calendario({ dias, hoy, ahora, rooms, types, reservas, bloqueos,
       </ul>
 
       <div role="region" aria-label="Calendario" tabIndex={0} className="overflow-x-auto rounded-md border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <div className="min-w-max">
+        <div className="w-full" style={anchoMinimo}>
           <div className="grid border-b bg-muted/40 text-xs" style={columnasDeLaFila}>
             <div className="sticky left-0 z-20 border-r bg-muted px-2 py-1.5 font-medium">Habitación</div>
             {dias.map((dia) => (
@@ -282,7 +283,7 @@ export function Calendario({ dias, hoy, ahora, rooms, types, reservas, bloqueos,
 
                       {ubicadas.map((b) => {
                         const clase = cn(
-                          'z-10 mx-0.5 my-1 flex min-w-0 items-center gap-1 rounded border px-1.5 text-left text-xs font-medium',
+                          'z-10 mx-0.5 my-1 flex min-w-0 items-center gap-1 rounded border px-1.5 text-left text-xs font-medium [contain:inline-size]',
                           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                           ESTILO[b.color], b.antes && 'ml-0 rounded-l-none border-l-0', b.despues && 'mr-0 rounded-r-none border-r-0',
                         );
@@ -319,7 +320,7 @@ export function Calendario({ dias, hoy, ahora, rooms, types, reservas, bloqueos,
                             aria-label={`Habitación ${room.name}, ${diaLargo(dia)}: ${texto}${conflicto ? ', una con la habitación ocupada' : ''}. Ver la lista`}
                             onClick={() => abrir({ que: 'horas', roomId: room.id, dia })}
                             className={cn(
-                              'z-10 mx-0.5 my-1 flex min-w-0 items-center justify-center gap-1 rounded-full border px-1 text-[11px] font-semibold',
+                              'z-10 mx-0.5 my-1 flex min-w-0 items-center justify-center gap-1 rounded-full border px-1 text-[11px] font-semibold [contain:inline-size]',
                               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                               conflicto ? ESTILO.conflicto : 'border-input bg-background hover:bg-accent',
                             )}

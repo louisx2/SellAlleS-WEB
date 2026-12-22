@@ -7,6 +7,7 @@ import {
   llegadaYSalida, apartadoDeBloqueo, seCruzan, hastaCuandoSePuede, nochesQueQuedan, estadoDeReserva,
   conteosDelDia, columnas, diasDelCalendario, mensajeDeConfirmacion, rowToHotelReservation, apartadosDe,
   enSuVentana, ubicarBarras, fechas, conQueChoca, diaDe, hhmmDe, horaDe, sumarDias, ocupadaHasta, rutaDeReserva,
+  columnasDeEstadia,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -267,4 +268,19 @@ test('ocupada hasta: la salida prevista, o ahora si ya se pasó', () => {
   assert.deepEqual(ocupadaHasta(stay, rd('2026-12-18T16:00')), rd('2026-12-18T16:00'));
   assert.equal(ocupadaHasta(undefined, rd('2026-12-18T16:00')), null);
   assert.equal(rutaDeReserva('r1'), '/hotel/reserva?id=r1');
+});
+
+test('columnas de una estadía: quien sale hoy no ocupa esta noche; quien se pasó, sí', () => {
+  // Entró ayer (17) a las 3:00 p. m. y sale hoy (18) a la 1:00 p. m.
+  const stay = { status: 'in_house', checkedInAt: rd('2026-12-17T15:00'), expectedOutAt: rd('2026-12-18T13:00') };
+  const c = (ahora, s = stay) => columnasDeEstadia({ stay: s, ahora: rd(ahora), corte: '06:00' });
+  assert.deepEqual(c('2026-12-18T10:00'), { primera: '2026-12-17', ultima: '2026-12-17' }); // todavía no es su hora
+  assert.deepEqual(c('2026-12-18T13:00'), { primera: '2026-12-17', ultima: '2026-12-17' }); // justo a la hora
+  assert.deepEqual(c('2026-12-18T14:00'), { primera: '2026-12-17', ultima: '2026-12-18' }); // se pasó: sigue esta noche
+  assert.deepEqual(c('2026-12-19T03:00'), { primera: '2026-12-17', ultima: '2026-12-18' }); // la madrugada es de la noche del 18
+  // Ya salió: hasta su salida de verdad, aunque sea tarde.
+  const salio = { ...stay, status: 'checked_out', checkedOutAt: rd('2026-12-19T12:00') };
+  assert.deepEqual(c('2026-12-20T10:00', salio), { primera: '2026-12-17', ultima: '2026-12-18' });
+  // Con varias noches por delante no cambia nada.
+  assert.deepEqual(c('2026-12-18T10:00', { ...stay, expectedOutAt: rd('2026-12-21T13:00') }), { primera: '2026-12-17', ultima: '2026-12-20' });
 });
