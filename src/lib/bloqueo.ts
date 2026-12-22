@@ -6,12 +6,14 @@
 //  - cuotas: el super admin la pasó a "solo ventas" desde Cobros por atraso.
 //
 // En los dos casos la empresa solo puede facturar: el menú se reduce al
-// Carrito, Movimientos, la Caja y Mi Suscripción, el resto de las pantallas
+// Carrito, Movimientos, la Caja y Mi Suscripción (y en un hotel, las
+// Habitaciones: cobrar y dar salida a quien ya está), el resto de las pantallas
 // muestra un aviso, y el cliente de Supabase rechaza las escrituras que no son
 // vender, cobrar, usar la caja o pagar la suscripción. El super admin nunca
 // queda en este modo.
 //
-// Es una barrera de interfaz, no de seguridad: la base no lo hace cumplir.
+// Es una barrera de interfaz, no de seguridad: la base no lo hace cumplir (ni
+// las RPC de Hotel ni ninguna otra miran `solo_ventas` ni la prueba vencida).
 //
 // Lógica pura y sin imports de valor: la prueban scripts/tests/bloqueo.test.mjs
 // con `node --test`, que importa este archivo quitándole los tipos.
@@ -53,11 +55,16 @@ export const AVISO_BLOQUEO: Record<MotivoBloqueo, string> = {
   cuotas: 'Para restablecer todas las funciones, regularice el pago de su suscripción.',
 };
 
-/** Pantallas que siguen abiertas: facturar, ver lo facturado, la caja y pagar. */
+/** Pantallas que siguen abiertas, con lo que cuelga de ellas: facturar, ver lo facturado, la caja y pagar. */
 export const RUTAS_EN_BLOQUEO = ['/pos', '/sales', '/caja', '/suscripcion'] as const;
 
+/** Del Hotel, solo el mapa y la estadía, sin lo que cuelga de ellas: la configuración
+ *  (/hotel/config) no. Ahí se cobra y se da salida; dar entrada y lo demás lo frena `rpcBloqueada`. */
+export const RUTAS_EXACTAS_EN_BLOQUEO = ['/hotel', '/hotel/estadia'] as const;
+
 export function rutaPermitidaEnBloqueo(pathname: string): boolean {
-  return RUTAS_EN_BLOQUEO.some((r) => pathname === r || pathname.startsWith(`${r}/`));
+  return (RUTAS_EXACTAS_EN_BLOQUEO as readonly string[]).includes(pathname)
+    || RUTAS_EN_BLOQUEO.some((r) => pathname === r || pathname.startsWith(`${r}/`));
 }
 
 /** RPC que solo leen: no se frenan nunca. */
@@ -66,17 +73,22 @@ const RPC_DE_LECTURA = new Set([
   'buscar_en_otras_sucursales', 'company_branch_user_counts', 'articulos_rapidos_recientes',
   // El checkout las necesita para saber qué comprobante emitir.
   'ecf_activa', 'ncf_b_vigente',
+  // Hotel: la cuenta de la estadía (corre el reloj del tiempo extra, como al cobrar) y lo que
+  // debe cada habitación en el mapa.
+  'hotel_cuenta', 'hotel_saldos',
 ]);
 
 /** Pagar la suscripción siempre se puede: es justo lo que saca del bloqueo. */
 const RPC_DE_SUSCRIPCION = new Set(['reportar_pago_de_suscripcion', 'anular_reporte_de_pago']);
 
-/** Lo que sigue funcionando en bloqueo: vender, cobrar, la caja, y
- *  reintentar o reemitir el e-CF de una venta (sin eso la factura no sale). */
+/** Lo que sigue funcionando en bloqueo: vender, cobrar, la caja,
+ *  reintentar o reemitir el e-CF de una venta (sin eso la factura no sale), y en un
+ *  hotel, abrir el cobro de una estadía y dar salida a quien ya pagó. */
 const RPC_DE_FACTURACION = new Set([
   'create_sale_with_items', 'redeem_coupon', 'register_sale_payment', 'register_customer_payment',
   'register_loan_payment', 'open_caja_session', 'close_caja_session', 'register_caja_movement',
   'ecf_reintentar', 'reemitir_ecf',
+  'hotel_preparar_cobro', 'hotel_dar_salida',
 ]);
 
 /** Escrituras directas que siguen: el cliente nuevo que se crea al vender.

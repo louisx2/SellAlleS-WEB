@@ -36,7 +36,7 @@ import { EcfProblemasBanner } from '@/components/ecf/ecf-problemas-banner';
 import { EcfCupoBanner } from '@/components/ecf/ecf-cupo-banner';
 import { useMiCuenta } from '@/hooks/use-mi-cuenta';
 import { useComprobantesPendientes } from '@/hooks/use-comprobantes-pendientes';
-import { AVISO_BLOQUEO, MENSAJE_BLOQUEO, RUTAS_EN_BLOQUEO, TITULO_BLOQUEO, rutaPermitidaEnBloqueo } from '@/lib/bloqueo';
+import { AVISO_BLOQUEO, MENSAJE_BLOQUEO, TITULO_BLOQUEO, rutaPermitidaEnBloqueo } from '@/lib/bloqueo';
 import type { User } from '@/lib/types';
 
 interface NavItem {
@@ -144,9 +144,10 @@ function enModoBloqueo(u: User | null | undefined): boolean {
   return (!u.isSuperAdmin && !variasEmpresas) || !!u.impersonatedCompanyId;
 }
 
-/** Orden del menú en bloqueo: el de RUTAS_EN_BLOQUEO (Carrito, Movimientos, Caja, Mi Suscripción). */
+/** Orden del menú en bloqueo: Carrito, Movimientos, Habitaciones (en un hotel), Caja, Mi Suscripción. */
+const ORDEN_EN_BLOQUEO = ['/pos', '/sales', '/hotel', '/caja', '/suscripcion'];
 const ordenEnBloqueo = (href: string) =>
-  RUTAS_EN_BLOQUEO.findIndex((r) => href === r || href.startsWith(`${r}/`));
+  ORDEN_EN_BLOQUEO.findIndex((r) => href === r || href.startsWith(`${r}/`));
 
 export default function AppLayoutContent({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -408,8 +409,9 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
   const matchedNavItem = itemDeRuta(allNavItems, pathname);
   const permissionBlocked = !isSuperAdmin && !!matchedNavItem && !!userRole && !hasExtra(matchedNavItem.permission);
 
-  // Guard de bloqueo: fuera del Carrito, Movimientos, la Caja y Mi Suscripción
-  // no se muestra la pantalla, aunque escriban la URL a mano. /admin queda
+  // Guard de bloqueo: fuera del Carrito, Movimientos, la Caja, Mi Suscripción
+  // y el mapa y la estadía del Hotel (sin su configuración) no se muestra la
+  // pantalla, aunque escriban la URL a mano. /admin queda
   // fuera: ahí solo llegan el lobby de Mis Empresas y el Panel Consolidado.
   const bloqueoBlocked = !!bloqueo && !pathname.startsWith('/admin') && !rutaPermitidaEnBloqueo(pathname);
 
