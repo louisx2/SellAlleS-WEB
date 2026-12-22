@@ -22,6 +22,12 @@
 -- `create or replace` conserva el dueño y los grants que ya tiene. Su texto se ejecuta sin
 -- retornos de carro, para que quede igual aunque el archivo venga con finales de línea CRLF.
 --
+-- decrement_product_stock_for_sale_item (el trigger que baja las existencias de cada línea de
+-- TODAS las ventas) se rehace igual, desde su definición viva y con huella antes y después
+-- (sección 6). Solo se le suma que una línea de Hotel baje aunque quede en negativo, como un
+-- ingrediente: el huésped ya se llevó el producto, y un conteo mal hecho no puede trancar el
+-- cobro ni la salida. Una línea sin `hotel_charge_id` sigue igual que antes (caso C24).
+--
 -- Candados. Una venta toma lo suyo (comprobante, cliente, productos) y al final la estadía; una
 -- devolución, la venta, los productos y al final la estadía; las RPC de Hotel, la estadía y
 -- luego las habitaciones, sin bloquear productos. Nadie espera por otro en sentido contrario.
@@ -30,14 +36,18 @@
 set local lock_timeout = '5s';
 
 -- -----------------------------------------------------------------------------
--- 0. Huella de create_sale_with_items: si alguien la cambió desde que se escribió
---    esta migración, falla sin tocar nada.
+-- 0. Huellas de create_sale_with_items y de decrement_product_stock_for_sale_item: si
+--    alguien las cambió desde que se escribió esta migración, falla sin tocar nada.
 -- -----------------------------------------------------------------------------
 do $$
 begin
   if md5(pg_get_functiondef('public.create_sale_with_items(jsonb,jsonb)'::regprocedure)) <> '59f836fc7cf839ff25ac518c5029e86d' then
     raise exception 'create_sale_with_items cambió desde que se escribió esta migración (md5 %). Revísala antes de aplicar.',
       md5(pg_get_functiondef('public.create_sale_with_items(jsonb,jsonb)'::regprocedure));
+  end if;
+  if md5(pg_get_functiondef('public.decrement_product_stock_for_sale_item()'::regprocedure)) <> '53ae6e563f39cddfbe4ba6502a1cd169' then
+    raise exception 'decrement_product_stock_for_sale_item cambió desde que se escribió esta migración (md5 %). Revísala antes de aplicar.',
+      md5(pg_get_functiondef('public.decrement_product_stock_for_sale_item()'::regprocedure));
   end if;
 end;
 $$;
@@ -318,7 +328,8 @@ $$;
 -- Apunta lo que se va a cobrar (null = todo lo que falta) y lo devuelve para el carrito. Desde
 -- aquí el reloj se aguanta para que la cuenta no cambie mientras se paga. Un aguante que sigue
 -- vivo se queda como está: abrir el cobro muchas veces no para el reloj. Una estadía cerrada sin
--- pagar se vuelve a cobrar si falta más de lo que se dio por perdido (se anuló una venta suya).
+-- pagar también se cobra: el huésped volvió a pagar, y lo que se dio por perdido baja al grabar
+-- la venta (hotel_vincular_venta).
 create or replace function public.hotel_preparar_cobro(p_stay_id uuid, p_charge_ids uuid[])
 returns jsonb
 language plpgsql
@@ -331,9 +342,6 @@ declare
   v_lineas jsonb;
 begin
   v_stay := public._hotel_tomar(p_stay_id, 'hotel', false);
-  if public._hotel_por_cobrar(p_stay_id) <= v_stay.unpaid_amount then
-    raise exception 'Esta estadía se cerró sin pagar.';
-  end if;
   v_at := public._hotel_correr(p_stay_id);
 
   v_lineas := public._hotel_pendiente(p_stay_id, p_charge_ids);
@@ -438,7 +446,7 @@ begin
       join public.hotel_rates t on t.product_id = i.product_id
      where i.sale_id = p_sale_id and i.hotel_charge_id is null
   ) then
-    raise exception 'La habitación se cobra desde su estadía, en Hotel.';
+    raise exception 'La habitación se cobra desde su estadía, en Hotel. Si Hotel está apagado, archiva este artículo.';
   end if;
   if v_sale.hotel_stay_id is null then
     if exists (select 1 from public.sale_items where sale_id = p_sale_id and hotel_charge_id is not null) then
@@ -466,10 +474,10 @@ begin
   if v_stay.status = 'void' then
     raise exception 'Esta estadía está anulada.';
   end if;
-  -- Cerrarla sin pagar borra `charging`, y hotel_preparar_cobro solo lo vuelve a apuntar si
-  -- falta más de lo que se dio por perdido.
+  -- Cerrarla sin pagar borra `charging`: un carrito abierto antes de cerrarla no entra. Para
+  -- cobrarla después, hotel_preparar_cobro lo vuelve a apuntar.
   if v_stay.unpaid_amount is not null and v_stay.charging is null then
-    raise exception 'Esta estadía se cerró sin pagar.';
+    raise exception 'Esta estadía se cerró sin pagar. Vuelve a abrir el cobro desde Hotel.';
   end if;
 
   -- Las mismas líneas, ni una más ni una menos. En la habitación y el tiempo extra, también al
@@ -807,6 +815,114 @@ begin
   if md5(pg_get_functiondef('public.create_sale_with_items(jsonb,jsonb)'::regprocedure)) <> '242383f31d051c38bc0fd5a17293c51e' then
     raise exception 'create_sale_with_items no quedó como se esperaba (md5 %).',
       md5(pg_get_functiondef('public.create_sale_with_items(jsonb,jsonb)'::regprocedure));
+  end if;
+end;
+$$;
+
+-- -----------------------------------------------------------------------------
+-- 6. decrement_product_stock_for_sale_item: la definición viva + la línea de Hotel
+--    Lo único nuevo es el `or new.hotel_charge_id is not null` del update y su comentario.
+--    Dueño, grants, search_path e invoker se quedan (create or replace), y el trigger
+--    trg_decrement_product_stock_for_sale_item no se toca. Huella antes: 53ae6e56…
+--    (sección 0); después: f54ce4ed07a5c2b2675d36b18560304e.
+-- -----------------------------------------------------------------------------
+do $parche$
+begin
+  execute replace($def$CREATE OR REPLACE FUNCTION public.decrement_product_stock_for_sale_item()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_company uuid;
+  v_costo   numeric;
+begin
+  -- Línea de un caso del taller: la pieza salió del inventario al agregarla al
+  -- caso. taller_vincular_venta comprueba que la línea sea de verdad del caso.
+  if new.service_item_id is not null then
+    return new;
+  end if;
+
+  -- Línea de un vehículo: el stock baja cuando motos_vincular_venta lo marca
+  -- vendido (el stock de un artículo-vehículo es derivado de sus unidades).
+  if new.vehicle_id is not null then
+    return new;
+  end if;
+
+  if new.product_id is null then
+    return new;
+  end if;
+
+  -- Un artículo-vehículo sin chasis elegido (cotización convertida, app vieja):
+  -- mejor esto que un "Stock insuficiente" que nadie entiende.
+  if exists (select 1 from public.products where id = new.product_id and is_vehicle) then
+    raise exception 'Elige el chasis de «%» antes de cobrar.', new.product_name;
+  end if;
+
+  if coalesce(new.quantity, 0) <= 0 then
+    raise exception 'La cantidad vendida debe ser mayor que cero.';
+  end if;
+
+  -- 4D: en una empresa con recetas, el candado de las recetas antes de bloquear ninguna
+  -- fila de esta línea (los ingredientes que baja _receta_descontar o el artículo mismo).
+  -- Sin recetas en la empresa no se toma.
+  if exists (select 1 from public.recipe_items r where r.company_id = new.company_id) then
+    perform pg_advisory_xact_lock(hashtextextended('recetas:' || new.company_id::text, 0));
+  end if;
+
+  -- 4D: un plato con receta (o con opciones con receta) baja sus ingredientes, y la
+  -- línea lleva el costo de lo que lleva. Sin receta no hace nada.
+  v_costo := public._receta_descontar(new);
+  if v_costo is not null then
+    new.cost := v_costo;
+  end if;
+
+  v_company := current_company_id();
+
+  if not coalesce((
+    select tracks_stock from public.products
+     where id = new.product_id and company_id = v_company
+  ), true) then
+    return new;
+  end if;
+
+  -- El stock se cuenta en unidad base: una línea de presentación descuenta
+  -- quantity × units_per (units_per es 1 en las sueltas). Cada línea descuenta
+  -- y compara contra lo que dejaron las anteriores de la misma venta, así que
+  -- el mismo producto en dos líneas se valida contra la suma.
+  -- 4D: un ingrediente de alguna receta baja aunque quede en negativo (la venta nunca se
+  -- cae por ingredientes, ni con el combo y su refresco en cualquier orden).
+  -- Hotel: una línea de la cuenta de una estadía también (el huésped ya se lo llevó, y un
+  -- conteo mal hecho no puede trancar el cobro ni la salida).
+  update public.products
+     set stock = stock - new.quantity * new.units_per
+   where id = new.product_id
+     and company_id = v_company
+     and (stock >= new.quantity * new.units_per
+          or exists (select 1 from public.recipe_items r where r.ingredient_id = new.product_id)
+          or new.hotel_charge_id is not null);
+
+  if not found then
+    if exists (
+      select 1 from public.products
+       where id = new.product_id and company_id = v_company
+    ) then
+      raise exception 'Stock insuficiente para completar la venta.';
+    end if;
+    raise exception 'El producto seleccionado no pertenece a esta empresa.';
+  end if;
+
+  return new;
+end;
+$function$$def$, chr(13), '');
+end;
+$parche$;
+
+do $$
+begin
+  if md5(pg_get_functiondef('public.decrement_product_stock_for_sale_item()'::regprocedure)) <> 'f54ce4ed07a5c2b2675d36b18560304e' then
+    raise exception 'decrement_product_stock_for_sale_item no quedó como se esperaba (md5 %).',
+      md5(pg_get_functiondef('public.decrement_product_stock_for_sale_item()'::regprocedure));
   end if;
 end;
 $$;
