@@ -13,10 +13,12 @@ const OFFSET = 4 * HORA;
 const aLocal = (d: Date) => new Date(d.getTime() - OFFSET);
 const alMinuto = (d: Date) => Math.floor(d.getTime() / MIN) * MIN;
 /** El día de calendario en RD, 'YYYY-MM-DD'. */
-const diaDe = (d: Date) => aLocal(d).toISOString().slice(0, 10);
+export const diaDe = (d: Date) => aLocal(d).toISOString().slice(0, 10);
+/** La hora en RD, 'HH:MM'. */
+export const hhmmDe = (d: Date) => aLocal(d).toISOString().slice(11, 16);
 /** El instante de las `hhmm` del día `dia` en RD. */
 const instante = (dia: string, hhmm: string) => new Date(`${dia}T${hhmm}:00-04:00`);
-const sumarDias = (dia: string, n: number) => new Date(Date.parse(dia) + n * DIA).toISOString().slice(0, 10);
+export const sumarDias = (dia: string, n: number) => new Date(Date.parse(dia) + n * DIA).toISOString().slice(0, 10);
 
 /** El día de la «noche» a la que pertenece `d`: antes de `corte` todavía es la del día anterior. */
 function diaBase(d: Date, corte: string): string {
@@ -135,6 +137,29 @@ export function estadoDeReserva(o: Parameters<typeof claveDeReserva>[0]): { clav
   return { clave, texto: TEXTO_DE_RESERVA[clave] };
 }
 
+/** El `ocupadaHasta` de `estadoDeReserva`: la salida prevista de quien está en casa en la
+ *  habitación, o `ahora` si ya se pasó; null si no hay nadie. */
+export const ocupadaHasta = (enCasa: Pick<HotelStay, 'expectedOutAt'> | undefined, ahora: Date): Date | null =>
+  (enCasa ? new Date(Math.max(enCasa.expectedOutAt.getTime(), ahora.getTime())) : null);
+
+/** La pantalla de una reserva. Va por query: la app se exporta estática. */
+export const rutaDeReserva = (id: string) => `/hotel/reserva?id=${id}`;
+
+/** Si ya se le puede dar entrada, con las fechas de `hotel_entrada_de_reserva`: por noche, desde el
+ *  día de llegada hasta el día antes de la salida, contado por la noche (antes del corte todavía es
+ *  la de ayer); por horas, desde la llegada menos la gracia hasta la salida. */
+export function enSuVentana(o: {
+  r: Pick<HotelReservation, 'kind' | 'arrivesAt' | 'departsAt'>; ahora: Date;
+  ajustes: Pick<HotelSettings, 'graceMinutes' | 'nightCutoff'>;
+}): boolean {
+  const { r, ahora, ajustes } = o;
+  if (r.kind === 'night') {
+    const noche = diaBase(ahora, ajustes.nightCutoff);
+    return noche >= diaDe(r.arrivesAt) && noche < diaDe(r.departsAt);
+  }
+  return ahora.getTime() >= r.arrivesAt.getTime() - ajustes.graceMinutes * MIN && ahora < r.departsAt;
+}
+
 /** Cuántas reservas confirmadas llegan y cuántas estadías en casa salen en el día de hoy. */
 export function conteosDelDia(o: { reservas: HotelReservation[]; stays: HotelStay[]; ahora: Date }):
   { lleganHoy: number; salenHoy: number } {
@@ -155,6 +180,40 @@ export function columnas(o: { desde: Date; hasta: Date; corte: string }): { prim
 export const diasDelCalendario = (desde: string, cuantos: number): string[] =>
   Array.from({ length: cuantos }, (_, i) => sumarDias(desde, i));
 
+export type BarraUbicada<T> = T & {
+  /** Primera y última columna, contadas desde el primer día que se ve y recortadas a lo que se ve. */
+  col: number; fin: number;
+  /** Sigue antes del primer día o después del último. */
+  antes: boolean; despues: boolean;
+  /** Las que se pisan van una debajo de otra: 0 es la de arriba. */
+  carril: number;
+};
+
+/** Dónde va cada barra en la fila de su habitación (`primera` y `ultima` como las da `columnas`).
+ *  Las que no caen en `dias`, que son seguidos, no salen. */
+export function ubicarBarras<T extends { primera: string; ultima: string }>(barras: T[], dias: string[]): BarraUbicada<T>[] {
+  if (dias.length === 0) return [];
+  const desde = dias[0];
+  const hasta = dias[dias.length - 1];
+  const columna = (dia: string) => Math.round((Date.parse(dia) - Date.parse(desde)) / DIA);
+  const vistas = barras
+    .filter((b) => b.ultima >= desde && b.primera <= hasta)
+    .map((b) => ({
+      ...b,
+      col: Math.max(0, columna(b.primera)), fin: Math.min(dias.length - 1, columna(b.ultima)),
+      antes: b.primera < desde, despues: b.ultima > hasta,
+    }))
+    .sort((a, b) => a.col - b.col || a.fin - b.fin);
+  // La última columna ocupada de cada carril.
+  const ocupado: number[] = [];
+  return vistas.map((b) => {
+    const libre = ocupado.findIndex((fin) => fin < b.col);
+    const carril = libre < 0 ? ocupado.length : libre;
+    ocupado[carril] = b.fin;
+    return { ...b, carril };
+  });
+}
+
 // Los mismos textos de hotel.ts (`hora12` y `_hotel_fecha`).
 const MESES = ['ene.', 'feb.', 'mar.', 'abr.', 'may.', 'jun.', 'jul.', 'ago.', 'sept.', 'oct.', 'nov.', 'dic.'];
 const fecha = (d: Date) => `${aLocal(d).getUTCDate()} de ${MESES[aLocal(d).getUTCMonth()]}`;
@@ -166,6 +225,40 @@ const aLas = (d: Date) => `${hora12(d).startsWith('1:') ? 'a la' : 'a las'} ${ho
 /** «desde las 3:00 p. m.», «desde la 1:00 p. m.». */
 const desdeLas = (d: Date) => `${hora12(d).startsWith('1:') ? 'la' : 'las'} ${hora12(d)}`;
 const cuantas = (n: number, una: string, varias: string) => `${n} ${n === 1 ? una : varias}`;
+
+/** «3:00 p. m.», en la hora de RD. */
+export const horaDe = (d: Date) => hora12(d);
+
+const fechaDelDia = (dia: string) => `${Number(dia.slice(8, 10))} de ${MESES[Number(dia.slice(5, 7)) - 1]}`;
+
+/** «del 18 al 20 de dic.», «del 30 de dic. al 2 de ene.» o, si es un solo día, «el 18 de dic.»,
+ *  como `_hotel_fechas`. Días 'YYYY-MM-DD'. */
+export function fechas(desde: string, hasta: string): string {
+  if (desde === hasta) return `el ${fechaDelDia(hasta)}`;
+  if (desde.slice(0, 7) === hasta.slice(0, 7)) return `del ${Number(desde.slice(8, 10))} al ${fechaDelDia(hasta)}`;
+  return `del ${fechaDelDia(desde)} al ${fechaDelDia(hasta)}`;
+}
+
+/** Con qué choca una habitación, con las palabras de `_hotel_choque` sin «La habitación 101»: va
+ *  detrás de su nombre. */
+export function conQueChoca(a: Apartado, o: {
+  reservas: HotelReservation[]; estadias: HotelStay[]; bloqueos: HotelBlock[];
+}): string {
+  if (a.tipo === 'estadia') {
+    const s = o.estadias.find((x) => x.id === a.id);
+    if (s) return `está ocupada hasta el ${fecha(s.expectedOutAt)}, ${hora12(s.expectedOutAt)}`;
+  } else if (a.tipo === 'reserva') {
+    const r = o.reservas.find((x) => x.id === a.id);
+    if (r?.kind === 'hours') {
+      return `ya está apartada: reserva R-${r.number}, ${fecha(r.arrivesAt)} de ${hora12(r.arrivesAt)} a ${hora12(r.departsAt)}`;
+    }
+    if (r) return `ya está apartada: reserva R-${r.number} ${fechas(diaDe(r.arrivesAt), diaDe(r.departsAt))}`;
+  } else {
+    const b = o.bloqueos.find((x) => x.id === a.id);
+    if (b) return `está bloqueada ${fechas(b.startsOn, b.endsOn)}: ${b.reason.trim().replace(/\.+$/, '')}.`;
+  }
+  return 'ya está apartada en esas horas.';
+}
 
 /** El texto que recepción manda por WhatsApp. `dinero` le da formato a un monto. */
 export function mensajeDeConfirmacion(o: {

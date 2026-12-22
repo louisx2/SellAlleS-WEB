@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   llegadaYSalida, apartadoDeBloqueo, seCruzan, hastaCuandoSePuede, nochesQueQuedan, estadoDeReserva,
   conteosDelDia, columnas, diasDelCalendario, mensajeDeConfirmacion, rowToHotelReservation, apartadosDe,
+  enSuVentana, ubicarBarras, fechas, conQueChoca, diaDe, hhmmDe, horaDe, sumarDias, ocupadaHasta, rutaDeReserva,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -193,4 +194,77 @@ test('apartados: reservas confirmadas, estadías en casa y bloqueos sin quitar',
     { desde: rd('2026-12-18T11:00'), hasta: rd('2026-12-19T13:00'), tipo: 'estadia', id: 's1', roomId: 'h2' },
     { desde: rd('2026-12-18T13:00'), hasta: rd('2026-12-21T13:00'), tipo: 'bloqueo', id: 'b1', roomId: 'h3' },
   ]);
+});
+
+test('ventana para dar entrada: por noche, desde el día de llegada hasta el día antes de la salida', () => {
+  const v = (ahora) => enSuVentana({ r: reserva, ahora: rd(ahora), ajustes });
+  assert.equal(v('2026-12-17T23:00'), false);
+  assert.equal(v('2026-12-18T05:59'), false); // de madrugada todavía es la noche del 17
+  assert.equal(v('2026-12-18T06:00'), true);
+  assert.equal(v('2026-12-19T22:00'), true); // un día tarde
+  assert.equal(v('2026-12-20T05:59'), true); // la madrugada del 20 es la noche del 19
+  assert.equal(v('2026-12-20T06:00'), false); // ya es el día de salida
+});
+
+test('ventana para dar entrada: por horas, desde la llegada menos la gracia hasta la salida', () => {
+  const v = (ahora) => enSuVentana({ r: reservaPorHoras, ahora: rd(ahora), ajustes });
+  assert.equal(v('2026-12-18T14:44'), false);
+  assert.equal(v('2026-12-18T14:45'), true);
+  assert.equal(v('2026-12-18T18:59'), true);
+  assert.equal(v('2026-12-18T19:00'), false);
+});
+
+test('barras del calendario: recortadas a lo que se ve y en carriles si se pisan', () => {
+  const dias = diasDelCalendario('2026-12-18', 7);
+  const b = (id, primera, ultima) => ({ id, primera, ultima });
+  const u = ubicarBarras([
+    b('fuera', '2026-12-10', '2026-12-17'),
+    b('antes', '2026-12-15', '2026-12-19'),
+    b('pisa', '2026-12-19', '2026-12-20'),
+    b('despues', '2026-12-23', '2026-12-30'),
+    b('junto', '2026-12-20', '2026-12-20'),
+  ], dias);
+  assert.deepEqual(u.map((x) => [x.id, x.col, x.fin, x.antes, x.despues, x.carril]), [
+    ['antes', 0, 1, true, false, 0],
+    ['pisa', 1, 2, false, false, 1],
+    ['junto', 2, 2, false, false, 0],
+    ['despues', 5, 6, false, true, 0],
+  ]);
+  assert.deepEqual(ubicarBarras([b('x', '2026-12-18', '2026-12-18')], []), []);
+});
+
+test('fechas como _hotel_fechas', () => {
+  assert.equal(fechas('2026-12-18', '2026-12-18'), 'el 18 de dic.');
+  assert.equal(fechas('2026-12-18', '2026-12-20'), 'del 18 al 20 de dic.');
+  assert.equal(fechas('2026-12-30', '2027-01-02'), 'del 30 de dic. al 2 de ene.');
+  assert.equal(fechas('2026-09-01', '2026-09-09'), 'del 1 al 9 de sept.');
+});
+
+test('con qué choca, con las palabras de _hotel_choque', () => {
+  const stay = { id: 's1', roomId: 'h1', status: 'in_house', checkedInAt: rd('2026-12-17T15:00'), expectedOutAt: rd('2026-12-20T13:00') };
+  const bloqueo = { id: 'b1', roomId: 'h1', startsOn: '2026-12-18', endsOn: '2026-12-20', reason: 'Pintura.' };
+  const datos = { reservas: [reserva, { ...reservaPorHoras, id: 'r2', number: 2 }], estadias: [stay], bloqueos: [bloqueo] };
+  const c = (tipo, id) => conQueChoca({ tipo, id, roomId: 'h1', desde: new Date(0), hasta: new Date(0) }, datos);
+  assert.equal(c('reserva', 'r1'), 'ya está apartada: reserva R-1 del 18 al 20 de dic.');
+  assert.equal(c('reserva', 'r2'), 'ya está apartada: reserva R-2, 18 de dic. de 3:00 p. m. a 7:00 p. m.');
+  assert.equal(c('estadia', 's1'), 'está ocupada hasta el 20 de dic., 1:00 p. m.');
+  assert.equal(c('bloqueo', 'b1'), 'está bloqueada del 18 al 20 de dic.: Pintura.');
+  assert.equal(c('reserva', 'otra'), 'ya está apartada en esas horas.');
+});
+
+test('día, hora y días en RD', () => {
+  assert.equal(diaDe(rd('2026-12-18T23:30')), '2026-12-18');
+  assert.equal(diaDe(rd('2026-12-19T00:10')), '2026-12-19');
+  assert.equal(hhmmDe(rd('2026-12-18T15:05')), '15:05');
+  assert.equal(horaDe(rd('2026-12-18T13:00')), '1:00 p. m.');
+  assert.equal(sumarDias('2026-12-30', 3), '2027-01-02');
+  assert.equal(sumarDias('2026-12-30', -7), '2026-12-23');
+});
+
+test('ocupada hasta: la salida prevista, o ahora si ya se pasó', () => {
+  const stay = { expectedOutAt: rd('2026-12-18T13:00') };
+  assert.deepEqual(ocupadaHasta(stay, rd('2026-12-18T09:00')), rd('2026-12-18T13:00'));
+  assert.deepEqual(ocupadaHasta(stay, rd('2026-12-18T16:00')), rd('2026-12-18T16:00'));
+  assert.equal(ocupadaHasta(undefined, rd('2026-12-18T16:00')), null);
+  assert.equal(rutaDeReserva('r1'), '/hotel/reserva?id=r1');
 });
