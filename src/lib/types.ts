@@ -1665,6 +1665,7 @@ export interface HotelSettings {
   branchId: string;
   rentsNightly: boolean;
   rentsHourly: boolean;
+  checkinTime: string; // 'HH:MM': desde cuándo cuenta una reserva por noche
   checkoutTime: string; // 'HH:MM'
   nightCutoff: string; // 'HH:MM': antes de esta hora, la noche es la del día anterior
   chargeNightly: 'checkin' | 'checkout';
@@ -1676,6 +1677,50 @@ export interface HotelSettings {
   guestRequiredNightly: boolean;
   guestRequiredHourly: boolean;
   housekeeping: boolean;
+}
+
+export type HotelReservationStatus = 'requested' | 'confirmed' | 'checked_in' | 'cancelled' | 'no_show' | 'rejected';
+
+export interface HotelReservation {
+  id: string;
+  number: number;
+  roomId: string | null;
+  rateId: string;
+  rateName: string;
+  kind: HotelRateKind;
+  nights: number | null;
+  hours: number | null;
+  arrivesAt: Date;
+  departsAt: Date;
+  unitPrice: number;
+  guestName: string;
+  guestPhone?: string;
+  people: number | null;
+  customerId: string | null;
+  notes?: string;
+  status: HotelReservationStatus;
+  stayId: string | null;
+  closedReason?: string;
+  closedAt?: Date;
+}
+
+/** Fechas en que una habitación no se reserva. `startsOn` y `endsOn` son 'YYYY-MM-DD', los dos incluidos. */
+export interface HotelBlock {
+  id: string;
+  roomId: string;
+  startsOn: string;
+  endsOn: string;
+  reason: string;
+  removedAt?: Date;
+}
+
+/** El rato [desde, hasta) en que algo tiene tomada una habitación. */
+export interface Apartado {
+  desde: Date;
+  hasta: Date;
+  tipo: 'estadia' | 'reserva' | 'bloqueo';
+  id: string;
+  roomId: string;
 }
 
 export interface HotelRoomType {
