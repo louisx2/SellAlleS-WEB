@@ -313,7 +313,7 @@ const reservaToRow = (r: Partial<DatosDeReserva>) => ({
 export const reservar = (r: DatosDeReserva): Promise<RpcResult<HotelReservation>> =>
   llamar('hotel_reservar', { p: reservaToRow(r) }, rowToHotelReservation);
 
-/** Solo las confirmadas. Cambiar fecha, habitación o tarifa vuelve a tomar el precio de hoy. */
+/** Solo las confirmadas. Cambiar fecha o tarifa vuelve a tomar el precio de hoy; la habitación sola, no. */
 export const editarReserva = (
   id: string, cambios: Partial<Omit<DatosDeReserva, 'branchId'>>,
 ): Promise<RpcResult<HotelReservation>> =>

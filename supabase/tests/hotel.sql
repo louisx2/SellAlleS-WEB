@@ -4061,13 +4061,59 @@ begin
   end;
 end $$;
 
+-- R12. El precio se congela al confirmar: con la tarifa subida a 2,000, mover la reserva a otra
+--      habitación del mismo tipo y con la misma tarifa se queda en 1,800 (y muda el apartado);
+--      a una de otro tipo, la tarifa no sirve. Cambiar las noches sí toma el precio de hoy.
+do $$
+declare
+  v_h uuid := pg_temp.h104();
+  v   uuid;
+  v_r record;
+begin
+  begin
+    perform pg_temp.limpiar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-18', 2);
+    perform pg_temp.igual((select unit_price from hotel_reservations where id = v), 1800::numeric, 'reservada a 1,800');
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform hotel_guardar_tarifa(jsonb_build_object('id', pg_temp.u('e161'), 'price', 2000));
+    perform pg_temp.como(pg_temp.u('e1f2'));
+
+    perform hotel_editar_reserva(v, jsonb_build_object('room_id', pg_temp.u('e142')));
+    select * into v_r from hotel_reservations where id = v;
+    perform pg_temp.igual(jsonb_build_array(v_r.room_id, v_r.rate_id, v_r.unit_price, v_r.nights),
+                          jsonb_build_array(pg_temp.u('e142'), pg_temp.u('e161'), 1800, 2), 'otra habitación, el mismo precio');
+    perform pg_temp.igual(pg_temp.apartado(v), '102 2027-02-18 15:00 → 2027-02-20 13:00', 'el apartado se mudó');
+    perform pg_temp.debe_fallar(format('select hotel_editar_reserva(%L, %L)', v, jsonb_build_object('room_id', v_h)),
+                                'Esa tarifa no es de este tipo de habitación.');
+    perform pg_temp.igual((select jsonb_build_array(room_id, unit_price) from hotel_reservations where id = v),
+                          jsonb_build_array(pg_temp.u('e142'), 1800), 'se quedó en la 102');
+
+    perform hotel_editar_reserva(v, '{"nights": 3}');
+    select * into v_r from hotel_reservations where id = v;
+    perform pg_temp.igual(jsonb_build_array(v_r.room_id, v_r.unit_price, v_r.nights),
+                          jsonb_build_array(pg_temp.u('e142'), 2000, 3), 'otras noches, el precio de hoy');
+    perform pg_temp.igual(pg_temp.apartado(v), '102 2027-02-18 15:00 → 2027-02-21 13:00', 'el apartado se alargó');
+
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform hotel_guardar_tarifa(jsonb_build_object('id', pg_temp.u('e161'), 'price', 1800));
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.limpiar();
+    insert into hot_resultado values ('R12 mover conserva el precio', null);
+  exception when others then
+    insert into hot_resultado values ('R12 mover conserva el precio', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 63 then
-    raise exception 'corrieron % casos de 63', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 64 then
+    raise exception 'corrieron % casos de 64', (select count(*) from hot_resultado);
   end if;
 end $$;
 

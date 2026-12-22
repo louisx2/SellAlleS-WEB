@@ -75,6 +75,8 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
       : !enRango(g) ? 'Los minutos de gracia van de 0 a 120.'
       : !enRango(w) ? 'Los minutos de aviso van de 0 a 120.'
       : !d.checkinTime || !d.checkoutTime || !d.nightCutoff ? 'Escribe las tres horas.'
+      // Las dos son 'HH:MM' con ceros: como texto se comparan igual que como hora.
+      : d.checkinTime < d.checkoutTime ? 'La hora de entrada no puede ser antes de la hora de salida.'
       : '';
     setError(falla);
     if (falla) return;

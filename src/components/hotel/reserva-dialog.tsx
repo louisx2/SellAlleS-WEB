@@ -40,7 +40,7 @@ const TITULO: Record<ModoDeReserva, (n: number) => string> = {
 
 const DESCRIPCION: Record<ModoDeReserva, string> = {
   nueva: 'La habitación queda apartada para esas fechas.',
-  editar: 'Si cambias las fechas, la habitación o la tarifa, toma el precio de hoy.',
+  editar: 'Si cambias las fechas o la tarifa, toma el precio de hoy.',
   mover: 'Quien está en la habitación no ha salido: escoge otra habitación o cambia las fechas.',
   habitacion: 'Las fechas no cambian. Si escoges otra tarifa, toma el precio de hoy.',
 };
@@ -140,8 +140,8 @@ export function ReservaDialog({
     }
   }
 
-  // Otra habitación, tarifa o fechas toman el precio de hoy; el huésped o las notas, no.
-  const cambia = !r || roomId !== r.roomId || tarifaId !== r.rateId || dia !== diaDe(r.arrivesAt)
+  // Otra tarifa o fechas toman el precio de hoy; otra habitación, el huésped o las notas, no.
+  const cambia = !r || tarifaId !== r.rateId || dia !== diaDe(r.arrivesAt)
     || (porNoche ? n !== r.nights : hora !== hhmmDe(r.arrivesAt));
   const precio = tarifa && (cambia ? tarifa.price : r!.unitPrice);
   const total = precio != null ? round2(precio * (porNoche ? n ?? 1 : 1)) : null;

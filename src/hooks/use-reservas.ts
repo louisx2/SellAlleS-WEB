@@ -51,8 +51,10 @@ export function useReservas(branchId: string, desde: string, hasta: string) {
       // Desde el día anterior: un bloqueo que terminó ayer llega hasta hoy a la hora de salida.
       fetchAllRows((d, h) => supabase.from('hotel_room_blocks').select('*').eq('branch_id', branchId).is('removed_at', null)
         .lte('starts_on', hasta).gte('ends_on', sumarDias(desde, -1)).order('starts_on').order('id').range(d, h)),
+      // Una que ya salió se pinta hasta su salida de verdad: la que se pasó de hora ayer también viene.
       fetchAllRows((d, h) => supabase.from('hotel_stays').select('*').eq('branch_id', branchId).neq('status', 'void')
-        .lt('checked_in_at', fin).or(`status.eq.in_house,expected_out_at.gt."${inicio}"`)
+        .lt('checked_in_at', fin)
+        .or(`status.eq.in_house,expected_out_at.gt."${inicio}",checked_out_at.gt."${inicio}"`)
         .order('checked_in_at').order('id').range(d, h)),
     ]));
 

@@ -406,7 +406,8 @@ $$;
 -- Crea (sin `p_id`) o edita una reserva. Claves de `p`: branch_id (solo al crear), room_id,
 -- rate_id, day, time (solo por horas), nights (solo por noche), guest_name, guest_phone, people,
 -- customer_id y notes. Al editar, la clave que no viene deja lo que había, y un null lo quita.
--- Otra habitación, tarifa o fechas vuelven a tomar el precio de hoy; el huésped o las notas, no.
+-- Otra tarifa o fechas vuelven a tomar el precio de hoy; otra habitación, el huésped o las notas,
+-- no: el precio se congela al confirmar.
 create or replace function public._hotel_guardar_reserva(p_id uuid, p jsonb)
 returns public.hotel_reservations
 language plpgsql
@@ -432,6 +433,7 @@ declare
   v_cliente uuid;
   v_number  int;
   v_cambia  boolean;
+  v_precio  boolean;
 begin
   if p_id is null then
     v_branch := nullif(v->>'branch_id', '')::uuid;
@@ -464,11 +466,14 @@ begin
   select kind into v_kind from public.hotel_rates where id = nullif(v->>'rate_id', '')::uuid;
   v_hora := case when v_kind = 'hours' then nullif(v->>'time', '')::time end;
   v_noches := case when v_kind = 'night' then nullif(v->>'nights', '')::int end;
-  v_cambia := p_id is null
-    or (nullif(v->>'room_id', '')::uuid, nullif(v->>'rate_id', '')::uuid, v_dia, v_hora, v_noches)
-       is distinct from (v_res.room_id, v_res.rate_id, (v_res.arrives_at at time zone 'America/Santo_Domingo')::date,
+  -- Otra tarifa u otras fechas vuelven a tomar el precio de hoy. Otra habitación sola se vuelve
+  -- a mirar, con su apartado, pero se queda con el precio que tenía.
+  v_precio := p_id is null
+    or (nullif(v->>'rate_id', '')::uuid, v_dia, v_hora, v_noches)
+       is distinct from (v_res.rate_id, (v_res.arrives_at at time zone 'America/Santo_Domingo')::date,
                          case when v_res.kind = 'hours' then (v_res.arrives_at at time zone 'America/Santo_Domingo')::time end,
                          v_res.nights);
+  v_cambia := v_precio or nullif(v->>'room_id', '')::uuid is distinct from v_res.room_id;
 
   if v_cambia then
     select * into v_room from public.hotel_rooms
@@ -539,7 +544,8 @@ begin
     update public.hotel_reservations
        set room_id = v_room.id, rate_id = v_rate.id, rate_name = v_rate.name, kind = v_rate.kind, nights = v_noches,
            hours = case when v_rate.kind = 'hours' then v_rate.hours end, arrives_at = v_llega, departs_at = v_sale,
-           unit_price = v_rate.price, guest_name = v_nombre, guest_phone = nullif(btrim(v->>'guest_phone'), ''),
+           unit_price = case when v_precio then v_rate.price else v_res.unit_price end,
+           guest_name = v_nombre, guest_phone = nullif(btrim(v->>'guest_phone'), ''),
            people = v_people, customer_id = v_cliente, notes = nullif(btrim(v->>'notes'), ''), updated_at = now()
      where id = p_id
     returning * into v_res;
@@ -888,6 +894,9 @@ begin
     end if;
   end if;
 
+  -- Primero la habitación, en el mismo orden que una entrada sin reserva (`hotel_dar_entrada`):
+  -- si no, la otra espera el apartado que esta suelta y esta espera la habitación de la otra.
+  perform 1 from public.hotel_rooms where id = v_res.room_id for update;
   -- La reserva suelta su apartado antes de que la estadía tome el suyo.
   update public.hotel_reservations set status = 'checked_in', updated_at = now() where id = p_id;
   v_stay := public.hotel_dar_entrada(v_res.branch_id, v_res.room_id, v_res.rate_id, v_noches,
