@@ -24,7 +24,8 @@ export type ModuleKey =
   | 'ecf'
   | 'commissions'
   | 'motoprestamos'
-  | 'restaurant';
+  | 'restaurant'
+  | 'hotel';
 
 export interface AppModule {
   key: ModuleKey;
@@ -56,6 +57,7 @@ export const APP_MODULES: AppModule[] = [
   { key: 'ecf',        label: 'Facturación Electrónica (e-CF)', description: 'Comprobantes fiscales electrónicos ante la DGII. Solo para empresas formalizadas; SellAlleS hace el alta.', defaultEnabled: false },
   { key: 'motoprestamos', label: 'Motopréstamos', description: 'Motos con chasis, venta a cuotas y préstamos con la moto en garantía, matrículas en custodia y cobranza en la calle. Necesita Préstamos.', defaultEnabled: false },
   { key: 'restaurant', label: 'Restaurante', description: 'Pedidos con mesas opcionales, pantalla de cocina en vivo, plato armado y comisión del camarero. El cobro pasa por el POS.', defaultEnabled: false },
+  { key: 'hotel', label: 'Hotel', description: 'Habitaciones por noche o por horas, mapa en vivo, cuenta del huésped y limpieza. El cobro pasa por el POS.', defaultEnabled: false },
   { key: 'commissions', label: 'Comisiones por Vendedor', description: 'Cada usuario tiene un % de comisión sobre lo que vende (sin ITBIS). En el cobro se elige el vendedor y hay un reporte de comisiones por período.', defaultEnabled: false },
 ];
 
@@ -76,6 +78,7 @@ const ROUTE_MODULE: Array<{ prefix: string; module: ModuleKey }> = [
   { prefix: '/reports/ingredientes', module: 'restaurant' },
   { prefix: '/reports/platos-anulados', module: 'restaurant' },
   { prefix: '/reports/propina-legal', module: 'restaurant' },
+  { prefix: '/reports/hotel-anulaciones', module: 'hotel' },
   { prefix: '/reports/comisiones', module: 'commissions' },
   { prefix: '/reports/servicios', module: 'services' },
   { prefix: '/reports/taller', module: 'services' },
@@ -87,6 +90,7 @@ const ROUTE_MODULE: Array<{ prefix: string; module: ModuleKey }> = [
   { prefix: '/caja',      module: 'caja' },
   { prefix: '/motos',     module: 'motoprestamos' },
   { prefix: '/restaurante', module: 'restaurant' },
+  { prefix: '/hotel',     module: 'hotel' },
 ];
 
 export function moduleForRoute(pathname: string): ModuleKey | null {

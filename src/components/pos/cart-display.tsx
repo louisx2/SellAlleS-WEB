@@ -58,9 +58,11 @@ const priceSuffix = (item: CartItem) =>
 // + 7 sueltas) contra el stock, que también está en unidades base.
 // Una pieza de un caso del taller ya salió del inventario: no se compara. Un plato con
 // receta o un ingrediente (según las recetas) tampoco: la venta no se cae por ellos y
-// ya se preguntó al ponerlos; ni una línea aceptada con «Vender igual».
+// ya se preguntó al ponerlos; ni una línea aceptada con «Vender igual». Ni lo de la cuenta
+// de una estadía: el huésped ya se lo llevó, y la base lo baja aunque quede en negativo.
 const exceedsStock = (item: CartItem, items: CartItem[], recetas: RecetasDelCarrito) =>
   !item.serviceItemId
+  && !item.hotelChargeId
   && !item.sinTope
   && !vaPorRecetas(item.product.id, recetas)
   && item.product.tracksStock && roundQty(baseQtyInCart(item.product.id, items)) > item.product.stock;
@@ -325,6 +327,7 @@ export function CartDisplay() {
                                       {item.serviceItemId && <Badge variant="secondary">{cart.serviceId ? `Orden ${caseNumber(cart.serviceId)}` : 'Orden'}</Badge>}
                                       {item.vehicleId && <Badge variant="secondary">Vehículo</Badge>}
                                       {item.restaurantItemId && <Badge variant="secondary">Pedido</Badge>}
+                                      {item.hotelChargeId && <Badge variant="secondary">Hotel</Badge>}
                                     </div>
                                     {item.product.isVehicle && !item.vehicleId && (
                                       <p className="text-xs text-destructive">Falta elegir el chasis: quítalo y vuelve a agregarlo.</p>
@@ -338,6 +341,10 @@ export function CartDisplay() {
                                     ) : item.restaurantItemId ? (
                                       <p className="text-xs text-muted-foreground">
                                         Cantidad: {formatQuantity(item.quantity, item.product.unit)} · viene del pedido
+                                      </p>
+                                    ) : item.hotelChargeId ? (
+                                      <p className="text-xs text-muted-foreground">
+                                        Cantidad: {formatQuantity(item.quantity, item.product.unit)} · viene de la estadía
                                       </p>
                                     ) : (
                                     <div className="flex items-center gap-1.5">
@@ -378,7 +385,7 @@ export function CartDisplay() {
                                     </div>
                                   </div>
                                   <div className="flex flex-col items-end">
-                                    <PriceEditor cartItem={item} />
+                                    {!item.precioFijo && <PriceEditor cartItem={item} />}
                                   </div>
                                 </div>
                               );
@@ -425,7 +432,8 @@ export function CartDisplay() {
                 <Button className="w-full" size="lg" onClick={() => setCheckoutOpen(true)} disabled={hasStockError}>
                 Proceder al Pago
                 </Button>
-                {isModuleEnabled('quotes') && (
+                {/* Lo de una estadía no se vende desde una cotización: la base lo rechaza. */}
+                {isModuleEnabled('quotes') && !activeCart.hotelStayId && (
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>

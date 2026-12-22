@@ -93,3 +93,25 @@ test('cada motivo tiene su mensaje', () => {
   assert.match(MENSAJE_BLOQUEO.prueba_vencida, /período de prueba ha finalizado/);
   assert.match(MENSAJE_BLOQUEO.cuotas, /pagos pendientes/);
 });
+
+test('en un hotel quedan abiertos el mapa y la estadía, no la configuración', () => {
+  for (const ruta of ['/hotel', '/hotel/estadia']) assert.equal(rutaPermitidaEnBloqueo(ruta), true, ruta);
+  for (const ruta of ['/hotel/config', '/hotel/estadia/otra', '/hotelx', '/reports/hotel-anulaciones']) {
+    assert.equal(rutaPermitidaEnBloqueo(ruta), false, ruta);
+  }
+});
+
+test('en bloqueo un hotel lee la cuenta y los saldos, cobra y da salida', () => {
+  for (const fn of ['hotel_cuenta', 'hotel_saldos', 'hotel_preparar_cobro', 'hotel_dar_salida']) {
+    assert.equal(rpcBloqueada('prueba_vencida', fn), null, fn);
+    assert.equal(rpcBloqueada('cuotas', fn), null, fn);
+  }
+});
+
+test('en bloqueo un hotel no da entrada, ni cambia la cuenta, ni cierra sin pagar', () => {
+  for (const fn of ['hotel_dar_entrada', 'hotel_marcar_habitacion', 'hotel_agregar_producto', 'hotel_cerrar_sin_pagar', 'hotel_guardar_tarifa']) {
+    assert.equal(rpcBloqueada('prueba_vencida', fn), MENSAJE_BLOQUEO.prueba_vencida, fn);
+    assert.equal(rpcBloqueada('cuotas', fn), MENSAJE_BLOQUEO.cuotas, fn);
+  }
+  assert.equal(escrituraBloqueada('cuotas', 'hotel_rooms', 'update'), MENSAJE_BLOQUEO.cuotas);
+});

@@ -300,6 +300,9 @@ export function SalesProvider({ children }: { children: ReactNode }) {
         // Plato de un pedido del restaurante: la base comprueba que sea del pedido
         // (restaurante_vincular_venta). El pedido viaja en p_sale.restaurant_order_id.
         restaurant_item_id: item.restaurantItemId ?? null,
+        // Cargo de una estadía del hotel: la base comprueba que sean las líneas que se
+        // abrieron para cobrar (hotel_vincular_venta). La estadía viaja en p_sale.hotel_stay_id.
+        hotel_charge_id: item.hotelChargeId ?? null,
       })),
     });
     if (error) throw error;

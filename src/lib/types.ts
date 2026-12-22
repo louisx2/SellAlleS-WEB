@@ -298,7 +298,8 @@ export type PermissionResource =
   | 'suppliers' | 'company-profile' | 'users' | 'branches' | 'roles' | 'suscripcion'
   | 'service-types' | 'quick-sales' | 'services-all' | 'motos' | 'motos-config'
   | 'cobranza' | 'cobranza-all' | 'cobranza-cuadre'
-  | 'restaurant' | 'restaurant-void' | 'restaurant-tip' | 'restaurant-kitchen' | 'restaurant-config';
+  | 'restaurant' | 'restaurant-void' | 'restaurant-tip' | 'restaurant-kitchen' | 'restaurant-config'
+  | 'hotel' | 'hotel-void' | 'hotel-housekeeping' | 'hotel-config';
 
 // reports_visible: slugs de src/lib/permissions.ts#REPORT_ITEMS que este rol
 // puede ver dentro de "Reportes"; ausente = todos visibles.
@@ -354,6 +355,11 @@ export type CartItem = {
   // Plato de un pedido del restaurante (restaurant_order_items.id). Su cantidad
   // viene del pedido y no cambia en el POS; la base exige todos los platos, una vez.
   restaurantItemId?: string;
+  // Cargo de una estadía del hotel (hotel_charges.id). Su cantidad viene de la cuenta y no
+  // cambia en el POS; la base exige las mismas líneas que se abrieron para cobrar.
+  hotelChargeId?: string;
+  // El precio de la línea no se toca en el POS (la habitación y el tiempo extra).
+  precioFijo?: boolean;
   // Cuánto de esta línea ya se devolvió (devolución parcial). Lo que queda es
   // quantity − returnedQuantity. Ausente = nada devuelto.
   returnedQuantity?: number;
@@ -380,6 +386,8 @@ export type Cart = {
   restaurantOrderId?: string;
   // Propina legal del 10 % del pedido que se cobra; `incluida` = va dentro del precio.
   propinaLegal?: { incluida: boolean };
+  // Estadía del hotel que se está cobrando (la base comprueba sus líneas).
+  hotelStayId?: string;
 };
 
 // Plan de financiamiento tal como queda grabado en la venta. Lo arma el
@@ -574,6 +582,7 @@ export type Sale = {
   quoteId?: string; // cotización de origen (se marca convertida al cobrar)
   serviceId?: string; // caso del taller que se cobra (la base lo marca cobrado)
   restaurantOrderId?: string; // pedido del restaurante que se cobra (la base lo marca cobrado)
+  hotelStayId?: string; // estadía del hotel que se cobra (la base comprueba sus líneas)
   couponId?: string; // cupón de fidelidad canjeado en esta venta
   coupon?: Coupon; // objeto completo, solo para mostrarlo en el recibo (no se persiste aparte de couponId)
   // Venta anulada con nota de crédito (RPC annul_sale). La venta no se borra:
@@ -1643,3 +1652,160 @@ export type RestaurantQrRequest = {
   orderId: string | null;
   createdAt: string;
 };
+
+// ── Hotel ────────────────────────────────────────────────────────────────────
+export type HotelRateKind = 'night' | 'hours';
+export type HotelRoomStatus = 'ready' | 'occupied' | 'dirty';
+export type HotelStayStatus = 'in_house' | 'checked_out' | 'void';
+
+export interface HotelSettings {
+  branchId: string;
+  rentsNightly: boolean;
+  rentsHourly: boolean;
+  checkoutTime: string; // 'HH:MM'
+  nightCutoff: string; // 'HH:MM': antes de esta hora, la noche es la del día anterior
+  chargeNightly: 'checkin' | 'checkout';
+  chargeHourly: 'checkin' | 'checkout';
+  overtimeHourly: boolean;
+  overtimeNightly: boolean;
+  graceMinutes: number;
+  warnMinutes: number;
+  guestRequiredNightly: boolean;
+  guestRequiredHourly: boolean;
+  housekeeping: boolean;
+}
+
+export interface HotelRoomType {
+  id: string;
+  name: string;
+  description?: string;
+  capacity: number | null;
+  position: number;
+  isActive: boolean;
+}
+
+export interface HotelRoom {
+  id: string;
+  typeId: string;
+  name: string;
+  floor?: string;
+  position: number;
+  isActive: boolean;
+  status: HotelRoomStatus;
+  outOfServiceReason?: string;
+  // La última vez que se marcó lista, y quién.
+  cleanedAt?: Date;
+  cleanedBy?: string;
+}
+
+export interface HotelRate {
+  id: string;
+  roomTypeId: string;
+  productId: string;
+  name: string;
+  kind: HotelRateKind;
+  price: number;
+  hours: number | null;
+  extraHourPrice: number | null;
+  checkoutTime: string | null;
+  itbis: boolean; // el de su artículo
+  isActive: boolean;
+  position: number;
+}
+
+export interface HotelGuest {
+  name?: string;
+  docType?: 'cedula' | 'passport' | 'other';
+  doc?: string;
+  nationality?: string;
+  phone?: string;
+  plate?: string;
+  companions: { name: string; doc?: string }[];
+}
+
+export interface HotelStay {
+  id: string;
+  branchId: string;
+  number: number;
+  roomId: string;
+  rateId: string;
+  rateName: string;
+  kind: HotelRateKind;
+  unitPrice: number;
+  extraHourPrice: number | null;
+  chargesOvertime: boolean; // congelado al dar entrada o cambiar de tarifa
+  status: HotelStayStatus;
+  checkedInAt: Date;
+  expectedOutAt: Date;
+  checkedOutAt?: Date;
+  guest: HotelGuest;
+  customerId: string | null;
+  notes?: string;
+  unpaidAmount: number | null; // cerrada sin pagar: lo que sigue perdido hoy
+  closedReason?: string;
+}
+
+/** Lo que falta por cobrar de una estadía, en líneas de factura. El precio es el de la
+ *  tarifa, antes de impuestos. */
+export interface LineaPendiente {
+  chargeId: string;
+  kind: 'lodging' | 'extra' | 'product';
+  productId: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  itbis: boolean;
+}
+
+/** Saldo de una estadía para el mapa: las que están en casa, y las que ya salieron y les
+ *  anularon una venta. */
+export interface SaldoDeEstadia {
+  stayId: string;
+  roomName: string;
+  number: number;
+  guestName?: string;
+  status: HotelStayStatus;
+  pending: number; // sin el tiempo extra que todavía no se ha contado
+  overpaid: number;
+  extraRunning: boolean; // hay tiempo extra por cobrar que todavía no se ha contado; abrir la cuenta lo cuenta
+}
+
+/** Un cargo de la cuenta. `name` sale como en la factura; `value` es lo que vale (0 si se
+ *  quitó o se perdonó) y `billed`, lo cobrado. */
+export interface CargoDeEstadia {
+  id: string;
+  kind: 'lodging' | 'extra' | 'product';
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  value: number;
+  billed: number;
+  status: 'active' | 'waived' | 'void';
+}
+
+/** La cuenta al día, en el precio de la tarifa, antes de impuestos. */
+export interface CuentaDeEstadia {
+  charges: CargoDeEstadia[]; // también los quitados y los perdonados
+  pending: LineaPendiente[];
+  pendingTotal: number;
+  overpaid: number;
+  overdueMinutes: number; // cuánto se pasó de la salida; 0 si no, o si ya salió
+}
+
+export type HotelLogAction =
+  | 'void_stay' | 'remove_nights' | 'change_rate' | 'change_room' | 'change_price' | 'remove_charge'
+  | 'waive_extra' | 'closed_unpaid' | 'late_no_charge' | 'add_nights' | 'add_hours' | 'edit_guest';
+
+/** Algo que hizo una persona con la estadía, y cuánto valía la cuenta antes y después. */
+export interface HotelLogEntry {
+  id: string;
+  stayId: string;
+  action: HotelLogAction;
+  isReduction: boolean;
+  amountBefore: number;
+  amountAfter: number;
+  reason?: string;
+  details: Record<string, any>; // qué había antes y qué queda: `from_room`, `to_room`, `nights`…
+  userName?: string;
+  createdAt: Date;
+}

@@ -13,10 +13,14 @@ import { supabase } from '@/lib/supabase/client';
  * INSERT, UPDATE y DELETE— es donde viven los errores raros de "a mí me sale
  * otra cosa". Con el retardo de abajo, una venta de diez productos son diez
  * eventos y una sola consulta.
+ *
+ * Con varias tablas, un solo canal y un solo retardo: lo que toca tres de ellas a
+ * la vez también es una sola consulta. Con la lista vacía no escucha nada.
  */
 const ESPERA_MS = 800;
 
-export function useRealtimeReload(tabla: string, reload: () => void | Promise<void>) {
+export function useRealtimeReload(tabla: string | string[], reload: () => void | Promise<void>) {
+  const tablas = [tabla].flat().join(',');
   // El provider recrea `reload` cuando cambian sus dependencias; la suscripción
   // no debe rehacerse por eso, así que se lee siempre la última por referencia.
   // Id único por uso del hook: dos hooks sobre la misma tabla en una pantalla no
@@ -27,6 +31,7 @@ export function useRealtimeReload(tabla: string, reload: () => void | Promise<vo
   useEffect(() => { reloadRef.current = reload; }, [reload]);
 
   useEffect(() => {
+    if (!tablas) return;
     let temporizador: ReturnType<typeof setTimeout> | null = null;
 
     const pedirRecarga = () => {
@@ -34,10 +39,11 @@ export function useRealtimeReload(tabla: string, reload: () => void | Promise<vo
       temporizador = setTimeout(() => { void reloadRef.current(); }, ESPERA_MS);
     };
 
-    const canal = supabase
-      .channel(`recargar:${tabla}:${idUnico}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: tabla }, pedirRecarga)
-      .subscribe();
+    const canal = supabase.channel(`recargar:${tablas}:${idUnico}`);
+    for (const table of tablas.split(',')) {
+      canal.on('postgres_changes', { event: '*', schema: 'public', table }, pedirRecarga);
+    }
+    canal.subscribe();
 
     // El móvil corta la conexión cuando la app pasa a segundo plano, así que al
     // volver hay un hueco de eventos perdidos. Sin esto, el realtime deja de
@@ -52,5 +58,5 @@ export function useRealtimeReload(tabla: string, reload: () => void | Promise<vo
       document.removeEventListener('visibilitychange', alVolverAPrimerPlano);
       supabase.removeChannel(canal);
     };
-  }, [tabla, idUnico]);
+  }, [tablas, idUnico]);
 }

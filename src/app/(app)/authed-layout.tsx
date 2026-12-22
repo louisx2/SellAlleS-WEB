@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Sidebar, SidebarTrigger, SidebarContent, SidebarMenu, SidebarMenuItem, SidebarMenuButton, SidebarHeader, useSidebar, SidebarFooter, SidebarSeparator } from '@/components/ui/sidebar';
-import { ArrowRightLeft, BadgeDollarSign, Building, Building2, ChevronDown, CircleUserRound, CreditCard, History, Landmark, LayoutGrid, LineChart, LogOut, Package, PanelLeft, Settings, Shield, ShoppingCart, Store, Truck, Users, UsersRound, UserCog, Wallet, FileText, FolderOpen, MapPin, ConciergeBell, PenTool, Briefcase, Sun, Moon, HandCoins, Coins, Receipt, ReceiptText, LifeBuoy, Mail, RefreshCw, FileCheck, Lock, Bike, Settings2, Route, ListChecks, Calculator, MessageCircle, UtensilsCrossed, ChefHat, MonitorPlay, BookOpen } from 'lucide-react';
+import { ArrowRightLeft, BadgeDollarSign, Building, Building2, ChevronDown, CircleUserRound, CreditCard, History, Landmark, LayoutGrid, LineChart, LogOut, Package, PanelLeft, Settings, Shield, ShoppingCart, Store, Truck, Users, UsersRound, UserCog, Wallet, FileText, FolderOpen, MapPin, ConciergeBell, PenTool, Briefcase, Sun, Moon, HandCoins, Coins, Receipt, ReceiptText, LifeBuoy, Mail, RefreshCw, FileCheck, Lock, Bike, Settings2, Route, ListChecks, Calculator, MessageCircle, UtensilsCrossed, ChefHat, MonitorPlay, BookOpen, BedDouble } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Separator } from '@/components/ui/separator';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -36,7 +36,7 @@ import { EcfProblemasBanner } from '@/components/ecf/ecf-problemas-banner';
 import { EcfCupoBanner } from '@/components/ecf/ecf-cupo-banner';
 import { useMiCuenta } from '@/hooks/use-mi-cuenta';
 import { useComprobantesPendientes } from '@/hooks/use-comprobantes-pendientes';
-import { AVISO_BLOQUEO, MENSAJE_BLOQUEO, RUTAS_EN_BLOQUEO, TITULO_BLOQUEO, rutaPermitidaEnBloqueo } from '@/lib/bloqueo';
+import { AVISO_BLOQUEO, MENSAJE_BLOQUEO, TITULO_BLOQUEO, rutaPermitidaEnBloqueo } from '@/lib/bloqueo';
 import type { User } from '@/lib/types';
 
 interface NavItem {
@@ -44,7 +44,9 @@ interface NavItem {
   icon?: React.ComponentType;
   label: string;
   module?: ModuleKey; // si falta, el item es núcleo y siempre se muestra
-  permission: PermissionResource; // visibilidad real: rol base (Administrador/Cajero) + roles personalizados adicionales
+  // visibilidad real: rol base (Administrador/Cajero) + roles personalizados adicionales.
+  // Con varios, basta con tener uno.
+  permission: PermissionResource | PermissionResource[];
 }
 
 const dashboardNavItem: NavItem = { href: '/dashboard', icon: LayoutGrid, label: 'Dashboard', permission: 'dashboard' };
@@ -71,6 +73,7 @@ const featuresNavItems: NavItem[] = [
   { href: '/restaurante/cocina', icon: ChefHat, label: 'Cocina', module: 'restaurant', permission: 'restaurant-kitchen' },
   { href: '/restaurante/turnos', icon: MonitorPlay, label: 'Pantalla de turnos', module: 'restaurant', permission: 'restaurant-kitchen' },
   { href: '/restaurante/menu', icon: BookOpen, label: 'Menú de hoy', module: 'restaurant', permission: 'restaurant' },
+  { href: '/hotel', icon: BedDouble, label: 'Habitaciones', module: 'hotel', permission: ['hotel', 'hotel-housekeeping'] },
   { href: '/caja', icon: Coins, label: 'Caja', module: 'caja', permission: 'caja' },
   { href: '/expenses', icon: Wallet, label: 'Gastos', module: 'expenses', permission: 'expenses' },
 ];
@@ -101,6 +104,7 @@ const reportsNavItems = [
     { href: '/reports/ingredientes', label: 'Consumo de ingredientes' },
     { href: '/reports/platos-anulados', label: 'Platos anulados' },
     { href: '/reports/propina-legal', label: 'Propina legal (10 %)' },
+    { href: '/reports/hotel-anulaciones', label: 'Anulaciones de Hotel' },
 ];
 
 const adminNavItems: NavItem[] = [
@@ -116,6 +120,7 @@ const adminNavItems: NavItem[] = [
     { href: '/roles', icon: Shield, label: 'Roles', permission: 'roles' },
     { href: '/service-types', icon: PenTool, label: 'Configuración de Servicios', module: 'services', permission: 'service-types' },
     { href: '/restaurante/config', icon: UtensilsCrossed, label: 'Configuración del restaurante', module: 'restaurant', permission: 'restaurant-config' },
+    { href: '/hotel/config', icon: BedDouble, label: 'Configuración de Hotel', module: 'hotel', permission: 'hotel-config' },
     { href: '/motos/config', icon: Settings2, label: 'Configuración de Motopréstamos', module: 'motoprestamos', permission: 'motos-config' },
     { href: '/settings', icon: Settings, label: 'Ajustes', permission: 'company-profile' },
 ];
@@ -139,9 +144,10 @@ function enModoBloqueo(u: User | null | undefined): boolean {
   return (!u.isSuperAdmin && !variasEmpresas) || !!u.impersonatedCompanyId;
 }
 
-/** Orden del menú en bloqueo: el de RUTAS_EN_BLOQUEO (Carrito, Movimientos, Caja, Mi Suscripción). */
+/** Orden del menú en bloqueo: Carrito, Movimientos, Habitaciones (en un hotel), Caja, Mi Suscripción. */
+const ORDEN_EN_BLOQUEO = ['/pos', '/sales', '/hotel', '/caja', '/suscripcion'];
 const ordenEnBloqueo = (href: string) =>
-  RUTAS_EN_BLOQUEO.findIndex((r) => href === r || href.startsWith(`${r}/`));
+  ORDEN_EN_BLOQUEO.findIndex((r) => href === r || href.startsWith(`${r}/`));
 
 export default function AppLayoutContent({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -319,7 +325,8 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
   // El super admin ve todo (impersonando o no) — antes lo cubría el atajo
   // userRole === 'admin' (su role siempre se fuerza a 'admin'), que se quitó
   // al pasar a permisos reales; sin este bypass se quedaba sin nav alguno.
-  const hasExtra = (resource?: PermissionResource) => !!resource && (isSuperAdmin || hasPermission(effectivePermissions, resource, 'view'));
+  const hasExtra = (resource?: PermissionResource | PermissionResource[]) =>
+    !!resource && (isSuperAdmin || [resource].flat().some((r) => hasPermission(effectivePermissions, r, 'view')));
 
   // 'caja' es el único módulo que además se decide por sucursal: la empresa lo
   // enciende y cada sucursal dice si lo usa. El resto se resuelve solo con el
@@ -381,6 +388,8 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
     // El de servicios, solo con el módulo encendido.
     if (slug === 'taller' && !isModuleEnabled('services')) return false;
     if ((slug === 'camareros' || slug === 'cocina' || slug === 'ingredientes' || slug === 'platos-anulados' || slug === 'propina-legal') && !isModuleEnabled('restaurant')) return false;
+    // La base le deja leer la bitácora a quien ve Hotel y al administrador de la empresa; el menú y la página piden el permiso de ver Hotel.
+    if (slug === 'hotel-anulaciones' && (!isModuleEnabled('hotel') || !hasExtra('hotel'))) return false;
     if ((slug === 'vehiculos' || slug === 'cobranza' || slug === 'cuadres' || slug === 'recuperaciones') && !isModuleEnabled('motoprestamos')) return false;
     return isReportVisible(effectivePermissions, slug);
   });
@@ -400,8 +409,9 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
   const matchedNavItem = itemDeRuta(allNavItems, pathname);
   const permissionBlocked = !isSuperAdmin && !!matchedNavItem && !!userRole && !hasExtra(matchedNavItem.permission);
 
-  // Guard de bloqueo: fuera del Carrito, Movimientos, la Caja y Mi Suscripción
-  // no se muestra la pantalla, aunque escriban la URL a mano. /admin queda
+  // Guard de bloqueo: fuera del Carrito, Movimientos, la Caja, Mi Suscripción
+  // y el mapa y la estadía del Hotel (sin su configuración) no se muestra la
+  // pantalla, aunque escriban la URL a mano. /admin queda
   // fuera: ahí solo llegan el lobby de Mis Empresas y el Panel Consolidado.
   const bloqueoBlocked = !!bloqueo && !pathname.startsWith('/admin') && !rutaPermitidaEnBloqueo(pathname);
 

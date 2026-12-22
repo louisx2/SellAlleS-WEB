@@ -1545,8 +1545,9 @@ begin
   end;
 end $$;
 
--- D6. Huellas y permisos: create_sale_with_items es la viva más la propina (huella
---     nueva) con el mismo dueño, grants y configuración; restaurante_vincular_venta
+-- D6. Huellas y permisos: create_sale_with_items es la viva más la propina, y después la
+--     parte que le sumó Hotel (20261216120000_hotel_cobro, que pone esta huella), con el
+--     mismo dueño, grants y configuración; restaurante_vincular_venta
 --     conserva los suyos; las RPC nuevas son security definer, las ejecuta
 --     authenticated y no anon. La columna de la venta, y una sola FK del pedido a
 --     profiles (opened_by): tip_waived_by no tiene.
@@ -1556,7 +1557,7 @@ declare
 begin
   begin
     perform pg_temp.igual(md5(pg_get_functiondef('public.create_sale_with_items(jsonb,jsonb)'::regprocedure)),
-                          '59f836fc7cf839ff25ac518c5029e86d', 'huella de create_sale_with_items');
+                          '242383f31d051c38bc0fd5a17293c51e', 'huella de create_sale_with_items');
     perform pg_temp.igual((select proacl::text from pg_proc where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
                           '{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}',
                           'grants de create_sale_with_items');

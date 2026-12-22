@@ -46,6 +46,10 @@ export const PERMISSION_RESOURCES: { key: PermissionResource; label: string; act
   { key: 'restaurant-tip', label: 'Restaurante: quitar el 10 % de ley', actions: ['edit'] },
   { key: 'restaurant-kitchen', label: 'Restaurante: pantalla de cocina', actions: ['view', 'edit'] },
   { key: 'restaurant-config', label: 'Restaurante: configuración', actions: ['view', 'edit'] },
+  { key: 'hotel', label: 'Hotel: recepción', actions: ['view', 'create', 'edit'] },
+  { key: 'hotel-void', label: 'Hotel: anular y perdonar', actions: ['edit'] },
+  { key: 'hotel-housekeeping', label: 'Hotel: limpieza', actions: ['view', 'edit'] },
+  { key: 'hotel-config', label: 'Hotel: configuración', actions: ['view', 'edit'] },
 ];
 
 /** Acciones que admite un recurso: las suyas (`actions`) o las cuatro. */
@@ -85,6 +89,10 @@ export const RESOURCE_MODULE: Partial<Record<PermissionResource, ModuleKey>> = {
   'restaurant-tip': 'restaurant',
   'restaurant-kitchen': 'restaurant',
   'restaurant-config': 'restaurant',
+  hotel: 'hotel',
+  'hotel-void': 'hotel',
+  'hotel-housekeeping': 'hotel',
+  'hotel-config': 'hotel',
 };
 
 // Los reportes individuales (src/app/(app)/reports/*), controlables por
@@ -99,7 +107,8 @@ export function reportSlugForRoute(href: string): string {
   return REPORT_SLUG_POR_RUTA[ruta] ?? ruta;
 }
 
-export const REPORT_ITEMS: { slug: string; label: string }[] = [
+/** Con `module`, el reporte sale en la grilla de roles solo si la empresa lo tiene encendido. */
+export const REPORT_ITEMS: { slug: string; label: string; module?: ModuleKey }[] = [
   { slug: 'sales-summary', label: 'Resumen de Ventas' },
   { slug: 'user-sales', label: 'Ventas por Usuario' },
   { slug: 'top-products', label: 'Productos Estrella (más vendidos)' },
@@ -125,6 +134,7 @@ export const REPORT_ITEMS: { slug: string; label: string }[] = [
   { slug: 'ingredientes', label: 'Consumo de ingredientes (restaurante)' },
   { slug: 'platos-anulados', label: 'Platos anulados (restaurante)' },
   { slug: 'propina-legal', label: 'Propina legal (10 %)' },
+  { slug: 'hotel-anulaciones', label: 'Anulaciones de Hotel', module: 'hotel' },
 ];
 
 // Red de seguridad: si por algún motivo no aparece la fila del rol de
