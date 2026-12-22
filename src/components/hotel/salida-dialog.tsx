@@ -60,7 +60,7 @@ export function SalidaDialog({ roomName, ajustes, falta, itbisIncluido, puede, c
       onGuardar={() => void salir()}
       pie={debe && puede.cobrar && (
         // Después de un envío sin respuesta también espera a que la cuenta se vuelva a leer.
-        <Button disabled={cobro.abriendo || !props.alDia} onClick={async () => { if (await cobro.cobrar()) props.onClose(); }}>
+        <Button disabled={cobro.abriendo || !props.alDia} onClick={async () => { if (await cobro.cobrar(undefined, true)) props.onClose(); }}>
           {cobro.abriendo ? 'Abriendo el cobro…' : `Cobrar${falta ? ` ${falta}` : ''}`}
         </Button>
       )}

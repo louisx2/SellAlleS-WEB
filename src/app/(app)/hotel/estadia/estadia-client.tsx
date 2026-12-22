@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
@@ -50,7 +50,10 @@ const NoEsta = () => (
 
 type Dialogo = { vez: number; abierto: boolean; accion: AccionDeEstadia; chargeId?: string; cuantas?: number };
 
-function LaEstadia({ stayId, branchId }: { stayId: string; branchId: string }) {
+/** `abrirSalida`: se vuelve del POS después de cobrar desde «Dar salida» (`&salida=1`); al tener
+ *  la cuenta de ahora se abre otra vez la salida, para terminarla con un toque. */
+function LaEstadia({ stayId, branchId, abrirSalida }: { stayId: string; branchId: string; abrirSalida: boolean }) {
+  const router = useRouter();
   const hotel = useHotel(branchId);
   const lectura = useCuenta(stayId);
   const { branches } = useBranches();
@@ -74,6 +77,19 @@ function LaEstadia({ stayId, branchId }: { stayId: string; branchId: string }) {
   // esos segundos dejaría viejo el carrito que se está abriendo.
   const cobro = useCobrar(stayId, () => void releer());
   const error = lectura.error ?? hotel.error;
+
+  // Una sola vez, y sin la marca en el enlace: recargar la página no vuelve a abrirla. Si la salida
+  // ya no se puede dar (otra caja la dio, o falta algo por cobrar y no hay permiso), no se abre.
+  const salidaPedida = useRef(abrirSalida);
+  const listaParaSalir = !!estadia && estadia.stay.branchId === branchId && hotel.settings.branchId === branchId;
+  useEffect(() => {
+    if (!salidaPedida.current || !listaParaSalir || !estadia) return;
+    salidaPedida.current = false;
+    router.replace(`/hotel/estadia?id=${stayId}`);
+    if (accionesDeEstadia(estadia.stay, estadia.cuenta, { editar, cobrar, bajar }).has('salida')) {
+      setDialogo((d) => ({ vez: (d?.vez ?? 0) + 1, abierto: true, accion: 'salida' }));
+    }
+  }, [listaParaSalir, estadia, stayId, router, editar, cobrar, bajar]);
 
   if (!estadia && lectura.error?.includes(ESTADIA_NO_ENCONTRADA)) {
     return <NoEsta />;
@@ -190,7 +206,9 @@ function LaEstadia({ stayId, branchId }: { stayId: string; branchId: string }) {
 }
 
 export function EstadiaClient() {
-  const id = useSearchParams().get('id');
+  const params = useSearchParams();
+  const id = params.get('id');
+  const abrirSalida = params.get('salida') === '1';
   const { appUser } = useAuth();
   const branchId = appUser?.activeBranchId ?? '';
   const ver = usePermission('hotel', 'view');
@@ -200,5 +218,5 @@ export function EstadiaClient() {
   // La base contesta en inglés a un id que no tiene forma de id.
   if (!isUuid(id)) return <NoEsta />;
   // Al cambiar de sucursal o de estadía se empieza de cero: ni un diálogo abierto de la otra.
-  return <LaEstadia key={`${branchId}:${id}`} stayId={id} branchId={branchId} />;
+  return <LaEstadia key={`${branchId}:${id}`} stayId={id} branchId={branchId} abrirSalida={abrirSalida} />;
 }

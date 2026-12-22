@@ -32,17 +32,17 @@ export function usePuedeCobrarEstadias(): boolean {
 /** Abre en el POS un carrito con lo que falta por cobrar de la estadía (o solo esos cargos).
  *  Las líneas las da la base en este momento, y la venta solo entra con esas mismas
  *  (hotel_vincular_venta): si la cuenta cambia, hay que volver a abrir el cobro. */
-export async function abrirCobroDeEstadia(stayId: string, chargeIds?: string[]): Promise<CobroResult> {
+export async function abrirCobroDeEstadia(stayId: string, chargeIds?: string[], darSalida = false): Promise<CobroResult> {
   // Quien llama ya dejó botones apagados: un fallo inesperado, o una red que no contesta, también
   // tiene que volver como error.
   try {
-    return await conLimite((corte) => abrir(stayId, chargeIds, corte));
+    return await conLimite((corte) => abrir(stayId, chargeIds, darSalida, corte));
   } catch (e) {
     return { ok: false, error: textoDeError({ message: e instanceof Error ? e.message : String(e) }) };
   }
 }
 
-async function abrir(stayId: string, chargeIds: string[] | undefined, corte: AbortSignal): Promise<CobroResult> {
+async function abrir(stayId: string, chargeIds: string[] | undefined, darSalida: boolean, corte: AbortSignal): Promise<CobroResult> {
   // Antes que nada: preparar el cobro aguanta el reloj y deja viejo el carrito que otra caja
   // tenga abierto con esta estadía.
   if (!cabeCarritoDeHotel(stayId)) return { ok: false, error: CARRITOS_LLENOS };
@@ -66,7 +66,7 @@ async function abrir(stayId: string, chargeIds: string[] | undefined, corte: Abo
 
   if (corte.aborted) return { ok: false, error: TARDO };
   const cliente = (estadia as any).customers;
-  const ok = openHotelCart(lineasDelCobro(pendientes.data, productos), stayId, cliente ? rowToCustomer(cliente) : undefined);
+  const ok = openHotelCart(lineasDelCobro(pendientes.data, productos), stayId, cliente ? rowToCustomer(cliente) : undefined, darSalida);
   return ok ? { ok: true } : { ok: false, error: CARRITOS_LLENOS };
 }
 
@@ -84,7 +84,8 @@ export function totalesDePendientes(
 }
 
 /** Abrir el cobro de una estadía y pasar al POS. Si no se pudo, queda el motivo y se llama a
- *  `alFallar`, para volver a leer la cuenta. `cobrar` dice si se va al POS. */
+ *  `alFallar`, para volver a leer la cuenta. `cobrar` dice si se va al POS; con `darSalida`, el
+ *  recibo del POS lleva de vuelta a terminar la salida. */
 export function useCobrar(stayId: string, alFallar: () => void) {
   const router = useRouter();
   const [abriendo, setAbriendo] = useState(false);
@@ -92,12 +93,12 @@ export function useCobrar(stayId: string, alFallar: () => void) {
   const enCurso = useRef(false);
   const aqui = useAqui();
 
-  const cobrar = async (chargeIds?: string[]): Promise<boolean> => {
+  const cobrar = async (chargeIds?: string[], darSalida = false): Promise<boolean> => {
     if (enCurso.current) return false;
     enCurso.current = true;
     setAbriendo(true);
     setError('');
-    const r = await abrirCobroDeEstadia(stayId, chargeIds);
+    const r = await abrirCobroDeEstadia(stayId, chargeIds, darSalida);
     // Quien ya se fue a otra pantalla no se lleva al POS: el cobro lo espera allí.
     if (!aqui.current) return false;
     if (r.ok) { router.push('/pos'); return true; }

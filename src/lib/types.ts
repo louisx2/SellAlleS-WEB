@@ -388,6 +388,9 @@ export type Cart = {
   propinaLegal?: { incluida: boolean };
   // Estadía del hotel que se está cobrando (la base comprueba sus líneas).
   hotelStayId?: string;
+  // El cobro se abrió desde «Dar salida»: después de cobrar, el recibo lleva de vuelta a
+  // terminar la salida.
+  hotelDarSalida?: boolean;
 };
 
 // Plan de financiamiento tal como queda grabado en la venta. Lo arma el
