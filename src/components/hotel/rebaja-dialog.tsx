@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { usePermission } from '@/hooks/use-permission';
 import {
   anularEstadia, cambiarPrecio, cerrarSinPagar, perdonarExtra, quitarCargo, quitarNoches,
 } from '@/lib/hotel-api';
@@ -134,6 +135,8 @@ function CambiarPrecio(props: Props) {
   const [aviso, setAviso] = useState('');
   const precio = dineroDe(texto);
   const porNoche = stay.kind === 'night';
+  // Si no, las noches que se agreguen valen lo de su fecha (`hotel_cambiar_precio`).
+  const quedaFijo = usePermission('hotel-void', 'edit') || stay.priceFixed || !porNoche;
   const noches = nochesDeLaCuenta(cuenta);
   // Con noches a distinto precio, si baja o no lo dice el total.
   const precios = porNoche ? preciosDeLaCuenta(cuenta) : [];
@@ -150,7 +153,8 @@ function CambiarPrecio(props: Props) {
           {variosPrecios
             ? <>Las noches están a: <DetalleDeNoches precios={precios} desde={sumarDias(diaDe(stay.expectedOutAt), -precios.length)} />{mas}.</>
             : <>{porNoche ? 'La noche' : 'La habitación'} está a {formatCurrency(precioUnico(precios) ?? stay.unitPrice)}{mas}.</>}
-          {' '}El precio nuevo vale para toda la estadía; el del tiempo extra no cambia.
+          {' '}{quedaFijo ? 'El precio nuevo vale para toda la estadía'
+            : 'El precio nuevo vale para las noches que ya están en la cuenta: las que se agreguen valen lo de su fecha'}; el del tiempo extra no cambia.
         </>
       )}
       revisar={() => poner(precio == null ? 'Escribe el precio.' : yaLoTiene ? 'Ese es el precio que ya tiene.' : '')}

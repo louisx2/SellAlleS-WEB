@@ -1715,8 +1715,9 @@ export interface HotelReservation {
 export interface DepositoDeReserva {
   amount: number | null; // lo que se pidió; null si no se pidió
   billed: number; // cobrado, sin lo devuelto
+  credit: number; // la parte de `billed` vendida a crédito o financiada que el cliente no ha terminado de pagar
   due: number; // lo que falta, solo con la reserva confirmada
-  sale: { id: string; ncf: string | null; fecha: Date } | null; // la primera venta viva que lo cobró
+  sale: { id: string; ncf: string | null; fecha: Date } | null; // la primera venta viva que lo cobró; antes una pagada que una a crédito
 }
 
 /** Fechas en que una habitación no se reserva. `startsOn` y `endsOn` son 'YYYY-MM-DD', los dos incluidos. */
@@ -1806,7 +1807,7 @@ export interface HotelStay {
   rateName: string;
   kind: HotelRateKind;
   unitPrice: number;
-  priceFixed: boolean; // el precio se cambió a mano
+  priceFixed: boolean; // lo cambió alguien con «anular y perdonar»: vale también para las noches que se agreguen
   extraHourPrice: number | null;
   chargesOvertime: boolean; // congelado al dar entrada o cambiar de tarifa
   status: HotelStayStatus;

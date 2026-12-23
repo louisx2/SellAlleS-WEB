@@ -42,8 +42,8 @@ export function useDeposito(r: Pick<HotelReservation, 'id' | 'depositAmount'> | 
   return { ...lectura, error: lectura.error && `No se pudo ver el depósito: ${lectura.error}` };
 }
 
-/** La tarjeta del depósito en la página de la reserva: cuánto va pagado y cuánto falta, «Cobrar
- *  depósito» y «Cambiar depósito». Sin depósito no se ve nada. */
+/** La tarjeta del depósito en la página de la reserva: cuánto va pagado o a crédito y cuánto falta,
+ *  «Cobrar depósito» y «Cambiar depósito». Sin depósito no hay tarjeta. */
 export function Deposito({ r, deposito, mas, verVentas, puede, onCambio }: {
   r: HotelReservation;
   deposito: ReturnType<typeof useDeposito>;
@@ -72,13 +72,13 @@ export function Deposito({ r, deposito, mas, verVentas, puede, onCambio }: {
         <Card>
           <CardContent className="space-y-3 p-4 sm:p-6">
             <div className="space-y-1">
-              {partes.map((p) => (
+              {partes.map((p, i) => (
                 <p
-                  key={String(p.pagado)}
-                  className={cn('break-words font-medium', p.pagado ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400')}
+                  key={p.estado}
+                  className={cn('break-words font-medium', p.estado === 'pagado' ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400')}
                 >
-                  Depósito {p.pagado ? 'pagado' : 'pendiente'} <span className="tabular-nums">{formatCurrency(p.monto)}</span>{mas}
-                  {p.pagado && venta && (
+                  Depósito {p.estado} <span className="tabular-nums">{formatCurrency(p.monto)}</span>{mas}
+                  {i === 0 && p.estado !== 'pendiente' && venta && (
                     <> ({verVentas
                       ? <Link href={`/sales/detail?id=${venta.id}`} prefetch={false} className="underline">{comprobanteDelDeposito(venta)}</Link>
                       : comprobanteDelDeposito(venta)})</>
@@ -104,10 +104,11 @@ export function Deposito({ r, deposito, mas, verVentas, puede, onCambio }: {
               </div>
             )}
             {cobrar && hayCarritoDeHotel(r.id) && <p className="text-xs text-muted-foreground">{YA_HAY_COBRO_DEL_DEPOSITO}</p>}
-            {cobro.error && <p role="alert" className={CLASE_ERROR}>No se pudo abrir el cobro: {cobro.error}</p>}
           </CardContent>
         </Card>
       )}
+      {/* Fuera de la tarjeta: si otra caja quitó el depósito, al releer ella se va y el motivo se queda. */}
+      {cobro.error && <p role="alert" className={CLASE_ERROR}>No se pudo abrir el cobro: {cobro.error}</p>}
       {dialogo && (
         <CambiarDeposito
           key={dialogo.vez} open={dialogo.abierto} onClose={() => setDialogo((d) => d && { ...d, abierto: false })}

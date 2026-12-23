@@ -370,12 +370,20 @@ export function cambiaAlgunPrecio(antes: Noches, despues: Noches): boolean {
   return despues.precios.some((p, i) => antes.precios[i + salto] !== undefined && antes.precios[i + salto] !== p);
 }
 
-/** Lo cobrado y lo que falta del depósito; con una devolución a medias salen los dos. Cancelada o ya
- *  en casa sin haberlo pagado, ninguno. */
-export const partesDelDeposito = (d: Pick<DepositoDeReserva, 'billed' | 'due'>): { monto: number; pagado: boolean }[] => [
-  ...(d.billed > 0 ? [{ monto: d.billed, pagado: true }] : []),
-  ...(d.due > 0 ? [{ monto: d.due, pagado: false }] : []),
-];
+/** Una parte del depósito. «a crédito» cuenta como cobrada, pero el cliente no la ha pagado todavía. */
+export type ParteDelDeposito = { monto: number; estado: 'pagado' | 'a crédito' | 'pendiente' };
+
+/** Lo pagado, lo vendido a crédito y lo que falta del depósito; con una devolución a medias puede salir
+ *  más de una. Cancelada o ya en casa sin haberlo cobrado, ninguna. La venta (`sale`) es la de la primera
+ *  que no esté pendiente. */
+export const partesDelDeposito = (d: Pick<DepositoDeReserva, 'billed' | 'credit' | 'due'>): ParteDelDeposito[] => {
+  const partes: ParteDelDeposito[] = [
+    { monto: (Math.round(d.billed * 100) - Math.round(d.credit * 100)) / 100, estado: 'pagado' },
+    { monto: d.credit, estado: 'a crédito' },
+    { monto: d.due, estado: 'pendiente' },
+  ];
+  return partes.filter((p) => p.monto > 0);
+};
 
 /** Si dos ratos [desde, hasta) se pisan, contados al minuto como en la base. */
 export const seCruzan = (a: { desde: Date; hasta: Date }, b: { desde: Date; hasta: Date }): boolean =>
@@ -619,8 +627,8 @@ export function mensajeDeConfirmacion(o: {
   /** « + ITBIS», si al precio se le suma: sin decirlo, el cliente espera pagar solo el total. */
   mas?: string;
   dinero: (n: number) => string;
-  /** Uno, o lo cobrado y lo que falta (`partesDelDeposito`). */
-  deposito?: { monto: number; pagado: boolean } | { monto: number; pagado: boolean }[];
+  /** Uno, o sus partes (`partesDelDeposito`). */
+  deposito?: ParteDelDeposito | ParteDelDeposito[];
 }): string {
   const { r } = o;
   const depositos = [o.deposito ?? []].flat();
@@ -637,7 +645,7 @@ export function mensajeDeConfirmacion(o: {
     `Habitación ${o.habitacion} (${o.tipo})`,
     ...cuando,
     `Total: ${o.dinero(o.total)}${o.mas ?? ''}`,
-    ...depositos.map((d) => `Depósito: ${o.dinero(d.monto)}${o.mas ?? ''} (${d.pagado ? 'pagado' : 'pendiente'})`),
+    ...depositos.map((d) => `Depósito: ${o.dinero(d.monto)}${o.mas ?? ''} (${d.estado})`),
   ].join('\n');
 }
 

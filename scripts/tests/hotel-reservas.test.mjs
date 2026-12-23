@@ -155,12 +155,13 @@ test('mensaje de confirmación: la una va en singular', () => {
 test('mensaje de confirmación: por horas y con depósito', () => {
   const m = (deposito) => mensajeDeConfirmacion({ negocio: 'Hotel Prueba', r: reservaPorHoras, tipo: 'Doble', habitacion: '101', total: 800, dinero: rd$, deposito });
   assert.match(m(), /18 de dic\., de 3:00 p\. m\. a 7:00 p\. m\. \(4 horas\)/);
-  assert.equal(m({ monto: 500, pagado: true }).split('\n').at(-1), 'Depósito: RD$500.00 (pagado)');
-  assert.equal(m({ monto: 500, pagado: false }).split('\n').at(-1), 'Depósito: RD$500.00 (pendiente)');
+  assert.equal(m({ monto: 500, estado: 'pagado' }).split('\n').at(-1), 'Depósito: RD$500.00 (pagado)');
+  assert.equal(m({ monto: 500, estado: 'pendiente' }).split('\n').at(-1), 'Depósito: RD$500.00 (pendiente)');
+  assert.equal(m({ monto: 500, estado: 'a crédito' }).split('\n').at(-1), 'Depósito: RD$500.00 (a crédito)');
 });
 
 test('mensaje de confirmación: el depósito lleva el + ITBIS del total', () => {
-  const m = mensajeDeConfirmacion({ negocio: 'Hotel Prueba', r: reserva, tipo: 'Doble', habitacion: '101', total: 3600, mas: ' + ITBIS', dinero: rd$, deposito: { monto: 1800, pagado: false } });
+  const m = mensajeDeConfirmacion({ negocio: 'Hotel Prueba', r: reserva, tipo: 'Doble', habitacion: '101', total: 3600, mas: ' + ITBIS', dinero: rd$, deposito: { monto: 1800, estado: 'pendiente' } });
   assert.equal(m.split('\n').at(-1), 'Depósito: RD$1,800.00 + ITBIS (pendiente)');
 });
 
@@ -649,14 +650,17 @@ test('aviso de precios: sale si cambia el precio de alguna noche, no por haber m
 });
 
 test('lo cobrado y lo que falta del depósito', () => {
-  assert.deepEqual(partesDelDeposito({ billed: 0, due: 1800 }), [{ monto: 1800, pagado: false }]);
-  assert.deepEqual(partesDelDeposito({ billed: 1800, due: 0 }), [{ monto: 1800, pagado: true }]);
-  assert.deepEqual(partesDelDeposito({ billed: 900, due: 900 }), [{ monto: 900, pagado: true }, { monto: 900, pagado: false }]);
+  assert.deepEqual(partesDelDeposito({ billed: 0, credit: 0, due: 1800 }), [{ monto: 1800, estado: 'pendiente' }]);
+  assert.deepEqual(partesDelDeposito({ billed: 1800, credit: 0, due: 0 }), [{ monto: 1800, estado: 'pagado' }]);
+  // Vendido a crédito: el cliente todavía no lo ha pagado.
+  assert.deepEqual(partesDelDeposito({ billed: 1800, credit: 1800, due: 0 }), [{ monto: 1800, estado: 'a crédito' }]);
+  assert.deepEqual(partesDelDeposito({ billed: 1800.1, credit: 900.05, due: 0 }), [{ monto: 900.05, estado: 'pagado' }, { monto: 900.05, estado: 'a crédito' }]);
+  assert.deepEqual(partesDelDeposito({ billed: 900, credit: 0, due: 900 }), [{ monto: 900, estado: 'pagado' }, { monto: 900, estado: 'pendiente' }]);
   // Cancelada o ya en casa sin haber pagado: no hay depósito del que hablar.
-  assert.deepEqual(partesDelDeposito({ billed: 0, due: 0 }), []);
+  assert.deepEqual(partesDelDeposito({ billed: 0, credit: 0, due: 0 }), []);
   const m = mensajeDeConfirmacion({
     negocio: 'Hotel Prueba', r: reserva, tipo: 'Doble', habitacion: '101', total: 3600, dinero: rd$,
-    deposito: partesDelDeposito({ billed: 900, due: 900 }),
+    deposito: partesDelDeposito({ billed: 900, credit: 0, due: 900 }),
   });
   assert.deepEqual(m.split('\n').slice(-2), ['Depósito: RD$900.00 (pagado)', 'Depósito: RD$900.00 (pendiente)']);
 });

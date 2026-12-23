@@ -11,9 +11,11 @@
 -- R* = reservas, bloqueos y apartados (entrega 2, Task A2, 20261222200000). Traen sus datos y
 --      ayudantes antes de R1, y cada uno empieza y termina con pg_temp.limpiar().
 -- F* = precios por fecha (entrega 2, Task B2, 20261224100000). Igual, con pg_temp.sin_reglas(). F10: con
---      noches a distinto precio, la bitácora guarda el de cada una (`from_prices` y `to_prices`).
+--      noches a distinto precio, la bitácora guarda el de cada una (`from_prices` y `to_prices`). F11:
+--      quién deja el precio fijo para las noches que vengan.
 -- D* = depósito de la reserva (entrega 2, Task B3, 20261224110000). Empiezan con pg_temp.empezar()
---      y terminan con pg_temp.sin_deposito().
+--      y terminan con pg_temp.sin_deposito(). D11 a D15, de la revisión final: ITBIS aparte, «resto»,
+--      cambiar de tarifa o habitación, a crédito, y un depósito que pasa de lo que vale la habitación.
 -- Los casos nuevos van antes del bloque final, que lista los que fallaron y comprueba
 -- cuántos corrieron: al agregar casos, sube ese número.
 --
@@ -2014,10 +2016,10 @@ begin
   perform devolver_articulos(p_venta, (select jsonb_build_array(jsonb_build_object('sale_item_id', id, 'quantity', p_cantidad))
                                          from sale_items where sale_id = p_venta and hotel_charge_id = p_cargo), 'none', 'Prueba');
 end $$;
-create function pg_temp.anular(p_venta uuid) returns void language plpgsql as $$
+create function pg_temp.anular(p_venta uuid, p_metodo text default 'cash') returns void language plpgsql as $$
 begin
   perform pg_temp.como(pg_temp.u('e1f1'));
-  perform annul_sale(p_venta, 'Prueba', 'cash');
+  perform annul_sale(p_venta, 'Prueba', p_metodo);
 end $$;
 
 -- Para C12 y C16: un artículo en la otra empresa.
@@ -4417,8 +4419,9 @@ begin
   end;
 end $$;
 
--- F5. El precio puesto a mano manda: deja todas las noches iguales, y también las que vengan,
---     agregadas o del reloj. Ponerle una tarifa vuelve a los precios por fecha.
+-- F5. El precio que pone a mano quien puede «anular y perdonar» manda: deja todas las noches iguales,
+--     y también las que vengan, agregadas o del reloj (sin ese permiso, F11). Ponerle una tarifa vuelve
+--     a los precios por fecha.
 do $$
 declare
   v_b date := pg_temp.dia_base();
@@ -4858,6 +4861,51 @@ begin
   end;
 end $$;
 
+-- F11. Solo quien puede «anular y perdonar» deja el precio fijo para las noches que vengan. Entra la
+--      víspera de tres noches a 3,000; recepción la sube de 1,800 a 1,801 y agrega las tres: 1,801 +
+--      9,000. La encargada, haciendo lo mismo, se las deja a 1,801; y si ya estaba fijo, sigue fijo.
+do $$
+declare
+  v_b date := pg_temp.dia_base();
+  v   uuid;
+begin
+  begin
+    perform pg_temp.sin_reglas();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform pg_temp.regla('e161', 3000, null, v_b + 1, v_b + 3, 'Navidad');
+
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform hotel_cambiar_precio(v, 1801, null);
+    perform pg_temp.igual(pg_temp.corre(v), 1801::numeric, 'la noche de ahora sí cambia');
+    perform hotel_agregar_noches(v, 3);
+    perform pg_temp.igual(pg_temp.corre(v), 10801::numeric, 'recepción: 1,801 y tres de 3,000');
+    perform pg_temp.igual(pg_temp.noches(v), jsonb_build_array(jsonb_build_array(1, 1801, v_b + 1), jsonb_build_array(3, 3000, v_b + 4)), 'cada noche a lo suyo');
+    perform pg_temp.igual((select jsonb_build_array(unit_price, price_fixed) from hotel_stays where id = v), '[1801, false]'::jsonb, 'no queda fijo');
+
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    v := pg_temp.entrar('e142', 'e161', 1);
+    perform hotel_cambiar_precio(v, 1801, null);
+    perform hotel_agregar_noches(v, 3);
+    perform pg_temp.igual(pg_temp.corre(v), 7204::numeric, 'con el permiso: cuatro de 1,801');
+    perform pg_temp.igual((select jsonb_build_array(unit_price, price_fixed) from hotel_stays where id = v), '[1801, true]'::jsonb, 'fijo');
+
+    -- Recepción sube uno que ya estaba fijo: el trato de la encargada no se pierde.
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform hotel_cambiar_precio(v, 1900, null);
+    perform hotel_agregar_noches(v, 1);
+    perform pg_temp.igual(pg_temp.corre(v), 9500::numeric, 'cinco de 1,900');
+    perform pg_temp.igual((select price_fixed from hotel_stays where id = v), true, 'sigue fijo');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.sin_reglas();
+    insert into hot_resultado values ('F11 quién deja fijo el precio', null);
+  exception when others then
+    insert into hot_resultado values ('F11 quién deja fijo el precio', sqlerrm);
+  end;
+end $$;
+
 -- ---------------------------------------------------------------------------
 -- Depósito de la reserva (D*)
 -- ---------------------------------------------------------------------------
@@ -4940,6 +4988,27 @@ end $$;
 create function pg_temp.cobrar_deposito(p_res uuid) returns uuid language plpgsql as $$
 begin
   return pg_temp.vender(null, pg_temp.carrito(p_res));
+end $$;
+
+-- Lo mismo, a crédito del cliente …e181 y sin inicial. `p_venta` pisa los datos de la venta.
+create function pg_temp.a_credito(p_res uuid, p_venta jsonb default '{}') returns uuid language plpgsql as $$
+begin
+  return pg_temp.vender(null, pg_temp.carrito(p_res), null,
+    jsonb_build_object('payment_method', 'credit', 'payment_status', 'credit', 'amount_paid', 0, 'customer_id', pg_temp.u('e181')) || p_venta);
+end $$;
+
+-- Una venta como la arma el POS de una sucursal que cobra el ITBIS aparte.
+create function pg_temp.vender_aparte(p_stay uuid, p_items jsonb) returns uuid language plpgsql as $$
+declare
+  v_neto  numeric;
+  v_itbis numeric;
+begin
+  select sum(b.bruto), round(coalesce(sum(b.bruto) filter (where b.itbis), 0) * 0.18, 2) into v_neto, v_itbis
+    from (select round((x->>'quantity')::numeric * coalesce((x->>'custom_price')::numeric, (x->>'price')::numeric), 2) as bruto,
+                 (x->>'itbis')::boolean as itbis
+            from jsonb_array_elements(p_items) x) b;
+  return pg_temp.vender(p_stay, p_items, null, jsonb_build_object('itbis_included', false, 'subtotal', v_neto, 'itbis_amount', v_itbis,
+                                                                  'total', v_neto + v_itbis, 'amount_paid', v_neto + v_itbis));
 end $$;
 
 -- D1. El depósito que pide la sucursal: la primera noche (1,800), un porciento de las dos (el 50 % de
@@ -5062,7 +5131,7 @@ begin
     perform pg_temp.igual((select jsonb_build_array(hotel_stay_id, total, itbis_amount) from sales where id = v_venta), '[null, 1825, 274.58]'::jsonb, 'la venta');
     perform pg_temp.igual((select jsonb_build_array(product_name, quantity, custom_price, itbis) from sale_items where sale_id = v_venta and hotel_charge_id = pg_temp.su_cargo(v)),
                           '["Reserva R-1 · depósito, Sencilla", 1, 1800, true]'::jsonb, 'su línea');
-    perform pg_temp.igual(hotel_deposito(v), jsonb_build_object('amount', 1800, 'billed', 1800, 'due', 0,
+    perform pg_temp.igual(hotel_deposito(v), jsonb_build_object('amount', 1800, 'billed', 1800, 'credit', 0, 'due', 0,
                             'sale', (select jsonb_build_object('id', id, 'ncf', ncf, 'fecha', created_at) from sales where id = v_venta)), 'cobrado');
     perform pg_temp.igual(pg_temp.apuntado(v), false, 'el cobro se cerró');
     perform pg_temp.debe_fallar(format('select hotel_preparar_deposito(%L)', v), 'Esta reserva no tiene depósito por cobrar.');
@@ -5201,12 +5270,14 @@ declare
   v_venta   uuid;
   v_items   jsonb;
   v_como    text;
+  v_texto   text;
   v_dia     date := '2027-02-19';
 begin
   begin
     perform pg_temp.empezar('first_night');
     set local role authenticated;
     foreach v_como in array array['select hotel_cancelar_reserva(%L, ''No viene'')', 'select hotel_no_llego(%L, null)'] loop
+      v_texto := case when v_como like '%cancelar%' then 'Esta reserva está cancelada.' else 'Esta reserva se marcó «No llegó».' end;
       v_cobrada := pg_temp.finde(jsonb_build_object('day', v_dia));
       v_venta := pg_temp.cobrar_deposito(v_cobrada);
       v := pg_temp.finde(jsonb_build_object('day', v_dia, 'room_id', pg_temp.u('e142')));
@@ -5224,13 +5295,13 @@ begin
       perform pg_temp.igual((select jsonb_agg(c->0) from jsonb_array_elements(pg_temp.sus_cargos(v)) c), '["void"]'::jsonb, 'el que no se pagó, quitado');
       perform pg_temp.igual(pg_temp.va(v), '[1800, 0, 0]'::jsonb, 'ya no se cobra');
       perform pg_temp.igual(pg_temp.apuntado(v), false, 'ni queda apuntado');
-      perform pg_temp.debe_fallar(format('select pg_temp.vender(null, %L)', v_items), 'Esta reserva ya no está confirmada.');
-      perform pg_temp.debe_fallar(format('select hotel_preparar_deposito(%L)', v), 'Esta reserva%');
-      perform pg_temp.debe_fallar(format('select hotel_fijar_deposito(%L, 500)', v), 'Esta reserva%');
+      perform pg_temp.debe_fallar(format('select pg_temp.vender(null, %L)', v_items), 'Esta reserva ya no está confirmada. Vacía el carrito; si el huésped ya entró, cobra desde su habitación.');
+      perform pg_temp.debe_fallar(format('select hotel_preparar_deposito(%L)', v), v_texto);
+      perform pg_temp.debe_fallar(format('select hotel_fijar_deposito(%L, 500)', v), v_texto);
       -- Anulada después su venta, no hay a quién cobrarle.
       perform pg_temp.anular(v_venta);
       perform pg_temp.como(pg_temp.u('e1f2'));
-      perform pg_temp.igual(hotel_deposito(v_cobrada), '{"amount": 1800, "billed": 0, "due": 0, "sale": null}'::jsonb, 'anulada su venta');
+      perform pg_temp.igual(hotel_deposito(v_cobrada), '{"amount": 1800, "billed": 0, "credit": 0, "due": 0, "sale": null}'::jsonb, 'anulada su venta');
       v_dia := v_dia + 7;
     end loop;
     reset role;
@@ -5258,7 +5329,7 @@ begin
     v_venta := pg_temp.cobrar_deposito(v);
     perform pg_temp.anular(v_venta);
     perform pg_temp.como(pg_temp.u('e1f2'));
-    perform pg_temp.igual(hotel_deposito(v), '{"amount": 1800, "billed": 0, "due": 1800, "sale": null}'::jsonb, 'otra vez por cobrar');
+    perform pg_temp.igual(hotel_deposito(v), '{"amount": 1800, "billed": 0, "credit": 0, "due": 1800, "sale": null}'::jsonb, 'otra vez por cobrar');
     perform hotel_fijar_deposito(v, 1000);
     v_venta := pg_temp.cobrar_deposito(v);
     perform pg_temp.igual(pg_temp.va(v), '[1000, 1000, 0]'::jsonb, 'cobrado de nuevo');
@@ -5433,7 +5504,7 @@ begin
     perform pg_temp.igual(jsonb_build_array(pg_temp.sus_cargos(v)->0->0, pg_temp.sus_cargos(v)->0->4), '["void", null]'::jsonb, 'quitado, fuera de la cuenta');
     perform pg_temp.igual(pg_temp.apuntado(v), false, 'nada apuntado');
     perform pg_temp.igual(pg_temp.va(v), '[1800, 0, 0]'::jsonb, 'ya no se cobra por la reserva');
-    perform pg_temp.debe_fallar(format('select pg_temp.vender(null, %L)', v_items), 'Esta reserva ya no está confirmada.');
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(null, %L)', v_items), 'Esta reserva ya no está confirmada. Vacía el carrito; si el huésped ya entró, cobra desde su habitación.');
 
     -- La mitad devuelta, todavía en la reserva.
     v := pg_temp.finde('{"room_id": "00000000-0000-0000-0000-00000000e142"}');
@@ -5474,7 +5545,7 @@ begin
     v_venta := pg_temp.cobrar_deposito(v);
     perform pg_temp.devolver(v_venta, pg_temp.su_cargo(v), 1);
     perform pg_temp.como(pg_temp.u('e1f2'));
-    perform pg_temp.igual(hotel_deposito(v), '{"amount": 2500, "billed": 0, "due": 2500, "sale": null}'::jsonb, 'devuelto, otra vez por cobrar');
+    perform pg_temp.igual(hotel_deposito(v), '{"amount": 2500, "billed": 0, "credit": 0, "due": 2500, "sale": null}'::jsonb, 'devuelto, otra vez por cobrar');
     perform pg_temp.a_hoy(v);
     v_stay := pg_temp.entrada(v);
     perform pg_temp.igual(pg_temp.debe(v_stay), '[5000, 0]'::jsonb, 'se debe todo');
@@ -5570,13 +5641,264 @@ begin
   end;
 end $$;
 
+-- D11. Con el ITBIS aparte, como en casi todas las sucursales: el depósito de 1,800 se factura en 2,124
+--      y la segunda noche, de 2,500, en 2,950. Entre las dos, 5,074. La reserva y la cuenta hablan
+--      siempre en el precio de la tarifa.
+do $$
+declare
+  v       uuid;
+  v_stay  uuid;
+  v_dep   uuid;
+  v_resto uuid;
+begin
+  begin
+    perform pg_temp.empezar('first_night');
+    set local role authenticated;
+    v := pg_temp.finde();
+    v_dep := pg_temp.vender_aparte(null, pg_temp.carrito(v));
+    perform pg_temp.igual((select jsonb_build_array(subtotal, itbis_amount, total, itbis_included) from sales where id = v_dep), '[1800, 324, 2124, false]'::jsonb, 'el depósito');
+    perform pg_temp.igual(pg_temp.va(v), '[1800, 1800, 0]'::jsonb, 'en la reserva, sin el ITBIS');
+    perform pg_temp.a_hoy(v);
+    v_stay := pg_temp.entrada(v);
+    perform pg_temp.igual(pg_temp.debe(v_stay), '[2500, 0]'::jsonb, 'falta la segunda noche');
+    v_resto := pg_temp.vender_aparte(v_stay, pg_temp.lineas(hotel_preparar_cobro(v_stay, null)));
+    perform pg_temp.igual((select jsonb_build_array(subtotal, itbis_amount, total) from sales where id = v_resto), '[2500, 450, 2950]'::jsonb, 'lo demás');
+    perform pg_temp.igual((select sum(total) from sales where id in (v_dep, v_resto)), 5074::numeric, 'entre las dos facturas');
+    perform pg_temp.igual(pg_temp.debe(v_stay), '[0, 0]'::jsonb, 'nada por cobrar');
+    perform hotel_dar_salida(v_stay);
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.sin_deposito();
+    insert into hot_resultado values ('D11 con el ITBIS aparte', null);
+  exception when others then
+    insert into hot_resultado values ('D11 con el ITBIS aparte', sqlerrm);
+  end;
+end $$;
+
+-- D12. Dos noches iguales con la primera pagada: la factura dice el rato entero y cobra una noche, así
+--      que la línea termina en «, resto». Lo mismo con las horas extra a medio cubrir. Los productos, no;
+--      ni la habitación cuando se cobra entera.
+do $$
+declare
+  v       uuid;
+  v_stay  uuid;
+  v_venta uuid;
+begin
+  begin
+    perform pg_temp.empezar('first_night');
+    set local role authenticated;
+    v := pg_temp.finde('{"day": "2027-02-16"}'); -- martes y miércoles: 1,800 cada una
+    v_venta := pg_temp.cobrar_deposito(v);
+    perform pg_temp.a_hoy(v);
+    v_stay := pg_temp.entrada(v);
+    perform pg_temp.fechar(v_stay, '2099-02-19 20:00', '2099-02-21 13:00');
+    perform hotel_agregar_producto(v_stay, pg_temp.u('e171'), 2);
+    perform pg_temp.igual(pg_temp.faltan(v_stay), '[["Agua", 2, 50], ["Habitación 101 · Noche (19 al 21 de feb.), resto", 1, 1800]]'::jsonb, 'una de las dos noches');
+    -- Sin el depósito se cobran las dos, y ya no es un resto.
+    begin
+      perform pg_temp.anular(v_venta);
+      perform pg_temp.igual(pg_temp.faltan(v_stay)->1, '["Habitación 101 · Noche (19 al 21 de feb.)", 2, 1800]'::jsonb, 'las dos noches');
+      raise exception 'deshacer';
+    exception when others then
+      perform pg_temp.igual(sqlerrm, 'deshacer', 'sin el depósito');
+    end;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v_venta := pg_temp.cobrar(v_stay);
+    perform pg_temp.igual((select jsonb_agg(jsonb_build_array(product_name, quantity, coalesce(custom_price, price)) order by product_name) from sale_items where sale_id = v_venta),
+                          '[["Agua", 2, 50], ["Habitación 101 · Noche (19 al 21 de feb.), resto", 1, 1800]]'::jsonb, 'en la factura');
+    perform pg_temp.igual(pg_temp.debe(v_stay), '[0, 0]'::jsonb, 'pagada');
+
+    -- Seis horas extra (1,200) con 1,000 pagados de más: falta una hora de las seis.
+    v := pg_temp.finde('{"room_id": "00000000-0000-0000-0000-00000000e142"}');
+    perform pg_temp.cobrar_deposito(v);
+    perform pg_temp.a_hoy(v);
+    v_stay := pg_temp.entrada(v);
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform hotel_cambiar_tarifa(v_stay, pg_temp.u('e162'), null, 'Se va hoy');
+    perform pg_temp.vencer(v_stay, '6 hours');
+    perform pg_temp.corre(v_stay);
+    perform pg_temp.igual(pg_temp.faltan(v_stay), '[["Habitación 102 · hora extra, resto", 1, 200]]'::jsonb, 'hora extra');
+
+    -- Pagó las dos noches en dos ventas, le devolvieron la segunda y anularon la del depósito: se cobra
+    -- la que durmió, y el nombre sigue diciendo las dos.
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.finde('{"room_id": "00000000-0000-0000-0000-00000000e143", "day": "2027-02-16"}');
+    v_venta := pg_temp.cobrar_deposito(v);
+    perform pg_temp.a_hoy(v);
+    v_stay := pg_temp.entrada(v);
+    perform pg_temp.fechar(v_stay, '2099-02-19 20:00', '2099-02-21 13:00');
+    perform pg_temp.devolver(pg_temp.cobrar(v_stay), pg_temp.cargo(v_stay, 'lodging'), 1);
+    perform pg_temp.igual(pg_temp.debe(v_stay), '[0, 0]'::jsonb, 'devuelta la segunda');
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.igual(pg_temp.faltan(v_stay), '[["Habitación 103 · Noche (19 al 21 de feb.), resto", 1, 1800]]'::jsonb, 'la que durmió');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.sin_deposito();
+    insert into hot_resultado values ('D12 el nombre de lo que falta', null);
+  exception when others then
+    insert into hot_resultado values ('D12 el nombre de lo que falta', sqlerrm);
+  end;
+end $$;
+
+-- D13. Con el depósito (1,800) ya en la cuenta: la encargada la pasa a «4 horas» (800) y quedan 1,000
+--      pagados de más. Mudarlo de habitación no toca el depósito, y con una más cara se debe la
+--      diferencia completa.
+do $$
+declare
+  v      uuid;
+  v_stay uuid;
+begin
+  begin
+    perform pg_temp.empezar('first_night');
+    set local role authenticated;
+    v := pg_temp.finde();
+    perform pg_temp.cobrar_deposito(v);
+    perform pg_temp.a_hoy(v);
+    v_stay := pg_temp.entrada(v);
+    perform pg_temp.debe_fallar(format('select hotel_cambiar_tarifa(%L, pg_temp.u(''e162''), null, ''Se va hoy'')', v_stay), 'Bajar la cuenta pide el permiso de anular y perdonar.');
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform hotel_cambiar_tarifa(v_stay, pg_temp.u('e162'), null, 'Se va hoy');
+    perform pg_temp.igual(pg_temp.debe(v_stay), '[0, 1000]'::jsonb, 'pagado de más');
+    perform pg_temp.igual((select jsonb_build_array(amount_before, amount_after) from hotel_log where stay_id = v_stay), '[4300, 800]'::jsonb, 'en la bitácora');
+    perform pg_temp.igual(pg_temp.va(v), '[1800, 1800, 0]'::jsonb, 'el depósito, igual');
+    perform hotel_dar_salida(v_stay);
+
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.finde('{"room_id": "00000000-0000-0000-0000-00000000e142"}');
+    perform pg_temp.cobrar_deposito(v);
+    perform pg_temp.a_hoy(v);
+    v_stay := pg_temp.entrada(v);
+    perform hotel_cambiar_habitacion(v_stay, pg_temp.u('e143'), null, null, null);
+    perform pg_temp.igual(pg_temp.debe(v_stay), '[2500, 0]'::jsonb, 'otra habitación, lo mismo');
+    perform hotel_cambiar_habitacion(v_stay, pg_temp.u('e145'), pg_temp.u('e165'), 2, null);
+    perform pg_temp.igual(pg_temp.debe(v_stay), '[3200, 0]'::jsonb, 'a la cabaña: 5,000 menos el depósito');
+    perform pg_temp.igual((select jsonb_build_array(c->'name', c->'value', c->'billed') from jsonb_array_elements(hotel_cuenta(v_stay)->'charges') c where c->>'kind' = 'deposit'),
+                          '["Depósito de la reserva R-2", 0, 1800]'::jsonb, 'sigue en la cuenta');
+    perform pg_temp.cobrar(v_stay);
+    perform hotel_dar_salida(v_stay);
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.sin_deposito();
+    insert into hot_resultado values ('D13 cambiar de tarifa o habitación', null);
+  exception when others then
+    insert into hot_resultado values ('D13 cambiar de tarifa o habitación', sqlerrm);
+  end;
+end $$;
+
+-- D14. El depósito vendido a crédito o financiado cuenta como cobrado (no se cobra dos veces y paga la
+--      primera noche), pero la reserva dice cuánto de eso no se ha pagado, hasta que el cliente termina
+--      de pagar esa factura. Anulada su venta, la habitación se debe completa.
+do $$
+declare
+  v         uuid;
+  v_stay    uuid;
+  v_venta   uuid;
+  v_contado uuid;
+begin
+  begin
+    perform pg_temp.empezar('first_night');
+    set local role authenticated;
+    v := pg_temp.finde(jsonb_build_object('customer_id', pg_temp.u('e181')));
+    v_venta := pg_temp.a_credito(v);
+    perform pg_temp.igual(hotel_deposito(v) #- '{sale,fecha}' #- '{sale,ncf}', jsonb_build_object('amount', 1800, 'billed', 1800, 'credit', 1800, 'due', 0,
+                          'sale', jsonb_build_object('id', v_venta)), 'a crédito');
+    perform pg_temp.debe_fallar(format('select hotel_fijar_deposito(%L, 1000)', v), 'El depósito ya se cobró. Para cambiarlo, anula su venta.');
+    perform pg_temp.debe_fallar(format('select hotel_preparar_deposito(%L)', v), 'Esta reserva no tiene depósito por cobrar.');
+    perform pg_temp.a_hoy(v);
+    v_stay := pg_temp.entrada(v);
+    perform pg_temp.igual(pg_temp.debe(v_stay), '[2500, 0]'::jsonb, 'al entrar cuenta como cobrado');
+    perform pg_temp.cobrar(v_stay);
+    perform pg_temp.igual(pg_temp.debe(v_stay), '[0, 0]'::jsonb, 'pagó lo demás');
+    perform pg_temp.anular(v_venta, null);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.igual(pg_temp.debe(v_stay), '[1800, 0]'::jsonb, 'anulada, se debe la primera noche');
+    perform pg_temp.debe_fallar(format('select hotel_dar_salida(%L)', v_stay), 'Falta por cobrar en la habitación 101.');
+    perform pg_temp.igual(hotel_deposito(v), '{"amount": 1800, "billed": 0, "credit": 0, "due": 0, "sale": null}'::jsonb, 'y no queda nada a crédito');
+    perform pg_temp.cobrar(v_stay);
+    perform hotel_dar_salida(v_stay);
+
+    -- El cliente va pagando su factura: es a crédito hasta el último peso.
+    v := pg_temp.finde(jsonb_build_object('customer_id', pg_temp.u('e181'), 'room_id', pg_temp.u('e142')));
+    v_venta := pg_temp.a_credito(v);
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform register_sale_payment(v_venta, 800, 'transfer', pg_temp.u('e1b1'));
+    perform pg_temp.igual(hotel_deposito(v)->'credit', '1800'::jsonb, 'con un abono');
+    perform register_sale_payment(v_venta, 1000, 'transfer', pg_temp.u('e1b1'));
+    perform pg_temp.igual(hotel_deposito(v) - 'sale', '{"amount": 1800, "billed": 1800, "credit": 0, "due": 0}'::jsonb, 'terminó de pagar');
+
+    -- Financiado, igual.
+    v := pg_temp.finde(jsonb_build_object('customer_id', pg_temp.u('e181'), 'room_id', pg_temp.u('e143')));
+    v_venta := pg_temp.a_credito(v, '{"payment_method": "financing", "payment_status": "in_financing", "financing_details": {"interestRate": 0, "installments": 2}}');
+    perform pg_temp.igual(hotel_deposito(v)->'credit', '1800'::jsonb, 'financiado');
+
+    -- Pagado, devuelto a medias y la otra mitad a crédito: cada parte a lo suyo, y la venta que se dice
+    -- es la pagada.
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.finde(jsonb_build_object('customer_id', pg_temp.u('e181'), 'day', '2027-02-26'));
+    v_contado := pg_temp.cobrar_deposito(v);
+    perform pg_temp.devolver(v_contado, pg_temp.su_cargo(v), 0.5);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.a_credito(v);
+    perform pg_temp.igual(hotel_deposito(v) #- '{sale,fecha}' #- '{sale,ncf}', jsonb_build_object('amount', 1800, 'billed', 1800, 'credit', 900, 'due', 0,
+                          'sale', jsonb_build_object('id', v_contado)), 'la mitad a crédito');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.sin_deposito();
+    insert into hot_resultado values ('D14 a crédito', null);
+  exception when others then
+    insert into hot_resultado values ('D14 a crédito', sqlerrm);
+  end;
+end $$;
+
+-- D15. Cobró 1,800, la reserva pasó a un día de 1,500 y se anuló esa venta: el depósito vale más que la
+--      habitación y así no se cobra. Bajándolo, con «Cambiar depósito» o al editar la reserva, sí.
+do $$
+declare
+  v       uuid;
+  v_venta uuid;
+  v_error text := 'El depósito no puede pasar de lo que vale la habitación (RD$1,500.00).';
+begin
+  begin
+    perform pg_temp.empezar('first_night');
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform pg_temp.regla('e161', 1500, null, '2027-03-10', '2027-03-11');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.finde('{"nights": 1}');
+    v_venta := pg_temp.cobrar_deposito(v);
+    perform hotel_editar_reserva(v, '{"day": "2027-03-10"}');
+    perform pg_temp.igual(pg_temp.va(v), '[1800, 1800, 0]'::jsonb, 'cobrado, no cambia');
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.igual(pg_temp.va(v), '[1800, 0, 1800]'::jsonb, 'anulado, por cobrar');
+    perform pg_temp.debe_fallar(format('select hotel_preparar_deposito(%L)', v), v_error);
+    perform pg_temp.debe_fallar(format('select hotel_editar_reserva(%L, ''{"guest_phone": "809-555-0404"}'')', v), v_error);
+    perform hotel_fijar_deposito(v, 1500);
+    v_venta := pg_temp.cobrar_deposito(v);
+    perform pg_temp.igual(pg_temp.va(v), '[1500, 1500, 0]'::jsonb, 'bajado, se cobra');
+
+    -- Otra vez, y ahora lo baja al editar.
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform hotel_editar_reserva(v, '{"guest_phone": "809-555-0404", "deposit": 1400}');
+    perform pg_temp.cobrar_deposito(v);
+    perform pg_temp.igual(pg_temp.va(v), '[1400, 1400, 0]'::jsonb, 'bajado al editar');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.sin_deposito();
+    insert into hot_resultado values ('D15 el depósito pasa de lo que vale', null);
+  exception when others then
+    insert into hot_resultado values ('D15 el depósito pasa de lo que vale', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 84 then
-    raise exception 'corrieron % casos de 84', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 90 then
+    raise exception 'corrieron % casos de 90', (select count(*) from hot_resultado);
   end if;
 end $$;
 

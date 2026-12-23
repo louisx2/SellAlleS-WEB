@@ -14,7 +14,7 @@ import {
   type FaltaDelHuesped,
 } from '@/lib/hotel';
 import {
-  alDarEntrada, comprobanteDelDeposito, nochesQueQuedan, precioUnico, preciosQueQuedan, sumaDePrecios,
+  alDarEntrada, comprobanteDelDeposito, nochesQueQuedan, partesDelDeposito, precioUnico, preciosQueQuedan, sumaDePrecios,
 } from '@/lib/hotel-reservas';
 import { formatCurrency } from '@/lib/utils';
 import type { Customer, HotelGuest, HotelRate, HotelReservation, HotelSettings } from '@/lib/types';
@@ -57,8 +57,12 @@ function Resumen({ r, tarifa, ajustes, mas, deposito }: {
       )}
       {datos && datos.billed > 0 && (
         <p>
-          Depósito cobrado <span className="font-semibold">{formatCurrency(datos.billed)}</span>{mas}
-          {datos.sale && ` (${comprobanteDelDeposito(datos.sale)})`}.{' '}
+          {partesDelDeposito({ ...datos, due: 0 }).map((p, i) => (
+            <span key={p.estado}>
+              Depósito {p.estado} <span className="font-semibold">{formatCurrency(p.monto)}</span>{mas}
+              {i === 0 && datos.sale && ` (${comprobanteDelDeposito(datos.sale)})`}.{' '}
+            </span>
+          ))}
           {porPagar > 0
             ? <>Queda por pagar <span className="font-semibold">{formatCurrency(porPagar)}</span>{mas}.</>
             : 'Cubre lo que cuesta la habitación: al entrar no hay nada que cobrar.'}

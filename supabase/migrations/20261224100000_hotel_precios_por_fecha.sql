@@ -14,7 +14,8 @@ set local lock_timeout = '5s';
 --   3. La cuenta: una noche vale lo del día en que empieza, así que una estadía puede llevar varios
 --      cargos de habitación, uno por cada tramo de noches del mismo precio. Por horas cuenta el día
 --      de calendario de la entrada. Las noches que se agregan (a mano o el reloj) valen lo de su
---      fecha, salvo que alguien haya puesto el precio a mano (`hotel_stays.price_fixed`).
+--      fecha, salvo que alguien con «anular y perdonar» haya puesto el precio a mano
+--      (`hotel_stays.price_fixed`).
 --   4. El tope del tiempo extra: las horas tarde suman hasta que valen lo que la noche que viene, que
 --      es la que pasan a ser (diseño §5.3); no lo que valió la primera. Por eso ni el reloj ni agregar
 --      una noche bajan la cuenta, mientras nadie baje el precio de esa noche con horas ya contadas.
@@ -157,8 +158,9 @@ revoke all on function public.hotel_precio_sin_choques() from public, anon, auth
 create trigger trg_hotel_precio_sin_choques before insert or update on public.hotel_rate_prices
   for each row execute function public.hotel_precio_sin_choques();
 
--- El precio se puso a mano (`hotel_cambiar_precio`): las noches que vengan valen `unit_price`. Una
--- tarifa nueva lo quita. `unit_price` es siempre el precio de la primera noche.
+-- El precio lo puso a mano alguien con «anular y perdonar» (`hotel_cambiar_precio`): las noches que
+-- vengan valen `unit_price`. Una tarifa nueva lo quita. `unit_price` es siempre el precio de la primera
+-- noche.
 alter table public.hotel_stays add column price_fixed boolean not null default false;
 
 -- Lo que vale cada noche de la reserva, en orden, congelado al confirmarla; `unit_price` es la
@@ -481,7 +483,10 @@ end;
 $parche$;
 drop function public._hotel_extra(text, timestamptz, timestamptz, integer, numeric, numeric);
 
--- `hotel_cambiar_precio`: lo único nuevo es `price_fixed = true`.
+-- `hotel_cambiar_precio`: lo único nuevo es `price_fixed`, que deja el precio fijo para las noches que
+-- vengan. Solo lo pone quien puede «anular y perdonar» en esa sucursal; quien no, cambia las noches de
+-- ahora, y las que se agreguen valen lo de su fecha. Sin eso, subir un peso la víspera de Navidad dejaba
+-- sus noches al precio de un día cualquiera: una rebaja sin permiso, sin motivo y fuera del reporte.
 do $parche$
 begin
   execute replace($def$CREATE OR REPLACE FUNCTION public.hotel_cambiar_precio(p_stay_id uuid, p_price numeric, p_reason text)
@@ -515,7 +520,10 @@ begin
      set returned_value = case when unit_price > 0 then round(returned_value * v_price / unit_price, 2) else returned_value end,
          unit_price = v_price
    where stay_id = p_stay_id and kind = 'lodging' and status = 'active';
-  update public.hotel_stays set unit_price = v_price, price_fixed = true where id = p_stay_id;
+  update public.hotel_stays
+     set unit_price = v_price,
+         price_fixed = v_stay.price_fixed or public.hotel_tiene_permiso(v_stay.branch_id, 'hotel-void', 'edit')
+   where id = p_stay_id;
   perform public._hotel_correr(p_stay_id);
   perform public._hotel_registrar(p_stay_id, 'change_price', v_antes, p_reason, v_details);
 end;
@@ -966,7 +974,7 @@ begin
       ('public._hotel_sumar_noches(uuid, integer)', 'f59a73cbd6294d2a4f6651611d60821b'),
       ('public._hotel_extra(text, timestamptz, timestamptz, integer, numeric, numeric[])', 'fe3d931586d36796451d23e528152180'),
       ('public._hotel_por_contar(uuid)', 'ff961af3940cd37bacd87b11e874d641'),
-      ('public.hotel_cambiar_precio(uuid, numeric, text)', '2b99241e8c6412dc997a0cce13380dc7'),
+      ('public.hotel_cambiar_precio(uuid, numeric, text)', 'dc464181f27403311a9f76d0889b335a'),
       ('public._hotel_guardar_reserva(uuid, jsonb)', '0e43d7992d3de9bbcb3ff1050f7aeb56'),
       ('public.hotel_entrada_de_reserva(uuid, jsonb, uuid, text)', '35bb91614450c8ed32e24370c61609f6'),
       ('public.hotel_saldos(uuid)', 'bc212ce791144be1ad91c2a0afd962af'),

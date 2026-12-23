@@ -15,6 +15,7 @@ set local lock_timeout = '5s';
 --   4. Al dar entrada, el depósito cobrado pasa a la cuenta de la estadía. Ahí no vale nada y lo cobrado
 --      es crédito: paga la habitación, como ya pasaba con lo pagado de más.
 --   5. Al cancelar o marcar «No llegó», el que nadie pagó se quita; el cobrado se queda en su venta.
+--   6. La línea de la habitación o del tiempo extra dice «resto» siempre que se cobra solo una parte.
 --
 -- Una regla para leer la cuenta: un depósito no es algo que el huésped debe, es dinero que ya dio. Por
 -- eso no suma en `_hotel_valor`, y en `_hotel_cargos` vale cero y tiene cobrado.
@@ -25,11 +26,11 @@ set local lock_timeout = '5s';
 -- No cambian ni `create_sale_with_items`, ni las existencias, ni `_hotel_correr`, ni las tablas de
 -- ventas: la venta ya llamaba a `hotel_vincular_venta`.
 --
--- Se rehacen diez funciones desde su definición VIVA, con huella antes y después: `_hotel_ajustes`,
--- `_hotel_valor`, `_hotel_cargos`, `hotel_saldos`, `hotel_vincular_venta`, `hotel_devolucion`,
--- `_hotel_guardar_reserva`, `hotel_entrada_de_reserva`, `hotel_cancelar_reserva` y `hotel_no_llego`. Su
--- texto se ejecuta sin retornos de carro, para que quede igual aunque el archivo venga con CRLF. Dueño,
--- grants y search_path se quedan (create or replace).
+-- Se rehacen once funciones desde su definición VIVA, con huella antes y después: `_hotel_ajustes`,
+-- `_hotel_valor`, `_hotel_cargos`, `_hotel_lineas`, `hotel_saldos`, `hotel_vincular_venta`,
+-- `hotel_devolucion`, `_hotel_guardar_reserva`, `hotel_entrada_de_reserva`, `hotel_cancelar_reserva` y
+-- `hotel_no_llego`. Su texto se ejecuta sin retornos de carro, para que quede igual aunque el archivo
+-- venga con CRLF. Dueño, grants y search_path se quedan (create or replace).
 --
 -- Candados: todo lo que toca el depósito bloquea primero su reserva: cambiarlo, prepararlo, cobrarlo,
 -- devolverlo, cancelar y dar entrada. La venta la toma `for no key update`, después de grabar sus
@@ -38,7 +39,7 @@ set local lock_timeout = '5s';
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
--- 0. Huellas de las diez funciones que se rehacen
+-- 0. Huellas de las once funciones que se rehacen
 -- -----------------------------------------------------------------------------
 do $$
 declare
@@ -49,6 +50,7 @@ begin
       ('public._hotel_ajustes(uuid)', '746bd6684af73414b30da3cc1e165bc5'),
       ('public._hotel_valor(uuid)', '12290481eef1f2b642ec0691397ca620'),
       ('public._hotel_cargos(uuid)', '9a87ea26c71d0b00485cb2253626603a'),
+      ('public._hotel_lineas(uuid)', 'e386a109c460f6d5b2e2bdab1b6babdd'),
       ('public.hotel_saldos(uuid)', 'bc212ce791144be1ad91c2a0afd962af'),
       ('public.hotel_vincular_venta(uuid)', '72e44981da698243706f20811d3c9821'),
       ('public.hotel_devolucion()', '20eb145a5452321504203d5c96abad08'),
@@ -134,6 +136,22 @@ as $$
    where reservation_id = p_reservation_id and status = 'active'
 $$;
 
+-- El depósito no pasa de lo que vale la habitación, ni al ponerlo ni al cobrarlo.
+create or replace function public._hotel_exigir_tope_deposito(p_res public.hotel_reservations, p_monto numeric)
+returns void
+language plpgsql
+immutable
+set search_path = public
+as $$
+declare
+  v_valor numeric := public._hotel_valor_reserva(p_res);
+begin
+  if p_monto > v_valor then
+    raise exception 'El depósito no puede pasar de lo que vale la habitación (RD$%).', to_char(v_valor, 'FM9,999,999,999,990.00');
+  end if;
+end;
+$$;
+
 -- Pone, corrige o quita (null) el depósito. Quien llama ya tiene la reserva bloqueada y sabe que no está
 -- cobrado. Solo escribe si algo cambia: si no, el carrito que esté abierto con él sigue sirviendo.
 create or replace function public._hotel_poner_deposito(p_reservation_id uuid, p_monto numeric)
@@ -145,7 +163,6 @@ as $$
 declare
   v_res   public.hotel_reservations%rowtype;
   v_monto numeric := round(p_monto, 2);
-  v_valor numeric;
 begin
   select * into v_res from public.hotel_reservations where id = p_reservation_id;
   if v_monto is null then
@@ -157,10 +174,7 @@ begin
     if v_monto <= 0 then
       raise exception 'El depósito tiene que ser mayor que cero.';
     end if;
-    v_valor := public._hotel_valor_reserva(v_res);
-    if v_monto > v_valor then
-      raise exception 'El depósito no puede pasar de lo que vale la habitación (RD$%).', to_char(v_valor, 'FM9,999,999,999,990.00');
-    end if;
+    perform public._hotel_exigir_tope_deposito(v_res, v_monto);
     perform public._hotel_exigir_total(v_monto);
     insert into public.hotel_charges
       (company_id, branch_id, reservation_id, kind, rate_id, product_id, name, quantity, unit_price, created_by)
@@ -242,6 +256,7 @@ $$;
 
 revoke all on function public._hotel_valor_reserva(public.hotel_reservations) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_deposito_cobrado(uuid) from public, anon, authenticated, service_role;
+revoke all on function public._hotel_exigir_tope_deposito(public.hotel_reservations, numeric) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_poner_deposito(uuid, numeric) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_soltar_deposito(uuid) from public, anon, authenticated, service_role;
 revoke all on function public._hotel_revisar_venta(uuid, jsonb, text) from public, anon, authenticated, service_role;
@@ -362,6 +377,32 @@ $function$$def$, chr(13), '');
 end;
 $parche$;
 
+-- `_hotel_lineas`: el nombre dice las noches (o el rato) del cargo entero, así que si se cobra menos que
+-- eso lleva «, resto», aunque falten noches u horas completas. Con dos noches iguales y la primera pagada
+-- de depósito, la factura decía las dos por el precio de una. Se compara con el cargo entero y no con su
+-- `value`, que ya no trae las noches devueltas: el nombre sí las trae. La cantidad y el precio no cambian.
+do $parche$
+begin
+  execute replace($def$CREATE OR REPLACE FUNCTION public._hotel_lineas(p_stay_id uuid)
+ RETURNS TABLE(charge_id uuid, kind text, product_id uuid, name text, quantity numeric, unit_price numeric)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select c.charge_id, c.kind, c.product_id,
+         case when c.kind = 'product' or (e.entera and c.due >= round(c.quantity * c.unit_price, 2)) then c.name
+              else c.name || ', resto' end,
+         case when c.kind = 'product' then c.quantity - c.sold
+              when e.entera then round(c.due / c.unit_price, 2) else 1 end,
+         case when e.entera then c.unit_price else c.due end
+    from public._hotel_cargos(p_stay_id) c
+    cross join lateral (select c.kind = 'product' or c.due % nullif(c.unit_price, 0) = 0 as entera) e
+   where case when c.kind = 'product' then c.status = 'active' and c.quantity > c.sold else c.due > 0 end
+   order by c.orden
+$function$$def$, chr(13), '');
+end;
+$parche$;
+
 -- `hotel_saldos`: la estadía que ya salió vuelve a mostrarse también si anularon la venta de su depósito.
 do $parche$
 begin
@@ -475,7 +516,7 @@ begin
     -- El candado, y se vuelve a leer: pudo cancelarse, entrar o cobrarse mientras tanto.
     select * into v_res from public.hotel_reservations where id = v_res.id for no key update;
     if v_res.status <> 'confirmed' then
-      raise exception 'Esta reserva ya no está confirmada.';
+      raise exception 'Esta reserva ya no está confirmada. Vacía el carrito; si el huésped ya entró, cobra desde su habitación.';
     end if;
     perform public._hotel_revisar_venta(p_sale_id, v_res.charging, 'El depósito de la reserva cambió. Vuelve a abrir el cobro desde Hotel.');
     update public.hotel_reservations set charging = null where id = v_res.id;
@@ -901,9 +942,11 @@ $parche$;
 -- 6. RPC: ver, cambiar y cobrar el depósito
 -- -----------------------------------------------------------------------------
 
--- El depósito de la reserva: `{ amount, billed, due, sale: { id, ncf, fecha } | null }`. `amount` es lo
--- que se pidió (null, no se pidió); `billed`, lo cobrado sin lo devuelto; `due`, lo que falta, solo
--- mientras la reserva está confirmada; `sale`, la primera venta viva que lo cobró.
+-- El depósito de la reserva: `{ amount, billed, credit, due, sale: { id, ncf, fecha } | null }`. `amount`
+-- es lo que se pidió (null, no se pidió); `billed`, lo cobrado sin lo devuelto; `due`, lo que falta, solo
+-- mientras la reserva está confirmada. `credit` es la parte de `billed` que se vendió a crédito o
+-- financiada: cuenta como cobrada, pero el cliente no ha terminado de pagar esa factura (al saldarla, la
+-- venta pasa a 'paid'). `sale` es la primera venta viva que lo cobró, y antes una pagada que una a crédito.
 create or replace function public.hotel_deposito(p_id uuid)
 returns jsonb
 language plpgsql
@@ -914,24 +957,28 @@ as $$
 declare
   v_res     public.hotel_reservations%rowtype;
   v_cobrado numeric;
+  v_credito numeric;
+  v_venta   jsonb;
 begin
   select * into v_res from public.hotel_reservations where id = p_id;
   if not found or not public.hotel_ve_estadias(v_res.branch_id, v_res.company_id) then
     raise exception 'Reserva no encontrada.';
   end if;
   v_cobrado := public._hotel_deposito_cobrado(p_id);
+  select coalesce(sum(round((i.quantity - i.returned_quantity) * coalesce(i.custom_price, i.price), 2)) filter (where s.payment_status <> 'paid'), 0),
+         (array_agg(jsonb_build_object('id', s.id, 'ncf', s.ncf, 'fecha', s.created_at)
+                    order by s.payment_status <> 'paid', s.created_at, s.id))[1]
+    into v_credito, v_venta
+    from public.hotel_charges c
+    join public.sale_items i on i.hotel_charge_id = c.id
+    join public.sales s on s.id = i.sale_id
+   where c.reservation_id = p_id and c.status = 'active' and s.cancelled_at is null and i.quantity > i.returned_quantity;
   return jsonb_build_object(
     'amount', v_res.deposit_amount,
     'billed', v_cobrado,
+    'credit', v_credito,
     'due', case when v_res.status = 'confirmed' then greatest(coalesce(v_res.deposit_amount, 0) - v_cobrado, 0) else 0 end,
-    'sale', (
-      select jsonb_build_object('id', s.id, 'ncf', s.ncf, 'fecha', s.created_at)
-        from public.hotel_charges c
-        join public.sale_items i on i.hotel_charge_id = c.id
-        join public.sales s on s.id = i.sale_id
-       where c.reservation_id = p_id and c.status = 'active' and s.cancelled_at is null and i.quantity > i.returned_quantity
-       order by s.created_at, s.id
-       limit 1));
+    'sale', v_venta);
 end;
 $$;
 
@@ -952,7 +999,9 @@ end;
 $$;
 
 -- Apunta la línea que se va a cobrar y la devuelve para el carrito, con la forma de `pending` en la
--- cuenta de una estadía. Si se devolvió una parte, la línea es por lo que falta y dice «resto».
+-- cuenta de una estadía. Si se devolvió una parte, la línea es por lo que falta y dice «resto». El tope
+-- se mira otra vez: mientras estuvo cobrado, la reserva pudo pasar a un día más barato y después anularse
+-- su venta. Se sale del paso bajándolo (`hotel_fijar_deposito`).
 create or replace function public.hotel_preparar_deposito(p_id uuid)
 returns jsonb
 language plpgsql
@@ -960,9 +1009,10 @@ security definer
 set search_path = public
 as $$
 declare
+  v_res    public.hotel_reservations%rowtype;
   v_lineas jsonb;
 begin
-  perform public._hotel_tomar_reserva(p_id, 'edit');
+  v_res := public._hotel_tomar_reserva(p_id, 'edit');
   select jsonb_agg(jsonb_build_object(
            'chargeId', c.id, 'kind', c.kind, 'productId', c.product_id,
            'name', c.name || case when f.falta < c.unit_price then ', resto' else '' end,
@@ -975,6 +1025,7 @@ begin
   if v_lineas is null then
     raise exception 'Esta reserva no tiene depósito por cobrar.';
   end if;
+  perform public._hotel_exigir_tope_deposito(v_res, v_res.deposit_amount);
   update public.hotel_reservations set charging = v_lineas where id = p_id;
   return v_lineas;
 end;
@@ -988,7 +1039,7 @@ grant execute on function public.hotel_fijar_deposito(uuid, numeric) to authenti
 grant execute on function public.hotel_preparar_deposito(uuid) to authenticated, service_role;
 
 -- -----------------------------------------------------------------------------
--- 7. Huellas después: las diez rehechas y las que no cambian
+-- 7. Huellas después: las once rehechas y las que no cambian
 -- -----------------------------------------------------------------------------
 do $$
 declare
@@ -999,8 +1050,9 @@ begin
       ('public._hotel_ajustes(uuid)', 'da299c275eb5e5fc7ea869cba39410b5'),
       ('public._hotel_valor(uuid)', 'e3ae6e46f83d7cf65dde574fb1eb64cd'),
       ('public._hotel_cargos(uuid)', 'f1c03a6eb748c8f351647ec2d366b8cc'),
+      ('public._hotel_lineas(uuid)', '6c321d7cc2cf76fda3671c3d7bb8c628'),
       ('public.hotel_saldos(uuid)', '3209493141abc669c6f801bcd463d9df'),
-      ('public.hotel_vincular_venta(uuid)', '4f6b2ff503669928685c7a7b2da7e590'),
+      ('public.hotel_vincular_venta(uuid)', '6fa9a24334b5287e2ed3a4ae34b9819d'),
       ('public.hotel_devolucion()', '0d7a65bbb2695b7f49786002737ac0e8'),
       ('public._hotel_guardar_reserva(uuid, jsonb)', '1c72eeb4172485361ce6ef458795a565'),
       ('public.hotel_entrada_de_reserva(uuid, jsonb, uuid, text)', 'd26c03f0fbeb42e957bc46b4e1fa6f01'),

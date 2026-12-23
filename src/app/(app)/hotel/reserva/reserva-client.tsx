@@ -260,7 +260,7 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   const enQueVa = r.depositAmount != null ? deposito.datos : null;
   const delDeposito = r.depositAmount == null ? []
     : enQueVa ? avisosDelDepositoCobrado({ deposito: enQueVa, ahora, mas, dinero: formatCurrency })
-    : ['No se ha podido ver el depósito: si se cobró, se queda en su venta.'];
+    : [deposito.error ? 'No se ha podido ver el depósito: si se cobró, se queda en su venta.' : 'Revisando el depósito…'];
   const conDeposito = (texto: string) => (
     <>{texto}{delDeposito.map((aviso) => <span key={aviso} className="mt-2 block">{aviso}</span>)}</>
   );
