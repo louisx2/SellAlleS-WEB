@@ -900,7 +900,8 @@ begin
       ('night', '2026-12-16 13:00', '2026-12-17 03:00', 16.40, 246, 0, 14),
       ('night', '2026-12-16 13:00', '2026-12-17 04:00', 16.40, 246, 1, 0) -- 15 × 16.40 son 246 exactos
     ) t(kind, salida, ahora, extra, noche, noches, horas) loop
-      select * into v2 from _hotel_extra(v.kind, (v.salida || '-04')::timestamptz, (v.ahora || '-04')::timestamptz, 15, v.extra, v.noche);
+      select * into v2 from _hotel_extra(v.kind, (v.salida || '-04')::timestamptz, (v.ahora || '-04')::timestamptz, 15, v.extra,
+                                       array_fill(v.noche::numeric, array[4])); -- las noches que vienen, todas iguales
       perform pg_temp.igual(v2.nights || ' noches, ' || v2.hours || ' horas', v.noches || ' noches, ' || v.horas || ' horas',
                             format('extra: %s sale %s, son %s, a %s', v.kind, v.salida, v.ahora, v.extra));
     end loop;
@@ -4137,6 +4138,14 @@ begin
     'label', p_label))).id;
 end $$;
 
+-- Como pg_temp.vencer, y dice el día en que debió salir: el de la noche que viene.
+create function pg_temp.vencio(p_stay uuid, p_hace interval) returns date
+language plpgsql security definer set search_path = public as $$
+begin
+  perform pg_temp.vencer(p_stay, p_hace);
+  return (select (expected_out_at at time zone 'America/Santo_Domingo')::date from hotel_stays where id = p_stay);
+end $$;
+
 -- La habitación en la cuenta, por fecha: [[noches, precio, día en que terminan], …].
 create function pg_temp.noches(p_stay uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -4360,8 +4369,7 @@ end $$;
 do $$
 declare
   v_b date := pg_temp.dia_base();
-  -- El día de la noche que sumará el reloj a quien debió salir hace 5 horas y media.
-  v_d date := ((now() - interval '5 hours 30 minutes') at time zone 'America/Santo_Domingo')::date;
+  v_d date;
   v   uuid;
 begin
   begin
@@ -4387,7 +4395,8 @@ begin
     perform pg_temp.cobrar(v);
     perform hotel_quitar_noches(v, 1, 'Se va antes');
     perform pg_temp.igual(pg_temp.debe(v), '[0, 1800]'::jsonb, 'pagado de más');
-    perform pg_temp.vencer(v, '5 hours 30 minutes');
+    -- 9 horas tarde (2,700) son una noche, valga 1,800 o 2,500. Hasta dónde son horas, F9.
+    v_d := pg_temp.vencio(v, '8 hours 30 minutes');
     perform pg_temp.igual(pg_temp.en_mapa(v), '[0, false]'::jsonb, 'una noche de 1,800 ya está paga');
     perform pg_temp.como(pg_temp.u('e1f1'));
     perform pg_temp.regla('e161', 2500, array[pg_temp.dow(v_d)]);
@@ -4666,10 +4675,9 @@ begin
     perform pg_temp.igual(
       (select jsonb_object_agg(f, md5(pg_get_functiondef(f::regprocedure)))
          from unnest(array['public.create_sale_with_items(jsonb, jsonb)', 'public.decrement_product_stock_for_sale_item()',
-                           'public._hotel_por_contar(uuid)', 'public._hotel_correr(uuid)']) f),
+                           'public._hotel_correr(uuid)']) f),
       '{"public.create_sale_with_items(jsonb, jsonb)": "242383f31d051c38bc0fd5a17293c51e",
         "public.decrement_product_stock_for_sale_item()": "f54ce4ed07a5c2b2675d36b18560304e",
-        "public._hotel_por_contar(uuid)": "465c119eb9810d16b5a7e2e19ea6ff7d",
         "public._hotel_correr(uuid)": "2250f9bcd2f2c5119293b17487132d45"}'::jsonb, 'huellas');
     perform pg_temp.sin_reglas();
     insert into hot_resultado values ('F8 nada más cambia', null);
@@ -4678,13 +4686,143 @@ begin
   end;
 end $$;
 
+-- F9. El tope de las horas tarde es la noche que viene: las horas suman hasta que valen lo que esa
+--     noche, y ahí pasan a serlo. Por eso ni el reloj ni agregar una noche bajan la cuenta, y
+--     recepción la agrega sin permiso ni motivo. Con varios días de atraso, cada noche con la suya; y
+--     con el precio puesto a mano, ese es el tope.
+do $$
+declare
+  v_b     date := pg_temp.dia_base();
+  v_d     date;
+  v_regla uuid;
+  v_r2    uuid;
+  v       uuid;
+  v_noche numeric;
+  v_valor numeric;
+  v_antes numeric;
+begin
+  begin
+    perform pg_temp.sin_reglas();
+    set local role authenticated;
+
+    -- La primera noche a 2,500 y la que viene a 1,800. La regla sigue al día de la primera noche.
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    v_regla := pg_temp.regla('e161', 2500, array[pg_temp.dow(v_b)]);
+    v := pg_temp.entrar('e141', 'e161', 1);
+    v_d := pg_temp.vencio(v, '4 hours 30 minutes');
+    perform hotel_guardar_precio_por_fecha(jsonb_build_object('id', v_regla, 'weekdays', array[pg_temp.dow(v_d - 1)]));
+    perform pg_temp.igual(pg_temp.corre(v), 4000::numeric, '5 horas: 2,500 + 1,500');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform hotel_agregar_noches(v, 1);
+    perform pg_temp.igual(pg_temp.corre(v), 4300::numeric, 'recepción agrega la noche');
+    perform pg_temp.igual((select jsonb_agg(jsonb_build_array(action, is_reduction, amount_before, amount_after)) from hotel_log where stay_id = v),
+                          '[["add_nights", false, 4000, 4300]]'::jsonb, 'la cuenta subió');
+
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform hotel_guardar_precio_por_fecha(jsonb_build_object('id', v_regla, 'weekdays', array[pg_temp.dow(v_b)]));
+    v := pg_temp.entrar('e142', 'e161', 1);
+    v_d := pg_temp.vencio(v, '6 hours 30 minutes');
+    perform hotel_guardar_precio_por_fecha(jsonb_build_object('id', v_regla, 'weekdays', array[pg_temp.dow(v_d - 1)]));
+    perform pg_temp.igual(pg_temp.corre(v), 4300::numeric, '7 horas ya son la noche de 1,800');
+    perform pg_temp.igual(pg_temp.cargos(v, 'extra'), '0 de 0', 'sin horas');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform hotel_agregar_noches(v, 1);
+    perform pg_temp.igual(pg_temp.corre(v), 6100::numeric, 'y recepción agrega otra');
+
+    -- La primera a 1,800 y la que viene a 2,500: 8 horas siguen siendo horas, y 9 ya son la noche.
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform hotel_quitar_precio_por_fecha(v_regla);
+    v := pg_temp.entrar('e143', 'e161', 1);
+    v_d := pg_temp.vencio(v, '7 hours 30 minutes');
+    v_regla := pg_temp.regla('e161', 2500, array[pg_temp.dow(v_d)]);
+    perform pg_temp.igual(pg_temp.corre(v), 4200::numeric, '8 horas: 1,800 + 2,400');
+    perform pg_temp.igual(pg_temp.cargos(v, 'extra'), '1 de 8', 'son horas');
+    v_d := pg_temp.vencio(v, '8 hours 30 minutes');
+    perform hotel_guardar_precio_por_fecha(jsonb_build_object('id', v_regla, 'weekdays', array[pg_temp.dow(v_d)]));
+    perform pg_temp.igual(pg_temp.corre(v), 4300::numeric, '9 horas: 1,800 + 2,500');
+    perform pg_temp.igual(pg_temp.noches(v), jsonb_build_array(jsonb_build_array(1, 1800, v_d), jsonb_build_array(1, 2500, v_d + 1)), 'son la noche');
+    perform pg_temp.igual(pg_temp.cargos(v, 'extra'), '0 de 0', 'y ya no horas');
+
+    -- Dos días y 8 horas y media de atraso: las noches de 2,500 y 2,000, y 9 horas (2,700) que no
+    -- llegan a la de 3,000. Pagó 7,200 de más, justo eso: el mapa no espera nada, y con un peso más, sí.
+    perform pg_temp.limpiar();
+    perform hotel_quitar_precio_por_fecha(v_regla);
+    v := pg_temp.entrar('e141', 'e161', 5);
+    perform pg_temp.cobrar(v);
+    perform hotel_quitar_noches(v, 4, 'Se va antes');
+    perform pg_temp.igual(pg_temp.debe(v), '[0, 7200]'::jsonb, 'pagado de más');
+    v_d := pg_temp.vencio(v, '56 hours 30 minutes');
+    v_regla := pg_temp.regla('e161', 2501, array[pg_temp.dow(v_d)]);
+    v_r2 := pg_temp.regla('e161', 2000, array[pg_temp.dow(v_d + 1)]);
+    perform pg_temp.regla('e161', 3000, array[pg_temp.dow(v_d + 2)]);
+    perform pg_temp.igual(pg_temp.en_mapa(v), '[0, true]'::jsonb, 'el mapa espera un peso');
+    perform hotel_guardar_precio_por_fecha(jsonb_build_object('id', v_regla, 'price', 2500));
+    perform pg_temp.igual(pg_temp.en_mapa(v), '[0, false]'::jsonb, 'el mapa no espera nada');
+    perform pg_temp.igual(pg_temp.corre(v), 9000::numeric, 'el reloj suma 7,200');
+    perform pg_temp.igual(pg_temp.noches(v), jsonb_build_array(jsonb_build_array(1, 1800, v_d), jsonb_build_array(1, 2500, v_d + 1),
+                                                               jsonb_build_array(1, 2000, v_d + 2)), 'cada noche a lo suyo');
+    perform pg_temp.igual(pg_temp.cargos(v, 'extra'), '1 de 9', 'y 9 horas');
+    perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'quedó en cero, como decía el mapa');
+
+    -- Puesto a mano manda sobre la fecha: a 3,000 con la que viene a 2,000, 9 horas siguen siendo
+    -- horas; a 1,500 con la que viene a 2,500, 5 horas ya son la noche.
+    perform pg_temp.sin_reglas();
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform hotel_cambiar_precio(v, 3000, 'Fin de semana largo');
+    v_d := pg_temp.vencio(v, '8 hours 30 minutes');
+    perform pg_temp.regla('e161', 2000, array[pg_temp.dow(v_d)]);
+    perform pg_temp.igual(pg_temp.corre(v), 5700::numeric, 'a mano, 3,000 + 2,700');
+    perform pg_temp.igual(pg_temp.cargos(v, 'extra'), '1 de 9', 'a mano, horas');
+    perform pg_temp.sin_reglas();
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform hotel_cambiar_precio(v, 1500, 'Amiga de la casa');
+    v_d := pg_temp.vencio(v, '4 hours 30 minutes');
+    perform pg_temp.regla('e161', 2500, array[pg_temp.dow(v_d)]);
+    perform pg_temp.igual(pg_temp.corre(v), 3000::numeric, 'a mano, 1,500 + 1,500');
+    perform pg_temp.igual(pg_temp.cargos(v, 'extra'), '0 de 0', 'a mano, la noche');
+
+    -- Hora por hora, con la noche que viene más barata, igual, más cara o más cara que 24 horas: la
+    -- cuenta nunca baja sola, y recepción siempre puede agregar una noche.
+    foreach v_noche in array array[200, 1800, 2500, 8000] loop
+      perform pg_temp.sin_reglas();
+      perform pg_temp.como(pg_temp.u('e1f1'));
+      v := pg_temp.entrar('e141', 'e161', 1);
+      perform pg_temp.regla('e161', v_noche, '{0,1,2,3,4,5,6}');
+      perform pg_temp.vencio(v, '-30 minutes');
+      perform pg_temp.como(pg_temp.u('e1f2'));
+      v_antes := pg_temp.corre(v);
+      for i in 1 .. 30 loop
+        perform pg_temp.pasar(v, '1 hour');
+        v_valor := pg_temp.corre(v);
+        if v_valor < v_antes then
+          raise exception 'la noche a %, hora %: el reloj bajó la cuenta de % a %', v_noche, i, v_antes, v_valor;
+        end if;
+        v_antes := v_valor;
+        begin
+          perform hotel_agregar_noches(v, 1);
+          raise sqlstate 'HTL01';
+        exception
+          when sqlstate 'HTL01' then null; -- se pudo; se deshace para seguir con la hora que viene
+          when others then raise exception 'la noche a %, hora %: %', v_noche, i, sqlerrm;
+        end;
+      end loop;
+    end loop;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.sin_reglas();
+    insert into hot_resultado values ('F9 tope de las horas tarde', null);
+  exception when others then
+    insert into hot_resultado values ('F9 tope de las horas tarde', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 72 then
-    raise exception 'corrieron % casos de 72', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 73 then
+    raise exception 'corrieron % casos de 73', (select count(*) from hot_resultado);
   end if;
 end $$;
 

@@ -15,29 +15,34 @@ set local lock_timeout = '5s';
 --      cargos de habitación, uno por cada tramo de noches del mismo precio. Por horas cuenta el día
 --      de calendario de la entrada. Las noches que se agregan (a mano o el reloj) valen lo de su
 --      fecha, salvo que alguien haya puesto el precio a mano (`hotel_stays.price_fixed`).
---   4. Las reservas congelan cada noche (`night_prices`), y entrar desde una cobra lo congelado.
+--   4. El tope del tiempo extra: las horas tarde suman hasta que valen lo que la noche que viene, que
+--      es la que pasan a ser (diseño §5.3); no lo que valió la primera. Por eso ni el reloj ni agregar
+--      una noche bajan la cuenta, mientras nadie baje el precio de esa noche con horas ya contadas.
+--   5. Las reservas congelan cada noche (`night_prices`), y entrar desde una cobra lo congelado.
 --      Moverla sola a otra habitación conserva el trato entero.
---   5. El mapa (`hotel_saldos`) estima lo que sumaría el reloj con los precios de esas noches.
---   6. Las RPC para guardar y quitar un precio por fecha.
+--   6. El mapa (`hotel_saldos`) estima lo que sumaría el reloj con los precios de esas noches.
+--   7. Las RPC para guardar y quitar un precio por fecha.
 --
 -- Las reglas son las de src/lib/hotel-reservas.ts (`precioDelDia`, `preciosDeNoches` y `tramos`).
 -- Si cambias una, cambia la otra.
 --
--- El tope del tiempo extra (`_hotel_por_contar`) sigue siendo `unit_price`, el precio de la primera
--- noche: esa función y `_hotel_correr` no cambian. Tampoco la venta ni las existencias.
+-- `tiempoExtra` (src/lib/hotel.ts) es `_hotel_extra` con un solo precio para todas las noches.
 --
--- Se rehacen seis funciones desde su definición VIVA, con huella antes y después:
--- `_hotel_poner_tarifa`, `_hotel_sumar_noches`, `hotel_cambiar_precio`, `_hotel_guardar_reserva`,
--- `hotel_entrada_de_reserva` y `hotel_saldos`. Su texto se ejecuta sin retornos de carro, para que
--- quede igual aunque el archivo venga con CRLF. Dueño, grants y search_path se quedan (create or
--- replace).
+-- `_hotel_correr` no cambia, ni la venta ni las existencias.
+--
+-- Se rehacen ocho funciones desde su definición VIVA, con huella antes y después:
+-- `_hotel_poner_tarifa`, `_hotel_sumar_noches`, `_hotel_extra`, `_hotel_por_contar`,
+-- `hotel_cambiar_precio`, `_hotel_guardar_reserva`, `hotel_entrada_de_reserva` y `hotel_saldos`. Su
+-- texto se ejecuta sin retornos de carro, para que quede igual aunque el archivo venga con CRLF.
+-- Dueño, grants y search_path se quedan (create or replace), salvo en `_hotel_extra`: cambia de firma,
+-- así que se borra la vieja y a la nueva se le quitan los permisos aquí.
 --
 -- Candados: guardar una regla bloquea la regla y luego su tarifa. Dar entrada y reservar leen la
 -- tarifa con candado (`_hotel_tarifa`), así que un precio no cambia a mitad de una entrada.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
--- 0. Huellas de las seis funciones que se rehacen
+-- 0. Huellas de las ocho funciones que se rehacen
 -- -----------------------------------------------------------------------------
 do $$
 declare
@@ -47,6 +52,8 @@ begin
     from (values
       ('public._hotel_poner_tarifa(uuid, public.hotel_rates, integer)', 'b5aacb9ff3616d092fa6b939a89a9cc7'),
       ('public._hotel_sumar_noches(uuid, integer)', '2a70ea20dcb8870a0e5c7a76c1710cd9'),
+      ('public._hotel_extra(text, timestamptz, timestamptz, integer, numeric, numeric)', '3a3930f0e6312ee4bbabaa16bb8bc746'),
+      ('public._hotel_por_contar(uuid)', '465c119eb9810d16b5a7e2e19ea6ff7d'),
       ('public.hotel_cambiar_precio(uuid, numeric, text)', 'b5cb76fd348ea92b7ed6fc44d137e5aa'),
       ('public._hotel_guardar_reserva(uuid, jsonb)', 'ee171241f47fba57603c115b130f45b6'),
       ('public.hotel_entrada_de_reserva(uuid, jsonb, uuid, text)', '8d4d4ac8229de31cf1fd8891b172b158'),
@@ -196,7 +203,8 @@ as $$
 $$;
 
 -- Lo que valdrían las próximas noches de una estadía, desde su salida prevista: las suma
--- `_hotel_sumar_noches` y las estima el mapa (`hotel_saldos`).
+-- `_hotel_sumar_noches`, son el tope de las horas tarde (`_hotel_por_contar`) y las estima el mapa
+-- (`hotel_saldos`).
 create or replace function public._hotel_precios_por_venir(p_stay_id uuid, p_noches int)
 returns numeric[]
 language sql
@@ -356,6 +364,86 @@ end;
 $function$$def$, chr(13), '');
 end;
 $parche$;
+
+-- `_hotel_extra`: el tope de las horas ya no es un precio solo, sino el de la noche que pasarían a ser.
+-- `p_noches` son los de las noches que vienen, en orden desde la salida; por horas no cuentan. Cada
+-- vuelta corre la salida 24 horas, así que nunca pide más noches que días empezados de atraso.
+do $parche$
+begin
+  execute replace($def$CREATE OR REPLACE FUNCTION public._hotel_extra(p_kind text, p_out timestamptz, p_at timestamptz, p_gracia integer, p_extra numeric, p_noches numeric[])
+ RETURNS TABLE(nights integer, hours integer)
+ LANGUAGE plpgsql
+ IMMUTABLE
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_out     timestamptz := p_out;
+  v_minutos int;
+begin
+  nights := 0;
+  hours := 0;
+  if p_extra is not null then
+    loop
+      v_minutos := floor(extract(epoch from p_at - v_out) / 60);
+      exit when v_minutos <= p_gracia;
+      hours := ceil(v_minutos / 60.0);
+      exit when p_kind <> 'night' or (hours * p_extra < p_noches[nights + 1] and hours < 24);
+      nights := nights + 1;
+      hours := 0;
+      v_out := v_out + interval '24 hours';
+    end loop;
+  end if;
+  return next;
+end;
+$function$$def$, chr(13), '');
+end;
+$parche$;
+revoke all on function public._hotel_extra(text, timestamptz, timestamptz, integer, numeric, numeric[]) from public, anon, authenticated, service_role;
+
+-- `_hotel_por_contar`: el tope es el precio de las noches que sumaría `_hotel_sumar_noches`, no
+-- `unit_price`. Pide una por cada día empezado de atraso, que son las que `_hotel_extra` puede mirar.
+do $parche$
+begin
+  execute replace($def$CREATE OR REPLACE FUNCTION public._hotel_por_contar(p_stay_id uuid)
+ RETURNS TABLE(until_at timestamp with time zone, nights integer, counted numeric, hours numeric)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_stay  public.hotel_stays%rowtype;
+  v_dias  int := 0;
+  v_extra record;
+begin
+  until_at := now();
+  nights := 0;
+  counted := 0;
+  hours := 0;
+  select * into v_stay from public.hotel_stays where id = p_stay_id;
+  if v_stay.status = 'in_house' then
+    if until_at <= v_stay.hold_until then
+      until_at := coalesce(v_stay.hold_at, until_at);
+    end if;
+    if v_stay.charges_overtime then
+      -- Por horas, o sin precio de hora extra, no hay noches que mirar.
+      if v_stay.kind = 'night' and v_stay.extra_hour_price is not null then
+        v_dias := greatest(ceil(extract(epoch from until_at - v_stay.expected_out_at) / 86400), 0);
+      end if;
+      select * into v_extra
+        from public._hotel_extra(v_stay.kind, v_stay.expected_out_at, until_at,
+                                 (public._hotel_ajustes(v_stay.branch_id)).grace_minutes,
+                                 v_stay.extra_hour_price, public._hotel_precios_por_venir(p_stay_id, v_dias));
+      nights := v_extra.nights;
+      counted := public._hotel_horas_contadas(p_stay_id, v_stay.expected_out_at + make_interval(hours => 24 * nights));
+      hours := greatest(v_extra.hours - counted, 0);
+    end if;
+  end if;
+  return next;
+end;
+$function$$def$, chr(13), '');
+end;
+$parche$;
+drop function public._hotel_extra(text, timestamptz, timestamptz, integer, numeric, numeric);
 
 -- `hotel_cambiar_precio`: lo único nuevo es `price_fixed = true`.
 do $parche$
@@ -829,7 +917,7 @@ grant execute on function public.hotel_guardar_precio_por_fecha(jsonb) to authen
 grant execute on function public.hotel_quitar_precio_por_fecha(uuid) to authenticated, service_role;
 
 -- -----------------------------------------------------------------------------
--- 7. Huellas después: las seis rehechas y las que no cambian
+-- 7. Huellas después: las ocho rehechas y las que no cambian
 -- -----------------------------------------------------------------------------
 do $$
 declare
@@ -839,11 +927,12 @@ begin
     from (values
       ('public._hotel_poner_tarifa(uuid, public.hotel_rates, integer)', 'd5c7154ae41da3e4fc21fe7b93d75873'),
       ('public._hotel_sumar_noches(uuid, integer)', 'f59a73cbd6294d2a4f6651611d60821b'),
+      ('public._hotel_extra(text, timestamptz, timestamptz, integer, numeric, numeric[])', 'fe3d931586d36796451d23e528152180'),
+      ('public._hotel_por_contar(uuid)', 'ff961af3940cd37bacd87b11e874d641'),
       ('public.hotel_cambiar_precio(uuid, numeric, text)', '2b99241e8c6412dc997a0cce13380dc7'),
       ('public._hotel_guardar_reserva(uuid, jsonb)', '0e43d7992d3de9bbcb3ff1050f7aeb56'),
       ('public.hotel_entrada_de_reserva(uuid, jsonb, uuid, text)', '35bb91614450c8ed32e24370c61609f6'),
       ('public.hotel_saldos(uuid)', 'bc212ce791144be1ad91c2a0afd962af'),
-      ('public._hotel_por_contar(uuid)', '465c119eb9810d16b5a7e2e19ea6ff7d'),
       ('public._hotel_correr(uuid)', '2250f9bcd2f2c5119293b17487132d45'),
       ('public.create_sale_with_items(jsonb, jsonb)', '242383f31d051c38bc0fd5a17293c51e'),
       ('public.decrement_product_stock_for_sale_item()', 'f54ce4ed07a5c2b2675d36b18560304e')
