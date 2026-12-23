@@ -4,9 +4,12 @@
 // Las `_hotel_*` y `hotel_vincular_venta` no se llaman desde la app.
 import { sinRespuesta } from '@/lib/hotel';
 import { supabase } from '@/lib/supabase/client';
-import { hotelGuestToRow, hotelSettingsToRow, rowToHotelStay, rowToSaldoDeEstadia } from '@/lib/supabase/mappers';
+import {
+  hotelGuestToRow, hotelSettingsToRow, rowToHotelBlock, rowToHotelReservation, rowToHotelStay, rowToSaldoDeEstadia,
+} from '@/lib/supabase/mappers';
 import type {
-  CuentaDeEstadia, HotelGuest, HotelRateKind, HotelSettings, HotelStay, LineaPendiente, SaldoDeEstadia,
+  CuentaDeEstadia, HotelBlock, HotelGuest, HotelRateKind, HotelReservation, HotelSettings, HotelStay, LineaPendiente,
+  SaldoDeEstadia,
 } from '@/lib/types';
 
 /** `sinRespuesta`: no se sabe si el cambio quedó hecho. Antes de repetir algo que suma (una
@@ -281,3 +284,61 @@ export const darSalida = (stayId: string): Promise<RpcResult<void>> =>
 /** Se fue sin pagar. También cierra a quien ya salió y le anularon una venta. */
 export const cerrarSinPagar = (stayId: string, reason: string): Promise<RpcResult<void>> =>
   llamar('hotel_cerrar_sin_pagar', { p_stay_id: stayId, p_reason: reason }, nada);
+
+// ── Reservas y bloqueos ──────────────────────────────────────────────────────
+
+export type DatosDeReserva = {
+  branchId: string;
+  roomId: string;
+  rateId: string;
+  /** El día de llegada, 'YYYY-MM-DD'. */
+  day: string;
+  /** La hora de llegada, 'HH:MM'; solo con una tarifa por horas. */
+  time?: string | null;
+  /** Solo con una tarifa por noche. Las horas las pone la tarifa. */
+  nights?: number | null;
+  guestName: string;
+  guestPhone?: string | null;
+  people?: number | null;
+  customerId?: string | null;
+  notes?: string | null;
+};
+
+// Al editar, lo que viene `undefined` no viaja y se queda como estaba; `null` lo borra.
+const reservaToRow = (r: Partial<DatosDeReserva>) => ({
+  branch_id: r.branchId, room_id: r.roomId, rate_id: r.rateId, day: r.day, time: r.time, nights: r.nights,
+  guest_name: r.guestName, guest_phone: r.guestPhone, people: r.people, customer_id: r.customerId, notes: r.notes,
+});
+
+export const reservar = (r: DatosDeReserva): Promise<RpcResult<HotelReservation>> =>
+  llamar('hotel_reservar', { p: reservaToRow(r) }, rowToHotelReservation);
+
+/** Solo las confirmadas. Cambiar fecha o tarifa vuelve a tomar el precio de hoy; la habitación sola, no. */
+export const editarReserva = (
+  id: string, cambios: Partial<Omit<DatosDeReserva, 'branchId'>>,
+): Promise<RpcResult<HotelReservation>> =>
+  llamar('hotel_editar_reserva', { p_id: id, p: reservaToRow(cambios) }, rowToHotelReservation);
+
+export const cancelarReserva = (id: string, reason: string): Promise<RpcResult<void>> =>
+  llamar('hotel_cancelar_reserva', { p_id: id, p_reason: reason }, nada);
+
+export const noLlego = (id: string, reason?: string | null): Promise<RpcResult<void>> =>
+  llamar('hotel_no_llego', { p_id: id, p_reason: reason ?? null }, nada);
+
+/** Da entrada con la habitación, la tarifa y el precio de la reserva. Sin `customerId`, el
+ *  cliente de la reserva. */
+export const entradaDeReserva = (id: string, d: DatosDeEstadia): Promise<RpcResult<HotelStay>> =>
+  llamar('hotel_entrada_de_reserva', {
+    p_id: id, p_guest: hotelGuestToRow(d.guest), p_customer_id: d.customerId ?? null, p_notes: d.notes ?? null,
+  }, rowToHotelStay);
+
+/** `desde` y `hasta` son 'YYYY-MM-DD', los dos incluidos. */
+export const bloquear = (
+  b: { branchId: string; roomId: string; desde: string; hasta: string; reason: string },
+): Promise<RpcResult<HotelBlock>> =>
+  llamar('hotel_bloquear', {
+    p_branch_id: b.branchId, p_room_id: b.roomId, p_desde: b.desde, p_hasta: b.hasta, p_reason: b.reason,
+  }, rowToHotelBlock);
+
+export const quitarBloqueo = (id: string): Promise<RpcResult<void>> =>
+  llamar('hotel_quitar_bloqueo', { p_id: id }, nada);

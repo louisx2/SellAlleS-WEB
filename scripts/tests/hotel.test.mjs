@@ -97,6 +97,8 @@ const sinEstadia = estado(null, '2026-12-15T17:00');
 
 test('estado de la habitación', () => {
   assert.equal(de('2026-12-15T17:25').detalle, 'quedan 0:35');
+  // Recién entrada, con el reloj del aparato unos segundos atrás del de la base: no más de lo que dura.
+  assert.equal(de('2026-12-15T13:59', ':55').detalle, 'quedan 4:00');
   assert.equal(de('2026-12-15T17:44').clave, 'ocupada');
   assert.deepEqual([de('2026-12-15T17:45').clave, de('2026-12-15T17:45').detalle], ['por-vencer', 'quedan 0:15']); // justo el aviso
   assert.equal(de('2026-12-15T17:50').clave, 'por-vencer');
@@ -641,7 +643,7 @@ test('el reporte de anulaciones sale en los roles solo con el módulo', () => {
 function sqlDelHotel() {
   const carpeta = new URL('../../supabase/migrations/', import.meta.url);
   return readdirSync(carpeta)
-    .filter((f) => /^202612161\d*_hotel_.*\.sql$/.test(f))
+    .filter((f) => /^202612\d+_hotel_.*\.sql$/.test(f))
     .map((f) => readFileSync(new URL(f, carpeta), 'utf8'))
     .join('\n');
 }

@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Sidebar, SidebarTrigger, SidebarContent, SidebarMenu, SidebarMenuItem, SidebarMenuButton, SidebarHeader, useSidebar, SidebarFooter, SidebarSeparator } from '@/components/ui/sidebar';
-import { ArrowRightLeft, BadgeDollarSign, Building, Building2, ChevronDown, CircleUserRound, CreditCard, History, Landmark, LayoutGrid, LineChart, LogOut, Package, PanelLeft, Settings, Shield, ShoppingCart, Store, Truck, Users, UsersRound, UserCog, Wallet, FileText, FolderOpen, MapPin, ConciergeBell, PenTool, Briefcase, Sun, Moon, HandCoins, Coins, Receipt, ReceiptText, LifeBuoy, Mail, RefreshCw, FileCheck, Lock, Bike, Settings2, Route, ListChecks, Calculator, MessageCircle, UtensilsCrossed, ChefHat, MonitorPlay, BookOpen, BedDouble } from 'lucide-react';
+import { ArrowRightLeft, BadgeDollarSign, Building, Building2, ChevronDown, CircleUserRound, CreditCard, History, Landmark, LayoutGrid, LineChart, LogOut, Package, PanelLeft, Settings, Shield, ShoppingCart, Store, Truck, Users, UsersRound, UserCog, Wallet, FileText, FolderOpen, MapPin, ConciergeBell, PenTool, Briefcase, Sun, Moon, HandCoins, Coins, Receipt, ReceiptText, LifeBuoy, Mail, RefreshCw, FileCheck, Lock, Bike, Settings2, Route, ListChecks, Calculator, MessageCircle, UtensilsCrossed, ChefHat, MonitorPlay, BookOpen, BedDouble, CalendarDays } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Separator } from '@/components/ui/separator';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -74,6 +74,7 @@ const featuresNavItems: NavItem[] = [
   { href: '/restaurante/turnos', icon: MonitorPlay, label: 'Pantalla de turnos', module: 'restaurant', permission: 'restaurant-kitchen' },
   { href: '/restaurante/menu', icon: BookOpen, label: 'Menú de hoy', module: 'restaurant', permission: 'restaurant' },
   { href: '/hotel', icon: BedDouble, label: 'Habitaciones', module: 'hotel', permission: ['hotel', 'hotel-housekeeping'] },
+  { href: '/hotel/calendario', icon: CalendarDays, label: 'Reservas', module: 'hotel', permission: 'hotel' },
   { href: '/caja', icon: Coins, label: 'Caja', module: 'caja', permission: 'caja' },
   { href: '/expenses', icon: Wallet, label: 'Gastos', module: 'expenses', permission: 'expenses' },
 ];
@@ -105,6 +106,7 @@ const reportsNavItems = [
     { href: '/reports/platos-anulados', label: 'Platos anulados' },
     { href: '/reports/propina-legal', label: 'Propina legal (10 %)' },
     { href: '/reports/hotel-anulaciones', label: 'Anulaciones de Hotel' },
+    { href: '/reports/hotel-huespedes', label: 'Registro de huéspedes' },
 ];
 
 const adminNavItems: NavItem[] = [
@@ -389,7 +391,8 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
     if (slug === 'taller' && !isModuleEnabled('services')) return false;
     if ((slug === 'camareros' || slug === 'cocina' || slug === 'ingredientes' || slug === 'platos-anulados' || slug === 'propina-legal') && !isModuleEnabled('restaurant')) return false;
     // La base le deja leer la bitácora a quien ve Hotel y al administrador de la empresa; el menú y la página piden el permiso de ver Hotel.
-    if (slug === 'hotel-anulaciones' && (!isModuleEnabled('hotel') || !hasExtra('hotel'))) return false;
+    // El registro de huéspedes, igual: son datos de quien se quedó.
+    if ((slug === 'hotel-anulaciones' || slug === 'hotel-huespedes') && (!isModuleEnabled('hotel') || !hasExtra('hotel'))) return false;
     if ((slug === 'vehiculos' || slug === 'cobranza' || slug === 'cuadres' || slug === 'recuperaciones') && !isModuleEnabled('motoprestamos')) return false;
     return isReportVisible(effectivePermissions, slug);
   });
