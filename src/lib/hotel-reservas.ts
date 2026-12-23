@@ -1,8 +1,10 @@
 // Reglas puras de las reservas del Hotel: horas de llegada y salida, choques entre apartados,
-// estado de la reserva, calendario, mensaje de confirmación, la fila de una reserva y el registro de
-// huéspedes. Sin React ni Supabase, y solo `import type` (Node la carga en las pruebas). La base
-// aplica las mismas horas: no las cambies sueltas.
-import type { Apartado, HotelBlock, HotelRateKind, HotelReservation, HotelRoom, HotelSettings, HotelStay } from './types';
+// estado de la reserva, calendario, precios por fecha, depósito, mensaje de confirmación, las filas de
+// la base y el registro de huéspedes. Sin React ni Supabase, y solo `import type` (Node la carga en las
+// pruebas). La base aplica las mismas horas: no las cambies sueltas.
+import type {
+  Apartado, HotelBlock, HotelRateKind, HotelRatePrice, HotelReservation, HotelRoom, HotelSettings, HotelStay,
+} from './types';
 
 const MIN = 60_000;
 const HORA = 60 * MIN;
@@ -63,8 +65,81 @@ export function apartadosDe(o: {
   ];
 }
 
-/** Una fila de `hotel_reservations`. Vive aquí, y no en mappers.ts, para que Node la pruebe;
- *  mappers.ts la vuelve a exportar. */
+// Las filas viven aquí, y no en mappers.ts, para que Node las pruebe; mappers.ts las vuelve a exportar.
+const hora = (v: string) => v.slice(0, 5); // la base la da 'HH:MM:SS'
+const opcional = (v: any) => (v == null ? undefined : v);
+
+export const rowToHotelSettings = (r: any): HotelSettings => ({
+  branchId: r.branch_id,
+  rentsNightly: !!r.rents_nightly,
+  rentsHourly: !!r.rents_hourly,
+  checkinTime: hora(r.checkin_time ?? '15:00'),
+  checkoutTime: hora(r.checkout_time),
+  nightCutoff: hora(r.night_cutoff),
+  chargeNightly: r.charge_nightly,
+  chargeHourly: r.charge_hourly,
+  overtimeHourly: !!r.overtime_hourly,
+  overtimeNightly: !!r.overtime_nightly,
+  graceMinutes: Number(r.grace_minutes),
+  warnMinutes: Number(r.warn_minutes),
+  guestRequiredNightly: !!r.guest_required_nightly,
+  guestRequiredHourly: !!r.guest_required_hourly,
+  housekeeping: !!r.housekeeping,
+  depositMode: r.deposit_mode ?? 'none',
+  depositPercent: r.deposit_percent != null ? Number(r.deposit_percent) : null,
+});
+export const hotelSettingsToRow = (s: HotelSettings) => ({
+  branch_id: s.branchId,
+  rents_nightly: s.rentsNightly,
+  rents_hourly: s.rentsHourly,
+  checkin_time: s.checkinTime,
+  checkout_time: s.checkoutTime,
+  night_cutoff: s.nightCutoff,
+  charge_nightly: s.chargeNightly,
+  charge_hourly: s.chargeHourly,
+  overtime_hourly: s.overtimeHourly,
+  overtime_nightly: s.overtimeNightly,
+  grace_minutes: s.graceMinutes,
+  warn_minutes: s.warnMinutes,
+  guest_required_nightly: s.guestRequiredNightly,
+  guest_required_hourly: s.guestRequiredHourly,
+  housekeeping: s.housekeeping,
+  deposit_mode: s.depositMode,
+  deposit_percent: s.depositMode === 'percent' ? s.depositPercent : null,
+});
+
+export const rowToHotelStay = (r: any): HotelStay => ({
+  id: r.id, branchId: r.branch_id, number: Number(r.number), roomId: r.room_id,
+  rateId: r.rate_id, rateName: r.rate_name, kind: r.kind,
+  unitPrice: Number(r.unit_price),
+  priceFixed: !!r.price_fixed,
+  extraHourPrice: r.extra_hour_price != null ? Number(r.extra_hour_price) : null,
+  chargesOvertime: !!r.charges_overtime,
+  status: r.status,
+  checkedInAt: new Date(r.checked_in_at),
+  expectedOutAt: new Date(r.expected_out_at),
+  checkedOutAt: r.checked_out_at ? new Date(r.checked_out_at) : undefined,
+  guest: {
+    name: opcional(r.guest_name), docType: opcional(r.guest_doc_type), doc: opcional(r.guest_doc),
+    nationality: opcional(r.guest_nationality), phone: opcional(r.guest_phone), plate: opcional(r.guest_plate),
+    companions: r.companions ?? [],
+  },
+  customerId: r.customer_id ?? null,
+  notes: opcional(r.notes),
+  unpaidAmount: r.unpaid_amount != null ? Number(r.unpaid_amount) : null,
+  closedReason: opcional(r.closed_reason),
+});
+
+/** Una fila de `hotel_rate_prices`. */
+export const rowToHotelRatePrice = (r: any): HotelRatePrice => ({
+  id: r.id, rateId: r.rate_id,
+  weekdays: r.weekdays ? r.weekdays.map(Number) : null,
+  startsOn: r.starts_on ?? null, endsOn: r.ends_on ?? null,
+  price: Number(r.price),
+  label: opcional(r.label),
+});
+
+/** Una fila de `hotel_reservations`. */
 export const rowToHotelReservation = (r: any): HotelReservation => ({
   id: r.id, number: Number(r.number), roomId: r.room_id ?? null, rateId: r.rate_id, rateName: r.rate_name, kind: r.kind,
   nights: r.nights != null ? Number(r.nights) : null,
@@ -79,9 +154,57 @@ export const rowToHotelReservation = (r: any): HotelReservation => ({
   notes: r.notes ?? undefined,
   status: r.status,
   stayId: r.stay_id ?? null,
+  nightPrices: r.night_prices ? r.night_prices.map(Number) : null,
+  depositAmount: r.deposit_amount != null ? Number(r.deposit_amount) : null,
   closedReason: r.closed_reason ?? undefined,
   closedAt: r.closed_at ? new Date(r.closed_at) : undefined,
 });
+
+// ── Precios por fecha y depósito ─────────────────────────────────────────────
+
+/** Lo que vale la noche (o las horas) que empieza el día `dia`: una regla entre fechas manda sobre
+ *  una de día de la semana, y esta sobre el precio base. La base no deja que dos de una clase se
+ *  pisen. */
+export function precioDelDia(o: { base: number; reglas: HotelRatePrice[]; dia: string }): number {
+  const { base, reglas, dia } = o;
+  // Un 'YYYY-MM-DD' solo se lee como medianoche UTC: no depende de la zona de la máquina.
+  const semana = new Date(dia).getUTCDay();
+  const regla = reglas.find((x) => x.startsOn != null && x.endsOn != null && x.startsOn <= dia && dia <= x.endsOn)
+    ?? reglas.find((x) => x.weekdays?.includes(semana));
+  return regla ? regla.price : base;
+}
+
+/** El precio de cada noche desde `desde`. */
+export const preciosDeNoches = (o: { base: number; reglas: HotelRatePrice[]; desde: string; noches: number }): number[] =>
+  diasDelCalendario(o.desde, o.noches).map((dia) => precioDelDia({ base: o.base, reglas: o.reglas, dia }));
+
+/** Las noches seguidas del mismo precio, juntas. */
+export function tramos(precios: number[], desde: string): { desde: string; noches: number; precio: number }[] {
+  const juntos: { desde: string; noches: number; precio: number }[] = [];
+  precios.forEach((precio, i) => {
+    const ultimo = juntos[juntos.length - 1];
+    if (ultimo?.precio === precio) ultimo.noches += 1;
+    else juntos.push({ desde: sumarDias(desde, i), noches: 1, precio });
+  });
+  return juntos;
+}
+
+/** El depósito que pide la sucursal; null si no pide. El porciento redondea la mitad hacia arriba,
+ *  como `round(x, 2)` en la base: se cuenta en enteros porque en binario 2.01 / 2 es 1.00499… */
+export function depositoSugerido(o: {
+  modo: HotelSettings['depositMode']; porciento: number | null; precios: number[];
+}): number | null {
+  const { modo, porciento, precios } = o;
+  if (modo === 'none' || precios.length === 0) return null;
+  if (modo === 'first_night') return precios[0];
+  if (porciento == null) return null;
+  const centavos = precios.reduce((suma, p) => suma + Math.round(p * 100), 0);
+  return Math.floor((centavos * Math.round(porciento * 100) + 5000) / 10000) / 100;
+}
+
+/** Pasados 30 días de la venta, el ITBIS del depósito ya no se recupera (DGII). */
+export const itbisDelDepositoPerdido = (venta: Date, ahora: Date): boolean =>
+  ahora.getTime() - venta.getTime() > 30 * DIA;
 
 /** Si dos ratos [desde, hasta) se pisan, contados al minuto como en la base. */
 export const seCruzan = (a: { desde: Date; hasta: Date }, b: { desde: Date; hasta: Date }): boolean =>
@@ -340,7 +463,7 @@ export function mensajeDeConfirmacion(o: {
     `Habitación ${o.habitacion} (${o.tipo})`,
     ...cuando,
     `Total: ${o.dinero(o.total)}${o.mas ?? ''}`,
-    ...(deposito ? [`Depósito ${deposito.pagado ? 'pagado' : 'pendiente'}: ${o.dinero(deposito.monto)}`] : []),
+    ...(deposito ? [`Depósito: ${o.dinero(deposito.monto)}${o.mas ?? ''} (${deposito.pagado ? 'pagado' : 'pendiente'})`] : []),
   ].join('\n');
 }
 

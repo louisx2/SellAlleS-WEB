@@ -1677,6 +1677,8 @@ export interface HotelSettings {
   guestRequiredNightly: boolean;
   guestRequiredHourly: boolean;
   housekeeping: boolean;
+  depositMode: 'none' | 'first_night' | 'percent';
+  depositPercent: number | null; // solo con 'percent'
 }
 
 export type HotelReservationStatus = 'requested' | 'confirmed' | 'checked_in' | 'cancelled' | 'no_show' | 'rejected';
@@ -1700,6 +1702,8 @@ export interface HotelReservation {
   notes?: string;
   status: HotelReservationStatus;
   stayId: string | null;
+  nightPrices: number[] | null; // el precio de cada noche, congelado al confirmar
+  depositAmount: number | null;
   closedReason?: string;
   closedAt?: Date;
 }
@@ -1761,6 +1765,17 @@ export interface HotelRate {
   position: number;
 }
 
+/** Un precio por fecha de una tarifa: por días de la semana o entre fechas. */
+export interface HotelRatePrice {
+  id: string;
+  rateId: string;
+  weekdays: number[] | null; // 0 es domingo
+  startsOn: string | null; // 'YYYY-MM-DD'
+  endsOn: string | null; // incluido
+  price: number;
+  label?: string;
+}
+
 export interface HotelGuest {
   name?: string;
   docType?: 'cedula' | 'passport' | 'other';
@@ -1780,6 +1795,7 @@ export interface HotelStay {
   rateName: string;
   kind: HotelRateKind;
   unitPrice: number;
+  priceFixed: boolean; // el precio se cambió a mano
   extraHourPrice: number | null;
   chargesOvertime: boolean; // congelado al dar entrada o cambiar de tarifa
   status: HotelStayStatus;

@@ -8,7 +8,8 @@ import {
   conteosDelDia, columnas, diasDelCalendario, mensajeDeConfirmacion, rowToHotelReservation, apartadosDe,
   enSuVentana, ubicarBarras, fechas, conQueChoca, diaDe, hhmmDe, horaDe, sumarDias, ocupadaHasta, rutaDeReserva,
   columnasDeEstadia, cabeHasta, llegadasDeHoy, reservaDeHoy, reservaEnEspera, avisoDeApartado,
-  filasDelRegistro,
+  filasDelRegistro, precioDelDia, preciosDeNoches, tramos, depositoSugerido, itbisDelDepositoPerdido,
+  rowToHotelSettings, hotelSettingsToRow, rowToHotelStay, rowToHotelRatePrice,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -150,8 +151,13 @@ test('mensaje de confirmación: la una va en singular', () => {
 test('mensaje de confirmación: por horas y con depósito', () => {
   const m = (deposito) => mensajeDeConfirmacion({ negocio: 'Hotel Prueba', r: reservaPorHoras, tipo: 'Doble', habitacion: '101', total: 800, dinero: rd$, deposito });
   assert.match(m(), /18 de dic\., de 3:00 p\. m\. a 7:00 p\. m\. \(4 horas\)/);
-  assert.match(m({ monto: 500, pagado: true }), /Depósito pagado: RD\$500\.00/);
-  assert.match(m({ monto: 500, pagado: false }), /Depósito pendiente: RD\$500\.00/);
+  assert.equal(m({ monto: 500, pagado: true }).split('\n').at(-1), 'Depósito: RD$500.00 (pagado)');
+  assert.equal(m({ monto: 500, pagado: false }).split('\n').at(-1), 'Depósito: RD$500.00 (pendiente)');
+});
+
+test('mensaje de confirmación: el depósito lleva el + ITBIS del total', () => {
+  const m = mensajeDeConfirmacion({ negocio: 'Hotel Prueba', r: reserva, tipo: 'Doble', habitacion: '101', total: 3600, mas: ' + ITBIS', dinero: rd$, deposito: { monto: 1800, pagado: false } });
+  assert.equal(m.split('\n').at(-1), 'Depósito: RD$1,800.00 + ITBIS (pendiente)');
 });
 
 test('el registro de huéspedes es del módulo Hotel, no de Reportes', () => {
@@ -173,8 +179,14 @@ test('una fila de hotel_reservations, con las fechas como Date', () => {
     id: 'r1', number: 7, roomId: 'h1', rateId: 't1', rateName: 'Noche', kind: 'night', nights: 2, hours: null,
     arrivesAt: rd('2026-12-18T15:00'), departsAt: rd('2026-12-20T13:00'), unitPrice: 1800, guestName: 'Ana Pérez',
     guestPhone: '809-555-0101', people: 2, customerId: null, notes: 'Cuna', status: 'confirmed', stayId: null,
-    closedReason: undefined, closedAt: undefined,
+    closedReason: undefined, closedAt: undefined, nightPrices: null, depositAmount: null,
   });
+});
+
+test('una reserva con el precio de cada noche y depósito', () => {
+  const r = rowToHotelReservation({ ...fila, night_prices: ['1800.00', '2500.00'], deposit_amount: '1800.00' });
+  assert.deepEqual(r.nightPrices, [1800, 2500]);
+  assert.equal(r.depositAmount, 1800);
 });
 
 test('una reserva cerrada, sin habitación ni datos opcionales', () => {
@@ -369,4 +381,102 @@ test('registro de huéspedes: una fila por estadía, por orden de entrada', () =
       entrada: rd('2026-12-17T15:00'), salida: 'En casa · sale el 18 de dic., 1:00 p. m.',
     },
   ]);
+});
+
+// Sábado 2,500 y, del 24 al 26 de dic., 3,000.
+const reglas = [
+  { weekdays: [6], startsOn: null, endsOn: null, price: 2500 },
+  { weekdays: null, startsOn: '2026-12-24', endsOn: '2026-12-26', price: 3000, label: 'Navidad' },
+];
+
+test('precio del día: entre fechas manda sobre día de la semana, y este sobre el base', () => {
+  const p = (dia) => precioDelDia({ base: 1800, reglas, dia });
+  assert.equal(p('2026-12-18'), 1800); // viernes
+  assert.equal(p('2026-12-19'), 2500); // sábado
+  assert.equal(p('2026-12-26'), 3000); // sábado de Navidad: manda la fecha
+  assert.equal(p('2026-12-24'), 3000); // los dos extremos cuentan
+  assert.equal(p('2026-12-27'), 1800);
+  assert.equal(precioDelDia({ base: 1800, reglas: [...reglas].reverse(), dia: '2026-12-26' }), 3000);
+  assert.equal(precioDelDia({ base: 1800, reglas: [{ weekdays: [0], startsOn: null, endsOn: null, price: 900 }], dia: '2026-12-20' }), 900); // domingo
+});
+
+test('precios de las noches y tramos', () => {
+  assert.deepEqual(preciosDeNoches({ base: 1800, reglas, desde: '2026-12-18', noches: 3 }), [1800, 2500, 1800]);
+  assert.deepEqual(tramos([1800, 2500, 2500], '2026-12-18'), [
+    { desde: '2026-12-18', noches: 1, precio: 1800 }, { desde: '2026-12-19', noches: 2, precio: 2500 },
+  ]);
+  assert.deepEqual(tramos([1800, 2500, 1800], '2026-12-31'), [
+    { desde: '2026-12-31', noches: 1, precio: 1800 }, { desde: '2027-01-01', noches: 1, precio: 2500 },
+    { desde: '2027-01-02', noches: 1, precio: 1800 },
+  ]);
+  assert.deepEqual(tramos([], '2026-12-18'), []);
+});
+
+test('depósito sugerido', () => {
+  const d = (modo, porciento, precios) => depositoSugerido({ modo, porciento, precios });
+  assert.equal(d('first_night', null, [1800, 2500]), 1800);
+  assert.equal(d('percent', 50, [1800, 2500]), 2150);
+  assert.equal(d('none', null, [1800]), null);
+  // Medio centavo sube, como round(x, 2) de Postgres: 2.01 / 2 en binario es 1.00499…
+  assert.equal(d('percent', 50, [2.01]), 1.01);
+  assert.equal(d('percent', 15, [1000.1]), 150.02);
+  assert.equal(d('percent', 33.33, [1800]), 599.94);
+  assert.equal(d('percent', null, [1800]), null);
+  assert.equal(d('first_night', null, []), null);
+});
+
+test('el ITBIS del depósito se pierde pasados 30 días', () => {
+  assert.equal(itbisDelDepositoPerdido(rd('2026-11-20T10:00'), rd('2026-12-20T10:00')), false);
+  assert.equal(itbisDelDepositoPerdido(rd('2026-11-20T10:00'), rd('2026-12-21T10:00')), true);
+});
+
+// Como las devuelve PostgREST.
+const filaDeAjustes = {
+  branch_id: 'b1', rents_nightly: true, rents_hourly: false, checkin_time: '15:00:00', checkout_time: '13:00:00',
+  night_cutoff: '06:00:00', charge_nightly: 'checkout', charge_hourly: 'checkin', overtime_hourly: false,
+  overtime_nightly: false, grace_minutes: 15, warn_minutes: 15, guest_required_nightly: true,
+  guest_required_hourly: false, housekeeping: true,
+};
+
+test('ajustes del hotel: sin depósito si la fila no lo trae', () => {
+  const a = rowToHotelSettings(filaDeAjustes);
+  assert.equal(a.checkinTime, '15:00');
+  assert.equal(a.depositMode, 'none');
+  assert.equal(a.depositPercent, null);
+  const b = rowToHotelSettings({ ...filaDeAjustes, deposit_mode: 'percent', deposit_percent: '50.00' });
+  assert.equal(b.depositMode, 'percent');
+  assert.equal(b.depositPercent, 50);
+});
+
+test('ajustes del hotel a la fila: el porciento solo se escribe con el modo percent', () => {
+  const a = rowToHotelSettings({ ...filaDeAjustes, deposit_mode: 'percent', deposit_percent: 50 });
+  assert.equal(hotelSettingsToRow(a).deposit_mode, 'percent');
+  assert.equal(hotelSettingsToRow(a).deposit_percent, 50);
+  const otra = hotelSettingsToRow({ ...a, depositMode: 'first_night' });
+  assert.equal(otra.deposit_mode, 'first_night');
+  assert.equal(otra.deposit_percent, null);
+});
+
+test('una estadía: price_fixed, o false si no viene', () => {
+  const s = {
+    id: 's1', branch_id: 'b1', number: 3, room_id: 'h1', rate_id: 't1', rate_name: 'Noche', kind: 'night',
+    unit_price: '1800.00', status: 'in_house', checked_in_at: '2026-12-18T19:00:00+00:00',
+    expected_out_at: '2026-12-20T17:00:00+00:00', companions: null,
+  };
+  assert.equal(rowToHotelStay(s).priceFixed, false);
+  assert.equal(rowToHotelStay({ ...s, price_fixed: true }).priceFixed, true);
+  assert.equal(rowToHotelStay(s).unitPrice, 1800);
+  assert.deepEqual(rowToHotelStay(s).guest.companions, []);
+});
+
+test('una fila de hotel_rate_prices', () => {
+  const f = {
+    id: 'p1', company_id: 'c1', branch_id: 'b1', rate_id: 't1', weekdays: [5, 6], starts_on: null, ends_on: null,
+    price: '2500.00', label: null, created_at: '2026-12-23T12:00:00+00:00',
+  };
+  assert.deepEqual(rowToHotelRatePrice(f), {
+    id: 'p1', rateId: 't1', weekdays: [5, 6], startsOn: null, endsOn: null, price: 2500, label: undefined,
+  });
+  const n = rowToHotelRatePrice({ ...f, weekdays: null, starts_on: '2026-12-24', ends_on: '2026-12-26', label: 'Navidad' });
+  assert.deepEqual([n.weekdays, n.startsOn, n.endsOn, n.label], [null, '2026-12-24', '2026-12-26', 'Navidad']);
 });
