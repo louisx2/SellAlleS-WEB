@@ -325,13 +325,14 @@ export const extraSinCobrar = (cuenta: CuentaDeEstadia) =>
   cuenta.charges.filter((c) => c.kind === 'extra' && c.status === 'active' && c.billed === 0 && c.value > 0);
 
 /** De un cargo: lo que falta por cobrar, lo que se devolvió y lo que cubre algo pagado de más en
- *  otro cargo (pagó 4 horas y se cambió a noche). */
+ *  otro cargo (pagó 4 horas y se cambió a noche). Un depósito vale cero en la cuenta aunque esté
+ *  cobrado entero: lo devuelto es lo que ya no está cobrado. */
 export function restoDeCargo(c: CargoDeEstadia, pendientes: LineaPendiente[]): { falta: number; devuelto: number; cubierto: number } {
   const falta = centavos(pendientes.filter((l) => l.chargeId === c.id).reduce((s, l) => s + l.quantity * l.unitPrice, 0));
   const activo = c.status === 'active';
   return {
     falta,
-    devuelto: activo ? centavos(centavos(c.quantity * c.unitPrice) - c.value) : 0,
+    devuelto: activo ? centavos(centavos(c.quantity * c.unitPrice) - (c.kind === 'deposit' ? c.billed : c.value)) : 0,
     cubierto: activo ? Math.max(0, centavos(c.value - c.billed - falta)) : 0,
   };
 }
@@ -579,8 +580,8 @@ export function estadiasPorRevisar(filas: (FilaDeAnulacion & { id: string })[], 
 
 // ── El cobro ─────────────────────────────────────────────────────────────────
 
-/** Las líneas del carrito para cobrar la cuenta; `productos` trae los artículos por id.
- *  La habitación y el tiempo extra van con su nombre y su precio, fijos: el `customPrice` va
+/** Las líneas del carrito para cobrar la cuenta o un depósito; `productos` trae los artículos por id.
+ *  La habitación, el tiempo extra y el depósito van con su nombre y su precio, fijos: el `customPrice` va
  *  aunque sea igual, para que el descuento del cliente no los toque. Un producto va como en el
  *  POS, con `customPrice` solo si en la cuenta entró a otro precio. */
 export function lineasDelCobro(pendientes: LineaPendiente[], productos: Map<string, Product>): CartItem[] {

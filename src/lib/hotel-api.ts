@@ -8,7 +8,7 @@ import {
   hotelGuestToRow, hotelSettingsToRow, rowToHotelBlock, rowToHotelReservation, rowToHotelStay, rowToSaldoDeEstadia,
 } from '@/lib/supabase/mappers';
 import type {
-  CuentaDeEstadia, HotelBlock, HotelGuest, HotelRateKind, HotelReservation, HotelSettings, HotelStay, LineaPendiente,
+  CuentaDeEstadia, DepositoDeReserva, HotelBlock, HotelGuest, HotelRateKind, HotelReservation, HotelSettings, HotelStay, LineaPendiente,
   SaldoDeEstadia,
 } from '@/lib/types';
 
@@ -75,6 +75,7 @@ const CHECKS: [string, string][] = [
   ['hotel_settings_rents', 'Deja encendida al menos una forma de alquilar: por noche o por horas.'],
   ['grace_minutes', 'Los minutos de gracia van de 0 a 120.'],
   ['warn_minutes', 'Los minutos de aviso van de 0 a 120.'],
+  ['hotel_settings_deposit_percent', 'Escribe el porciento del depósito, de 1 a 100.'],
   ['hotel_room_types_capacity', 'La capacidad tiene que ser mayor que cero.'],
   ['hotel_room_types_name', 'Escribe el nombre del tipo de habitación.'],
   ['hotel_rooms_name', 'Escribe el nombre de la habitación.'],
@@ -302,12 +303,16 @@ export type DatosDeReserva = {
   people?: number | null;
   customerId?: string | null;
   notes?: string | null;
+  /** El depósito; null, ninguno. Sin decirlo, al reservar es el que pide la sucursal y al editar se
+   *  queda el que había. Uno ya cobrado no cambia. */
+  deposit?: number | null;
 };
 
 // Al editar, lo que viene `undefined` no viaja y se queda como estaba; `null` lo borra.
 const reservaToRow = (r: Partial<DatosDeReserva>) => ({
   branch_id: r.branchId, room_id: r.roomId, rate_id: r.rateId, day: r.day, time: r.time, nights: r.nights,
   guest_name: r.guestName, guest_phone: r.guestPhone, people: r.people, customer_id: r.customerId, notes: r.notes,
+  deposit: r.deposit,
 });
 
 export const reservar = (r: DatosDeReserva): Promise<RpcResult<HotelReservation>> =>
@@ -331,6 +336,18 @@ export const entradaDeReserva = (id: string, d: DatosDeEstadia): Promise<RpcResu
   llamar('hotel_entrada_de_reserva', {
     p_id: id, p_guest: hotelGuestToRow(d.guest), p_customer_id: d.customerId ?? null, p_notes: d.notes ?? null,
   }, rowToHotelStay);
+
+export const leerDeposito = (id: string): Promise<RpcResult<DepositoDeReserva>> =>
+  llamar('hotel_deposito', { p_id: id }, (d) => ({ ...d, sale: d.sale && { ...d.sale, fecha: new Date(d.sale.fecha) } }));
+
+/** Mientras no esté cobrado: entre RD$0.01 y lo que vale la habitación. null lo quita. */
+export const fijarDeposito = (id: string, amount: number | null): Promise<RpcResult<void>> =>
+  llamar('hotel_fijar_deposito', { p_id: id, p_amount: amount }, nada);
+
+/** Apunta en la reserva el depósito que se va a cobrar y lo devuelve. Para abrirlo en el POS,
+ *  `abrirCobroDeDeposito`. */
+export const prepararDeposito = (id: string): Promise<RpcResult<LineaPendiente[]>> =>
+  llamar('hotel_preparar_deposito', { p_id: id }, (d) => d as LineaPendiente[]);
 
 /** `desde` y `hasta` son 'YYYY-MM-DD', los dos incluidos. */
 export const bloquear = (

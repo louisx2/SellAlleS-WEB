@@ -283,7 +283,9 @@ const cartStore = create<CartStore>()(
         // Y con la cuenta de una estadía: la base exige las líneas que se abrieron.
         if (active?.items.find(i => i.cartItemId === cartItemId)?.hotelChargeId) {
           setTimeout(() => set({ toast: null }), 3000);
-          return { toast: 'Viene de una estadía: quítala en Hotel o vacía el carrito.' };
+          return { toast: active.hotelReservationId
+            ? 'Es el depósito de una reserva: cámbialo en Hotel o vacía el carrito.'
+            : 'Viene de una estadía: quítala en Hotel o vacía el carrito.' };
         }
         return {
           carts: state.carts.map(cart =>
@@ -319,7 +321,9 @@ const cartStore = create<CartStore>()(
             if (itemToUpdate.hotelChargeId) {
               // El editor de precio manda siempre la cantidad: si es la misma, nada que avisar.
               if (quantity !== itemToUpdate.quantity) {
-                set({ toast: 'La cantidad viene de la estadía: cámbiala en Hotel.' });
+                set({ toast: cart.hotelReservationId
+                  ? 'El depósito de una reserva va una sola vez.'
+                  : 'La cantidad viene de la estadía: cámbiala en Hotel.' });
                 setTimeout(() => set({ toast: null }), 3000);
               }
               return cart;
@@ -419,7 +423,7 @@ const cartStore = create<CartStore>()(
       clearCart: () => set(state => ({
         carts: state.carts.map(cart =>
           cart.id === state.activeCartId
-            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined, entrega: undefined, restaurantOrderId: undefined, propinaLegal: undefined, hotelStayId: undefined, hotelDarSalida: undefined }
+            ? { ...cart, items: [], selectedCustomer: getGenericCustomer(), coupon: undefined, serviceId: undefined, serviceNumber: undefined, entrega: undefined, restaurantOrderId: undefined, propinaLegal: undefined, hotelStayId: undefined, hotelDarSalida: undefined, hotelReservationId: undefined }
             : cart
         ),
       })),
@@ -614,34 +618,39 @@ export function openRestaurantCart(
   return false;
 }
 
-// Si hay dónde abrir el cobro de esa estadía: su carrito, el activo si está vacío, o uno
-// nuevo. Se mira antes de pedirle el cobro a la base (ver abrirCobroDeEstadia).
-export function cabeCarritoDeHotel(stayId: string): boolean {
+// De qué es un cobro del hotel: la cuenta de una estadía, o el depósito de una reserva.
+type CobroDeHotel = { hotelStayId: string; hotelDarSalida?: true } | { hotelReservationId: string };
+
+// Si el carrito es el de esa estadía o esa reserva (los id no se repiten entre las dos).
+const esDeHotel = (cart: Cart, id: string) => cart.hotelStayId === id || cart.hotelReservationId === id;
+
+// Si hay dónde abrir el cobro de esa estadía o reserva: su carrito, el activo si está vacío, o
+// uno nuevo. Se mira antes de pedirle el cobro a la base (ver abrirCobroDeEstadia).
+export function cabeCarritoDeHotel(id: string): boolean {
   const { carts, activeCartId } = cartStore.getState();
   return carts.length < MAX_CARTS
-    || carts.some(c => c.hotelStayId === stayId || (c.id === activeCartId && c.items.length === 0));
+    || carts.some(c => esDeHotel(c, id) || (c.id === activeCartId && c.items.length === 0));
 }
 
 // Si el POS de este equipo ya tiene abierto el cobro de esa estadía: volver a abrirlo lo reemplaza.
 export const hayCarritoDeHotel = (stayId: string): boolean =>
   cartStore.getState().carts.some(c => c.hotelStayId === stayId && c.items.length > 0);
 
-// Carga la cuenta de una estadía del hotel como carrito activo para cobrarla (como
-// openServiceCart). Si ya hay un carrito con esa estadía, lo reemplaza: la base solo acepta
-// las líneas de la última vez que se abrió el cobro.
+// Carga la cuenta de una estadía del hotel, o el depósito de una reserva, como carrito activo
+// para cobrarla (como openServiceCart). Si ya hay un carrito de lo mismo, lo reemplaza: la base
+// solo acepta las líneas de la última vez que se abrió el cobro.
 // Devuelve false si ya hay MAX_CARTS carritos con artículos.
-// `darSalida`: el cobro se abrió desde «Dar salida» (ver Cart.hotelDarSalida).
-export function openHotelCart(items: CartItem[], stayId: string, customer?: Customer, darSalida = false): boolean {
-  if (!cabeCarritoDeHotel(stayId)) return false;
+export function openHotelCart(items: CartItem[], cobro: CobroDeHotel, customer?: Customer): boolean {
+  const id = 'hotelStayId' in cobro ? cobro.hotelStayId : cobro.hotelReservationId;
+  if (!cabeCarritoDeHotel(id)) return false;
   const state = cartStore.getState();
   const newCart: Cart = {
     id: `cart-${Date.now()}-${Math.random()}`,
     items,
     selectedCustomer: customer ?? getGenericCustomer(),
-    hotelStayId: stayId,
-    ...(darSalida ? { hotelDarSalida: true } : {}),
+    ...cobro,
   };
-  const existing = state.carts.find(c => c.hotelStayId === stayId);
+  const existing = state.carts.find(c => esDeHotel(c, id));
   const active = state.carts.find(c => c.id === state.activeCartId);
   const target = existing ?? (active && active.items.length === 0 ? active : undefined);
   cartStore.setState({

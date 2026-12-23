@@ -102,7 +102,7 @@ function QuitarNoches(props: Props) {
       {n != null && (
         <div className="space-y-1 rounded-md bg-muted p-3 text-sm">
           <p>{tiene - n === 1 ? 'Queda' : 'Quedan'} <span className="font-semibold">{enNoches(tiene - n)}</span> y sale <span className="font-semibold">{cuando(salida, ahora)}</span></p>
-          {cuenta.charges.some((c) => c.kind === 'lodging' && c.billed > 0) && (
+          {cuenta.charges.some((c) => (c.kind === 'lodging' || c.kind === 'deposit') && c.billed > 0) && (
             <p>Si esas noches ya se cobraron, la cuenta queda en «Pagado de más».</p>
           )}
           {stay.chargesOvertime && stay.extraHourPrice != null && salida < ahora && (

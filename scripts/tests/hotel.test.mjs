@@ -320,6 +320,14 @@ test('líneas del cobro: la habitación con su precio fijo, el producto como en 
 
   const ids = [noche, extra, resto, agua, aguaVieja].map((i) => i.cartItemId);
   assert.equal(new Set(ids).size, 5);
+
+  // El depósito de una reserva, a 1,800 aunque la tarifa hoy valga otra cosa: precio fijo también.
+  const [deposito] = lineasDelCobro(
+    [pendiente('c6', 'deposit', 'p-noche', 'Reserva R-28 · depósito, Doble', 1, 1800)],
+    new Map([['p-noche', articulo('p-noche', { name: 'Doble · Noche', price: 2500, tracksStock: false })]]),
+  );
+  assert.deepEqual([deposito.precioFijo, deposito.customPrice, deposito.product.price, deposito.quantity], [true, 1800, 1800, 1]);
+  assert.deepEqual([deposito.product.name, deposito.hotelChargeId], ['Reserva R-28 · depósito, Doble', 'c6']);
 });
 
 // hotel_vincular_venta rechaza la venta de una estadía si `total + 0.01` es menor que la suma de
@@ -420,6 +428,10 @@ test('lo que falta, lo devuelto y lo cubierto de un cargo', () => {
   // Quitado y con algo cobrado: ni falta ni se devolvió.
   assert.deepEqual(de({ value: 0, billed: 800, status: 'void' }), { falta: 0, devuelto: 0, cubierto: 0 });
   assert.deepEqual(de({ unitPrice: 0, value: 0 }, { unitPrice: 0 }), { falta: 0, devuelto: 0, cubierto: 0 });
+  // El depósito vale cero en la cuenta: eso no es que se devolvió. Devuelto es lo que ya no está cobrado.
+  const deposito = { kind: 'deposit', unitPrice: 1800, value: 0 };
+  assert.deepEqual(de({ ...deposito, billed: 1800 }), { falta: 0, devuelto: 0, cubierto: 0 });
+  assert.deepEqual(de({ ...deposito, billed: 900 }), { falta: 0, devuelto: 900, cubierto: 0 });
   // Los centavos no dejan restos de flotante.
   assert.deepEqual(de({ quantity: 3, unitPrice: 33.1, value: 99.3, billed: 66.2 }, { quantity: 1, unitPrice: 33.1 }), { falta: 33.1, devuelto: 0, cubierto: 0 });
 });

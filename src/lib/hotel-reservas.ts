@@ -189,17 +189,17 @@ export function tramos(precios: number[], desde: string): { desde: string; noche
   return juntos;
 }
 
-/** El depósito que pide la sucursal; null si no pide. El porciento redondea la mitad hacia arriba,
+/** El depósito que pide la sucursal; null si no pide, o si sale en cero. El porciento redondea la mitad hacia arriba,
  *  como `round(x, 2)` en la base: se cuenta en enteros porque en binario 2.01 / 2 es 1.00499… */
 export function depositoSugerido(o: {
   modo: HotelSettings['depositMode']; porciento: number | null; precios: number[];
 }): number | null {
   const { modo, porciento, precios } = o;
   if (modo === 'none' || precios.length === 0) return null;
-  if (modo === 'first_night') return precios[0];
+  if (modo === 'first_night') return precios[0] || null;
   if (porciento == null) return null;
   const centavos = precios.reduce((suma, p) => suma + Math.round(p * 100), 0);
-  return Math.floor((centavos * Math.round(porciento * 100) + 5000) / 10000) / 100;
+  return Math.floor((centavos * Math.round(porciento * 100) + 5000) / 10000) / 100 || null;
 }
 
 /** Pasados 30 días de la venta, el ITBIS del depósito ya no se recupera (DGII). */

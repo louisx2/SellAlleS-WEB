@@ -94,7 +94,7 @@ export function useHotel(branchId: string) {
   };
 }
 
-/** Una venta viva de la estadía que cobró la habitación o el tiempo extra. `conItbis`, si se lo
+/** Una venta viva que cobró la habitación, el tiempo extra o el depósito de la reserva. `conItbis`, si se lo
  *  cobró a esas líneas; null si a unas sí y a otras no. */
 export type VentaDeEstadia = { id: string; ncf?: string; fecha: Date; conItbis: boolean | null };
 
@@ -114,19 +114,15 @@ export type DatosDeLaCuenta = {
   pedidaEn: number;
 };
 
-const ventasDeHabitacion = (filas: any[], cuenta: CuentaDeEstadia): VentaDeEstadia[] => {
-  const productos = new Set(cuenta.charges.filter((c) => c.kind === 'product').map((c) => c.id));
-  return filas.flatMap((v) => {
-    const lineas = (v.sale_items ?? []).filter((i: any) =>
-      i.hotel_charge_id && !productos.has(i.hotel_charge_id) && Number(i.quantity) > Number(i.returned_quantity));
-    if (lineas.length === 0) return [];
-    const gravadas = Number(v.itbis_amount) > 0 ? lineas.filter((i: any) => i.itbis).length : 0;
-    return [{
-      id: v.id, ncf: v.ncf ?? undefined, fecha: new Date(v.created_at),
-      conItbis: gravadas === lineas.length ? true : gravadas === 0 ? false : null,
-    }];
-  });
-};
+const ventasDeHabitacion = (filas: any[]): VentaDeEstadia[] => filas.flatMap((v) => {
+  const lineas = v.sale_items.filter((i: any) => Number(i.quantity) > Number(i.returned_quantity));
+  if (lineas.length === 0) return [];
+  const gravadas = Number(v.itbis_amount) > 0 ? lineas.filter((i: any) => i.itbis).length : 0;
+  return [{
+    id: v.id, ncf: v.ncf ?? undefined, fecha: new Date(v.created_at),
+    conItbis: gravadas === lineas.length ? true : gravadas === 0 ? false : null,
+  }];
+});
 
 const CADA_MINUTO = 60_000;
 
@@ -150,10 +146,13 @@ export function useCuenta(stayId: string) {
       supabase.from('hotel_log').select(HOTEL_CON_QUIEN).eq('stay_id', stayId).order('created_at', { ascending: false }),
       // Sin filtrar los activos, como el cobro: el artículo de una tarifa apagada queda archivado.
       articulos.length ? supabase.from('products').select('*').in('id', articulos) : null,
+      // Por los cargos y no por la estadía: la venta del depósito no dice de cuál es. `!inner` deja
+      // solo las ventas que traen uno de esos cargos, y de ellas, solo esas líneas.
       cuenta.overpaid > 0
         ? supabase.from('sales')
-          .select('id, ncf, created_at, itbis_amount, sale_items(hotel_charge_id, itbis, quantity, returned_quantity)')
-          .eq('hotel_stay_id', stayId).is('cancelled_at', null).order('created_at', { ascending: false })
+          .select('id, ncf, created_at, itbis_amount, sale_items!inner(itbis, quantity, returned_quantity)')
+          .in('sale_items.hotel_charge_id', cuenta.charges.filter((c) => c.kind !== 'product').map((c) => c.id))
+          .is('cancelled_at', null).order('created_at', { ascending: false })
         : null,
       // De qué salida eran las horas perdonadas: con otra tarifa que sale a esa hora no se cobran.
       cuenta.charges.some((c) => c.status === 'waived')
@@ -167,7 +166,7 @@ export function useCuenta(stayId: string) {
       cliente: fila.customers ? rowToCustomer(fila.customers) : null,
       productos: new Map(productos ? (exigir(productos) ?? []).map((p) => [p.id as string, rowToProduct(p)]) : []),
       bitacora: (exigir(renglones) ?? []).map(rowToHotelLog),
-      ventas: ventas ? ventasDeHabitacion(exigir(ventas) ?? [], cuenta) : [],
+      ventas: ventas ? ventasDeHabitacion(exigir(ventas) ?? []) : [],
       perdonadas: (perdonadas ? exigir(perdonadas) ?? [] : [])
         .filter((c) => c.for_out_at) // las que se agregaron a mano no son de ninguna salida
         .map((c) => ({ horas: Number(c.quantity), salida: new Date(c.for_out_at) })),

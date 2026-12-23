@@ -423,6 +423,9 @@ test('depósito sugerido', () => {
   assert.equal(d('percent', 33.33, [1800]), 599.94);
   assert.equal(d('percent', null, [1800]), null);
   assert.equal(d('first_night', null, []), null);
+  // Lo que da cero no es un depósito: la base no pone ninguno.
+  assert.equal(d('first_night', null, [0, 2500]), null);
+  assert.equal(d('percent', 50, [0]), null);
 });
 
 test('el ITBIS del depósito se pierde pasados 30 días', () => {

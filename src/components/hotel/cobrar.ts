@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
 import { rowToCustomer, rowToProduct } from '@/lib/supabase/mappers';
-import { conLimite, prepararCobro, textoDeError } from '@/lib/hotel-api';
+import { conLimite, prepararCobro, prepararDeposito, textoDeError, type RpcResult } from '@/lib/hotel-api';
 import { ESTADIA_NO_ENCONTRADA, lineasDelCobro } from '@/lib/hotel';
 import { cabeCarritoDeHotel, lineaDeTotales, openHotelCart } from '@/context/cart-provider';
 import { useModules } from '@/context/modules-provider';
@@ -32,28 +32,53 @@ export function usePuedeCobrarEstadias(): boolean {
 /** Abre en el POS un carrito con lo que falta por cobrar de la estadía (o solo esos cargos).
  *  Las líneas las da la base en este momento, y la venta solo entra con esas mismas
  *  (hotel_vincular_venta): si la cuenta cambia, hay que volver a abrir el cobro. */
-export async function abrirCobroDeEstadia(stayId: string, chargeIds?: string[], darSalida = false): Promise<CobroResult> {
+export const abrirCobroDeEstadia = (stayId: string, chargeIds?: string[], darSalida = false): Promise<CobroResult> =>
+  abrir({
+    id: stayId, tabla: 'hotel_stays', noEsta: ESTADIA_NO_ENCONTRADA,
+    preparar: () => prepararCobro(stayId, chargeIds),
+    carrito: { hotelStayId: stayId, ...(darSalida ? { hotelDarSalida: true } : {}) },
+  });
+
+/** Abre en el POS un carrito con el depósito por cobrar de la reserva, a nombre de su cliente. La
+ *  venta no lleva estadía; con el depósito cambiado, la reserva cancelada o ya en casa, no entra. */
+export const abrirCobroDeDeposito = (reservationId: string): Promise<CobroResult> =>
+  abrir({
+    id: reservationId, tabla: 'hotel_reservations', noEsta: 'Reserva no encontrada.',
+    preparar: () => prepararDeposito(reservationId),
+    carrito: { hotelReservationId: reservationId },
+  });
+
+type PorAbrir = {
+  id: string;
+  /** De dónde sale el cliente a quien se factura. */
+  tabla: 'hotel_stays' | 'hotel_reservations';
+  noEsta: string;
+  preparar: () => Promise<RpcResult<LineaPendiente[]>>;
+  carrito: Parameters<typeof openHotelCart>[1];
+};
+
+async function abrir(cobro: PorAbrir): Promise<CobroResult> {
   // Quien llama ya dejó botones apagados: un fallo inesperado, o una red que no contesta, también
   // tiene que volver como error.
   try {
-    return await conLimite((corte) => abrir(stayId, chargeIds, darSalida, corte));
+    return await conLimite((corte) => prepararYAbrir(cobro, corte));
   } catch (e) {
     return { ok: false, error: textoDeError({ message: e instanceof Error ? e.message : String(e) }) };
   }
 }
 
-async function abrir(stayId: string, chargeIds: string[] | undefined, darSalida: boolean, corte: AbortSignal): Promise<CobroResult> {
+async function prepararYAbrir({ id, tabla, noEsta, preparar, carrito }: PorAbrir, corte: AbortSignal): Promise<CobroResult> {
   // Antes que nada: preparar el cobro aguanta el reloj y deja viejo el carrito que otra caja
-  // tenga abierto con esta estadía.
-  if (!cabeCarritoDeHotel(stayId)) return { ok: false, error: CARRITOS_LLENOS };
+  // tenga abierto con esta estadía o reserva.
+  if (!cabeCarritoDeHotel(id)) return { ok: false, error: CARRITOS_LLENOS };
 
-  const { data: estadia, error } = await supabase.from('hotel_stays').select('customers(*)').eq('id', stayId).maybeSingle();
+  const { data: fila, error } = await supabase.from(tabla).select('customers(*)').eq('id', id).maybeSingle();
   if (error) return { ok: false, error: textoDeError(error) };
-  if (!estadia) return { ok: false, error: ESTADIA_NO_ENCONTRADA };
+  if (!fila) return { ok: false, error: noEsta };
 
   // Ya se dijo que no se pudo: ni se prepara en la base ni se abre un carrito que nadie espera.
   if (corte.aborted) return { ok: false, error: TARDO };
-  const pendientes = await prepararCobro(stayId, chargeIds);
+  const pendientes = await preparar();
   if (!pendientes.ok) return pendientes;
 
   // Sin filtrar los activos: el artículo de una tarifa apagada queda archivado, y se cobra igual.
@@ -65,8 +90,8 @@ async function abrir(stayId: string, chargeIds: string[] | undefined, darSalida:
   if (falta) return { ok: false, error: `No se encontró el artículo de «${falta.name}».` };
 
   if (corte.aborted) return { ok: false, error: TARDO };
-  const cliente = (estadia as any).customers;
-  const ok = openHotelCart(lineasDelCobro(pendientes.data, productos), stayId, cliente ? rowToCustomer(cliente) : undefined, darSalida);
+  const cliente = (fila as any).customers;
+  const ok = openHotelCart(lineasDelCobro(pendientes.data, productos), carrito, cliente ? rowToCustomer(cliente) : undefined);
   return ok ? { ok: true } : { ok: false, error: CARRITOS_LLENOS };
 }
 

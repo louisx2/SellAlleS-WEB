@@ -29,21 +29,23 @@ function Cargo({ cargo, estadia, marcado, apagado, conEquis, onMarcar, onQuitar 
 }) {
   const { falta, devuelto, cubierto } = restoDeCargo(cargo, estadia.cuenta.pending);
   const activo = cargo.status === 'active';
+  // Lo que ya pagó al reservar: vale cero en la cuenta y baja lo demás.
+  const deposito = cargo.kind === 'deposit';
   const id = `cargo-${cargo.id}`;
   const estado = [
     !activo && (cargo.status === 'waived' ? 'Perdonado' : 'Quitado'),
     cargo.billed > 0 && `Cobrado ${formatCurrency(cargo.billed)}`,
-    !activo && cargo.billed > 0 && 'se descuenta de lo demás',
+    (!activo || deposito) && cargo.billed > 0 && 'se descuenta de lo demás',
     devuelto > 0 && `Devuelto ${formatCurrency(devuelto)}`,
     cubierto > 0 && `Cubierto con lo ya pagado ${formatCurrency(cubierto)}`,
-    activo && cargo.value === 0 && devuelto === 0 && 'Sin costo',
+    activo && !deposito && cargo.value === 0 && devuelto === 0 && 'Sin costo',
   ].filter(Boolean).join(' · ');
   return (
     <li className="flex items-start gap-3 px-4 py-3">
       {onMarcar && <Checkbox id={id} className="mt-0.5 h-5 w-5" checked={marcado} disabled={apagado} onCheckedChange={(v) => onMarcar(v === true)} />}
       <div className="min-w-0 flex-1 text-sm">
         <label htmlFor={onMarcar && id} className={cn('block break-words font-medium', !activo && 'text-muted-foreground line-through')}>{cargo.name}</label>
-        <span className="block text-muted-foreground">{formatQty(cargo.quantity)} × {formatCurrency(cargo.unitPrice)}</span>
+        {!deposito && <span className="block text-muted-foreground">{formatQty(cargo.quantity)} × {formatCurrency(cargo.unitPrice)}</span>}
         {estado && <span className="block text-muted-foreground">{estado}</span>}
         {/* Con parte cobrada, el importe de la derecha no es lo que falta. */}
         {falta > 0 && <span className="block font-medium text-amber-700 dark:text-amber-400">{quedaPorCobrar(estadia.stay, estadia.cuenta) ? 'Por cobrar' : 'Sin pagar'}{falta !== cargo.value && ` ${formatCurrency(falta)}`}</span>}
@@ -83,8 +85,9 @@ export function CuentaEstadia({ estadia, itbisIncluido, puede, cobro, apagado, o
   const cobrable = puede.cobrar && seCobra(stay, cuenta);
   const totales =(lineas: typeof pending) => (itbisIncluido === undefined ? null : totalesDePendientes(lineas, productos, cliente, itbisIncluido));
 
-  // Lo quitado sin cobrar ya lo cuenta el historial. En una anulada es lo único que hay.
-  const visibles = charges.filter((c) => stay.status === 'void' || c.status !== 'void' || c.billed > 0);
+  // Lo quitado sin cobrar ya lo cuenta el historial. En una anulada es lo único que hay. Un depósito
+  // con su venta anulada ya no es nada.
+  const visibles = charges.filter((c) => c.billed > 0 || (c.kind !== 'deposit' && (stay.status === 'void' || c.status !== 'void')));
   const seQuita = (c: CargoDeEstadia) => puede.quitar && c.kind === 'product' && c.status === 'active' && c.billed === 0;
   const sueltos = pending.filter((l) => l.quantity * l.unitPrice > 0); // lo que vale RD$0 no hace factura solo
   const seEscoge = cobrable && sueltos.length > 1;
