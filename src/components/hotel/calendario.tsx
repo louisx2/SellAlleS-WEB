@@ -320,13 +320,16 @@ export function Calendario({ dias, hoy, ahora, rooms, types, reservas, bloqueos,
                             aria-label={`Habitación ${room.name}, ${diaLargo(dia)}: ${texto}${conflicto ? ', una con la habitación ocupada' : ''}. Ver la lista`}
                             onClick={() => abrir({ que: 'horas', roomId: room.id, dia })}
                             className={cn(
-                              'z-10 mx-0.5 my-1 flex min-w-0 items-center justify-center gap-1 rounded-full border px-1 text-[11px] font-semibold [contain:inline-size]',
+                              'z-10 mx-0.5 my-1 flex min-w-0 items-center justify-center rounded-2xl border px-1 text-[11px] font-semibold leading-[1.1] [contain:inline-size]',
                               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                               conflicto ? ESTILO.conflicto : 'border-input bg-background hover:bg-accent',
                             )}
                           >
-                            {conflicto && <AlertTriangle aria-hidden className="h-3 w-3 shrink-0" />}
-                            <span className="truncate">{texto}</span>
+                            {/* En una columna angosta baja a dos líneas: cortado no se entiende. */}
+                            <span className="line-clamp-2 min-w-0 text-center">
+                              {conflicto && <AlertTriangle aria-hidden className="mr-0.5 inline h-3 w-3 align-[-2px]" />}
+                              {texto}
+                            </span>
                           </button>
                         );
                       })}

@@ -93,6 +93,11 @@ test('estado de la reserva: texto, conflicto y las cerradas', () => {
   assert.deepEqual(de('2026-12-19T07:00', rd('2026-12-19T07:00')), { clave: 'en-conflicto', texto: 'Habitación ocupada' });
   const cerrada = (status) => estado({ ...reserva, status }, '2026-12-19T07:00', rd('2026-12-19T13:00'));
   assert.deepEqual(cerrada('checked_in'), { clave: 'en-casa', texto: 'En casa' });
+  // El huésped ya se fue (o se anuló su estadía): la reserva sigue 'checked_in', pero nadie está en casa.
+  assert.deepEqual(
+    estadoDeReserva({ r: { ...reserva, status: 'checked_in' }, ahora: rd('2026-12-18T16:00'), ocupadaHasta: null, ajustes, enCasa: false }),
+    { clave: 'ya-entro', texto: 'Ya entró' },
+  );
   assert.deepEqual(cerrada('cancelled'), { clave: 'cancelada', texto: 'Cancelada' });
   assert.deepEqual(cerrada('rejected'), { clave: 'cancelada', texto: 'Cancelada' });
   assert.deepEqual(cerrada('no_show'), { clave: 'no-llego', texto: 'No llegó' });
@@ -129,6 +134,11 @@ test('mensaje de confirmación', () => {
     'Entrada desde las 3:00 p. m.; salida a la 1:00 p. m.',
     'Total: RD$3,600.00',
   ]);
+});
+
+test('mensaje de confirmación: si al precio se le suma el ITBIS, el total lo dice', () => {
+  const m = mensajeDeConfirmacion({ negocio: 'Hotel Prueba', r: reserva, tipo: 'Doble', habitacion: '101', total: 3600, mas: ' + ITBIS', dinero: rd$ });
+  assert.equal(m.split('\n')[5], 'Total: RD$3,600.00 + ITBIS');
 });
 
 test('mensaje de confirmación: la una va en singular', () => {

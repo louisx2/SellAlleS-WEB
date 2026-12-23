@@ -101,6 +101,7 @@ const ESTILO_DEL_ESTADO: Record<ReturnType<typeof estadoDeReserva>['clave'], str
   'no-ha-llegado': 'border-amber-500 bg-amber-50 text-amber-950 dark:border-amber-400 dark:bg-amber-950 dark:text-amber-50',
   'en-conflicto': 'border-red-600 bg-red-100 text-red-950 dark:border-red-400 dark:bg-red-950 dark:text-red-50',
   'en-casa': 'border-blue-600 bg-blue-50 text-blue-950 dark:border-blue-400 dark:bg-blue-950 dark:text-blue-50',
+  'ya-entro': 'border-muted-foreground/60 bg-muted text-foreground',
   cancelada: 'border-muted-foreground/60 bg-muted text-foreground',
   'no-llego': 'border-muted-foreground/60 bg-muted text-foreground',
 };
@@ -234,6 +235,8 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   const mas = masItbis(itbisIncluido, tarifa?.itbis);
   const estado = estadoDeReserva({
     r, ahora, ocupadaHasta: ocupadaHasta(r.roomId ? stays.get(r.roomId) : undefined, ahora), ajustes: settings,
+    // Por su estadía y no por la habitación: al huésped lo pueden haber mudado.
+    enCasa: [...stays.values()].some((s) => s.id === r.stayId),
   });
   const porNoche = r.kind === 'night';
   const total = round2(r.unitPrice * (porNoche ? r.nights ?? 1 : 1));
@@ -252,7 +255,7 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   };
   const cerrar = () => setDialogo((d) => d && { ...d, abierto: false });
   const confirmarPorWhatsApp = () => abrirWhatsAppConTexto(mensajeDeConfirmacion({
-    negocio: ticket.name, r, tipo: tipo?.name ?? '', habitacion: roomName, total, dinero: formatCurrency,
+    negocio: ticket.name, r, tipo: tipo?.name ?? '', habitacion: roomName, total, mas, dinero: formatCurrency,
   }), r.guestPhone);
 
   const elDialogo = () => {

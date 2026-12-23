@@ -100,7 +100,7 @@ export function hastaCuandoSePuede(apartados: Apartado[], roomId: string, ahora:
 export const nochesQueQuedan = (o: { ahora: Date; sale: Date; corte: string }): number =>
   Math.max(1, (Date.parse(diaDe(o.sale)) - Date.parse(diaBase(o.ahora, o.corte))) / DIA);
 
-type ClaveDeReserva = 'confirmada' | 'llega-hoy' | 'no-ha-llegado' | 'en-conflicto' | 'en-casa' | 'cancelada' | 'no-llego';
+type ClaveDeReserva = 'confirmada' | 'llega-hoy' | 'no-ha-llegado' | 'en-conflicto' | 'en-casa' | 'ya-entro' | 'cancelada' | 'no-llego';
 
 const TEXTO_DE_RESERVA: Record<ClaveDeReserva, string> = {
   confirmada: 'Confirmada',
@@ -108,6 +108,7 @@ const TEXTO_DE_RESERVA: Record<ClaveDeReserva, string> = {
   'no-ha-llegado': 'No ha llegado',
   'en-conflicto': 'Habitación ocupada',
   'en-casa': 'En casa',
+  'ya-entro': 'Ya entró',
   cancelada: 'Cancelada',
   'no-llego': 'No llegó',
 };
@@ -115,9 +116,11 @@ const TEXTO_DE_RESERVA: Record<ClaveDeReserva, string> = {
 function claveDeReserva(o: {
   r: HotelReservation; ahora: Date; ocupadaHasta: Date | null;
   ajustes: Pick<HotelSettings, 'graceMinutes' | 'nightCutoff'>;
+  /** false: su estadía ya no está en casa (salió o se anuló). */
+  enCasa?: boolean;
 }): ClaveDeReserva {
   const { r, ahora, ocupadaHasta, ajustes } = o;
-  if (r.status === 'checked_in') return 'en-casa';
+  if (r.status === 'checked_in') return o.enCasa === false ? 'ya-entro' : 'en-casa';
   if (r.status === 'cancelled' || r.status === 'rejected') return 'cancelada';
   if (r.status === 'no_show') return 'no-llego';
   if (ocupadaHasta && alMinuto(ocupadaHasta) > alMinuto(r.arrivesAt)) return 'en-conflicto';
@@ -319,6 +322,8 @@ export function conQueChoca(a: Apartado, o: {
 /** El texto que recepción manda por WhatsApp. `dinero` le da formato a un monto. */
 export function mensajeDeConfirmacion(o: {
   negocio: string; r: HotelReservation; tipo: string; habitacion: string; total: number;
+  /** « + ITBIS», si al precio se le suma: sin decirlo, el cliente espera pagar solo el total. */
+  mas?: string;
   dinero: (n: number) => string; deposito?: { monto: number; pagado: boolean };
 }): string {
   const { r, deposito } = o;
@@ -334,7 +339,7 @@ export function mensajeDeConfirmacion(o: {
     `Reserva R-${r.number}`,
     `Habitación ${o.habitacion} (${o.tipo})`,
     ...cuando,
-    `Total: ${o.dinero(o.total)}`,
+    `Total: ${o.dinero(o.total)}${o.mas ?? ''}`,
     ...(deposito ? [`Depósito ${deposito.pagado ? 'pagado' : 'pendiente'}: ${o.dinero(deposito.monto)}`] : []),
   ].join('\n');
 }

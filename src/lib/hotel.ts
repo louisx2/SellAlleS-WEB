@@ -116,7 +116,9 @@ export function tiempoDeEstadia(
   const pasados = Math.floor((ahora.getTime() - salida.getTime()) / MIN);
   if (pasados >= 1) return { clave: 'pasada', detalle: `Se pasó ${tiempoPasado(pasados)}` };
 
-  const quedan = Math.max(0, Math.ceil((salida.getTime() - ahora.getTime()) / MIN));
+  // Nunca más de lo que dura: el reloj del aparato puede ir unos segundos detrás del de la base.
+  const desde = Math.max(ahora.getTime(), stay.checkedInAt.getTime());
+  const quedan = Math.max(0, Math.ceil((salida.getTime() - desde) / MIN));
   if (quedan <= ajustes.warnMinutes) return { clave: 'por-vencer', detalle: `quedan ${hmm(quedan)}` };
   if (stay.kind === 'hours') return { clave: 'ocupada', detalle: `quedan ${hmm(quedan)}` };
 
