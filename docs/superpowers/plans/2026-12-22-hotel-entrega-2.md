@@ -618,7 +618,9 @@ assert.equal(itbisDelDepositoPerdido(rd('2026-11-20T10:00'), rd('2026-12-21T10:0
     `price_fixed = false`.
   - `_hotel_sumar_noches`: cada noche nueva vale `_hotel_precio` de su día, o `unit_price` si
     `price_fixed`. Se pega al último cargo solo si tiene el mismo precio y no está cobrado.
-  - `hotel_cambiar_precio`: además pone `price_fixed = true`.
+  - `hotel_cambiar_precio`: además pone `price_fixed = true`, pero solo si quien lo cambia tiene
+    `hotel-void` editar en esa sucursal. Sin ese permiso, las noches que se agreguen valen lo de su
+    fecha: si no, subir el precio un peso congelaría las noches caras (corregido el 23-dic).
   - `hotel_reservar` y `hotel_editar_reserva`: congelan `night_prices`.
   - `hotel_entrada_de_reserva`:
     - Cambia los cargos de habitación recién nacidos por `_hotel_cargar_noches` con los precios
