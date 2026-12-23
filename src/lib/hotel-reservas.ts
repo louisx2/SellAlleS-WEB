@@ -655,13 +655,15 @@ export const comprobanteDelDeposito = (venta: { ncf: string | null; fecha: Date 
 
 /** Lo que se avisa antes de cancelar o marcar «No llegó» con el depósito cobrado. */
 export function avisosDelDepositoCobrado(o: {
-  deposito: Pick<DepositoDeReserva, 'billed' | 'sale'>; ahora: Date; mas: string; dinero: (n: number) => string;
+  deposito: Pick<DepositoDeReserva, 'billed' | 'credit' | 'sale'>; ahora: Date; mas: string; dinero: (n: number) => string;
 }): string[] {
-  const { billed, sale } = o.deposito;
+  const { billed, credit, sale } = o.deposito;
   if (billed <= 0) return [];
-  const cual = sale ? ` (${comprobanteDelDeposito(sale)})` : '';
+  const cual = `El depósito de ${o.dinero(billed)}${o.mas}${sale ? ` (${comprobanteDelDeposito(sale)})` : ''}`;
   return [
-    `El depósito de ${o.dinero(billed)}${o.mas}${cual} se queda en su venta. Si se lo devuelven, un administrador anula esa venta en Movimientos.`,
+    credit >= billed
+      ? `${cual} quedó a crédito: el cliente lo sigue debiendo. Si no se le va a cobrar, un administrador anula esa venta en Movimientos.`
+      : `${cual} se queda en su venta. Si se lo devuelven, un administrador anula esa venta en Movimientos.`,
     ...(sale && itbisDelDepositoPerdido(sale.fecha, o.ahora)
       ? ['Según la DGII, el ITBIS de un depósito cobrado hace más de 30 días ya no se recupera.'] : []),
   ];

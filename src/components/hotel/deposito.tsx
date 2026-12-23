@@ -2,7 +2,7 @@
 
 // El depósito de una reserva: en qué va, cobrarlo y cambiarlo. La base tiene la última palabra
 // (hotel_deposito, hotel_fijar_deposito, hotel_preparar_deposito).
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -55,6 +55,11 @@ export function Deposito({ r, deposito, mas, verVentas, puede, onCambio }: {
   onCambio: () => Promise<void>;
 }) {
   const cobro = useCobrarDeposito(r.id, () => void onCambio());
+  // Puesto o cambiado el depósito, el motivo de antes ya no vale. Al quitarlo otra caja, sí.
+  useEffect(() => {
+    if (r.depositAmount != null) cobro.olvidar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [r.depositAmount]);
   // Se queda puesto al cerrar para que el diálogo se despida; `vez` lo monta de nuevo al abrir.
   const [dialogo, setDialogo] = useState<{ vez: number; abierto: boolean } | null>(null);
 

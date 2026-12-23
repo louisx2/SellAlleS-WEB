@@ -669,12 +669,16 @@ test('al cancelar con el depósito cobrado se dice dónde queda', () => {
   const sale = { id: 's1', ncf: 'E320000000012', fecha: rd('2026-11-20T10:00') };
   assert.equal(comprobanteDelDeposito(sale), 'E320000000012');
   assert.equal(comprobanteDelDeposito({ ...sale, ncf: null }), 'venta del 20 de nov.');
-  const a = (ahora, deposito = { billed: 1800, sale }, mas = '') => avisosDelDepositoCobrado({ deposito, ahora: rd(ahora), mas, dinero: rd$ });
+  const a = (ahora, deposito = { billed: 1800, credit: 0, sale }, mas = '') => avisosDelDepositoCobrado({ deposito, ahora: rd(ahora), mas, dinero: rd$ });
   const queda = 'El depósito de RD$1,800.00 (E320000000012) se queda en su venta. Si se lo devuelven, un administrador anula esa venta en Movimientos.';
   assert.deepEqual(a('2026-12-20T10:00'), [queda]);
   assert.deepEqual(a('2026-12-21T10:00'), [queda, 'Según la DGII, el ITBIS de un depósito cobrado hace más de 30 días ya no se recupera.']);
-  assert.match(a('2026-11-21T10:00', { billed: 1800, sale }, ' + ITBIS')[0], /RD\$1,800\.00 \+ ITBIS \(E32/);
-  assert.deepEqual(a('2026-12-21T10:00', { billed: 0, sale: null }), []);
+  assert.match(a('2026-11-21T10:00', { billed: 1800, credit: 0, sale }, ' + ITBIS')[0], /RD\$1,800\.00 \+ ITBIS \(E32/);
+  assert.deepEqual(a('2026-12-21T10:00', { billed: 0, credit: 0, sale: null }), []);
+  // Sin pagar no hay nada que devolver: lo que queda es la deuda.
+  assert.deepEqual(a('2026-12-20T10:00', { billed: 1800, credit: 1800, sale }), [
+    'El depósito de RD$1,800.00 (E320000000012) quedó a crédito: el cliente lo sigue debiendo. Si no se le va a cobrar, un administrador anula esa venta en Movimientos.',
+  ]);
 });
 
 // Con `mismasFechas`, la tarjeta de la tarifa propia enseña el precio congelado de la reserva.
