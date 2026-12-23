@@ -73,7 +73,7 @@ el enlace del cliente, las peticiones «por confirmar», fotos y ocupación (4).
   Clientes, en la URL ni en la consola.
 - **Demo.** Se prueba en la sucursal «Hotel Prueba» (`1e02a297…`) de la demo, que Louis decidió
   dejar el 22-dic. Hotel se enciende solo durante la prueba. No se toca Principal ni lo de Baco.
-- **Commits** terminan con `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Cada PR va
+- **Commits** terminan con `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. Cada PR va
   a `main` y lo fusiona Louis, o yo si él lo dice.
 
 **Llamadas de este plan (no están en el diseño, o lo concretan):**
@@ -116,7 +116,8 @@ el enlace del cliente, las peticiones «por confirmar», fotos y ocupación (4).
   - Se congelan en la reserva al confirmar, cada noche el suyo, y en la estadía al entrar.
   - Las noches que se agregan después toman el precio de su fecha, salvo que se haya cambiado el
     precio a mano.
-  - El tope del tiempo extra por noche sigue siendo el precio de la primera noche.
+  - El tope del tiempo extra por noche es el precio de la noche que viene: la que esas horas
+    pasarían a ser. (Corregido el 23-dic: con el de la primera noche, la cuenta bajaba sola.)
 - **Depósito (B).**
   - *Monto:* «primera noche» es el precio de la primera noche. Con un %, es ese % de lo que vale
     la habitación en la reserva.
