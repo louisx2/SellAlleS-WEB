@@ -108,22 +108,21 @@ export function totalesDePendientes(
   return { ...totalesDeCobro(lineas, { itbisIncluido }, false), descuento: Math.max(0, Math.round((lista - bruto) * 100) / 100) };
 }
 
-/** Abrir el cobro de una estadía y pasar al POS. Si no se pudo, queda el motivo y se llama a
- *  `alFallar`, para volver a leer la cuenta. `cobrar` dice si se va al POS; con `darSalida`, el
- *  recibo del POS lleva de vuelta a terminar la salida. */
-export function useCobrar(stayId: string, alFallar: () => void) {
+/** Abrir un cobro y pasar al POS. Si no se pudo, queda el motivo y se llama a `alFallar`, para
+ *  volver a leer. `ir` dice si se va al POS. */
+function useIrAlPos(alFallar: () => void) {
   const router = useRouter();
   const [abriendo, setAbriendo] = useState(false);
   const [error, setError] = useState('');
   const enCurso = useRef(false);
   const aqui = useAqui();
 
-  const cobrar = async (chargeIds?: string[], darSalida = false): Promise<boolean> => {
+  const ir = async (abrirCobro: () => Promise<CobroResult>): Promise<boolean> => {
     if (enCurso.current) return false;
     enCurso.current = true;
     setAbriendo(true);
     setError('');
-    const r = await abrirCobroDeEstadia(stayId, chargeIds, darSalida);
+    const r = await abrirCobro();
     // Quien ya se fue a otra pantalla no se lleva al POS: el cobro lo espera allí.
     if (!aqui.current) return false;
     if (r.ok) { router.push('/pos'); return true; }
@@ -133,7 +132,21 @@ export function useCobrar(stayId: string, alFallar: () => void) {
     alFallar();
     return false;
   };
-  return { cobrar, abriendo, error, olvidar: () => setError('') };
+  return { ir, abriendo, error, olvidar: () => setError('') };
+}
+
+/** El cobro de una estadía; con `darSalida`, el recibo del POS lleva de vuelta a terminar la
+ *  salida. */
+export function useCobrar(stayId: string, alFallar: () => void) {
+  const { ir, ...resto } = useIrAlPos(alFallar);
+  const cobrar = (chargeIds?: string[], darSalida = false) => ir(() => abrirCobroDeEstadia(stayId, chargeIds, darSalida));
+  return { cobrar, ...resto };
+}
+
+/** El cobro del depósito de una reserva. */
+export function useCobrarDeposito(reservationId: string, alFallar: () => void) {
+  const { ir, ...resto } = useIrAlPos(alFallar);
+  return { cobrar: () => ir(() => abrirCobroDeDeposito(reservationId)), ...resto };
 }
 
 export type Cobro = ReturnType<typeof useCobrar>;
@@ -141,6 +154,9 @@ export type Cobro = ReturnType<typeof useCobrar>;
 /** Lo que se dice si el POS ya tiene un carrito de la estadía (`hayCarritoDeHotel`). */
 export const YA_HAY_COBRO =
   'Ya hay un cobro de esta estadía abierto en el POS. Al cobrar desde aquí se cambia por la cuenta de ahora.';
+
+export const YA_HAY_COBRO_DEL_DEPOSITO =
+  'Ya hay un cobro de este depósito abierto en el POS. Al cobrar desde aquí se cambia por el depósito de ahora.';
 
 /** Lo «pagado de más», con los impuestos con que se cobró: es lo que se devolvería. Si a unas
  *  líneas se les cobró ITBIS y a otras no, no se sabe de cuál sale, y se dice sin inventarlo. */

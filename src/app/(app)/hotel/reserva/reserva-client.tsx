@@ -24,8 +24,8 @@ import { useToast } from '@/hooks/use-toast';
 import { cuando, enHoras, enNoches, nombreDePiso, rutaDeEstadia } from '@/lib/hotel';
 import { cancelarReserva, conLimite, noLlego, textoDeError, type RpcResult } from '@/lib/hotel-api';
 import {
-  diaDe, enSuVentana, estadoDeReserva, fechas, mensajeDeConfirmacion, ocupadaHasta, precioUnico, preciosDeReserva,
-  rowToHotelReservation, sumaDePrecios,
+  avisosDelDepositoCobrado, diaDe, enSuVentana, estadoDeReserva, fechas, mensajeDeConfirmacion, ocupadaHasta,
+  partesDelDeposito, precioUnico, preciosDeReserva, rowToHotelReservation, sumaDePrecios,
 } from '@/lib/hotel-reservas';
 import { abrirWhatsAppConTexto } from '@/lib/receipt-sharing';
 import { supabase } from '@/lib/supabase/client';
@@ -37,6 +37,7 @@ import { AvisoDeCarga } from '@/components/hotel/aviso-de-carga';
 import { CLASE_ERROR, enfocar } from '@/components/hotel/campos';
 import { DetalleDeNoches } from '@/components/hotel/detalle-de-noches';
 import { usePuedeCobrarEstadias } from '@/components/hotel/cobrar';
+import { Deposito, useDeposito } from '@/components/hotel/deposito';
 import { EntradaDeReservaDialog } from '@/components/hotel/entrada-de-reserva-dialog';
 import { ReservaDialog, type ModoDeReserva } from '@/components/hotel/reserva-dialog';
 import { masItbis } from '@/components/hotel/tarifa-opciones';
@@ -125,7 +126,7 @@ function MotivoDeReserva({ open, onClose, titulo, descripcion, boton, obligatori
   open: boolean;
   onClose: () => void;
   titulo: string;
-  descripcion: string;
+  descripcion: ReactNode;
   boton: string;
   obligatorio: boolean;
   hacer: (motivo: string | null) => Promise<RpcResult<void>>;
@@ -193,6 +194,9 @@ type Dialogo = { vez: number; abierto: boolean; que: Que };
 function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   const hotel = useHotel(branchId);
   const lectura = useReserva(id);
+  const deposito = useDeposito(lectura.datos?.reserva);
+  const { isModuleEnabled } = useModules();
+  const verVentas = usePermission('sales', 'view') && isModuleEnabled('sales');
   const { branches } = useBranches();
   const ticket = useTicketProfile(branchId);
   const crear = usePermission('hotel', 'create');
@@ -203,7 +207,7 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   // `vez` lo monta de nuevo en cada apertura.
   const [dialogo, setDialogo] = useState<Dialogo | null>(null);
 
-  const recargar = async () => { await Promise.all([lectura.reload(), hotel.reload()]); };
+  const recargar = async () => { await Promise.all([lectura.reload(), hotel.reload(), deposito.reload()]); };
   const error = lectura.error ?? hotel.error;
   const datos = lectura.datos;
   const { settings, rooms, types, rates, reglas, stays } = hotel;
@@ -252,6 +256,14 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   const temprano = confirmada && crear && estado.clave === 'llega-hoy' && !ventana && ahora < r.arrivesAt;
   const roomName = room?.name ?? '';
   const lasFechas = fechas(diaDe(r.arrivesAt), diaDe(r.departsAt));
+  // Lo que pasa con el depósito al cancelar o marcar «No llegó».
+  const enQueVa = r.depositAmount != null ? deposito.datos : null;
+  const delDeposito = r.depositAmount == null ? []
+    : enQueVa ? avisosDelDepositoCobrado({ deposito: enQueVa, ahora, mas, dinero: formatCurrency })
+    : ['No se ha podido ver el depósito: si se cobró, se queda en su venta.'];
+  const conDeposito = (texto: string) => (
+    <>{texto}{delDeposito.map((aviso) => <span key={aviso} className="mt-2 block">{aviso}</span>)}</>
+  );
 
   const abrir = (que: Que) => {
     setDialogo((d) => ({ vez: (d?.vez ?? 0) + 1, abierto: true, que }));
@@ -260,6 +272,7 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   const cerrar = () => setDialogo((d) => d && { ...d, abierto: false });
   const confirmarPorWhatsApp = () => abrirWhatsAppConTexto(mensajeDeConfirmacion({
     negocio: ticket.name, r, tipo: tipo?.name ?? '', habitacion: roomName, total, mas, dinero: formatCurrency,
+    deposito: enQueVa ? partesDelDeposito(enQueVa) : undefined,
   }), r.guestPhone);
 
   const elDialogo = () => {
@@ -275,14 +288,14 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
       case 'cancelar': return (
         <MotivoDeReserva
           key={vez} open={abierto} onClose={cerrar} titulo={`Cancelar reserva R-${r.number}`}
-          descripcion={`La habitación ${roomName} queda libre ${lasFechas}`} boton="Cancelar reserva" obligatorio
+          descripcion={conDeposito(`La habitación ${roomName} queda libre ${lasFechas}`)} boton="Cancelar reserva" obligatorio
           hacer={(motivo) => cancelarReserva(r.id, motivo ?? '')} hecho={`Reserva R-${r.number} cancelada`} onCambio={recargar}
         />
       );
       case 'no-llego': return (
         <MotivoDeReserva
           key={vez} open={abierto} onClose={cerrar} titulo={`No llegó: reserva R-${r.number}`}
-          descripcion={`La habitación ${roomName} queda libre.`} boton="Marcar «No llegó»" obligatorio={false}
+          descripcion={conDeposito(`La habitación ${roomName} queda libre.`)} boton="Marcar «No llegó»" obligatorio={false}
           hacer={(motivo) => noLlego(r.id, motivo)} hecho={`Reserva R-${r.number}: no llegó`} onCambio={recargar}
         />
       );
@@ -341,11 +354,19 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
           </CardContent>
         </Card>
 
+        <Deposito
+          r={r} deposito={deposito} mas={mas} verVentas={verVentas} puede={{ cobrar, cambiar: editar }} onCambio={recargar}
+        />
+
         {confirmada && (
           <div role="group" aria-label="Acciones de la reserva" className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             {puedeEntrar && <Button className="col-span-2 font-semibold" onClick={() => abrir('entrada')}>Dar entrada</Button>}
             {mover && <Button className="col-span-2 font-semibold" onClick={() => abrir('mover')}>Mover</Button>}
-            <Button variant="outline" className="col-span-2 h-auto min-h-10 whitespace-normal sm:col-auto" onClick={confirmarPorWhatsApp}>
+            <Button
+              variant="outline" className="col-span-2 h-auto min-h-10 whitespace-normal sm:col-auto"
+              // Sin saber en qué va el depósito, el mensaje saldría sin él.
+              disabled={r.depositAmount != null && deposito.loading} onClick={confirmarPorWhatsApp}
+            >
               <MessageSquare /> Confirmar por WhatsApp
             </Button>
             {editar && (

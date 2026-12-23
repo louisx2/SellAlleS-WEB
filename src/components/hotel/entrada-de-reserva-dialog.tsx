@@ -13,11 +13,14 @@ import {
   cobraAlEntrar, cuando, enHoras, enNoches, faltaDelHuesped, huespedObligatorio, rutaDeEstadia, salidaPrevista,
   type FaltaDelHuesped,
 } from '@/lib/hotel';
-import { nochesQueQuedan, precioUnico, preciosQueQuedan, sumaDePrecios } from '@/lib/hotel-reservas';
+import {
+  alDarEntrada, comprobanteDelDeposito, nochesQueQuedan, precioUnico, preciosQueQuedan, sumaDePrecios,
+} from '@/lib/hotel-reservas';
 import { formatCurrency } from '@/lib/utils';
 import type { Customer, HotelGuest, HotelRate, HotelReservation, HotelSettings } from '@/lib/types';
 import { CARRITOS_LLENOS, abrirCobroDeEstadia } from './cobrar';
 import { CLASE_ERROR } from './campos';
+import { useDeposito } from './deposito';
 import { DetalleDeNoches } from './detalle-de-noches';
 import { FacturarA } from './facturar-a';
 import { HuespedCampos, enfocarHuesped } from './huesped-campos';
@@ -25,7 +28,10 @@ import { masItbis } from './tarifa-opciones';
 import { useAhora } from './use-ahora';
 
 /** Las noches que se cobran (las que quedan hasta la salida reservada) o las horas, desde ahora. */
-function Resumen({ r, tarifa, ajustes, mas }: { r: HotelReservation; tarifa: HotelRate | undefined; ajustes: HotelSettings; mas: string }) {
+function Resumen({ r, tarifa, ajustes, mas, deposito }: {
+  r: HotelReservation; tarifa: HotelRate | undefined; ajustes: HotelSettings; mas: string;
+  deposito: ReturnType<typeof useDeposito>;
+}) {
   const ahora = useAhora(15_000);
   const porNoche = r.kind === 'night';
   const noches = porNoche ? nochesQueQuedan({ ahora, sale: r.departsAt, corte: ajustes.nightCutoff }) : 1;
@@ -34,6 +40,8 @@ function Resumen({ r, tarifa, ajustes, mas }: { r: HotelReservation; tarifa: Hot
     horaSalida: tarifa?.checkoutTime ?? ajustes.checkoutTime, corte: ajustes.nightCutoff,
   });
   const { desde, precios } = preciosQueQuedan(r, noches);
+  const datos = r.depositAmount != null ? deposito.datos : null;
+  const porPagar = datos ? alDarEntrada({ total: sumaDePrecios(precios), cobrado: datos.billed }) : 0;
   return (
     <div className="space-y-1 rounded-md bg-muted p-3 text-sm">
       <p>Sale <span className="font-semibold">{cuando(salida, ahora)}</span></p>
@@ -46,6 +54,21 @@ function Resumen({ r, tarifa, ajustes, mas }: { r: HotelReservation; tarifa: Hot
       </p>
       {porNoche && r.nights != null && noches < r.nights && (
         <p>Se cobran las noches que quedan hasta la salida reservada: {enNoches(noches)} de {r.nights}.</p>
+      )}
+      {datos && datos.billed > 0 && (
+        <p>
+          Depósito cobrado <span className="font-semibold">{formatCurrency(datos.billed)}</span>{mas}
+          {datos.sale && ` (${comprobanteDelDeposito(datos.sale)})`}.{' '}
+          {porPagar > 0
+            ? <>Queda por pagar <span className="font-semibold">{formatCurrency(porPagar)}</span>{mas}.</>
+            : 'Cubre lo que cuesta la habitación: al entrar no hay nada que cobrar.'}
+        </p>
+      )}
+      {datos && datos.billed <= 0 && (
+        <p>El depósito no se cobró: al dar entrada se quita y toda la habitación se cobra en la cuenta.</p>
+      )}
+      {r.depositAmount != null && !deposito.datos && (
+        <p role="status">{deposito.error ?? 'Revisando el depósito…'}</p>
       )}
     </div>
   );
@@ -84,7 +107,13 @@ export function EntradaDeReservaDialog({ open, onClose, reserva: r, roomName, ta
   const obligatorio = huespedObligatorio(r.kind, ajustes);
   const ahora = useAhora(15_000);
   const quedan = preciosQueQuedan(r, nochesQueQuedan({ ahora, sale: r.departsAt, corte: ajustes.nightCutoff })).precios;
-  const alEntrar = sumaDePrecios(quedan) > 0 && cobraAlEntrar(r.kind, ajustes);
+  // Con lo cobrado del depósito ya restado: si cubre todo, no se ofrece cobrar.
+  const deposito = useDeposito(r);
+  const revisando = r.depositAmount != null && !deposito.datos && !deposito.error;
+  const porPagar = alDarEntrada({
+    total: sumaDePrecios(quedan), cobrado: r.depositAmount != null ? deposito.datos?.billed ?? 0 : 0,
+  });
+  const alEntrar = porPagar > 0 && cobraAlEntrar(r.kind, ajustes);
   const conCobro = alEntrar && puedeCobrar;
   const mas = masItbis(itbisIncluido, tarifa?.itbis);
   // Mientras se da la entrada, la reserva deja de estar confirmada: es esta misma.
@@ -148,7 +177,7 @@ export function EntradaDeReservaDialog({ open, onClose, reserva: r, roomName, ta
 
         {sigue ? (
           <fieldset disabled={!!paso} className="min-w-0 space-y-4">
-            <Resumen r={r} tarifa={tarifa} ajustes={ajustes} mas={mas} />
+            <Resumen r={r} tarifa={tarifa} ajustes={ajustes} mas={mas} deposito={deposito} />
             <HuespedCampos
               guest={huesped} onGuest={(g) => { setHuesped(g); setFalta(null); }} notas={notas} onNotas={setNotas}
               obligatorio={obligatorio} falta={falta}
@@ -169,7 +198,7 @@ export function EntradaDeReservaDialog({ open, onClose, reserva: r, roomName, ta
             </Button>
           )}
           {sigue && conCobro && (
-            <Button disabled={apagado} onClick={() => void entrar(true)}>
+            <Button disabled={apagado || revisando} onClick={() => void entrar(true)}>
               {paso === 'entrada-y-cobro' ? 'Dando entrada…' : paso === 'cobro' ? 'Abriendo el cobro…' : 'Dar entrada y cobrar'}
             </Button>
           )}

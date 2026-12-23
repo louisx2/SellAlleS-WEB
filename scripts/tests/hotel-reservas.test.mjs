@@ -12,6 +12,8 @@ import { estadoDelPrecioNuevo,
   rowToHotelSettings, hotelSettingsToRow, rowToHotelStay, rowToHotelRatePrice,
   precioDeTarifa, preciosDeEstadia, preciosDeReserva, preciosQueQuedan, sumaDePrecios, precioUnico, mismosPrecios,
   partesDeNoches, textoDeRegla, reglasEnOrden, reglaPasada,
+  porcientoDe, campoDeDeposito, avisoDeDepositoDeMas, alDarEntrada, cambiaAlgunPrecio, partesDelDeposito,
+  comprobanteDelDeposito, avisosDelDepositoCobrado,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -422,7 +424,8 @@ test('depósito sugerido', () => {
   // Medio centavo sube, como round(x, 2) de Postgres: 2.01 / 2 en binario es 1.00499…
   assert.equal(d('percent', 50, [2.01]), 1.01);
   assert.equal(d('percent', 15, [1000.1]), 150.02);
-  assert.equal(d('percent', 33.33, [1800]), 599.94);
+  // El porciento es entero: 33 % de 1,000.50 es 330.165 y sube a 330.17.
+  assert.equal(d('percent', 33, [1000.5]), 330.17);
   assert.equal(d('percent', null, [1800]), null);
   assert.equal(d('first_night', null, []), null);
   // Lo que da cero no es un depósito: la base no pone ninguno.
@@ -568,4 +571,104 @@ test('el precio por fecha nuevo: a medias solo con el formulario abierto y algo 
   // Guardar o quitar una regla manda, con el formulario abierto o cerrado.
   assert.equal(estadoDelPrecioNuevo({ ...vacio, agregando: false, guardando: true }), 'guardando');
   assert.equal(estadoDelPrecioNuevo({ ...vacio, precio: '2500', guardando: true }), 'guardando');
+});
+
+// ── Pantallas del depósito ───────────────────────────────────────────────────
+
+test('el porciento del depósito es un número entero de 1 a 100', () => {
+  assert.equal(porcientoDe('1'), 1);
+  assert.equal(porcientoDe(' 50 '), 50);
+  assert.equal(porcientoDe('100'), 100);
+  for (const malo of ['', '0', '101', '33.33', '-5', 'abc']) assert.equal(porcientoDe(malo), null, malo);
+});
+
+const campo = (o) => campoDeDeposito({
+  escrito: null, modo: 'first_night', porciento: null, precios: [1800, 2500], cobrado: false, ...o,
+});
+
+test('campo del depósito en una reserva nueva: propone y sigue a la tarifa mientras no se toque', () => {
+  assert.deepEqual(campo({}), { visible: true, texto: '1800', monto: 1800, maximo: null });
+  assert.equal(campo({ precios: [2500] }).monto, 2500);
+  assert.equal(campo({ modo: 'percent', porciento: 50 }).monto, 2150);
+  // Todavía sin fechas: nada que proponer.
+  assert.deepEqual(campo({ precios: null }), { visible: true, texto: '', monto: null, maximo: null });
+});
+
+test('campo del depósito tocado: se respeta; vacío o 0 es sin depósito', () => {
+  assert.equal(campo({ escrito: '500' }).monto, 500);
+  assert.equal(campo({ escrito: '500', precios: [9999] }).texto, '500');
+  assert.equal(campo({ escrito: '' }).monto, null);
+  assert.equal(campo({ escrito: '0' }).monto, null);
+  assert.equal(campo({ escrito: '.' }).monto, null);
+});
+
+test('campo del depósito: no pasa de lo que vale la habitación', () => {
+  assert.equal(campo({ escrito: '4300' }).maximo, null);
+  assert.equal(campo({ escrito: '4300.01' }).maximo, 4300);
+  // Uno cobrado no cambia: la base ni lo mira.
+  assert.equal(campo({ reserva: { depositAmount: 1800 }, precios: [1000], cobrado: true }).maximo, null);
+  assert.equal(avisoDeDepositoDeMas(4300, rd$), 'El depósito no puede pasar de lo que vale la habitación (RD$4,300.00).');
+});
+
+test('campo del depósito al editar: el que tiene la reserva, sin seguir a la tarifa', () => {
+  assert.equal(campo({ reserva: { depositAmount: 700 } }).monto, 700);
+  assert.equal(campo({ reserva: { depositAmount: null } }).monto, null);
+  assert.equal(campo({ reserva: { depositAmount: 700 }, escrito: '' }).monto, null);
+  // Cobrado: lo escrito antes de saberlo no se manda.
+  assert.equal(campo({ reserva: { depositAmount: 700 }, escrito: '900', cobrado: true }).monto, 700);
+});
+
+test('con «No» en los ajustes y sin depósito no sale el campo', () => {
+  assert.equal(campo({ modo: 'none' }).visible, false);
+  assert.equal(campo({ modo: 'none' }).monto, null);
+  assert.equal(campo({ modo: 'none', reserva: { depositAmount: null } }).visible, false);
+  assert.equal(campo({ modo: 'none', reserva: { depositAmount: 500 } }).visible, true);
+});
+
+test('al dar entrada: lo que queda por pagar después del depósito', () => {
+  assert.equal(alDarEntrada({ total: 4300, cobrado: 1800 }), 2500);
+  assert.equal(alDarEntrada({ total: 4300, cobrado: 0 }), 4300);
+  assert.equal(alDarEntrada({ total: 1800, cobrado: 1800 }), 0);
+  assert.equal(alDarEntrada({ total: 1800, cobrado: 2500 }), 0);
+  assert.equal(alDarEntrada({ total: 0.3, cobrado: 0.1 }), 0.2);
+});
+
+const noches = (desde, ...precios) => ({ desde, precios });
+
+test('aviso de precios: sale si cambia el precio de alguna noche, no por haber más o menos', () => {
+  const c = cambiaAlgunPrecio;
+  assert.equal(c(noches('2026-12-18', 1000, 1000), noches('2026-12-18', 1000, 1000, 1000)), false);
+  assert.equal(c(noches('2026-12-18', 1000, 1000, 1000), noches('2026-12-18', 1500, 1500)), true);
+  // Llega un día antes: las noches que ya tenía siguen igual.
+  assert.equal(c(noches('2026-12-18', 1800, 2500), noches('2026-12-17', 1800, 1800, 2500)), false);
+  // Se movió a otros días.
+  assert.equal(c(noches('2026-12-18', 1800, 2500), noches('2026-12-21', 1800, 1800)), true);
+  assert.equal(c(noches('2026-12-18', 1800), noches('2026-12-21', 1800, 1800)), false);
+  // La misma cantidad corrida un día: la segunda ya no cuesta lo mismo.
+  assert.equal(c(noches('2026-12-17', 1800, 1800), noches('2026-12-18', 1800, 2500)), true);
+});
+
+test('lo cobrado y lo que falta del depósito', () => {
+  assert.deepEqual(partesDelDeposito({ billed: 0, due: 1800 }), [{ monto: 1800, pagado: false }]);
+  assert.deepEqual(partesDelDeposito({ billed: 1800, due: 0 }), [{ monto: 1800, pagado: true }]);
+  assert.deepEqual(partesDelDeposito({ billed: 900, due: 900 }), [{ monto: 900, pagado: true }, { monto: 900, pagado: false }]);
+  // Cancelada o ya en casa sin haber pagado: no hay depósito del que hablar.
+  assert.deepEqual(partesDelDeposito({ billed: 0, due: 0 }), []);
+  const m = mensajeDeConfirmacion({
+    negocio: 'Hotel Prueba', r: reserva, tipo: 'Doble', habitacion: '101', total: 3600, dinero: rd$,
+    deposito: partesDelDeposito({ billed: 900, due: 900 }),
+  });
+  assert.deepEqual(m.split('\n').slice(-2), ['Depósito: RD$900.00 (pagado)', 'Depósito: RD$900.00 (pendiente)']);
+});
+
+test('al cancelar con el depósito cobrado se dice dónde queda', () => {
+  const sale = { id: 's1', ncf: 'E320000000012', fecha: rd('2026-11-20T10:00') };
+  assert.equal(comprobanteDelDeposito(sale), 'E320000000012');
+  assert.equal(comprobanteDelDeposito({ ...sale, ncf: null }), 'venta del 20 de nov.');
+  const a = (ahora, deposito = { billed: 1800, sale }, mas = '') => avisosDelDepositoCobrado({ deposito, ahora: rd(ahora), mas, dinero: rd$ });
+  const queda = 'El depósito de RD$1,800.00 (E320000000012) se queda en su venta. Si se lo devuelven, un administrador anula esa venta en Movimientos.';
+  assert.deepEqual(a('2026-12-20T10:00'), [queda]);
+  assert.deepEqual(a('2026-12-21T10:00'), [queda, 'Según la DGII, el ITBIS de un depósito cobrado hace más de 30 días ya no se recupera.']);
+  assert.match(a('2026-11-21T10:00', { billed: 1800, sale }, ' + ITBIS')[0], /RD\$1,800\.00 \+ ITBIS \(E32/);
+  assert.deepEqual(a('2026-12-21T10:00', { billed: 0, sale: null }), []);
 });

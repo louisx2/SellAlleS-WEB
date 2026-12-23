@@ -30,6 +30,7 @@ import { esperarQrEcf } from '@/lib/ecf';
 import { useModules } from '@/context/modules-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { rutaDeReserva } from '@/lib/hotel-reservas';
+import type { OpcionesDelRecibo } from './checkout-dialog';
 
 interface ReceiptDialogProps {
   sale: Sale | null;
@@ -40,7 +41,7 @@ interface ReceiptDialogProps {
   /** La venta cobró una estadía del hotel, o el depósito de una reserva: un botón lleva de vuelta
    *  a la habitación o a la reserva y, si el cobro se abrió desde «Dar salida», abre otra vez la
    *  salida para terminarla. */
-  volverAHotel?: { stayId?: string; reservaId?: string; darSalida: boolean };
+  volverAHotel?: OpcionesDelRecibo['hotel'];
 }
 
 type ActiveScreen = 'receipt' | 'email_confirm' | 'whatsapp_confirm';

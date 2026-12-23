@@ -58,8 +58,13 @@ interface CheckoutDialogProps {
 
 export type OpcionesDelRecibo = {
   incluirDatosCliente: boolean;
-  hotel?: { stayId?: string; reservaId?: string; darSalida: boolean };
+  hotel?: VueltaAHotel;
 };
+
+/** A dónde lleva de vuelta el recibo: a la estadía o a la reserva, siempre una de las dos. */
+export type VueltaAHotel =
+  | { stayId: string; reservaId?: never; darSalida: boolean }
+  | { reservaId: string; stayId?: never; darSalida: false };
 
 export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: CheckoutDialogProps) {
   const {
@@ -385,8 +390,8 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
         { ...savedSale, customer: clienteVigente(customers, savedSale.customer) },
         {
           incluirDatosCliente,
-          hotel: activeCart?.hotelStayId || activeCart?.hotelReservationId
-            ? { stayId: activeCart.hotelStayId, reservaId: activeCart.hotelReservationId, darSalida: !!activeCart.hotelDarSalida }
+          hotel: activeCart?.hotelStayId ? { stayId: activeCart.hotelStayId, darSalida: !!activeCart.hotelDarSalida }
+            : activeCart?.hotelReservationId ? { reservaId: activeCart.hotelReservationId, darSalida: false }
             : undefined,
         },
       );

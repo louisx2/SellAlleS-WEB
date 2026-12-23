@@ -3,7 +3,8 @@
 // la base y el registro de huéspedes. Sin React ni Supabase, y solo `import type` (Node la carga en las
 // pruebas). La base aplica las mismas horas: no las cambies sueltas.
 import type {
-  Apartado, HotelBlock, HotelRate, HotelRateKind, HotelRatePrice, HotelReservation, HotelRoom, HotelSettings, HotelStay,
+  Apartado, DepositoDeReserva, HotelBlock, HotelRate, HotelRateKind, HotelRatePrice, HotelReservation, HotelRoom,
+  HotelSettings, HotelStay,
 } from './types';
 
 const MIN = 60_000;
@@ -301,6 +302,65 @@ export function depositoSugerido(o: {
 export const itbisDelDepositoPerdido = (venta: Date, ahora: Date): boolean =>
   ahora.getTime() - venta.getTime() > 30 * DIA;
 
+/** El porciento tecleado en los ajustes: un número entero de 1 a 100 (así lo guarda la base). */
+export function porcientoDe(texto: string): number | null {
+  const t = texto.trim();
+  const n = /^\d+$/.test(t) ? Number(t) : 0;
+  return n >= 1 && n <= 100 ? n : null;
+}
+
+/** El campo «Depósito» del diálogo de la reserva. Sin tocarlo (`escrito` null), una nueva propone el
+ *  que pide la sucursal y sigue a la tarifa y las fechas; una que se cambia enseña el que tiene.
+ *  Vacío o 0 es sin depósito. `monto` es lo que se manda a la base (`deposit`) y `maximo` viene
+ *  cuando se pasó de lo que vale la habitación. Uno ya cobrado no cambia. */
+export function campoDeDeposito(o: {
+  escrito: string | null;
+  /** La que se cambia; sin ella, es nueva. */
+  reserva?: Pick<HotelReservation, 'depositAmount'>;
+  modo: HotelSettings['depositMode']; porciento: number | null;
+  /** El precio de cada noche; null mientras no haya tarifa y fechas. */
+  precios: number[] | null;
+  cobrado: boolean;
+}): { visible: boolean; texto: string; monto: number | null; maximo: number | null } {
+  const { reserva, modo, porciento, precios, cobrado } = o;
+  const escrito = cobrado ? null : o.escrito;
+  const propuesto = reserva ? reserva.depositAmount
+    : precios ? depositoSugerido({ modo, porciento, precios }) : null;
+  const tecleado = Math.round(Number(escrito) * 100) / 100;
+  const monto = escrito == null ? propuesto : tecleado > 0 ? tecleado : null;
+  const valor = precios ? sumaDePrecios(precios) : null;
+  return {
+    visible: modo !== 'none' || reserva?.depositAmount != null,
+    texto: escrito ?? (propuesto != null ? String(propuesto) : ''),
+    monto,
+    maximo: !cobrado && monto != null && valor != null && monto > valor ? valor : null,
+  };
+}
+
+export const avisoDeDepositoDeMas = (maximo: number, dinero: (n: number) => string): string =>
+  `El depósito no puede pasar de lo que vale la habitación (${dinero(maximo)}).`;
+
+/** Lo que queda por pagar al dar entrada, con lo cobrado del depósito ya restado. */
+export const alDarEntrada = (o: { total: number; cobrado: number }): number =>
+  Math.max(0, Math.round(o.total * 100) - Math.round(o.cobrado * 100)) / 100;
+
+/** Si cambia el precio de alguna noche: que haya más o menos noches no cuenta. Con la misma
+ *  cantidad se comparan una con otra; si no, las de los mismos días (y si no comparten ninguno,
+ *  una con otra hasta donde alcance). */
+export function cambiaAlgunPrecio(antes: Noches, despues: Noches): boolean {
+  const corrida = Math.round((Date.parse(despues.desde) - Date.parse(antes.desde)) / DIA);
+  const comparten = corrida < antes.precios.length && -corrida < despues.precios.length;
+  const salto = antes.precios.length !== despues.precios.length && comparten ? corrida : 0;
+  return despues.precios.some((p, i) => antes.precios[i + salto] !== undefined && antes.precios[i + salto] !== p);
+}
+
+/** Lo cobrado y lo que falta del depósito; con una devolución a medias salen los dos. Cancelada o ya
+ *  en casa sin haberlo pagado, ninguno. */
+export const partesDelDeposito = (d: Pick<DepositoDeReserva, 'billed' | 'due'>): { monto: number; pagado: boolean }[] => [
+  ...(d.billed > 0 ? [{ monto: d.billed, pagado: true }] : []),
+  ...(d.due > 0 ? [{ monto: d.due, pagado: false }] : []),
+];
+
 /** Si dos ratos [desde, hasta) se pisan, contados al minuto como en la base. */
 export const seCruzan = (a: { desde: Date; hasta: Date }, b: { desde: Date; hasta: Date }): boolean =>
   alMinuto(a.desde) < alMinuto(b.hasta) && alMinuto(b.desde) < alMinuto(a.hasta);
@@ -542,9 +602,12 @@ export function mensajeDeConfirmacion(o: {
   negocio: string; r: HotelReservation; tipo: string; habitacion: string; total: number;
   /** « + ITBIS», si al precio se le suma: sin decirlo, el cliente espera pagar solo el total. */
   mas?: string;
-  dinero: (n: number) => string; deposito?: { monto: number; pagado: boolean };
+  dinero: (n: number) => string;
+  /** Uno, o lo cobrado y lo que falta (`partesDelDeposito`). */
+  deposito?: { monto: number; pagado: boolean } | { monto: number; pagado: boolean }[];
 }): string {
-  const { r, deposito } = o;
+  const { r } = o;
+  const depositos = [o.deposito ?? []].flat();
   const nombre = r.guestName.trim().split(' ')[0];
   const cuando = r.kind === 'night'
     ? [
@@ -558,8 +621,26 @@ export function mensajeDeConfirmacion(o: {
     `Habitación ${o.habitacion} (${o.tipo})`,
     ...cuando,
     `Total: ${o.dinero(o.total)}${o.mas ?? ''}`,
-    ...(deposito ? [`Depósito: ${o.dinero(deposito.monto)}${o.mas ?? ''} (${deposito.pagado ? 'pagado' : 'pendiente'})`] : []),
+    ...depositos.map((d) => `Depósito: ${o.dinero(d.monto)}${o.mas ?? ''} (${d.pagado ? 'pagado' : 'pendiente'})`),
   ].join('\n');
+}
+
+/** Con qué se cobró el depósito: el comprobante o, sin él, el día de la venta. */
+export const comprobanteDelDeposito = (venta: { ncf: string | null; fecha: Date }): string =>
+  venta.ncf ?? `venta del ${fecha(venta.fecha)}`;
+
+/** Lo que se avisa antes de cancelar o marcar «No llegó» con el depósito cobrado. */
+export function avisosDelDepositoCobrado(o: {
+  deposito: Pick<DepositoDeReserva, 'billed' | 'sale'>; ahora: Date; mas: string; dinero: (n: number) => string;
+}): string[] {
+  const { billed, sale } = o.deposito;
+  if (billed <= 0) return [];
+  const cual = sale ? ` (${comprobanteDelDeposito(sale)})` : '';
+  return [
+    `El depósito de ${o.dinero(billed)}${o.mas}${cual} se queda en su venta. Si se lo devuelven, un administrador anula esa venta en Movimientos.`,
+    ...(sale && itbisDelDepositoPerdido(sale.fecha, o.ahora)
+      ? ['Según la DGII, el ITBIS de un depósito cobrado hace más de 30 días ya no se recupera.'] : []),
+  ];
 }
 
 /** «18 de dic., 1:00 p. m.», en la hora de RD. */
