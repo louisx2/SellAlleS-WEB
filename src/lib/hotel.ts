@@ -516,10 +516,13 @@ export function renglonDeBitacora(
   e: Pick<HotelLogEntry, 'action' | 'details' | 'amountBefore' | 'amountAfter'>, dinero: (n: number) => string, conHuesped: boolean,
 ): { titulo: string; detalles: string[] } {
   const d = e.details;
-  const conTarifa = (nombre: string, precio: number, noches?: number, extra?: number) =>
-    `${nombre} a ${dinero(precio)}${noches ? `, ${enNoches(noches)}` : ''}${extra ? `, con ${enHoras(extra)} extra` : ''}`;
+  // `precios` llega solo cuando las noches no valían lo mismo; `precio` es entonces el de la primera.
+  const varios = (precios: number[]) => `varios precios (${dinero(Math.min(...precios))} a ${dinero(Math.max(...precios))})`;
+  const elPrecio = (precio: number, precios?: number[]) => (precios ? varios(precios) : dinero(precio));
+  const conTarifa = (nombre: string, precio: number, precios?: number[], noches?: number, extra?: number) =>
+    `${nombre} a ${elPrecio(precio, precios)}${noches ? `, ${enNoches(noches)}` : ''}${extra ? `, con ${enHoras(extra)} extra` : ''}`;
   const tarifas = d.to_rate != null
-    ? [`${conTarifa(d.from_rate, d.from_price, d.from_nights, d.from_extra_hours)} → ${conTarifa(d.to_rate, d.to_price, d.to_nights)}`]
+    ? [`${conTarifa(d.from_rate, d.from_price, d.from_prices, d.from_nights, d.from_extra_hours)} → ${conTarifa(d.to_rate, d.to_price, d.to_prices, d.to_nights)}`]
     : [];
   switch (e.action) {
     case 'add_nights': return { titulo: `Agregó ${enNoches(d.nights)}`, detalles: [] };
@@ -527,7 +530,7 @@ export function renglonDeBitacora(
     case 'remove_nights': return { titulo: `Quitó ${enNoches(d.nights)}`, detalles: [`Tenía ${enNoches(d.from_nights)}`] };
     case 'change_rate': return { titulo: 'Cambió la tarifa', detalles: tarifas };
     case 'change_room': return { titulo: 'Cambió de habitación', detalles: [`${d.from_room} → ${d.to_room}`, ...tarifas] };
-    case 'change_price': return { titulo: 'Cambió el precio', detalles: [`${dinero(d.from_price)} → ${dinero(d.to_price)}`] };
+    case 'change_price': return { titulo: 'Cambió el precio', detalles: [`${elPrecio(d.from_price, d.from_prices)} → ${dinero(d.to_price)}`] };
     case 'remove_charge': return { titulo: `Quitó ${d.quantity} × ${d.name}`, detalles: [`A ${dinero(d.unit_price)} cada uno`] };
     case 'waive_extra': return { titulo: 'Perdonó el tiempo extra', detalles: [enHoras(d.hours)] };
     case 'late_no_charge': return { titulo: 'Dio salida tarde sin cobrar', detalles: [`Se pasó ${tiempoPasado(d.minutes)}`] };

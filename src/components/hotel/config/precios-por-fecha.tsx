@@ -1,13 +1,13 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { guardarPrecioPorFecha, quitarPrecioPorFecha } from '@/lib/hotel-api';
-import { diaDe, reglaPasada, reglasEnOrden, textoDeRegla } from '@/lib/hotel-reservas';
+import { diaDe, estadoDelPrecioNuevo, reglaPasada, reglasEnOrden, textoDeRegla, type PrecioNuevo } from '@/lib/hotel-reservas';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { HotelRatePrice } from '@/lib/types';
 import { CLASE_ERROR, dineroDe, enfocar, soloDinero, textoDeFallo } from '../campos';
@@ -21,12 +21,14 @@ const DIAS: [number, string][] = [
 
 /** Los precios por fecha de una tarifa. Se guardan y se quitan al momento, aparte de la tarifa. Sin
  *  `onCambio` solo se ven. Si dos se pisan, lo dice la base. */
-export function PreciosPorFecha({ tarifaId, reglas, onCambio }: {
+export function PreciosPorFecha({ tarifaId, reglas, onCambio, onEstado }: {
   tarifaId: string;
   /** Las de esta tarifa. */
   reglas: HotelRatePrice[];
   /** Vuelve a leer las reglas, y termina al acabar. */
   onCambio?: () => Promise<void> | void;
+  /** Avisa si hay un precio a medias o guardándose. Tiene que ser siempre la misma función. */
+  onEstado?: (e: PrecioNuevo) => void;
 }) {
   const { toast } = useToast();
   const hoy = diaDe(new Date());
@@ -42,6 +44,10 @@ export function PreciosPorFecha({ tarifaId, reglas, onCambio }: {
   /** El id de la que se quita, o «nuevo» mientras se agrega. */
   const [guardando, setGuardando] = useState<string | null>(null);
   const enCurso = useRef(false);
+
+  const estado = estadoDelPrecioNuevo({ guardando: !!guardando, agregando, dias, desde, hasta, precio, nombre });
+  useEffect(() => { onEstado?.(estado); }, [estado, onEstado]);
+  useEffect(() => () => onEstado?.('nada'), [onEstado]);
 
   const limpiar = () => { setFalta(null); setError(''); };
   const cerrar = () => {
@@ -190,7 +196,7 @@ export function PreciosPorFecha({ tarifaId, reglas, onCambio }: {
           </div>
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={cerrar}>No agregar</Button>
-            <Button type="button" size="sm" onClick={() => void agregar()}>{guardando === 'nuevo' ? 'Agregando…' : 'Agregar precio'}</Button>
+            <Button id="hp-agregar" type="button" size="sm" onClick={() => void agregar()}>{guardando === 'nuevo' ? 'Agregando…' : 'Agregar precio'}</Button>
           </div>
         </fieldset>
       ) : (

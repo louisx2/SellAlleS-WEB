@@ -586,3 +586,15 @@ export function filasDelRegistro(stays: HotelStay[], rooms: Map<string, HotelRoo
       salida: s.checkedOutAt ? fechaYHora(s.checkedOutAt) : `En casa · sale el ${fechaYHora(s.expectedOutAt)}`,
     }));
 }
+
+/** Cómo está el precio por fecha nuevo del diálogo de la tarifa. Mientras está «guardando» el diálogo
+ *  no se cierra; «a medias» es el formulario abierto con algo escrito, y la tarifa no se guarda así. */
+export type PrecioNuevo = 'nada' | 'a medias' | 'guardando';
+
+export function estadoDelPrecioNuevo(f: {
+  guardando: boolean; agregando: boolean; dias: number[]; desde: string; hasta: string; precio: string; nombre: string;
+}): PrecioNuevo {
+  if (f.guardando) return 'guardando';
+  const escrito = f.dias.length > 0 || !!(f.desde || f.hasta || f.precio || f.nombre.trim());
+  return f.agregando && escrito ? 'a medias' : 'nada';
+}

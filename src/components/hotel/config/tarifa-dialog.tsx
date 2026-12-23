@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -11,9 +11,10 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { guardarTarifa } from '@/lib/hotel-api';
 import { hora12, tiempoExtra } from '@/lib/hotel';
+import type { PrecioNuevo } from '@/lib/hotel-reservas';
 import { formatCurrency } from '@/lib/utils';
 import type { HotelRate, HotelRateKind, HotelRatePrice, HotelRoomType, HotelSettings } from '@/lib/types';
-import { CLASE_SELECT, dineroDe, siguienteOrden, soloDinero, textoDeFallo } from '../campos';
+import { CLASE_SELECT, dineroDe, enfocar, siguienteOrden, soloDinero, textoDeFallo } from '../campos';
 import { PreciosPorFecha } from './precios-por-fecha';
 
 type Borrador = {
@@ -63,6 +64,14 @@ export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, reglas, aju
   const [b, setB] = useState<Borrador>(() => deTarifa(tarifa, formaInicial));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // El precio por fecha se guarda aparte, pero este diálogo no puede cerrarse por encima de él.
+  const [precioNuevo, setPrecioNuevo] = useState<PrecioNuevo>('nada');
+  const [sinAgregar, setSinAgregar] = useState(false);
+  const verPrecioNuevo = useCallback((e: PrecioNuevo) => {
+    setPrecioNuevo(e);
+    if (e !== 'a medias') setSinAgregar(false);
+  }, []);
+  const ocupado = saving || precioNuevo === 'guardando';
 
   useEffect(() => {
     if (open) { setB(deTarifa(tarifa, formaInicial)); setError(''); setSaving(false); }
@@ -91,7 +100,8 @@ export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, reglas, aju
   ];
 
   const save = async () => {
-    if (saving || !tipo) return;
+    if (ocupado || !tipo) return;
+    if (precioNuevo === 'a medias') { setSinAgregar(true); enfocar('hp-agregar'); return; }
     const precio = dineroDe(b.price);
     const horas = Number(b.hours);
     const extra = dineroDe(b.extra);
@@ -129,7 +139,7 @@ export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, reglas, aju
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && !saving && onClose()}>
+    <Dialog open={open} onOpenChange={(o) => !o && !ocupado && onClose()}>
       <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{tarifa ? 'Editar tarifa' : 'Agregar tarifa'}{tipo ? ` · ${tipo.name}` : ''}</DialogTitle>
@@ -215,7 +225,8 @@ export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, reglas, aju
                   Para fines de semana o feriados. Los demás días valen el precio de arriba; entre fechas manda sobre el día de la semana.
                   Se guardan al momento. Lo ya cobrado o reservado no cambia.
                 </p>
-                <PreciosPorFecha key={tarifa.id} tarifaId={tarifa.id} reglas={reglas} onCambio={onSaved} />
+                <PreciosPorFecha key={tarifa.id} tarifaId={tarifa.id} reglas={reglas} onCambio={onSaved} onEstado={verPrecioNuevo} />
+                {sinAgregar && <p role="alert" className="text-sm text-destructive">Agrega el precio por fecha o toca «No agregar».</p>}
               </>
             ) : (
               <p className="text-xs text-muted-foreground">Se agregan después de guardar la tarifa.</p>
@@ -231,8 +242,8 @@ export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, reglas, aju
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={saving}>Cancelar</Button>
-          <Button onClick={save} disabled={saving}>{saving ? 'Guardando…' : 'Guardar'}</Button>
+          <Button variant="outline" onClick={onClose} disabled={ocupado}>Cancelar</Button>
+          <Button onClick={save} disabled={ocupado}>{saving ? 'Guardando…' : 'Guardar'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

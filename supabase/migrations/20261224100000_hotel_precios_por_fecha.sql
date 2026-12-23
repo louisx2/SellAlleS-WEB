@@ -22,6 +22,7 @@ set local lock_timeout = '5s';
 --      Moverla sola a otra habitación conserva el trato entero.
 --   6. El mapa (`hotel_saldos`) estima lo que sumaría el reloj con los precios de esas noches.
 --   7. Las RPC para guardar y quitar un precio por fecha.
+--   8. La bitácora dice el precio de cada noche (`from_prices`, `to_prices`) cuando no valen lo mismo.
 --
 -- Las reglas son las de src/lib/hotel-reservas.ts (`precioDelDia`, `preciosDeNoches` y `tramos`).
 -- Si cambias una, cambia la otra.
@@ -30,8 +31,8 @@ set local lock_timeout = '5s';
 --
 -- `_hotel_correr` no cambia, ni la venta ni las existencias.
 --
--- Se rehacen ocho funciones desde su definición VIVA, con huella antes y después:
--- `_hotel_poner_tarifa`, `_hotel_sumar_noches`, `_hotel_extra`, `_hotel_por_contar`,
+-- Se rehacen nueve funciones desde su definición VIVA, con huella antes y después:
+-- `_hotel_antes`, `_hotel_poner_tarifa`, `_hotel_sumar_noches`, `_hotel_extra`, `_hotel_por_contar`,
 -- `hotel_cambiar_precio`, `_hotel_guardar_reserva`, `hotel_entrada_de_reserva` y `hotel_saldos`. Su
 -- texto se ejecuta sin retornos de carro, para que quede igual aunque el archivo venga con CRLF.
 -- Dueño, grants y search_path se quedan (create or replace), salvo en `_hotel_extra`: cambia de firma,
@@ -42,7 +43,7 @@ set local lock_timeout = '5s';
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
--- 0. Huellas de las ocho funciones que se rehacen
+-- 0. Huellas de las nueve funciones que se rehacen
 -- -----------------------------------------------------------------------------
 do $$
 declare
@@ -50,6 +51,7 @@ declare
 begin
   select string_agg(format('%s (md5 %s)', t.firma, md5(pg_get_functiondef(t.firma::regprocedure))), ', ') into v_cambiadas
     from (values
+      ('public._hotel_antes(uuid)', 'c929ed98448b58d4e7078c723e4b005e'),
       ('public._hotel_poner_tarifa(uuid, public.hotel_rates, integer)', 'b5aacb9ff3616d092fa6b939a89a9cc7'),
       ('public._hotel_sumar_noches(uuid, integer)', '2a70ea20dcb8870a0e5c7a76c1710cd9'),
       ('public._hotel_extra(text, timestamptz, timestamptz, integer, numeric, numeric)', '3a3930f0e6312ee4bbabaa16bb8bc746'),
@@ -263,6 +265,38 @@ revoke all on function public._hotel_cargar_noches(uuid, timestamptz, numeric[])
 -- 3. La cuenta: la definición viva de cada una + los precios por fecha
 -- -----------------------------------------------------------------------------
 
+-- `_hotel_antes`: lo nuevo es `from_prices`, el precio de cada noche en orden, solo si la estadía es
+-- por noche y sus noches no valen todas lo mismo. Con un solo precio el apunte queda como antes:
+-- `from_price` es el de la primera.
+do $parche$
+begin
+  execute replace($def$CREATE OR REPLACE FUNCTION public._hotel_antes(p_stay_id uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  select jsonb_strip_nulls(jsonb_build_object(
+           'from_rate', s.rate_name,
+           'from_price', s.unit_price,
+           'from_nights', case s.kind when 'night' then (sum(c.quantity) filter (where c.kind = 'lodging'))::int end,
+           'from_hours', case s.kind when 'hours' then
+                           (sum(extract(epoch from c.to_at - c.from_at)) filter (where c.kind = 'lodging') / 3600)::int end,
+           'from_extra_hours', (sum(c.quantity) filter (where c.kind = 'extra'))::int,
+           'from_prices', case when s.kind = 'night'
+                                and min(c.unit_price) filter (where c.kind = 'lodging')
+                                    <> max(c.unit_price) filter (where c.kind = 'lodging') then
+                            (select jsonb_agg(h.unit_price order by h.from_at, h.id)
+                               from public.hotel_charges h cross join generate_series(1, h.quantity::int)
+                              where h.stay_id = s.id and h.kind = 'lodging' and h.status = 'active') end))
+    from public.hotel_stays s
+    left join public.hotel_charges c on c.stay_id = s.id and c.status = 'active'
+   where s.id = p_stay_id
+   group by s.id
+$function$$def$, chr(13), '');
+end;
+$parche$;
+
 -- `_hotel_poner_tarifa`: el precio ya no es uno solo. Por noche, el de cada una (`v_precios`),
 -- contadas desde la salida hacia atrás, como los nombres de la factura: quien llega a las 2 de la
 -- mañana del 16 paga la noche del 15. Por horas, el del día de calendario de la entrada, también de
@@ -309,9 +343,11 @@ begin
   -- Por horas es un solo precio, así que también es un solo cargo, de cantidad 1.
   perform public._hotel_cargar_noches(p_stay_id, v_stay.checked_in_at, v_precios);
 
+  -- Con los cargos nuevos ya puestos, `_hotel_antes` dice si las noches no valen todas lo mismo.
   return v_antes || jsonb_build_object('to_rate', p_rate.name, 'to_price', v_precios[1])
          || case p_rate.kind when 'hours' then jsonb_build_object('to_hours', p_rate.hours)
-                             else jsonb_build_object('to_nights', p_noches) end;
+                             else jsonb_build_object('to_nights', p_noches) end
+         || jsonb_strip_nulls(jsonb_build_object('to_prices', public._hotel_antes(p_stay_id) -> 'from_prices'));
 end;
 $function$$def$, chr(13), '');
 end;
@@ -917,7 +953,7 @@ grant execute on function public.hotel_guardar_precio_por_fecha(jsonb) to authen
 grant execute on function public.hotel_quitar_precio_por_fecha(uuid) to authenticated, service_role;
 
 -- -----------------------------------------------------------------------------
--- 7. Huellas después: las ocho rehechas y las que no cambian
+-- 7. Huellas después: las nueve rehechas y las que no cambian
 -- -----------------------------------------------------------------------------
 do $$
 declare
@@ -925,7 +961,8 @@ declare
 begin
   select string_agg(format('%s (md5 %s)', t.firma, md5(pg_get_functiondef(t.firma::regprocedure))), ', ') into v_malas
     from (values
-      ('public._hotel_poner_tarifa(uuid, public.hotel_rates, integer)', 'd5c7154ae41da3e4fc21fe7b93d75873'),
+      ('public._hotel_antes(uuid)', 'badb2a307a78be39ebe9ffd101f7827f'),
+      ('public._hotel_poner_tarifa(uuid, public.hotel_rates, integer)', 'e63175bef345aadfd3d3c68064110e6f'),
       ('public._hotel_sumar_noches(uuid, integer)', 'f59a73cbd6294d2a4f6651611d60821b'),
       ('public._hotel_extra(text, timestamptz, timestamptz, integer, numeric, numeric[])', 'fe3d931586d36796451d23e528152180'),
       ('public._hotel_por_contar(uuid)', 'ff961af3940cd37bacd87b11e874d641'),

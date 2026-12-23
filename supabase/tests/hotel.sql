@@ -10,7 +10,8 @@
 -- C* = cobro por el POS y salida (Task 4, 20261216120000).
 -- R* = reservas, bloqueos y apartados (entrega 2, Task A2, 20261222200000). Traen sus datos y
 --      ayudantes antes de R1, y cada uno empieza y termina con pg_temp.limpiar().
--- F* = precios por fecha (entrega 2, Task B2, 20261224100000). Igual, con pg_temp.sin_reglas().
+-- F* = precios por fecha (entrega 2, Task B2, 20261224100000). Igual, con pg_temp.sin_reglas(). F10: con
+--      noches a distinto precio, la bitácora guarda el de cada una (`from_prices` y `to_prices`).
 -- D* = depósito de la reserva (entrega 2, Task B3, 20261224110000). Empiezan con pg_temp.empezar()
 --      y terminan con pg_temp.sin_deposito().
 -- Los casos nuevos van antes del bloque final, que lista los que fallaron y comprueba
@@ -4818,6 +4819,45 @@ begin
   end;
 end $$;
 
+-- F10. La bitácora dice todos los precios: con noches a distinto precio, `from_prices` y `to_prices`
+--      llevan el de cada una; con uno solo, el apunte queda como antes.
+do $$
+declare
+  v_b date := pg_temp.dia_base();
+  v   uuid;
+begin
+  begin
+    perform pg_temp.sin_reglas();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform pg_temp.regla('e161', 2500, array[pg_temp.dow(v_b + 1)]);
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    v := pg_temp.entrar('e141', 'e161', 2);
+
+    perform hotel_cambiar_precio(v, 2000, 'Amiga de la casa');
+    perform pg_temp.igual((select details from hotel_log where stay_id = v and action = 'change_price'),
+      '{"from_rate": "Noche", "from_price": 1800, "from_nights": 2, "from_prices": [1800, 2500], "to_price": 2000}'::jsonb,
+      'cambiar el precio');
+
+    -- Otra vez por fecha: antes, todo a 2,000; después, dos precios.
+    perform hotel_cambiar_tarifa(v, pg_temp.u('e161'), 2, 'Se acabó la cortesía');
+    perform pg_temp.igual((select details from hotel_log where stay_id = v and action = 'change_rate'),
+      '{"from_rate": "Noche", "from_price": 2000, "from_nights": 2, "to_rate": "Noche", "to_price": 1800, "to_nights": 2,
+        "to_prices": [1800, 2500]}'::jsonb, 'a una con dos precios');
+
+    perform hotel_cambiar_tarifa(v, pg_temp.u('e162'), null, 'Se va hoy');
+    perform pg_temp.igual((select details from hotel_log where stay_id = v and action = 'change_rate' and details->>'to_rate' = '4 horas'),
+      '{"from_rate": "Noche", "from_price": 1800, "from_nights": 2, "from_prices": [1800, 2500], "to_rate": "4 horas",
+        "to_price": 800, "to_hours": 4}'::jsonb, 'desde una con dos precios');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.sin_reglas();
+    insert into hot_resultado values ('F10 la bitácora dice todos los precios', null);
+  exception when others then
+    insert into hot_resultado values ('F10 la bitácora dice todos los precios', sqlerrm);
+  end;
+end $$;
+
 -- ---------------------------------------------------------------------------
 -- Depósito de la reserva (D*)
 -- ---------------------------------------------------------------------------
@@ -5535,8 +5575,8 @@ declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 83 then
-    raise exception 'corrieron % casos de 83', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 84 then
+    raise exception 'corrieron % casos de 84', (select count(*) from hot_resultado);
   end if;
 end $$;
 

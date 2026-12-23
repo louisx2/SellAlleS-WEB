@@ -582,6 +582,19 @@ test('la bitácora en palabras', () => {
   assert.deepEqual(de('move_booking', { x: 1 }), ['Hizo otro cambio en la estadía']);
 });
 
+test('la bitácora: con noches a distinto precio dice el menor y el mayor', () => {
+  const dinero = (n) => `$${n}`;
+  const de = (action, details) => renglonDeBitacora({ action, details, amountBefore: 4300, amountAfter: 4000 }, dinero, true).detalles;
+  const antes = { from_rate: 'Noche', from_price: 1800, from_nights: 2, from_prices: [2500, 1800] };
+  assert.deepEqual(de('change_price', { ...antes, to_price: 2000 }), ['varios precios ($1800 a $2500) → $2000']);
+  assert.deepEqual(de('change_rate', { ...antes, to_rate: '4 horas', to_price: 800, to_hours: 4 }),
+    ['Noche a varios precios ($1800 a $2500), 2 noches → 4 horas a $800']);
+  assert.deepEqual(de('change_room', {
+    from_room: '101', to_room: '201', from_rate: 'Noche', from_price: 1800, from_nights: 1,
+    to_rate: 'Suite', to_price: 3000, to_nights: 2, to_prices: [3000, 3500],
+  }), ['101 → 201', 'Noche a $1800, 1 noche → Suite a varios precios ($3000 a $3500), 2 noches']);
+});
+
 test('del formulario solo se toma lo que la persona cambió', () => {
   const antes = { name: 'Ana', docType: 'cedula', doc: '001', phone: '809', companions: [{ name: 'Luis' }] };
   assert.deepEqual(cambiosDelFormulario(antes, { ...antes, name: 'Ana María' }), { name: 'Ana María' });

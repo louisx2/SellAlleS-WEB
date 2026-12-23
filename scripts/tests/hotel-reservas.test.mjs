@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
+import { estadoDelPrecioNuevo,
   llegadaYSalida, apartadoDeBloqueo, seCruzan, hastaCuandoSePuede, nochesQueQuedan, estadoDeReserva,
   conteosDelDia, columnas, diasDelCalendario, mensajeDeConfirmacion, rowToHotelReservation, apartadosDe,
   enSuVentana, ubicarBarras, fechas, conQueChoca, diaDe, hhmmDe, horaDe, sumarDias, ocupadaHasta, rutaDeReserva,
@@ -555,4 +555,17 @@ test('una regla de precio en palabras, y en orden', () => {
   assert.equal(reglaPasada(pasada, '2026-12-01'), true);
   assert.equal(reglaPasada(navidad, '2026-12-25'), false); // el último día todavía cuenta
   assert.equal(reglaPasada(sabado, '2030-01-01'), false);
+});
+
+test('el precio por fecha nuevo: a medias solo con el formulario abierto y algo escrito', () => {
+  const vacio = { guardando: false, agregando: true, dias: [], desde: '', hasta: '', precio: '', nombre: '' };
+  assert.equal(estadoDelPrecioNuevo(vacio), 'nada');
+  for (const c of [{ dias: [6] }, { desde: '2027-12-24' }, { hasta: '2027-12-26' }, { precio: '2500' }, { nombre: 'Navidad' }]) {
+    assert.equal(estadoDelPrecioNuevo({ ...vacio, ...c }), 'a medias', JSON.stringify(c));
+  }
+  assert.equal(estadoDelPrecioNuevo({ ...vacio, nombre: '  ' }), 'nada');
+  assert.equal(estadoDelPrecioNuevo({ ...vacio, agregando: false, precio: '2500' }), 'nada');
+  // Guardar o quitar una regla manda, con el formulario abierto o cerrado.
+  assert.equal(estadoDelPrecioNuevo({ ...vacio, agregando: false, guardando: true }), 'guardando');
+  assert.equal(estadoDelPrecioNuevo({ ...vacio, precio: '2500', guardando: true }), 'guardando');
 });
