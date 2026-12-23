@@ -42,16 +42,18 @@ export function salidaPrevista(o: {
   return salida;
 }
 
-/** Tiempo extra al momento `ahora`, sin descontar lo que ya se cobró. Los minutos pasados se cuentan siempre desde `salida`. */
+/** Tiempo extra al momento `ahora`, sin descontar lo que ya se cobró. Los minutos pasados se cuentan siempre desde `salida`.
+ *  `preciosNoches` son los de las noches que vienen, en orden desde la salida (`_hotel_extra`): las
+ *  horas suman hasta que valen lo que la que sigue. Por horas no cuentan. */
 export function tiempoExtra(o: {
-  kind: HotelRateKind; salida: Date; ahora: Date; gracia: number; precioExtra: number | null; precioNoche: number;
+  kind: HotelRateKind; salida: Date; ahora: Date; gracia: number; precioExtra: number | null; preciosNoches: number[];
 }): { noches: number; horas: number; monto: number; minutosPasados: number } {
   const minutosPasados = Math.max(0, Math.floor((o.ahora.getTime() - o.salida.getTime()) / MIN));
   if (o.precioExtra == null) return { noches: 0, horas: 0, monto: 0, minutosPasados };
 
   // En centavos enteros, para comparar exacto como la base: 15 × 16.40 son 246, no 245.99…
   const extra = Math.round(o.precioExtra * 100);
-  const noche = Math.round(o.precioNoche * 100);
+  let sumaNoches = 0;
   let noches = 0;
   let horas = 0;
   let corrida = o.salida.getTime();
@@ -59,15 +61,18 @@ export function tiempoExtra(o: {
     const pasados = Math.floor((o.ahora.getTime() - corrida) / MIN);
     if (pasados <= o.gracia) { horas = 0; break; }
     horas = Math.ceil(pasados / 60);
-    // Por noche, tantas horas valen una noche: la salida corre un día y se vuelve a contar.
-    if (o.kind === 'night' && (horas * extra >= noche || horas >= 24)) {
+    // Por noche, tantas horas valen una noche: la salida corre un día y se vuelve a contar. Sin
+    // precio para esa noche también corre, como en la base.
+    const noche = Math.round((o.preciosNoches[noches] ?? NaN) * 100);
+    if (o.kind === 'night' && !(horas * extra < noche && horas < 24)) {
+      sumaNoches += noche || 0;
       noches += 1;
       corrida += DIA;
       continue;
     }
     break;
   }
-  return { noches, horas, monto: (noches * noche + horas * extra) / 100, minutosPasados };
+  return { noches, horas, monto: (sumaNoches + horas * extra) / 100, minutosPasados };
 }
 
 /** 'HH:MM' como se dice en la app: 13:00 es «1:00 p. m.» y 00:00, «12:00 a. m.». */
@@ -365,6 +370,52 @@ export function horaDeLaEstadia(
 /** Horas extra perdonadas, y de qué salida eran (`for_out_at`). */
 export type HorasPerdonadas = { horas: number; salida: Date };
 
+const cargosDeNoches = (cuenta: CuentaDeEstadia) =>
+  cuenta.charges.filter((c) => c.kind === 'lodging' && c.status === 'active');
+
+/** Lo que vale cada noche que tiene la cuenta, en orden: los cargos vienen como se crearon. */
+export const preciosDeLaCuenta = (cuenta: CuentaDeEstadia): number[] =>
+  cargosDeNoches(cuenta).flatMap((c) => Array<number>(c.quantity).fill(c.unitPrice));
+
+// Lo devuelto de un cargo de noches: lo que costó menos lo que vale.
+const devueltoDe = (c: CargoDeEstadia) => centavos(centavos(c.quantity * c.unitPrice) - c.value);
+
+/** Cuánto baja la cuenta al quitar `n` noches (`hotel_quitar_noches`): primero se van las que ya se
+ *  devolvieron enteras, que no valen nada, y luego las últimas. */
+export function valorDeNochesQuitadas(cuenta: CuentaDeEstadia, n: number): number {
+  const cargos = cargosDeNoches(cuenta).reverse()
+    .map((c) => ({ precio: c.unitPrice, cantidad: c.quantity, devuelto: devueltoDe(c) }));
+  let faltan = n;
+  let baja = 0;
+  for (const soloDevueltas of [true, false]) {
+    for (const c of cargos) {
+      let quita = Math.min(faltan, c.cantidad);
+      if (soloDevueltas) quita = c.precio > 0 ? Math.min(quita, Math.floor(centavos(c.devuelto / c.precio))) : 0;
+      if (quita <= 0) continue;
+      const costo = centavos(quita * c.precio);
+      const devuelto = Math.min(c.devuelto, costo);
+      baja = centavos(baja + costo - devuelto);
+      c.cantidad -= quita;
+      c.devuelto = centavos(c.devuelto - devuelto);
+      faltan -= quita;
+    }
+  }
+  return baja;
+}
+
+/** Lo que vale la habitación hoy y con todas las noches a `precio` (`hotel_cambiar_precio`): lo
+ *  devuelto se ajusta en proporción. */
+export function habitacionConPrecio(cuenta: CuentaDeEstadia, precio: number): { antes: number; despues: number } {
+  const cargos = cargosDeNoches(cuenta);
+  return {
+    antes: centavos(cargos.reduce((s, c) => s + c.value, 0)),
+    despues: centavos(cargos.reduce((s, c) => {
+      const devuelto = c.unitPrice > 0 ? centavos((devueltoDe(c) * precio) / c.unitPrice) : devueltoDe(c);
+      return s + centavos(c.quantity * precio) - devuelto;
+    }, 0)),
+  };
+}
+
 /** Cómo quedaría la habitación con otra tarifa, contada desde la entrada (`_hotel_poner_tarifa`
  *  y el reloj). `antes` y `despues` son la habitación y el tiempo extra, sin los productos, en el
  *  precio de la tarifa. `extra`, lo que el reloj vuelve a sumar: las horas ya perdonadas de esa
@@ -372,7 +423,9 @@ export type HorasPerdonadas = { horas: number; salida: Date };
 export function cuentaConTarifa(o: {
   stay: Pick<HotelStay, 'checkedInAt'>;
   cuenta: CuentaDeEstadia;
-  tarifa: Pick<HotelRate, 'kind' | 'price' | 'hours' | 'extraHourPrice' | 'checkoutTime'>;
+  tarifa: Pick<HotelRate, 'kind' | 'hours' | 'extraHourPrice' | 'checkoutTime'>;
+  /** Lo que vale con esa tarifa cada noche desde `desde` ('YYYY-MM-DD'); por horas, la primera. */
+  preciosDesde: (desde: string, noches: number) => number[];
   noches: number | null;
   ajustes: Pick<HotelSettings, 'checkoutTime' | 'nightCutoff' | 'graceMinutes' | 'overtimeHourly' | 'overtimeNightly'>;
   ahora: Date;
@@ -385,29 +438,37 @@ export function cuentaConTarifa(o: {
     kind: tarifa.kind, entrada: stay.checkedInAt, cantidad,
     horaSalida: tarifa.checkoutTime ?? ajustes.checkoutTime, corte: ajustes.nightCutoff,
   });
+  const diaRd = (d: Date) => aLocal(d).toISOString().slice(0, 10);
+  // Las noches de la tarifa se cuentan desde la salida hacia atrás; por horas, el día de la entrada.
+  const contratadas = o.preciosDesde(
+    porNoche ? diaRd(new Date(salida.getTime() - cantidad * DIA)) : diaRd(stay.checkedInAt), porNoche ? cantidad : 1);
   let extra = 0;
   if (porNoche ? ajustes.overtimeNightly : ajustes.overtimeHourly) {
+    // Una noche por cada día empezado de atraso: son las que el reloj puede llegar a sumar.
+    const dias = porNoche ? Math.max(0, Math.ceil((ahora.getTime() - salida.getTime()) / DIA)) : 0;
+    const porVenir = dias ? o.preciosDesde(diaRd(salida), dias) : [];
     const t = tiempoExtra({
-      kind: tarifa.kind, salida, ahora, gracia: ajustes.graceMinutes, precioExtra: tarifa.extraHourPrice, precioNoche: tarifa.price,
+      kind: tarifa.kind, salida, ahora, gracia: ajustes.graceMinutes, precioExtra: tarifa.extraHourPrice, preciosNoches: porVenir,
     });
     salida = new Date(salida.getTime() + t.noches * DIA);
     const contadas = o.perdonadas.reduce((s, p) => (p.salida.getTime() === salida.getTime() ? s + p.horas : s), 0);
-    extra = centavos(t.noches * tarifa.price + Math.max(t.horas - contadas, 0) * (tarifa.extraHourPrice ?? 0));
+    extra = centavos(porVenir.slice(0, t.noches).reduce((s, p) => s + p, 0)
+      + Math.max(t.horas - contadas, 0) * (tarifa.extraHourPrice ?? 0));
   }
   const antes = centavos(cuenta.charges.reduce((s, c) => (c.kind === 'product' ? s : s + c.value), 0));
-  const despues = centavos(tarifa.price * (porNoche ? cantidad : 1) + extra);
+  const despues = centavos(contratadas.reduce((s, p) => s + p, 0) + extra);
   return { salida, antes, despues, extra, baja: despues < antes };
 }
 
 /** A qué hora saldría con `n` noches u horas más. Las horas van detrás de las extra que el reloj ya contó. */
 export function salidaAlAgregar(
-  stay: Pick<HotelStay, 'kind' | 'expectedOutAt' | 'chargesOvertime' | 'extraHourPrice' | 'unitPrice'>, n: number, ahora: Date,
+  stay: Pick<HotelStay, 'kind' | 'expectedOutAt' | 'chargesOvertime' | 'extraHourPrice'>, n: number, ahora: Date,
   ajustes: Pick<HotelSettings, 'graceMinutes'>,
 ): Date {
   const salida = stay.expectedOutAt;
   if (stay.kind === 'night') return new Date(salida.getTime() + n * DIA);
   const contadas = stay.chargesOvertime ? tiempoExtra({
-    kind: 'hours', salida, ahora, gracia: ajustes.graceMinutes, precioExtra: stay.extraHourPrice, precioNoche: stay.unitPrice,
+    kind: 'hours', salida, ahora, gracia: ajustes.graceMinutes, precioExtra: stay.extraHourPrice, preciosNoches: [],
   }).horas : 0;
   return new Date(salida.getTime() + (contadas + n) * HORA);
 }

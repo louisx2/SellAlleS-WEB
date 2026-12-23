@@ -15,11 +15,13 @@ import { Pencil, Plus } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { agregarTipo, guardarTarifa, guardarTipo, type DatosDeTipo } from '@/lib/hotel-api';
 import { aLas } from '@/lib/hotel';
+import { diaDe, reglaPasada } from '@/lib/hotel-reservas';
 import { formatCurrency } from '@/lib/utils';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelRate, HotelRoomType, HotelSettings } from '@/lib/types';
 import { siguienteOrden, textoDeFallo } from '../campos';
 import { Pendiente } from './pendiente';
+import { PreciosPorFecha } from './precios-por-fecha';
 import { TarifaDialog } from './tarifa-dialog';
 
 type Hotel = ReturnType<typeof useHotel>;
@@ -122,18 +124,19 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
   );
 }
 
-function detalleDeTarifa(t: HotelRate, ajustes: HotelSettings) {
+function detalleDeTarifa(t: HotelRate, ajustes: HotelSettings, conFechas: boolean) {
   const partes = [formatCurrency(t.price)];
   if (t.kind === 'hours' && t.hours) partes.push(`${t.hours} ${t.hours === 1 ? 'hora' : 'horas'}`);
   // El recargo por noche solo cuenta si la sucursal lo cobra.
   if (t.extraHourPrice != null && (t.kind === 'hours' || ajustes.overtimeNightly)) partes.push(`${t.kind === 'hours' ? 'hora extra' : 'recargo por hora'} ${formatCurrency(t.extraHourPrice)}`);
   if (t.kind === 'night' && t.checkoutTime) partes.push(`sale ${aLas(t.checkoutTime)}`);
+  if (conFechas) partes.push('con precios por fecha');
   return partes.join(' · ');
 }
 
 export function TiposTab({ branchId, hotel, canEdit }: { branchId: string; hotel: Hotel; canEdit: boolean }) {
   const { toast } = useToast();
-  const { settings, types, rates } = hotel;
+  const { settings, types, rates, reglas } = hotel;
   const [tipoDialog, setTipoDialog] = useState<{ tipo: HotelRoomType | null } | null>(null);
   const [tarifaDialog, setTarifaDialog] = useState<{ tipo: HotelRoomType; tarifa: HotelRate | null } | null>(null);
 
@@ -148,6 +151,8 @@ export function TiposTab({ branchId, hotel, canEdit }: { branchId: string; hotel
     return <Pendiente error={hotel.error} que="los tipos y las tarifas" />;
   }
   const formaApagada = (t: HotelRate) => (t.kind === 'night' ? !settings.rentsNightly : !settings.rentsHourly);
+  const hoy = diaDe(new Date());
+  const reglasDe = (t: HotelRate) => reglas.filter((x) => x.rateId === t.id);
 
   return (
     <Card>
@@ -185,11 +190,15 @@ export function TiposTab({ branchId, hotel, canEdit }: { branchId: string; hotel
                     <p className="text-sm font-medium break-words">
                       {t.name} <span className="font-normal text-muted-foreground">· {t.kind === 'night' ? 'por noche' : 'por horas'}</span>
                     </p>
-                    <p className="text-xs text-muted-foreground">{detalleDeTarifa(t, settings)}</p>
+                    <p className="text-xs text-muted-foreground">{detalleDeTarifa(t, settings, reglasDe(t).some((x) => !reglaPasada(x, hoy)))}</p>
                     {formaApagada(t) && (
                       <p className="text-xs text-amber-700 dark:text-amber-400">No se puede usar: la forma «{t.kind === 'night' ? 'por noche' : 'por horas'}» está apagada en Forma de trabajo.</p>
                     )}
                   </div>
+                  {/* Quien no puede editar no abre la tarifa: aquí ve sus precios por fecha. */}
+                  {!canEdit && reglasDe(t).length > 0 && (
+                    <div className="w-full"><PreciosPorFecha tarifaId={t.id} reglas={reglasDe(t)} /></div>
+                  )}
                   {canEdit && (
                     <div className="flex items-center gap-2">
                       <Switch checked={t.isActive} onCheckedChange={(v) => alternar(t, v)} aria-label={`${t.name} activa`} />
@@ -218,6 +227,7 @@ export function TiposTab({ branchId, hotel, canEdit }: { branchId: string; hotel
       <TarifaDialog
         open={!!tarifaDialog} tipo={tarifaDialog?.tipo ?? null} tarifa={tarifaDialog?.tarifa ?? null}
         tarifas={rates.filter((r) => r.roomTypeId === tarifaDialog?.tipo.id)} ajustes={settings}
+        reglas={reglas.filter((x) => x.rateId === tarifaDialog?.tarifa?.id)}
         onClose={() => setTarifaDialog(null)} onSaved={hotel.reload}
       />
     </Card>

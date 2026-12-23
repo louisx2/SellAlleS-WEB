@@ -98,7 +98,7 @@ function LaEstadia({ stayId, branchId, abrirSalida }: { stayId: string; branchId
     const suya = branches.find((b) => b.id === estadia.stay.branchId)?.name;
     return <SinEstadia>Esta estadía es de otra sucursal{suya && ` (${suya})`}. Para verla, cámbiate a esa sucursal.</SinEstadia>;
   }
-  const { settings, rooms, types, rates } = hotel;
+  const { settings, rooms, types, rates, reglas } = hotel;
   // Los ajustes llevan la sucursal solo cuando ya se leyó todo.
   if (!estadia || settings.branchId !== branchId) {
     return (
@@ -150,13 +150,13 @@ function LaEstadia({ stayId, branchId, abrirSalida }: { stayId: string; branchId
       case 'huesped': return <HuespedDialog key={dialogo.vez} {...props} ajustes={settings} />;
       case 'tiempo': return (
         <TiempoDialog
-          key={dialogo.vez} {...props} inicial={dialogo.cuantas ?? 1} ajustes={settings} mas={mas}
+          key={dialogo.vez} {...props} inicial={dialogo.cuantas ?? 1} ajustes={settings} rates={rates} reglas={reglas} mas={mas}
           onCambiarTarifa={acciones.has('tarifa') ? () => abrir('tarifa') : null}
         />
       );
       case 'tarifa': case 'habitacion': return (
         <CambiarDialog
-          key={dialogo.vez} {...props} que={accion} rooms={rooms} types={types} rates={rates} ajustes={settings}
+          key={dialogo.vez} {...props} que={accion} rooms={rooms} types={types} rates={rates} reglas={reglas} ajustes={settings}
           itbisIncluido={itbisIncluido} puedeBajar={bajar}
         />
       );

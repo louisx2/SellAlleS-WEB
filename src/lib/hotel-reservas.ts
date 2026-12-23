@@ -3,7 +3,7 @@
 // la base y el registro de huéspedes. Sin React ni Supabase, y solo `import type` (Node la carga en las
 // pruebas). La base aplica las mismas horas: no las cambies sueltas.
 import type {
-  Apartado, HotelBlock, HotelRateKind, HotelRatePrice, HotelReservation, HotelRoom, HotelSettings, HotelStay,
+  Apartado, HotelBlock, HotelRate, HotelRateKind, HotelRatePrice, HotelReservation, HotelRoom, HotelSettings, HotelStay,
 } from './types';
 
 const MIN = 60_000;
@@ -187,6 +187,101 @@ export function tramos(precios: number[], desde: string): { desde: string; noche
     else juntos.push({ desde: sumarDias(desde, i), noches: 1, precio });
   });
   return juntos;
+}
+
+// Lo que enseñan las pantallas. Cada noche puede tener su precio: el total es la suma, como en la base.
+
+/** El precio de una tarifa el día `dia`, con sus reglas (`reglas` puede traer las de otras). */
+export const precioDeTarifa = (tarifa: Pick<HotelRate, 'id' | 'price'>, reglas: HotelRatePrice[], dia: string): number =>
+  precioDelDia({ base: tarifa.price, reglas: reglas.filter((x) => x.rateId === tarifa.id), dia });
+
+/** Los precios de las noches seguidas que empiezan el día `desde`. */
+export type Noches = { desde: string; precios: number[] };
+
+/** Lo que pagaría quien entra o reserva ahora, como `_hotel_poner_tarifa` y `_hotel_guardar_reserva`:
+ *  las noches se cuentan desde la salida hacia atrás; por horas es un solo precio, el del día de
+ *  calendario en que llega. */
+export function preciosDeEstadia(o: {
+  tarifa: Pick<HotelRate, 'id' | 'kind' | 'price'>; reglas: HotelRatePrice[]; llega: Date; sale: Date; noches: number;
+}): Noches {
+  const porNoche = o.tarifa.kind === 'night';
+  const desde = porNoche ? sumarDias(diaDe(o.sale), -o.noches) : diaDe(o.llega);
+  return {
+    desde,
+    precios: diasDelCalendario(desde, porNoche ? o.noches : 1).map((dia) => precioDeTarifa(o.tarifa, o.reglas, dia)),
+  };
+}
+
+/** Los precios congelados de una reserva; sin los de cada noche, todas al suyo. */
+export function preciosDeReserva(
+  r: Pick<HotelReservation, 'kind' | 'nights' | 'arrivesAt' | 'unitPrice' | 'nightPrices'>,
+): Noches {
+  return {
+    desde: diaDe(r.arrivesAt),
+    precios: r.kind === 'night' ? r.nightPrices ?? Array<number>(r.nights ?? 1).fill(r.unitPrice) : [r.unitPrice],
+  };
+}
+
+/** Las que se cobran al dar entrada: las últimas `noches` (`hotel_entrada_de_reserva`). */
+export function preciosQueQuedan(r: Parameters<typeof preciosDeReserva>[0], noches: number): Noches {
+  const todas = preciosDeReserva(r);
+  if (r.kind !== 'night') return todas;
+  const precios = todas.precios.slice(-noches);
+  return { desde: sumarDias(todas.desde, todas.precios.length - precios.length), precios };
+}
+
+/** Sumados en centavos enteros. */
+export const sumaDePrecios = (precios: number[]): number => precios.reduce((s, p) => s + Math.round(p * 100), 0) / 100;
+
+/** El precio de todas si cuestan igual; si no, null. */
+export const precioUnico = (precios: number[]): number | null =>
+  (precios.length > 0 && precios.every((p) => p === precios[0]) ? precios[0] : null);
+
+export const mismosPrecios = (a: number[], b: number[]): boolean => a.length === b.length && a.every((p, i) => p === b[i]);
+
+const DIAS_CORTOS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const diaDeSemana = (dia: string) => DIAS_CORTOS[new Date(dia).getUTCDay()];
+
+/** «vie RD$1,800.00», «sáb RD$2,500.00». De 8 noches en adelante el día lleva su número, y desde 10
+ *  las seguidas del mismo precio van juntas, para que no crezca sin fin. */
+export function partesDeNoches(precios: number[], desde: string, dinero: (n: number) => string): string[] {
+  if (precios.length >= 10) {
+    return tramos(precios, desde).map((t) =>
+      `${diaDeSemana(t.desde)} ${fechaDelDia(t.desde)}: ${t.noches > 1 ? `${t.noches} noches a ` : ''}${dinero(t.precio)}`);
+  }
+  return precios.map((p, i) => {
+    const dia = sumarDias(desde, i);
+    return `${diaDeSemana(dia)}${precios.length > 7 ? ` ${Number(dia.slice(8, 10))}` : ''} ${dinero(p)}`;
+  });
+}
+
+const DIAS_LARGOS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+// La semana como se lee: de lunes a domingo.
+const desdeLunes = (d: number) => (d + 6) % 7;
+
+/** «Sábado: RD$2,500.00», «24 al 26 de dic. (Navidad): RD$3,000.00». El año sale si no es el de `hoy`. */
+export function textoDeRegla(
+  r: Pick<HotelRatePrice, 'weekdays' | 'startsOn' | 'endsOn' | 'price' | 'label'>, dinero: (n: number) => string, hoy: string,
+): string {
+  let cuales: string;
+  if (r.weekdays) {
+    const dias = [...r.weekdays].sort((a, b) => desdeLunes(a) - desdeLunes(b)).map((d) => DIAS_LARGOS[d]);
+    cuales = dias.length > 1 ? `${dias.slice(0, -1).join(', ')} y ${dias[dias.length - 1]}` : dias[0];
+  } else {
+    const anio = r.endsOn!.slice(0, 4);
+    cuales = `${fechas(r.startsOn!, r.endsOn!).replace(/^(del|el) /, '')}${anio === hoy.slice(0, 4) ? '' : ` de ${anio}`}`;
+  }
+  return `${cuales[0].toUpperCase()}${cuales.slice(1)}${r.label ? ` (${r.label})` : ''}: ${dinero(r.price)}`;
+}
+
+/** Entre fechas que ya terminaron. Las de días de la semana no terminan. */
+export const reglaPasada = (r: Pick<HotelRatePrice, 'endsOn'>, hoy: string): boolean => r.endsOn != null && r.endsOn < hoy;
+
+/** Primero las de días de la semana, luego las de fechas por su comienzo, y las pasadas al final. */
+export function reglasEnOrden<T extends Pick<HotelRatePrice, 'weekdays' | 'startsOn' | 'endsOn'>>(reglas: T[], hoy: string): T[] {
+  const lugar = (r: T) => (reglaPasada(r, hoy) ? 2 : r.weekdays ? 0 : 1);
+  const clave = (r: T) => r.startsOn ?? String(Math.min(...(r.weekdays ?? []).map(desdeLunes)));
+  return [...reglas].sort((a, b) => lugar(a) - lugar(b) || clave(a).localeCompare(clave(b)));
 }
 
 /** El depósito que pide la sucursal; null si no pide, o si sale en cero. El porciento redondea la mitad hacia arriba,

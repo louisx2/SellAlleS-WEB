@@ -26,7 +26,7 @@ const CADA_5_MINUTOS = 5 * 60_000;
 function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
   const router = useRouter();
   const hotel = useHotel(branchId);
-  const { rooms, types, rates, stays, saldos, settings, pedidaEn, reload } = hotel;
+  const { rooms, types, rates, reglas, stays, saldos, settings, pedidaEn, reload } = hotel;
   // Desde ayer, por quien no ha llegado, y dos semanas adelante, para avisar al dar entrada.
   const hoy = diaDe(useAhora(60_000));
   const reservas = useReservas(branchId, sumarDias(hoy, -1), sumarDias(hoy, 14));
@@ -102,7 +102,7 @@ function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
       {aviso}
       <SalidasPorCobrar porCobrar={hotel.porCobrar} puedeCobrar={cobrar} onCambio={() => void reload()} />
       <LleganHoy
-        datos={reservas} branchId={branchId} rooms={rooms} types={types} rates={rates} stays={stays} ajustes={settings}
+        datos={reservas} branchId={branchId} rooms={rooms} types={types} rates={rates} reglas={reglas} stays={stays} ajustes={settings}
         itbisIncluido={itbisIncluido} puede={{ crear, editar: editar && ver, cobrar }} onCambio={recargar}
       />
       {rooms.some((h) => h.isActive) ? (
@@ -124,7 +124,7 @@ function HabitacionesDeLaSucursal({ branchId }: { branchId: string }) {
         <EntradaDialog
           key={dialogo.vez} open={dialogo.abierto} room={room} tipo={types.find((t) => t.id === room.typeId)}
           stayId={stays.get(room.id)?.id} alDia={!actualizando.has(room.id)}
-          rates={rates} ajustes={settings} branchId={branchId}
+          rates={rates} reglas={reglas} ajustes={settings} branchId={branchId}
           itbisIncluido={itbisIncluido} puede={{ cobrar, marcar, configurar }} tomadas={reservas}
           onClose={cerrar} onCambio={() => refrescar(room.id)}
         />

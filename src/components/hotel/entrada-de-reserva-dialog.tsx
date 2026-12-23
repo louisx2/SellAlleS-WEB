@@ -13,11 +13,12 @@ import {
   cobraAlEntrar, cuando, enHoras, enNoches, faltaDelHuesped, huespedObligatorio, rutaDeEstadia, salidaPrevista,
   type FaltaDelHuesped,
 } from '@/lib/hotel';
-import { nochesQueQuedan } from '@/lib/hotel-reservas';
-import { formatCurrency, round2 } from '@/lib/utils';
+import { nochesQueQuedan, precioUnico, preciosQueQuedan, sumaDePrecios } from '@/lib/hotel-reservas';
+import { formatCurrency } from '@/lib/utils';
 import type { Customer, HotelGuest, HotelRate, HotelReservation, HotelSettings } from '@/lib/types';
 import { CARRITOS_LLENOS, abrirCobroDeEstadia } from './cobrar';
 import { CLASE_ERROR } from './campos';
+import { DetalleDeNoches } from './detalle-de-noches';
 import { FacturarA } from './facturar-a';
 import { HuespedCampos, enfocarHuesped } from './huesped-campos';
 import { masItbis } from './tarifa-opciones';
@@ -32,13 +33,15 @@ function Resumen({ r, tarifa, ajustes, mas }: { r: HotelReservation; tarifa: Hot
     kind: r.kind, entrada: ahora, cantidad: porNoche ? noches : r.hours ?? 0,
     horaSalida: tarifa?.checkoutTime ?? ajustes.checkoutTime, corte: ajustes.nightCutoff,
   });
+  const { desde, precios } = preciosQueQuedan(r, noches);
   return (
     <div className="space-y-1 rounded-md bg-muted p-3 text-sm">
       <p>Sale <span className="font-semibold">{cuando(salida, ahora)}</span></p>
       <p>
-        Total <span className="font-semibold">{formatCurrency(round2(r.unitPrice * noches))}</span>{mas}
+        Total <span className="font-semibold">{formatCurrency(sumaDePrecios(precios))}</span>{mas}
         <span className="text-muted-foreground">
-          {' '}· {porNoche ? `${enNoches(noches)} a ${formatCurrency(r.unitPrice)}` : enHoras(r.hours ?? 0)}, el precio de la reserva
+          {' '}· {porNoche ? <DetalleDeNoches precios={precios} desde={desde} /> : enHoras(r.hours ?? 0)}
+          , {precioUnico(precios) != null ? 'el precio' : 'los precios'} de la reserva
         </span>
       </p>
       {porNoche && r.nights != null && noches < r.nights && (
@@ -79,7 +82,9 @@ export function EntradaDeReservaDialog({ open, onClose, reserva: r, roomName, ta
   const enCurso = useRef(false);
 
   const obligatorio = huespedObligatorio(r.kind, ajustes);
-  const alEntrar = r.unitPrice > 0 && cobraAlEntrar(r.kind, ajustes);
+  const ahora = useAhora(15_000);
+  const quedan = preciosQueQuedan(r, nochesQueQuedan({ ahora, sale: r.departsAt, corte: ajustes.nightCutoff })).precios;
+  const alEntrar = sumaDePrecios(quedan) > 0 && cobraAlEntrar(r.kind, ajustes);
   const conCobro = alEntrar && puedeCobrar;
   const mas = masItbis(itbisIncluido, tarifa?.itbis);
   // Mientras se da la entrada, la reserva deja de estar confirmada: es esta misma.

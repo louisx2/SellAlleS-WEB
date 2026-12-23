@@ -9,13 +9,14 @@ import { usePermission } from '@/hooks/use-permission';
 import { ESTADIA_NO_ENCONTRADA, type HorasPerdonadas } from '@/lib/hotel';
 import { conLimite, leerCuenta, leerSaldos, textoDeError } from '@/lib/hotel-api';
 import { supabase } from '@/lib/supabase/client';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import {
-  HOTEL_CON_QUIEN, TARIFA_CON_ITBIS, defaultHotelSettings, rowToCustomer, rowToHotelLog, rowToHotelRate, rowToHotelRoom,
-  rowToHotelRoomType, rowToHotelSettings, rowToHotelStay, rowToProduct,
+  HOTEL_CON_QUIEN, TARIFA_CON_ITBIS, defaultHotelSettings, rowToCustomer, rowToHotelLog, rowToHotelRate, rowToHotelRatePrice,
+  rowToHotelRoom, rowToHotelRoomType, rowToHotelSettings, rowToHotelStay, rowToProduct,
 } from '@/lib/supabase/mappers';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import type {
-  CuentaDeEstadia, Customer, HotelLogEntry, HotelRate, HotelRoom, HotelRoomType, HotelSettings, HotelStay, Product,
+  CuentaDeEstadia, Customer, HotelLogEntry, HotelRate, HotelRatePrice, HotelRoom, HotelRoomType, HotelSettings, HotelStay, Product,
   SaldoDeEstadia,
 } from '@/lib/types';
 
@@ -26,6 +27,8 @@ type DatosDelHotel = {
   types: HotelRoomType[];
   rooms: HotelRoom[];
   rates: HotelRate[];
+  /** Los precios por fecha de esas tarifas, también los de fechas que ya pasaron. */
+  reglas: HotelRatePrice[];
   /** La estadía en casa de cada habitación, por `roomId`. */
   stays: Map<string, HotelStay>;
   /** Por `stayId`. */
@@ -37,7 +40,7 @@ type DatosDelHotel = {
 };
 
 const SIN_DATOS: DatosDelHotel = {
-  settings: defaultHotelSettings(''), types: [], rooms: [], rates: [], stays: new Map(), saldos: new Map(), porCobrar: [],
+  settings: defaultHotelSettings(''), types: [], rooms: [], rates: [], reglas: [], stays: new Map(), saldos: new Map(), porCobrar: [],
   pedidaEn: 0,
 };
 
@@ -54,11 +57,15 @@ export function useHotel(branchId: string) {
     const pedidaEn = performance.now();
     const lista = (tabla: string, columnas: string) =>
       supabase.from(tabla).select(columnas).eq('branch_id', branchId).order('position').order('id');
-    const [ajustes, tipos, habitaciones, tarifas, estadias, saldos] = await conLimite(() => Promise.all([
+    const [ajustes, tipos, habitaciones, tarifas, reglas, estadias, saldos] = await conLimite(() => Promise.all([
       supabase.from('hotel_settings').select('*').eq('branch_id', branchId).maybeSingle(),
       lista('hotel_room_types', '*'),
       lista('hotel_rooms', HOTEL_CON_QUIEN),
       verTarifas ? lista('hotel_rates', TARIFA_CON_ITBIS) : null,
+      // Por páginas: las de fechas pasadas se acumulan y PostgREST corta en 1000. No se filtran: una
+      // noche de un día que ya pasó (cambiar la tarifa a quien lleva semanas) vale lo de su fecha.
+      verTarifas ? fetchAllRows((d, h) => supabase.from('hotel_rate_prices').select('*').eq('branch_id', branchId)
+        .order('id').range(d, h)) : null,
       recepcion ? supabase.from('hotel_stays').select('*').eq('branch_id', branchId).eq('status', 'in_house') : null,
       recepcion ? leerSaldos(branchId) : null,
     ]));
@@ -72,6 +79,7 @@ export function useHotel(branchId: string) {
       types: (exigir(tipos) ?? []).map(rowToHotelRoomType),
       rooms: (exigir(habitaciones) ?? []).map(rowToHotelRoom),
       rates: tarifas ? (exigir(tarifas) ?? []).map(rowToHotelRate) : [],
+      reglas: (reglas ?? []).map(rowToHotelRatePrice),
       stays: new Map(enCasa.map((e) => [e.roomId, e])),
       saldos: new Map(cuentas.map((s) => [s.stayId, s])),
       porCobrar: cuentas.filter((s) => s.status === 'checked_out'),

@@ -26,7 +26,7 @@ type Dialogo = { vez: number; abierto: boolean } & ({ que: 'reserva'; roomId?: s
 
 function CalendarioDeLaSucursal({ branchId }: { branchId: string }) {
   const hotel = useHotel(branchId);
-  const { rooms, types, rates, settings, stays } = hotel;
+  const { rooms, types, rates, reglas, settings, stays } = hotel;
   const { branches } = useBranches();
   const ver = usePermission('hotel', 'view');
   const crear = usePermission('hotel', 'create') && ver;
@@ -105,7 +105,7 @@ function CalendarioDeLaSucursal({ branchId }: { branchId: string }) {
       {dialogo && (dialogo.que === 'reserva' ? (
         <ReservaDialog
           key={dialogo.vez} open={dialogo.abierto} onClose={cerrar} modo="nueva" branchId={branchId}
-          rooms={rooms} types={types} rates={rates} ajustes={settings} itbisIncluido={sucursal && !!sucursal.itbisIncluded}
+          rooms={rooms} types={types} rates={rates} reglas={reglas} ajustes={settings} itbisIncluido={sucursal && !!sucursal.itbisIncluded}
           roomId={dialogo.roomId} dia={dialogo.dia} onGuardada={() => void recargar()}
         />
       ) : (

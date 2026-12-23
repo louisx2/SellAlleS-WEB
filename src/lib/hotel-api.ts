@@ -179,6 +179,26 @@ export const guardarTarifa = (
     },
   }, (d) => d.id as string);
 
+/** Un precio por fecha: por días de la semana (0 es domingo) o entre fechas, las dos incluidas. */
+export type DatosDePrecio = {
+  rateId: string;
+  weekdays: number[] | null;
+  startsOn: string | null;
+  endsOn: string | null;
+  price: number;
+  label?: string | null;
+};
+
+export const guardarPrecioPorFecha = (r: DatosDePrecio): Promise<RpcResult<void>> =>
+  llamar('hotel_guardar_precio_por_fecha', {
+    p: {
+      rate_id: r.rateId, weekdays: r.weekdays, starts_on: r.startsOn, ends_on: r.endsOn, price: r.price, label: r.label ?? null,
+    },
+  }, nada);
+
+export const quitarPrecioPorFecha = (id: string): Promise<RpcResult<void>> =>
+  llamar('hotel_quitar_precio_por_fecha', { p_id: id }, nada);
+
 // ── Limpieza ─────────────────────────────────────────────────────────────────
 
 /** Lista (`limpia`) o por limpiar. La puede marcar limpieza o recepción. */

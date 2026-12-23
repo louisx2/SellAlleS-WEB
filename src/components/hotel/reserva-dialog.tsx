@@ -11,15 +11,17 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useReservas } from '@/hooks/use-reservas';
 import { useToast } from '@/hooks/use-toast';
-import { MAX_NOCHES, cuando, enNoches, enteroHasta, nochesDe, nombreDePiso, tarifasParaEntrar } from '@/lib/hotel';
+import { MAX_NOCHES, cuando, enteroHasta, nochesDe, nombreDePiso, tarifasParaEntrar } from '@/lib/hotel';
 import { editarReserva, reservar, type DatosDeReserva } from '@/lib/hotel-api';
 import {
-  conQueChoca, diaDe, fechas, hhmmDe, llegadaYSalida, rutaDeReserva, seCruzan,
+  conQueChoca, diaDe, fechas, hhmmDe, llegadaYSalida, mismosPrecios, precioDeTarifa, precioUnico, preciosDeEstadia,
+  preciosDeReserva, rutaDeReserva, seCruzan, sumaDePrecios,
 } from '@/lib/hotel-reservas';
-import { formatCurrency, round2 } from '@/lib/utils';
-import type { Customer, HotelRate, HotelReservation, HotelRoom, HotelRoomType, HotelSettings } from '@/lib/types';
+import { formatCurrency } from '@/lib/utils';
+import type { Customer, HotelRate, HotelRatePrice, HotelReservation, HotelRoom, HotelRoomType, HotelSettings } from '@/lib/types';
 import { CampoCuantas } from './campo-cuantas';
 import { CLASE_ERROR, CLASE_SELECT, enfocar } from './campos';
+import { DetalleDeNoches } from './detalle-de-noches';
 import { FacturarA } from './facturar-a';
 import { TarifaOpciones, masItbis } from './tarifa-opciones';
 
@@ -40,16 +42,16 @@ const TITULO: Record<ModoDeReserva, (n: number) => string> = {
 
 const DESCRIPCION: Record<ModoDeReserva, string> = {
   nueva: 'La habitación queda apartada para esas fechas.',
-  editar: 'Si cambias las fechas o la tarifa, toma el precio de hoy.',
+  editar: 'Si cambias las fechas o la tarifa, toma los precios de hoy.',
   mover: 'Quien está en la habitación no ha salido: escoge otra habitación o cambia las fechas.',
-  habitacion: 'Las fechas no cambian. Si escoges otra tarifa, toma el precio de hoy.',
+  habitacion: 'Las fechas no cambian. Si escoges otra tarifa, toma los precios de hoy.',
 };
 
 /** Crear o cambiar una reserva. Se monta de nuevo en cada apertura (`key`): lo que llega en vivo no
  *  borra lo que se está escribiendo. Las habitaciones que se cruzan con esas fechas salen
  *  apagadas, con el porqué; la base tiene la última palabra. */
 export function ReservaDialog({
-  open, onClose, modo, branchId, rooms, types, rates, ajustes, itbisIncluido, reserva, cliente, roomId: roomInicial,
+  open, onClose, modo, branchId, rooms, types, rates, reglas, ajustes, itbisIncluido, reserva, cliente, roomId: roomInicial,
   dia: diaInicial, onGuardada,
 }: {
   open: boolean;
@@ -60,6 +62,7 @@ export function ReservaDialog({
   rooms: HotelRoom[];
   types: HotelRoomType[];
   rates: HotelRate[];
+  reglas: HotelRatePrice[];
   ajustes: HotelSettings;
   /** undefined mientras no se sepa: entonces no se dice nada del ITBIS. */
   itbisIncluido: boolean | undefined;
@@ -140,11 +143,20 @@ export function ReservaDialog({
     }
   }
 
-  // Otra tarifa o fechas toman el precio de hoy; otra habitación, el huésped o las notas, no.
+  // Otra tarifa o fechas toman los precios de hoy; otra habitación, el huésped o las notas, no.
   const cambia = !r || tarifaId !== r.rateId || dia !== diaDe(r.arrivesAt)
     || (porNoche ? n !== r.nights : hora !== hhmmDe(r.arrivesAt));
-  const precio = tarifa && (cambia ? tarifa.price : r!.unitPrice);
-  const total = precio != null ? round2(precio * (porNoche ? n ?? 1 : 1)) : null;
+  // Lo que cuesta cada noche: con otra tarifa u otras fechas, lo de hoy; si no, lo que ya tiene.
+  const suyos = r && preciosDeReserva(r);
+  const deHoy = tarifa && horario
+    ? preciosDeEstadia({ tarifa, reglas, llega: horario.llega, sale: horario.sale, noches: n ?? 1 }) : null;
+  const aPagar = cambia ? deHoy : suyos;
+  const total = aPagar ? sumaDePrecios(aPagar.precios) : null;
+  // En cada tarjeta, el del día de llegada; la de la reserva, con sus mismas fechas, el que tiene.
+  const mismasFechas = !!r && dia === diaDe(r.arrivesAt)
+    && (r.kind === 'night' ? nochesDe(noches) === r.nights : hora === hhmmDe(r.arrivesAt));
+  const precioDe = (t: HotelRate) => (mismasFechas && t.id === r!.rateId ? r!.unitPrice
+    : /^\d{4}-\d{2}-\d{2}$/.test(dia) ? precioDeTarifa(t, reglas, dia) : t.price);
   const mas = masItbis(itbisIncluido, tarifa?.itbis);
   const choque = room && choques.get(room.id);
 
@@ -187,6 +199,8 @@ export function ReservaDialog({
       guestName: nombre.trim(), guestPhone: telefono.trim() || null,
       people: personas.trim() ? enteroHasta(personas, MAX_PERSONAS) : null, notes: notas.trim() || null,
     };
+    // Lo que se ve en pantalla, para compararlo con lo que guarde la base.
+    const vistos = aPagar?.precios;
     enCurso.current = true;
     setGuardando(true);
     const res = !r
@@ -204,7 +218,10 @@ export function ReservaDialog({
     }
     const hecha = res.data;
     onClose();
-    const otroPrecio = hecha.unitPrice !== precio && `Ojo: la tarifa había cambiado a ${formatCurrency(hecha.unitPrice)}.`;
+    const guardados = preciosDeReserva(hecha).precios;
+    const otroPrecio = vistos && !mismosPrecios(guardados, vistos) && (precioUnico(guardados) != null
+      ? `Ojo: la tarifa había cambiado a ${formatCurrency(guardados[0])}.`
+      : `Ojo: los precios habían cambiado: el total es ${formatCurrency(sumaDePrecios(guardados))}.`);
     if (!r) {
       toast({
         title: `Reserva R-${hecha.number} hecha`,
@@ -284,6 +301,7 @@ export function ReservaDialog({
                 <div id="hr-tarifa" tabIndex={-1} role="group" aria-labelledby="hr-tarifas" className="grid gap-2 sm:grid-cols-2">
                   <TarifaOpciones
                     tarifas={tarifas} escogidaId={tarifa?.id} actualId={r?.rateId} itbisIncluido={itbisIncluido}
+                    precioDe={precioDe}
                     onEscoger={(t) => { setTarifaId(t.id); limpiar(); }}
                   />
                 </div>
@@ -317,17 +335,19 @@ export function ReservaDialog({
             </div>
           )}
 
-          {tarifa && horario && total != null && (
+          {tarifa && horario && aPagar && total != null && (
             <div className="space-y-1 rounded-md bg-muted p-3 text-sm">
               <p>Llega <span className="font-semibold">{cuando(horario.llega, new Date())}</span></p>
               <p>Sale <span className="font-semibold">{cuando(horario.sale, new Date())}</span></p>
               <p>
                 Total <span className="font-semibold">{formatCurrency(total)}</span>{mas}
-                {porNoche && n != null && n > 1 && <span className="text-muted-foreground"> · {enNoches(n)} a {formatCurrency(precio!)}</span>}
+                {porNoche && aPagar.precios.length > 1 && (
+                  <span className="text-muted-foreground"> · <DetalleDeNoches precios={aPagar.precios} desde={aPagar.desde} /></span>
+                )}
               </p>
-              {r && cambia && tarifa.price !== r.unitPrice && (
+              {cambia && suyos && total !== sumaDePrecios(suyos.precios) && (
                 <p className="font-medium text-amber-700 dark:text-amber-400">
-                  Toma el precio de hoy: de {formatCurrency(r.unitPrice)} a {formatCurrency(tarifa.price)}{mas}{porNoche ? ' por noche' : ''}.
+                  Toma los precios de hoy: el total pasa de {formatCurrency(sumaDePrecios(suyos.precios))} a {formatCurrency(total)}{mas}.
                 </p>
               )}
             </div>

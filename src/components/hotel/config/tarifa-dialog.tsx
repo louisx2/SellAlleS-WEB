@@ -12,8 +12,9 @@ import { useToast } from '@/hooks/use-toast';
 import { guardarTarifa } from '@/lib/hotel-api';
 import { hora12, tiempoExtra } from '@/lib/hotel';
 import { formatCurrency } from '@/lib/utils';
-import type { HotelRate, HotelRateKind, HotelRoomType, HotelSettings } from '@/lib/types';
+import type { HotelRate, HotelRateKind, HotelRatePrice, HotelRoomType, HotelSettings } from '@/lib/types';
 import { CLASE_SELECT, dineroDe, siguienteOrden, soloDinero, textoDeFallo } from '../campos';
+import { PreciosPorFecha } from './precios-por-fecha';
 
 type Borrador = {
   kind: HotelRateKind; name: string; price: string; itbis: boolean; hours: string; extra: string;
@@ -38,13 +39,13 @@ function ejemploDeExtra(b: Borrador, ajustes: HotelSettings): string | null {
   const minutos = ajustes.graceMinutes + 5;
   const salida = new Date(0);
   const r = tiempoExtra({
-    kind: b.kind, salida, ahora: new Date(minutos * 60_000), gracia: ajustes.graceMinutes, precioExtra: extra, precioNoche: precio,
+    kind: b.kind, salida, ahora: new Date(minutos * 60_000), gracia: ajustes.graceMinutes, precioExtra: extra, preciosNoches: [precio],
   });
   if (!(r.monto > 0)) return null;
   return `Si se pasan ${minutos} minutos: + ${formatCurrency(r.monto)}`;
 }
 
-export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, ajustes, onSaved }: {
+export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, reglas, ajustes, onSaved }: {
   open: boolean;
   onClose: () => void;
   tipo: HotelRoomType | null;
@@ -52,6 +53,8 @@ export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, ajustes, on
   tarifa: HotelRate | null;
   /** Las tarifas del tipo, para el número de orden de la nueva. */
   tarifas: HotelRate[];
+  /** Los precios por fecha de `tarifa`. */
+  reglas: HotelRatePrice[];
   ajustes: HotelSettings;
   onSaved: () => Promise<void> | void;
 }) {
@@ -203,6 +206,21 @@ export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, ajustes, on
               <p className="text-muted-foreground">Escribe el precio de la tarifa y el de la hora extra para ver un ejemplo.</p>
             )}
           </div>
+
+          <section aria-labelledby="ht-fechas" className="space-y-2 rounded-md border p-3">
+            <h3 id="ht-fechas" className="text-sm font-medium">Precios por fecha</h3>
+            {tarifa ? (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  Para fines de semana o feriados. Los demás días valen el precio de arriba; entre fechas manda sobre el día de la semana.
+                  Se guardan al momento. Lo ya cobrado o reservado no cambia.
+                </p>
+                <PreciosPorFecha key={tarifa.id} tarifaId={tarifa.id} reglas={reglas} onCambio={onSaved} />
+              </>
+            ) : (
+              <p className="text-xs text-muted-foreground">Se agregan después de guardar la tarifa.</p>
+            )}
+          </section>
 
           {tarifa && (
             <div className="flex items-center justify-between gap-3 rounded-md border p-3">

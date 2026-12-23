@@ -10,6 +10,8 @@ import {
   columnasDeEstadia, cabeHasta, llegadasDeHoy, reservaDeHoy, reservaEnEspera, avisoDeApartado,
   filasDelRegistro, precioDelDia, preciosDeNoches, tramos, depositoSugerido, itbisDelDepositoPerdido,
   rowToHotelSettings, hotelSettingsToRow, rowToHotelStay, rowToHotelRatePrice,
+  precioDeTarifa, preciosDeEstadia, preciosDeReserva, preciosQueQuedan, sumaDePrecios, precioUnico, mismosPrecios,
+  partesDeNoches, textoDeRegla, reglasEnOrden, reglaPasada,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -482,4 +484,75 @@ test('una fila de hotel_rate_prices', () => {
   });
   const n = rowToHotelRatePrice({ ...f, weekdays: null, starts_on: '2026-12-24', ends_on: '2026-12-26', label: 'Navidad' });
   assert.deepEqual([n.weekdays, n.startsOn, n.endsOn, n.label], [null, '2026-12-24', '2026-12-26', 'Navidad']);
+});
+
+// ── Precios por fecha en las pantallas ───────────────────────────────────────
+
+// Los viernes y sábados, 2,500; la Navidad de la tarifa t1, 3,000. La regla de t2 no cuenta.
+const reglasDePantalla = [
+  { id: 'p1', rateId: 't1', weekdays: [5, 6], startsOn: null, endsOn: null, price: 2500 },
+  { id: 'p2', rateId: 't1', weekdays: null, startsOn: '2026-12-24', endsOn: '2026-12-25', price: 3000, label: 'Navidad' },
+  { id: 'p3', rateId: 't2', weekdays: [4], startsOn: null, endsOn: null, price: 9999 },
+];
+const t1 = { id: 't1', kind: 'night', price: 1800 };
+
+test('el precio de una tarifa en un día: solo cuentan sus reglas', () => {
+  assert.equal(precioDeTarifa(t1, reglasDePantalla, '2026-12-17'), 1800); // jueves: la de t2 no
+  assert.equal(precioDeTarifa(t1, reglasDePantalla, '2026-12-18'), 2500);
+});
+
+test('los precios de quien entra o reserva: las noches se cuentan desde la salida', () => {
+  const de = (tarifa, llega, sale, noches) =>
+    preciosDeEstadia({ tarifa, reglas: reglasDePantalla, llega: rd(llega), sale: rd(sale), noches });
+  assert.deepEqual(de(t1, '2026-12-17T15:00', '2026-12-20T13:00', 3), { desde: '2026-12-17', precios: [1800, 2500, 2500] });
+  // Entra a las 2 de la mañana del sábado: paga la noche del viernes.
+  assert.deepEqual(de(t1, '2026-12-19T02:00', '2026-12-19T13:00', 1), { desde: '2026-12-18', precios: [2500] });
+  // Por horas, el día de calendario de la entrada, también de madrugada.
+  assert.deepEqual(de({ ...t1, kind: 'hours' }, '2026-12-19T02:00', '2026-12-19T06:00', 1), { desde: '2026-12-19', precios: [2500] });
+});
+
+test('los precios de una reserva, y los que quedan al dar entrada', () => {
+  const r = { ...reserva, nights: 3, departsAt: rd('2026-12-21T13:00'), nightPrices: [1800, 2500, 2400] };
+  assert.deepEqual(preciosDeReserva(r), { desde: '2026-12-18', precios: [1800, 2500, 2400] });
+  assert.deepEqual(preciosDeReserva({ ...r, nightPrices: null }), { desde: '2026-12-18', precios: [1800, 1800, 1800] });
+  assert.deepEqual(preciosDeReserva(reservaPorHoras), { desde: '2026-12-18', precios: [1800] });
+  // Llega un día tarde: paga las dos últimas.
+  assert.deepEqual(preciosQueQuedan(r, 2), { desde: '2026-12-19', precios: [2500, 2400] });
+  assert.deepEqual(preciosQueQuedan(r, 3), preciosDeReserva(r));
+  assert.deepEqual(preciosQueQuedan(reservaPorHoras, 1), { desde: '2026-12-18', precios: [1800] });
+});
+
+test('sumar y comparar precios', () => {
+  assert.equal(sumaDePrecios([0.1, 0.2]), 0.3);
+  assert.equal(sumaDePrecios([1800.55, 2500.55, 0.01]), 4301.11);
+  assert.equal(precioUnico([1800, 1800]), 1800);
+  assert.equal(precioUnico([1800, 2500]), null);
+  assert.equal(precioUnico([]), null);
+  assert.equal(mismosPrecios([1, 2], [1, 2]), true);
+  assert.equal(mismosPrecios([1, 2], [2, 1]), false);
+  assert.equal(mismosPrecios([1], [1, 1]), false);
+});
+
+test('las noches en palabras: hasta 7 con el día, hasta 9 con el número, y muchas van juntas', () => {
+  assert.deepEqual(partesDeNoches([1800, 2500], '2026-12-18', rd$), ['vie RD$1,800.00', 'sáb RD$2,500.00']);
+  assert.deepEqual(partesDeNoches([1, 1, 1, 1, 1, 1, 1, 2], '2026-12-18', rd$).slice(-2), ['jue 24 RD$1.00', 'vie 25 RD$2.00']);
+  assert.deepEqual(
+    partesDeNoches([...Array(9).fill(1800), 2500], '2026-12-18', rd$),
+    ['vie 18 de dic.: 9 noches a RD$1,800.00', 'dom 27 de dic.: RD$2,500.00'],
+  );
+});
+
+test('una regla de precio en palabras, y en orden', () => {
+  const de = (o, hoy = '2026-12-01') => textoDeRegla({ weekdays: null, startsOn: null, endsOn: null, price: 2500, ...o }, rd$, hoy);
+  assert.equal(de({ weekdays: [6] }), 'Sábado: RD$2,500.00');
+  assert.equal(de({ weekdays: [0, 5, 6] }), 'Viernes, sábado y domingo: RD$2,500.00');
+  assert.equal(de({ startsOn: '2026-12-24', endsOn: '2026-12-26', label: 'Navidad', price: 3000 }), '24 al 26 de dic. (Navidad): RD$3,000.00');
+  assert.equal(de({ startsOn: '2026-12-30', endsOn: '2027-01-02' }), '30 de dic. al 2 de ene. de 2027: RD$2,500.00');
+  assert.equal(de({ startsOn: '2026-12-24', endsOn: '2026-12-24' }), '24 de dic.: RD$2,500.00');
+  const pasada = { id: 'v', weekdays: null, startsOn: '2026-01-01', endsOn: '2026-01-02' };
+  const [sabado, navidad] = [reglasDePantalla[0], reglasDePantalla[1]];
+  assert.deepEqual(reglasEnOrden([pasada, navidad, sabado], '2026-12-01').map((x) => x.id), ['p1', 'p2', 'v']);
+  assert.equal(reglaPasada(pasada, '2026-12-01'), true);
+  assert.equal(reglaPasada(navidad, '2026-12-25'), false); // el último día todavía cuenta
+  assert.equal(reglaPasada(sabado, '2030-01-01'), false);
 });
