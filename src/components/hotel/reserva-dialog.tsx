@@ -14,7 +14,7 @@ import { useToast } from '@/hooks/use-toast';
 import { MAX_NOCHES, cuando, enteroHasta, nochesDe, nombreDePiso, tarifasParaEntrar } from '@/lib/hotel';
 import { editarReserva, reservar, type DatosDeReserva } from '@/lib/hotel-api';
 import {
-  avisoDeDepositoDeMas, cambiaAlgunPrecio, campoDeDeposito, conQueChoca, diaDe, fechas, hhmmDe, llegadaYSalida,
+  avisoDeDepositoDeMas, cambiaAlgunPrecio, cambioDeReserva, campoDeDeposito, conQueChoca, diaDe, fechas, hhmmDe, llegadaYSalida,
   mismosPrecios, precioDeTarifa, precioUnico, preciosDeEstadia, preciosDeReserva, rutaDeReserva, seCruzan, sumaDePrecios,
 } from '@/lib/hotel-reservas';
 import { formatCurrency } from '@/lib/utils';
@@ -128,10 +128,10 @@ export function ReservaDialog({
   const porNoche = tarifa?.kind === 'night';
   const n = porNoche ? nochesDe(noches) : null;
   const horaValida = /^\d{2}:\d{2}$/.test(hora);
-  const mismasFechas = !!r && dia === diaDe(r.arrivesAt)
-    && (porNoche ? n === r.nights : hora === hhmmDe(r.arrivesAt));
   // Otra tarifa o fechas toman los precios de hoy; otra habitación, el huésped o las notas, no.
-  const cambia = !r || tarifaId !== r.rateId || !mismasFechas;
+  const { mismasFechas, cambia } = cambioDeReserva(r, {
+    tarifaId, kind: tarifa?.kind, dia, hora, noches: nochesDe(noches),
+  });
   // Sin cambiarlas, la base deja las horas que ya tiene, aunque los ajustes sean otros ahora.
   const horario = r && !cambia ? { llega: r.arrivesAt, sale: r.departsAt }
     : tarifa && /^\d{4}-\d{2}-\d{2}$/.test(dia) && (porNoche ? n != null : horaValida)

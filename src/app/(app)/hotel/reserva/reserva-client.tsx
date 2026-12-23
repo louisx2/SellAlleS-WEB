@@ -365,7 +365,7 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
             <Button
               variant="outline" className="col-span-2 h-auto min-h-10 whitespace-normal sm:col-auto"
               // Sin saber en qué va el depósito, el mensaje saldría sin él.
-              disabled={r.depositAmount != null && deposito.loading} onClick={confirmarPorWhatsApp}
+              disabled={r.depositAmount != null && !deposito.datos} onClick={confirmarPorWhatsApp}
             >
               <MessageSquare /> Confirmar por WhatsApp
             </Button>

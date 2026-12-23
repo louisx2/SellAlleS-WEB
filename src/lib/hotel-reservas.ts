@@ -223,6 +223,22 @@ export function preciosDeReserva(
   };
 }
 
+/** Lo que se cambia en el diálogo de una reserva. `mismasFechas`: el día, la hora y las noches son
+ *  los suyos, según la forma que ella tiene y no la de la tarifa escogida; entonces su tarifa enseña
+ *  el precio congelado. `cambia`: es otro trato y toma los precios de hoy. Sin `r`, es nueva. */
+export function cambioDeReserva(
+  r: Pick<HotelReservation, 'kind' | 'rateId' | 'arrivesAt' | 'nights'> | undefined,
+  o: {
+    /** La tarifa escogida y su forma; sin ninguna, '' y undefined. */
+    tarifaId: string; kind: HotelRateKind | undefined;
+    dia: string; hora: string; noches: number | null;
+  },
+): { mismasFechas: boolean; cambia: boolean } {
+  const mismasFechas = !!r && o.dia === diaDe(r.arrivesAt)
+    && (r.kind === 'night' ? o.noches === r.nights : o.hora === hhmmDe(r.arrivesAt));
+  return { mismasFechas, cambia: !r || o.tarifaId !== r.rateId || o.kind !== r.kind || !mismasFechas };
+}
+
 /** Las que se cobran al dar entrada: las últimas `noches` (`hotel_entrada_de_reserva`). */
 export function preciosQueQuedan(r: Parameters<typeof preciosDeReserva>[0], noches: number): Noches {
   const todas = preciosDeReserva(r);

@@ -13,7 +13,7 @@ import { estadoDelPrecioNuevo,
   precioDeTarifa, preciosDeEstadia, preciosDeReserva, preciosQueQuedan, sumaDePrecios, precioUnico, mismosPrecios,
   partesDeNoches, textoDeRegla, reglasEnOrden, reglaPasada,
   porcientoDe, campoDeDeposito, avisoDeDepositoDeMas, alDarEntrada, cambiaAlgunPrecio, partesDelDeposito,
-  comprobanteDelDeposito, avisosDelDepositoCobrado,
+  comprobanteDelDeposito, avisosDelDepositoCobrado, cambioDeReserva,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -671,4 +671,33 @@ test('al cancelar con el depósito cobrado se dice dónde queda', () => {
   assert.deepEqual(a('2026-12-21T10:00'), [queda, 'Según la DGII, el ITBIS de un depósito cobrado hace más de 30 días ya no se recupera.']);
   assert.match(a('2026-11-21T10:00', { billed: 1800, sale }, ' + ITBIS')[0], /RD\$1,800\.00 \+ ITBIS \(E32/);
   assert.deepEqual(a('2026-12-21T10:00', { billed: 0, sale: null }), []);
+});
+
+// Con `mismasFechas`, la tarjeta de la tarifa propia enseña el precio congelado de la reserva.
+const cambio = (r, o) => cambioDeReserva(r, { tarifaId: r.rateId, kind: r.kind, dia: '2026-12-18', hora: '', noches: 2, ...o });
+
+test('cambio de reserva: sin tocar nada no toma los precios de hoy', () => {
+  assert.deepEqual(cambio(reserva, {}), { mismasFechas: true, cambia: false });
+  assert.deepEqual(cambio(reservaPorHoras, { hora: '15:00', noches: null }), { mismasFechas: true, cambia: false });
+  assert.deepEqual(cambioDeReserva(undefined, { tarifaId: 't1', kind: 'night', dia: '2026-12-18', hora: '', noches: 2 }),
+    { mismasFechas: false, cambia: true });
+});
+
+test('cambio de reserva: la tarjeta propia sigue congelada con otra tarifa escogida, o ninguna', () => {
+  // Por noche, al tocar «4 horas»: ya no hay noches ni hora escrita.
+  assert.deepEqual(cambio(reserva, { tarifaId: 't2', kind: 'hours', noches: 2 }), { mismasFechas: true, cambia: true });
+  // En «Cambiar habitación», al ir a otro tipo: sin tarifa escogida.
+  assert.deepEqual(cambio(reserva, { tarifaId: '', kind: undefined }), { mismasFechas: true, cambia: true });
+  // Por horas, al tocar una por noche.
+  assert.deepEqual(cambio(reservaPorHoras, { tarifaId: 't2', kind: 'night', hora: '15:00', noches: 1 }),
+    { mismasFechas: true, cambia: true });
+});
+
+test('cambio de reserva: otro día, otra hora u otras noches sí son otro trato', () => {
+  for (const o of [{ dia: '2026-12-19' }, { noches: 3 }, { noches: null }]) {
+    assert.deepEqual(cambio(reserva, o), { mismasFechas: false, cambia: true }, JSON.stringify(o));
+  }
+  assert.deepEqual(cambio(reservaPorHoras, { hora: '16:00', noches: null }), { mismasFechas: false, cambia: true });
+  // La misma tarifa, que ahora es de otra forma: la base también la toma como otro trato.
+  assert.equal(cambio(reserva, { kind: 'hours' }).cambia, true);
 });
