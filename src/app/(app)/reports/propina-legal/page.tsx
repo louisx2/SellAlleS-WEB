@@ -18,7 +18,10 @@ export default function PropinaLegalReportPage() {
   const { branchId, setBranchId, esAdmin } = useFiltroSucursal();
   const { pedidos, nombreDe, loading, error } = usePedidosCobrados(rango, branchId);
   const { isModuleEnabled } = useModules();
-  const habitaciones = usePropinaDeHabitaciones(rango, branchId, isModuleEnabled('restaurant') && isModuleEnabled('hotel'));
+  const conHabitaciones = isModuleEnabled('restaurant') && isModuleEnabled('hotel');
+  const habitaciones = usePropinaDeHabitaciones(rango, branchId, conHabitaciones);
+  // Con Hotel no se exporta a medias: ni mientras algo carga ni si una de las dos lecturas falló.
+  const incompleto = conHabitaciones && (loading || habitaciones.loading || !!error || habitaciones.error);
 
   const filas = React.useMemo(
     () => repartoDePropina(pedidos.map((p) => ({
@@ -40,7 +43,7 @@ export default function PropinaLegalReportPage() {
           <ExportButton
             filename="propina_legal"
             // Con la línea de las habitaciones, como se ve en pantalla.
-            rows={habitaciones.monto > 0
+            rows={incompleto ? [] : habitaciones.monto > 0
               ? [...filas, { staffId: null, nombre: '10 % cobrado en habitaciones (Hotel)', pedidos: '', propina: habitaciones.monto }]
               : filas}
             columns={[

@@ -58,8 +58,10 @@ export default function ComisionesReportPage() {
     () => ventasDelPeriodo.map((s) => s.restaurantOrderId).filter(Boolean).sort().join(','),
     [ventasDelPeriodo],
   );
+  // Con lo devuelto de cada factura: si otra caja devuelve algo, sus repartos se vuelven a leer.
   const claveHabitaciones = React.useMemo(
-    () => ventasDelPeriodo.filter((s) => s.hotelStayId && !s.cancelledAt).map((s) => s.id).sort().join(','),
+    () => ventasDelPeriodo.filter((s) => s.hotelStayId && !s.cancelledAt)
+      .map((s) => `${s.id}:${s.returnedTotal ?? 0}`).sort().join(','),
     [ventasDelPeriodo],
   );
   const clave = clavePedidos || claveHabitaciones ? `${clavePedidos}|${claveHabitaciones}` : '';
@@ -67,7 +69,11 @@ export default function ComisionesReportPage() {
     if (!conRestaurante || !clave) { setDeCamarero(null); return; }
     let cancelado = false;
     const pedidos = clavePedidos ? Array.from(new Set(clavePedidos.split(','))) : [];
-    const facturas = claveHabitaciones ? claveHabitaciones.split(',') : [];
+    const facturas = claveHabitaciones ? claveHabitaciones.split(',').map((f) => f.split(':')[0]) : [];
+    const avisar = (e: any) => {
+      console.error('No se pudieron leer los pedidos del restaurante:', e);
+      toast({ title: 'No se pudo separar la comisión de camareros', description: e?.message, variant: 'destructive' });
+    };
     Promise.all([
       fetchAllByIds<{ id: string; commission_rate: number | null }>(pedidos, (lote, ini, fin) =>
         supabase.from('restaurant_orders').select('id, commission_rate').in('id', lote).order('id').range(ini, fin),
@@ -81,17 +87,23 @@ export default function ComisionesReportPage() {
       .then(([filas, repartos]) => {
         if (cancelado) return;
         const conPorcentaje = new Set(filas.filter((o) => o.commission_rate != null).map((o) => o.id));
+        // Si algún pedido de una factura no se puede leer, las ventas del Restaurante se separan igual.
+        let deHabitaciones: RepartoDeHabitacion[] = [];
+        try {
+          deHabitaciones = repartosDeCamarero(repartos);
+        } catch (e) {
+          avisar(e);
+        }
         setDeCamarero({
           clave,
           ids: new Set(ventasDelPeriodo.filter((s) => s.restaurantOrderId && conPorcentaje.has(s.restaurantOrderId)).map((s) => s.id)),
-          repartos: repartosDeCamarero(repartos),
+          repartos: deHabitaciones,
         });
       })
       .catch((e: any) => {
         if (cancelado) return;
-        console.error('No se pudieron leer los pedidos del restaurante:', e);
         setDeCamarero({ clave, ids: new Set(), repartos: [] });
-        toast({ title: 'No se pudo separar la comisión de camareros', description: e?.message, variant: 'destructive' });
+        avisar(e);
       });
     return () => { cancelado = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -194,15 +206,15 @@ export default function ComisionesReportPage() {
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <CardHeader className="pb-2"><CardDescription>Comisiones del período</CardDescription></CardHeader>
-          <CardContent><div className="text-2xl font-bold text-emerald-600">{formatCurrency(totales.comision)}</div></CardContent>
+          <CardContent><div className="text-2xl font-bold text-emerald-600">{esperandoPedidos ? <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /> : formatCurrency(totales.comision)}</div></CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2"><CardDescription>Vendido sin ITBIS</CardDescription></CardHeader>
-          <CardContent><div className="text-2xl font-bold">{formatCurrency(totales.base)}</div></CardContent>
+          <CardContent><div className="text-2xl font-bold">{esperandoPedidos ? <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /> : formatCurrency(totales.base)}</div></CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-2"><CardDescription>Ventas</CardDescription></CardHeader>
-          <CardContent><div className="text-2xl font-bold">{totales.ventas}</div></CardContent>
+          <CardContent><div className="text-2xl font-bold">{esperandoPedidos ? <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /> : totales.ventas}</div></CardContent>
         </Card>
       </div>
 
@@ -284,7 +296,7 @@ export default function ComisionesReportPage() {
         </CardContent>
       </Card>
 
-      {filaSeleccionada && (
+      {filaSeleccionada && !esperandoPedidos && (
         <Card>
           <CardHeader className="flex flex-row items-start justify-between space-y-0">
             <div>

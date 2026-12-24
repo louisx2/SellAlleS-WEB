@@ -84,15 +84,15 @@ export function usePedidosCobrados(rango: DateRange | undefined, branchId: strin
  *  Hotel son las que tienen líneas de Hotel: las de una estadía y las de un depósito. Con
  *  `activo` en false no se consulta nada. */
 export function usePropinaDeHabitaciones(rango: DateRange | undefined, branchId: string, activo: boolean) {
-  const [monto, setMonto] = useState(0);
-  const [error, setError] = useState(false);
+  // Lo leído, con la consulta a la que responde: lo de otro período no se enseña.
+  const [leido, setLeido] = useState({ clave: '', monto: 0, error: false });
   const { desdeIso, hastaIso } = useRangoIso(rango);
+  const clave = activo && desdeIso && hastaIso && branchId ? `${desdeIso}|${hastaIso}|${branchId}` : '';
 
   useEffect(() => {
     // Al cambiar el período o la sucursal no se queda el monto anterior a la vista.
-    setMonto(0);
-    setError(false);
-    if (!activo || !desdeIso || !hastaIso || !branchId) return;
+    setLeido({ clave: '', monto: 0, error: false });
+    if (!clave) return;
     let cancelado = false;
     fetchAllRows<any>((ini, fin) => {
       let q = supabase
@@ -109,14 +109,17 @@ export function usePropinaDeHabitaciones(rango: DateRange | undefined, branchId:
       if (branchId !== 'all') q = q.eq('branch_id', branchId);
       return q as any;
     })
-      .then((ventas) => { if (!cancelado) setMonto(propinaDeHabitaciones(ventas)); })
+      .then((ventas) => { if (!cancelado) setLeido({ clave, monto: propinaDeHabitaciones(ventas), error: false }); })
       .catch((e: any) => {
         if (cancelado) return;
         console.error('No se pudo leer el 10 % de las habitaciones:', e);
-        setError(true);
+        setLeido({ clave, monto: 0, error: true });
       });
     return () => { cancelado = true; };
-  }, [activo, desdeIso, hastaIso, branchId]);
+    // `desdeIso`, `hastaIso` y `branchId` van dentro de `clave`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clave]);
 
-  return { monto, error };
+  const alDia = !!clave && leido.clave === clave;
+  return { monto: alDia ? leido.monto : 0, error: alDia && leido.error, loading: !!clave && !alDia };
 }

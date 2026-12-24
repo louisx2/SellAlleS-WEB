@@ -40,11 +40,15 @@ export type RepartoDeHabitacion = {
 };
 
 /** Las filas de `restaurant_room_sales` (con `restaurant_orders(commission_rate)`) de los pedidos
- *  con comisión de camarero congelada, en neto. */
+ *  con comisión de camarero congelada, en neto. Lanza si algún pedido no se pudo leer: el reparto
+ *  se ve por sucursal, pero el pedido pide además permiso de Restaurante o de cocina. */
 export function repartosDeCamarero(filas: any[]): RepartoDeHabitacion[] {
   const neto = (vendido: unknown, devuelto: unknown) => round2(Number(vendido ?? 0) - Number(devuelto ?? 0));
+  if (filas.some((f) => !f.restaurant_orders)) {
+    throw new Error('Tu usuario no puede ver los pedidos del Restaurante: a las facturas de habitación no se les restaron los platos de los camareros.');
+  }
   return filas
-    .filter((f) => f.restaurant_orders?.commission_rate != null)
+    .filter((f) => f.restaurant_orders.commission_rate != null)
     .map((f) => ({
       saleId: f.sale_id,
       subtotal: neto(f.subtotal, f.returned_subtotal),
@@ -61,9 +65,15 @@ export function descontarPlatosDeCamarero<T extends VentaComisionable & { id: st
   ventas: T[], repartos: RepartoDeHabitacion[],
 ): T[] {
   const resta = (a: number, b: number) => Math.max(0, round2(a - b));
+  const porVenta = new Map<string, RepartoDeHabitacion[]>();
+  for (const r of repartos) {
+    const lista = porVenta.get(r.saleId);
+    if (lista) lista.push(r);
+    else porVenta.set(r.saleId, [r]);
+  }
   return ventas.map((v) => {
-    const suyos = repartos.filter((r) => r.saleId === v.id);
-    if (!suyos.length) return v;
+    const suyos = porVenta.get(v.id);
+    if (!suyos) return v;
     return suyos.reduce<T>((acc, r) => {
       const itbisAmount = resta(acc.itbisAmount, r.itbisAmount);
       const propinaLegal = resta(acc.propinaLegal ?? 0, r.propinaLegal);

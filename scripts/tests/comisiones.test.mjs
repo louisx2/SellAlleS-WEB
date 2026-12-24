@@ -127,3 +127,20 @@ test('una venta del Restaurante de siempre con camarero se excluye completa', ()
   const quedan = descontarPlatosDeCamarero(excluirComisionDeCamarero(ventas, new Set(['mesa'])), []);
   assert.deepEqual(quedan.map((v) => v.id), ['f1']);
 });
+
+test('un reparto cuyo pedido no se puede leer no se toma por «sin comisión»: avisa', () => {
+  const aviso = {
+    message: 'Tu usuario no puede ver los pedidos del Restaurante: a las facturas de habitación no se les restaron los platos de los camareros.',
+  };
+  const ilegible = { ...reparto('cena', 3, 850, 153, 85), restaurant_orders: null };
+  assert.throws(() => repartosDeCamarero([reparto('desayuno', null, 400, 72, 40), ilegible]), aviso);
+  const { restaurant_orders: _, ...sinClave } = ilegible;
+  assert.throws(() => repartosDeCamarero([sinClave]), aviso);
+});
+
+test('un pedido legible y sin comisión no se descuenta, y no es un error', () => {
+  const repartos = repartosDeCamarero([reparto('desayuno', null, 400, 72, 40)]);
+  assert.deepEqual(repartos, []);
+  const venta = factura();
+  assert.equal(descontarPlatosDeCamarero([venta], repartos)[0], venta);
+});
