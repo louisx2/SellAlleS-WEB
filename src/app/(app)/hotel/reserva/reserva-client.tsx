@@ -106,6 +106,9 @@ const ESTILO_DEL_ESTADO: Record<ReturnType<typeof estadoDeReserva>['clave'], str
   'ya-entro': 'border-muted-foreground/60 bg-muted text-foreground',
   cancelada: 'border-muted-foreground/60 bg-muted text-foreground',
   'no-llego': 'border-muted-foreground/60 bg-muted text-foreground',
+  'por-confirmar': 'border-violet-600 bg-violet-50 text-violet-950 dark:border-violet-400 dark:bg-violet-950 dark:text-violet-50',
+  vencida: 'border-amber-500 bg-amber-50 text-amber-950 dark:border-amber-400 dark:bg-amber-950 dark:text-amber-50',
+  rechazada: 'border-muted-foreground/60 bg-muted text-foreground',
 };
 
 function Dato({ nombre, children, ancho }: { nombre: string; children: ReactNode; ancho?: boolean }) {

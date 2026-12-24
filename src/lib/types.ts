@@ -1699,6 +1699,8 @@ export interface HotelSettings {
   depositMode: 'none' | 'first_night' | 'percent';
   depositPercent: number | null; // solo con 'percent'
   tipMode: 'none' | 'aparte' | 'incluida'; // el 10 % de ley sobre la habitación
+  linkEnabled: boolean; // el enlace público de reservas
+  linkCode: string | null;
 }
 
 export type HotelReservationStatus = 'requested' | 'confirmed' | 'checked_in' | 'cancelled' | 'no_show' | 'rejected';
@@ -1726,6 +1728,7 @@ export interface HotelReservation {
   depositAmount: number | null;
   closedReason?: string;
   closedAt?: Date;
+  fromLink: boolean; // la pidió el cliente por el enlace
 }
 
 /** En qué va el depósito de una reserva, en el precio de la tarifa, antes de impuestos. */
@@ -1765,6 +1768,7 @@ export interface HotelRoomType {
   capacity: number | null;
   position: number;
   isActive: boolean;
+  photos: string[];
 }
 
 export interface HotelRoom {
@@ -1794,6 +1798,7 @@ export interface HotelRate {
   itbis: boolean; // el de su artículo
   isActive: boolean;
   position: number;
+  onLink: boolean; // sale en el enlace de reservas
 }
 
 /** Un precio por fecha de una tarifa: por días de la semana o entre fechas. */

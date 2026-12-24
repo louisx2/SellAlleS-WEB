@@ -104,7 +104,7 @@ test('estado de la reserva: texto, conflicto y las cerradas', () => {
     { clave: 'ya-entro', texto: 'Ya entró' },
   );
   assert.deepEqual(cerrada('cancelled'), { clave: 'cancelada', texto: 'Cancelada' });
-  assert.deepEqual(cerrada('rejected'), { clave: 'cancelada', texto: 'Cancelada' });
+  assert.deepEqual(cerrada('rejected'), { clave: 'rechazada', texto: 'Rechazada' });
   assert.deepEqual(cerrada('no_show'), { clave: 'no-llego', texto: 'No llegó' });
 });
 
@@ -184,8 +184,13 @@ test('una fila de hotel_reservations, con las fechas como Date', () => {
     id: 'r1', number: 7, roomId: 'h1', rateId: 't1', rateName: 'Noche', kind: 'night', nights: 2, hours: null,
     arrivesAt: rd('2026-12-18T15:00'), departsAt: rd('2026-12-20T13:00'), unitPrice: 1800, guestName: 'Ana Pérez',
     guestPhone: '809-555-0101', people: 2, customerId: null, notes: 'Cuna', status: 'confirmed', stayId: null,
-    closedReason: undefined, closedAt: undefined, nightPrices: null, depositAmount: null,
+    closedReason: undefined, closedAt: undefined, nightPrices: null, depositAmount: null, fromLink: false,
   });
+});
+
+test('una reserva pedida por el enlace: la que trae el aparato', () => {
+  assert.equal(rowToHotelReservation({ ...fila, link_device: 'abcdefgh-12345678' }).fromLink, true);
+  assert.equal(rowToHotelReservation({ ...fila, link_device: null }).fromLink, false);
 });
 
 test('una reserva con el precio de cada noche y depósito', () => {
@@ -760,4 +765,45 @@ test('depósito: el aviso de cancelar dice lo que se cobró', () => {
   assert.equal(a('aparte', ' + ITBIS', 1800), 'El depósito de RD$1,800.00 + ITBIS + 10 %');
   assert.equal(a(null, ' + ITBIS + 10 %', 1800), 'El depósito de RD$1,800.00 + ITBIS');
   assert.equal(a(null, ' + ITBIS'), 'El depósito de RD$1,800.00 + ITBIS');
+});
+
+// ── Peticiones del enlace ────────────────────────────────────────────────────
+
+// Pedida por el enlace: sin habitación y sin apartar nada.
+const pedida = { ...reserva, status: 'requested', roomId: null };
+const pedidaPorHoras = { ...reservaPorHoras, status: 'requested', roomId: null };
+
+test('una petición por noche está por confirmar hasta que pasa el día de llegada', () => {
+  const porConfirmar = { clave: 'por-confirmar', texto: 'Por confirmar' };
+  assert.deepEqual(estado(pedida, '2026-12-17T20:00'), porConfirmar);
+  assert.deepEqual(estado(pedida, '2026-12-18T20:00'), porConfirmar); // la entrada era a las 3:00
+  assert.deepEqual(estado(pedida, '2026-12-18T23:59'), porConfirmar);
+  assert.deepEqual(estado(pedida, '2026-12-19T00:00'), { clave: 'vencida', texto: 'Venció sin confirmar' });
+  // Aunque haya alguien en una habitación, no dice «Habitación ocupada».
+  assert.equal(estado(pedida, '2026-12-18T16:00', rd('2026-12-19T13:00')).clave, 'por-confirmar');
+});
+
+test('una petición por horas vence pasada su hora más la gracia', () => {
+  assert.equal(estado(pedidaPorHoras, '2026-12-18T09:00').clave, 'por-confirmar');
+  assert.equal(estado(pedidaPorHoras, '2026-12-18T15:15').clave, 'por-confirmar');
+  assert.equal(estado(pedidaPorHoras, '2026-12-18T15:16').clave, 'vencida');
+});
+
+test('una petición no cuenta entre las llegadas del día', () => {
+  const reservas = [pedida, pedidaPorHoras, { ...pedida, status: 'rejected' }];
+  for (const ahora of ['2026-12-18T16:00', '2026-12-19T07:00']) {
+    assert.deepEqual(llegadasDeHoy({ reservas, ahora: rd(ahora), ajustes, ocupada: () => null }), []);
+  }
+  assert.equal(conteosDelDia({ reservas, stays: [], ahora: rd('2026-12-18T16:00') }).lleganHoy, 0);
+});
+
+test('ajustes del hotel: el enlace se lee, apagado si la fila no lo trae, y no se escribe con los ajustes', () => {
+  const a = rowToHotelSettings(filaDeAjustes);
+  assert.equal(a.linkEnabled, false);
+  assert.equal(a.linkCode, null);
+  const b = rowToHotelSettings({ ...filaDeAjustes, link_enabled: true, link_code: 'abcdefghjkmnpq' });
+  assert.equal(b.linkEnabled, true);
+  assert.equal(b.linkCode, 'abcdefghjkmnpq');
+  assert.ok(!('link_enabled' in hotelSettingsToRow(b)));
+  assert.ok(!('link_code' in hotelSettingsToRow(b)));
 });

@@ -1,0 +1,110 @@
+// Pruebas de las reglas puras del enlace de reservas del Hotel. Node quita los tipos del .ts
+// (solo `import type`).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  MAX_NOCHES_ENLACE, MAX_FOTOS_DE_TIPO, TEXTO_DE_PETICION, faltaEnBusqueda, faltaDelCliente, telefonoLimpio,
+  lineasDelEnlace, enlaceDeReservas,
+} from '../../src/lib/hotel-enlace.ts';
+import { totalesPorLinea } from '../../src/lib/totales-venta.ts';
+
+// A las 11:50 p. m. del 5 en RD ya es 6 en Madrid: «hoy» sigue siendo el 5.
+const casiMedianoche = new Date('2027-03-05T23:50:00-04:00');
+const noche = (dia, noches = '1') => faltaEnBusqueda({ forma: 'night', dia, noches, hora: '' }, casiMedianoche);
+const horas = (dia, hora) => faltaEnBusqueda({ forma: 'hours', dia, noches: '', hora }, casiMedianoche);
+
+test('límites y textos de la petición', () => {
+  assert.equal(MAX_NOCHES_ENLACE, 30);
+  assert.equal(MAX_FOTOS_DE_TIPO, 6);
+  assert.deepEqual(TEXTO_DE_PETICION, {
+    'por-confirmar': 'Por confirmar',
+    confirmada: 'Confirmada',
+    rechazada: 'No se aceptó',
+    cancelada: 'Cancelada',
+    vencida: 'Venció sin confirmar',
+    'en-el-hotel': 'Ya entraste',
+  });
+});
+
+test('teléfono: solo dígitos, sin el 1 de delante', () => {
+  assert.equal(telefonoLimpio('+1 (809) 555-0101'), '8095550101');
+  assert.equal(telefonoLimpio('809-555-0101'), '8095550101');
+  assert.equal(telefonoLimpio('+34 612 345 678'), '34612345678');
+  assert.equal(telefonoLimpio('555-0101'), null);
+  assert.equal(telefonoLimpio('123456789012345'), '123456789012345');
+  assert.equal(telefonoLimpio('1234567890123456'), null);
+});
+
+test('búsqueda: el día es el de RD, desde hoy hasta un año', () => {
+  assert.equal(noche('2027-03-05'), null);
+  assert.deepEqual(noche('2027-03-04'), { campo: 'dia', texto: 'La llegada no puede ser antes de hoy.' });
+  assert.equal(noche('2028-03-04'), null); // 365 días después
+  assert.deepEqual(noche('2028-03-05'), { campo: 'dia', texto: 'Solo se puede pedir hasta un año antes.' });
+  assert.equal(noche('2028-03-06').texto, 'Solo se puede pedir hasta un año antes.');
+  for (const dia of ['', '5/3/2027', '2027-02-30', '2027-13-01']) {
+    assert.deepEqual(noche(dia), { campo: 'dia', texto: 'Escoge el día de llegada.' }, dia);
+  }
+});
+
+test('búsqueda por noche: de 1 a 30 noches', () => {
+  assert.equal(noche('2027-03-06', '30'), null);
+  for (const n of ['', '0', '31', '1.5', 'dos']) {
+    assert.deepEqual(noche('2027-03-06', n), { campo: 'noches', texto: 'Escribe cuántas noches: de 1 a 30.' }, n);
+  }
+  // El día va primero.
+  assert.equal(noche('2027-03-04', '31').campo, 'dia');
+});
+
+test('búsqueda por horas: la hora de hoy no puede haber pasado', () => {
+  assert.deepEqual(horas('2027-03-05', ''), { campo: 'hora', texto: 'Escoge la hora de llegada.' });
+  assert.equal(horas('2027-03-05', '25:00').texto, 'Escoge la hora de llegada.');
+  assert.deepEqual(horas('2027-03-05', '23:00'), { campo: 'hora', texto: 'La hora de llegada ya pasó.' });
+  assert.equal(horas('2027-03-05', '23:49').texto, 'La hora de llegada ya pasó.');
+  assert.equal(horas('2027-03-05', '23:50'), null);
+  assert.equal(horas('2027-03-06', '08:00'), null);
+});
+
+const cliente = { nombre: 'Ana Pérez', telefono: '809-555-0101', personas: '2', nota: '' };
+const falta = (cambio) => faltaDelCliente({ ...cliente, ...cambio });
+
+test('datos del cliente: un texto por cada falta', () => {
+  assert.equal(falta({}), null);
+  assert.equal(falta({ nombre: 'a'.repeat(80), nota: 'a'.repeat(300), personas: '99' }), null);
+  assert.deepEqual(falta({ nombre: '  ' }), { campo: 'nombre', texto: 'Escribe tu nombre.' });
+  assert.deepEqual(falta({ nombre: 'a'.repeat(81) }), { campo: 'nombre', texto: 'El nombre es muy largo.' });
+  assert.deepEqual(falta({ telefono: '555-0101' }),
+    { campo: 'telefono', texto: 'Escribe un teléfono válido, con su código de área.' });
+  for (const personas of ['', '0', '100', '2.5']) {
+    assert.deepEqual(falta({ personas }), { campo: 'personas', texto: 'Escribe cuántas personas: de 1 a 99.' }, personas);
+  }
+  assert.deepEqual(falta({ nota: 'a'.repeat(301) }), { campo: 'nota', texto: 'La nota es muy larga.' });
+});
+
+test('datos del cliente: en orden nombre, teléfono, personas y nota', () => {
+  const todo = { nombre: '', telefono: '', personas: '', nota: 'a'.repeat(301) };
+  assert.equal(falta(todo).campo, 'nombre');
+  assert.equal(falta({ ...todo, nombre: 'Ana' }).campo, 'telefono');
+  assert.equal(falta({ ...todo, nombre: 'Ana', telefono: '8095550101' }).campo, 'personas');
+});
+
+test('las noches seguidas del mismo precio van en una línea', () => {
+  assert.deepEqual(lineasDelEnlace([1800, 1800, 2500, 1800], false, 'no'), [
+    { bruto: 3600, itbis: false, propina: 'no' },
+    { bruto: 2500, itbis: false, propina: 'no' },
+    { bruto: 1800, itbis: false, propina: 'no' },
+  ]);
+});
+
+test('el total del enlace es el del POS', () => {
+  const t = totalesPorLinea(lineasDelEnlace([1800, 1800], true, 'aparte'), { itbisIncluido: false });
+  assert.deepEqual([t.subtotal, t.itbisAmount, t.propinaLegal, t.total], [3600, 648, 360, 4608]);
+  // Con ITBIS incluido el precio no cambia; con el 10 % aparte se le suma sobre la base.
+  assert.equal(totalesPorLinea(lineasDelEnlace([2360], true, 'no'), { itbisIncluido: true }).total, 2360);
+  assert.equal(totalesPorLinea(lineasDelEnlace([2360], true, 'aparte'), { itbisIncluido: true }).total, 2560);
+});
+
+test('el enlace corto de reservas', () => {
+  assert.equal(enlaceDeReservas('abcdefghjkmnpq', 'mi-hotel'), 'https://sellalles.com/mi-hotel/c/abcdefghjkmnpq');
+  assert.equal(enlaceDeReservas('abcdefghjkmnpq', ''), 'https://sellalles.com/hotel/c/abcdefghjkmnpq');
+});

@@ -89,6 +89,8 @@ export const rowToHotelSettings = (r: any): HotelSettings => ({
   depositMode: r.deposit_mode ?? 'none',
   depositPercent: r.deposit_percent != null ? Number(r.deposit_percent) : null,
   tipMode: r.tip_mode ?? 'none',
+  linkEnabled: !!r.link_enabled,
+  linkCode: r.link_code ?? null,
 });
 export const hotelSettingsToRow = (s: HotelSettings) => ({
   branch_id: s.branchId,
@@ -162,6 +164,7 @@ export const rowToHotelReservation = (r: any): HotelReservation => ({
   depositAmount: r.deposit_amount != null ? Number(r.deposit_amount) : null,
   closedReason: r.closed_reason ?? undefined,
   closedAt: r.closed_at ? new Date(r.closed_at) : undefined,
+  fromLink: r.link_device != null,
 });
 
 // ── Precios por fecha y depósito ─────────────────────────────────────────────
@@ -412,7 +415,8 @@ export function hastaCuandoSePuede(apartados: Apartado[], roomId: string, ahora:
 export const nochesQueQuedan = (o: { ahora: Date; sale: Date; corte: string }): number =>
   Math.max(1, (Date.parse(diaDe(o.sale)) - Date.parse(diaBase(o.ahora, o.corte))) / DIA);
 
-type ClaveDeReserva = 'confirmada' | 'llega-hoy' | 'no-ha-llegado' | 'en-conflicto' | 'en-casa' | 'ya-entro' | 'cancelada' | 'no-llego';
+type ClaveDeReserva = 'confirmada' | 'llega-hoy' | 'no-ha-llegado' | 'en-conflicto' | 'en-casa' | 'ya-entro' | 'cancelada' | 'no-llego'
+  | 'por-confirmar' | 'vencida' | 'rechazada';
 
 const TEXTO_DE_RESERVA: Record<ClaveDeReserva, string> = {
   confirmada: 'Confirmada',
@@ -423,6 +427,9 @@ const TEXTO_DE_RESERVA: Record<ClaveDeReserva, string> = {
   'ya-entro': 'Ya entró',
   cancelada: 'Cancelada',
   'no-llego': 'No llegó',
+  'por-confirmar': 'Por confirmar',
+  vencida: 'Venció sin confirmar',
+  rechazada: 'Rechazada',
 };
 
 function claveDeReserva(o: {
@@ -433,14 +440,21 @@ function claveDeReserva(o: {
 }): ClaveDeReserva {
   const { r, ahora, ocupadaHasta, ajustes } = o;
   if (r.status === 'checked_in') return o.enCasa === false ? 'ya-entro' : 'en-casa';
-  if (r.status === 'cancelled' || r.status === 'rejected') return 'cancelada';
+  if (r.status === 'cancelled') return 'cancelada';
+  if (r.status === 'rejected') return 'rechazada';
   if (r.status === 'no_show') return 'no-llego';
-  if (ocupadaHasta && alMinuto(ocupadaHasta) > alMinuto(r.arrivesAt)) return 'en-conflicto';
 
   const llega = diaDe(r.arrivesAt);
+  const pasoLaGracia = alMinuto(ahora) - alMinuto(r.arrivesAt) > ajustes.graceMinutes * MIN;
+  // Una petición no tiene habitación: vence cuando ya no se puede confirmar sin cambiarle las fechas.
+  if (r.status === 'requested') {
+    return (r.kind === 'night' ? diaDe(ahora) > llega : pasoLaGracia) ? 'vencida' : 'por-confirmar';
+  }
+  if (ocupadaHasta && alMinuto(ocupadaHasta) > alMinuto(r.arrivesAt)) return 'en-conflicto';
+
   const tarde = r.kind === 'night'
     ? alMinuto(ahora) >= instante(sumarDias(llega, 1), ajustes.nightCutoff).getTime()
-    : alMinuto(ahora) - alMinuto(r.arrivesAt) > ajustes.graceMinutes * MIN;
+    : pasoLaGracia;
   if (tarde) return 'no-ha-llegado';
   return diaDe(ahora) >= llega ? 'llega-hoy' : 'confirmada';
 }

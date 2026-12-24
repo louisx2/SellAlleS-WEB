@@ -1,0 +1,108 @@
+// Reglas puras del enlace de reservas del Hotel: lo que el cliente busca y escribe en la página
+// pública, el total que ve y el enlace corto. Sin React ni Supabase, y solo `import type` (Node la
+// carga en las pruebas). La base repite las reglas: no las cambies sueltas.
+import type { LineaDelCarrito } from './totales-venta';
+import type { HotelRateKind, PropinaDeLinea } from './types';
+
+/** El hotel como lo ve quien abre el enlace. `hoy` es el día de RD, 'YYYY-MM-DD'. */
+export type HotelDelEnlace = {
+  negocio: string; logo: string | null; sucursal: string; hoy: string;
+  porNoche: boolean; porHoras: boolean; itbisIncluido: boolean; propina: PropinaDeLinea;
+};
+/** Una tarifa libre para lo que se buscó. `llega` y `sale` son texto ISO; `precios`, el de cada noche. */
+export type OpcionDelEnlace = {
+  rateId: string; tarifa: string; horas: number | null; llega: string; sale: string;
+  precios: number[]; gravado: boolean; deposito: number | null;
+};
+export type TipoDelEnlace = {
+  tipoId: string; nombre: string; descripcion: string | null; capacidad: number | null;
+  fotos: string[]; opciones: OpcionDelEnlace[];
+};
+export type EstadoDePeticion =
+  'por-confirmar' | 'confirmada' | 'rechazada' | 'cancelada' | 'vencida' | 'en-el-hotel';
+/** Una petición como la ve quien la hizo. */
+export type PeticionDelEnlace = {
+  numero: number; estado: EstadoDePeticion; tipo: string; tarifa: string; llega: string; sale: string;
+  personas: number | null; precios: number[]; gravado: boolean; motivo: string | null;
+  deposito: number | null; depositoRecibido: boolean;
+};
+export type Busqueda = { forma: HotelRateKind; dia: string; noches: string; hora: string };
+export type DatosDelCliente = { nombre: string; telefono: string; personas: string; nota: string };
+
+export const MAX_NOCHES_ENLACE = 30;
+export const MAX_FOTOS_DE_TIPO = 6;
+
+export const TEXTO_DE_PETICION: Record<EstadoDePeticion, string> = {
+  'por-confirmar': 'Por confirmar',
+  confirmada: 'Confirmada',
+  rechazada: 'No se aceptó',
+  cancelada: 'Cancelada',
+  vencida: 'Venció sin confirmar',
+  'en-el-hotel': 'Ya entraste',
+};
+
+// Hora de RD: UTC−4 fijo, como en hotel-reservas.ts (que no se importa para que Node cargue este
+// archivo sin dependencias). El «reloj local» sale como 'YYYY-MM-DDTHH:MM…'.
+const relojRD = (d: Date) => new Date(d.getTime() - 4 * 3_600_000).toISOString();
+const DIA = 24 * 3_600_000;
+
+/** Un 'YYYY-MM-DD' que existe en el calendario. */
+const esDia = (dia: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(dia) && !Number.isNaN(Date.parse(dia)) && new Date(dia).toISOString().startsWith(dia);
+
+/** El número escrito, si es un entero de 1 a `maximo`; si no, null. */
+const entero = (texto: string, maximo: number) => {
+  const t = texto.trim();
+  const n = /^\d+$/.test(t) ? Number(t) : 0;
+  return n >= 1 && n <= maximo ? n : null;
+};
+
+/** Lo primero que le falta a la búsqueda; null si se puede buscar. */
+export function faltaEnBusqueda(b: Busqueda, ahora: Date): { campo: keyof Busqueda; texto: string } | null {
+  const reloj = relojRD(ahora);
+  const hoy = reloj.slice(0, 10);
+  if (!esDia(b.dia)) return { campo: 'dia', texto: 'Escoge el día de llegada.' };
+  if (b.dia < hoy) return { campo: 'dia', texto: 'La llegada no puede ser antes de hoy.' };
+  if (Date.parse(b.dia) - Date.parse(hoy) > 365 * DIA) {
+    return { campo: 'dia', texto: 'Solo se puede pedir hasta un año antes.' };
+  }
+  if (b.forma === 'night') {
+    return entero(b.noches, MAX_NOCHES_ENLACE) ? null
+      : { campo: 'noches', texto: `Escribe cuántas noches: de 1 a ${MAX_NOCHES_ENLACE}.` };
+  }
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.hora)) return { campo: 'hora', texto: 'Escoge la hora de llegada.' };
+  return b.dia === hoy && b.hora < reloj.slice(11, 16) ? { campo: 'hora', texto: 'La hora de llegada ya pasó.' } : null;
+}
+
+/** Solo los dígitos, sin el 1 de delante de los 11; null si no quedan de 10 a 15. */
+export function telefonoLimpio(t: string): string | null {
+  const digitos = t.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  return digitos.length >= 10 && digitos.length <= 15 ? digitos : null;
+}
+
+/** Lo primero que les falta a los datos del cliente; null si se pueden enviar. */
+export function faltaDelCliente(d: DatosDelCliente): { campo: keyof DatosDelCliente; texto: string } | null {
+  const nombre = d.nombre.trim();
+  if (!nombre) return { campo: 'nombre', texto: 'Escribe tu nombre.' };
+  if (nombre.length > 80) return { campo: 'nombre', texto: 'El nombre es muy largo.' };
+  if (!telefonoLimpio(d.telefono)) return { campo: 'telefono', texto: 'Escribe un teléfono válido, con su código de área.' };
+  if (!entero(d.personas, 99)) return { campo: 'personas', texto: 'Escribe cuántas personas: de 1 a 99.' };
+  return d.nota.trim().length > 300 ? { campo: 'nota', texto: 'La nota es muy larga.' } : null;
+}
+
+/** Las líneas para `totalesPorLinea`: las noches seguidas del mismo precio van juntas, como en
+ *  `tramos`, para que redondee igual que la factura. */
+export function lineasDelEnlace(precios: number[], gravado: boolean, propina: PropinaDeLinea): LineaDelCarrito[] {
+  const juntas: { precio: number; noches: number }[] = [];
+  for (const precio of precios) {
+    const ultima = juntas[juntas.length - 1];
+    if (ultima?.precio === precio) ultima.noches += 1;
+    else juntas.push({ precio, noches: 1 });
+  }
+  return juntas.map((j) => ({ bruto: j.precio * j.noches, itbis: gravado, propina }));
+}
+
+/** El enlace corto que el hotel comparte, como el del QR de la mesa. */
+export function enlaceDeReservas(code: string, empresaSlug: string): string {
+  return `https://sellalles.com/${empresaSlug || 'hotel'}/c/${code}`;
+}
