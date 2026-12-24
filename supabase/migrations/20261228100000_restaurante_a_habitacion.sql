@@ -14,7 +14,8 @@ set local lock_timeout = '5s';
 --   4. Cargar, regresar al Restaurante, abrir para una habitación y las consultas que ven el
 --      Restaurante (habitación y nombre) y la cocina (solo la habitación).
 --   5. Un pedido cargado no se cobra solo, sigue apartando existencias y en el QR se ve hasta que se
---      entregue. Una estadía con pedidos cargados no se anula.
+--      entregue. Uno de servicio al cuarto no se pone en una mesa. Una estadía con pedidos cargados no
+--      se anula.
 --
 -- Con Hotel o Restaurante apagado, todo queda como antes.
 --
@@ -44,7 +45,8 @@ begin
       ('public.restaurante_qr_estado(text, text)', '8f1fc2940b283e008483dc1986e50c40'),
       ('public._restaurante_qr_platos_hoy(uuid, uuid)', '17f541aaca88207ff39f452af97a6502'),
       ('public._receta_en_pedidos(uuid)', 'd43b67b0f50edfc16f8ffa253f7741f7'),
-      ('public.hotel_anular_estadia(uuid, text)', 'ca4e4c592e50b8db1f86143d40f4f072')
+      ('public.hotel_anular_estadia(uuid, text)', 'ca4e4c592e50b8db1f86143d40f4f072'),
+      ('public.restaurante_mover_pedido(uuid, uuid)', '15f351176c53d81f4ef5ebf7d3cdd57f')
     ) f(firma, huella)
   loop
     v_huella := md5(pg_get_functiondef(r.firma::regprocedure));
@@ -90,7 +92,8 @@ comment on table public.restaurant_room_sales is
 
 alter table public.restaurant_room_sales enable row level security;
 
--- La misma visibilidad que `sales`: la empresa, y ahí el administrador o quien es de la sucursal.
+-- La ve la empresa, y ahí el administrador o quien es de la sucursal. Es la regla de `sales` sin su
+-- excepción: una venta a crédito o financiada también la ve otra sucursal que los comparte.
 create policy restaurant_room_sales_select on public.restaurant_room_sales
   for select using (
     (company_id = (select public.current_company_id())
@@ -120,7 +123,9 @@ alter table public.restaurant_orders
   add constraint restaurant_orders_order_type_check check (order_type in ('table', 'counter', 'takeout', 'delivery', 'room')),
   add constraint restaurant_orders_status_check check (status in ('open', 'room_charged', 'paid', 'cancelled')),
   add constraint restaurant_orders_habitacion_check
-    check (hotel_stay_id is not null or (status <> 'room_charged' and order_type <> 'room'));
+    check (hotel_stay_id is not null or (status <> 'room_charged' and order_type <> 'room')),
+  -- En una mesa, quien pida por su QR o le una otra cuenta le pondría platos ajenos.
+  add constraint restaurant_orders_habitacion_mesa_check check (order_type <> 'room' or place_id is null);
 
 create index restaurant_orders_hotel_stay_idx on public.restaurant_orders(hotel_stay_id) where hotel_stay_id is not null;
 
@@ -162,6 +167,22 @@ as $$
        and s.tip_enabled and o.order_type = any (s.tip_order_types) and not o.tip_waived), 'no')
 $$;
 revoke all on function public._restaurante_propina(uuid) from public, anon, authenticated, service_role;
+
+-- ¿A algún plato vigente del pedido le falta algo por cobrar?
+create function public._restaurante_le_falta(p_order_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+      from public.restaurant_order_items it
+      join public._restaurante_pagado(p_order_id) p on p.item_id = it.id
+     where it.order_id = p_order_id and it.status <> 'void' and p.pagado < it.quantity)
+$$;
+revoke all on function public._restaurante_le_falta(uuid) from public, anon, authenticated, service_role;
 
 -- Cargar a una habitación pide los dos módulos.
 create function public._restaurante_exigir_hotel(p_company_id uuid)
@@ -250,12 +271,14 @@ begin
 
   perform public._restaurante_tomar_estadia(p_stay_id, v_order.branch_id);
 
-  if not exists (
-    select 1
+  -- Lo que suma RD$0 tampoco se carga: la cuenta de la habitación no pide nada en cero, y el pedido
+  -- se quedaría cargado. Redondeado por plato, como en _hotel_pendiente.
+  if coalesce((
+    select sum(round((it.quantity - p.pagado) * it.unit_price, 2))
       from public.restaurant_order_items it
       join public._restaurante_pagado(p_order_id) p on p.item_id = it.id
      where it.order_id = p_order_id and it.status <> 'void' and p.pagado < it.quantity
-  ) then
+  ), 0) <= 0 then
     raise exception 'El pedido no tiene nada que cargar.';
   end if;
 
@@ -275,8 +298,8 @@ revoke all on function public.restaurante_cargar_a_habitacion(uuid, uuid) from p
 grant execute on function public.restaurante_cargar_a_habitacion(uuid, uuid) to authenticated, service_role;
 
 -- «Regresar al Restaurante»: abierto otra vez en su mesa, o sin mesa (y devuelve false) si ya tiene
--- otra cuenta. No mira los módulos ni si el huésped sigue en casa: con Hotel apagado es la única
--- salida de un pedido cargado.
+-- otra cuenta, se apagó o se borró. No mira los módulos ni si el huésped sigue en casa: con Hotel
+-- apagado es la única salida de un pedido cargado.
 create function public.restaurante_regresar_pedido(p_order_id uuid)
 returns boolean
 language plpgsql
@@ -284,8 +307,8 @@ security definer
 set search_path = public
 as $$
 declare
-  v_order   public.restaurant_orders%rowtype;
-  v_ocupada boolean;
+  v_order public.restaurant_orders%rowtype;
+  v_mesa  uuid;
 begin
   select * into v_order from public.restaurant_orders where id = p_order_id;
   if not found or not public._restaurante_alcance(v_order.branch_id, v_order.company_id) then
@@ -301,19 +324,21 @@ begin
     raise exception 'El pedido #% no está cargado a una habitación.', v_order.number;
   end if;
 
-  v_ocupada := v_order.place_id is not null and public._restaurante_cuenta_de_mesa(v_order.place_id) is not null;
+  select id into v_mesa from public.restaurant_places
+   where id = v_order.place_id and is_active and public._restaurante_cuenta_de_mesa(id) is null;
 
   -- El de servicio al cuarto sigue siendo de su habitación.
   update public.restaurant_orders
      set status = 'open',
-         place_id = case when v_ocupada then null else place_id end,
+         place_id = v_mesa,
          hotel_stay_id = case when order_type = 'room' then hotel_stay_id end,
          room_charged_at = null, room_charged_by = null, charging_part = null, joined_place_ids = '{}'
    where id = p_order_id;
 
   -- Como al cargar: el cobro abierto en recepción ya no vale, y su pantalla se entera.
   update public.hotel_stays set charging = null where id = v_order.hotel_stay_id;
-  return not v_ocupada;
+  -- Volvió sin la mesa que tenía. Si la borraron, ya no la dice: se sabe por el tipo.
+  return v_mesa is not null or (v_order.place_id is null and v_order.order_type <> 'table');
 end;
 $$;
 revoke all on function public.restaurante_regresar_pedido(uuid) from public, anon, authenticated;
@@ -573,12 +598,7 @@ begin
 
   -- Era lo último que faltaba. Con partes cobradas, la cuenta queda pagada. Sin nada cobrado, una
   -- cargada a una habitación queda cancelada (a la abierta se le puede seguir pidiendo).
-  if not exists (
-    select 1
-      from public.restaurant_order_items it
-      join public._restaurante_pagado(v_order.id) p on p.item_id = it.id
-     where it.order_id = v_order.id and it.status <> 'void' and p.pagado < it.quantity
-  ) then
+  if not public._restaurante_le_falta(v_order.id) then
     if exists (select 1 from public.sales s where s.restaurant_order_id = v_order.id and s.cancelled_at is null) then
       perform public._restaurante_cerrar_cuenta(v_order.id);
     elsif v_order.status = 'room_charged' then
@@ -593,6 +613,59 @@ begin
   if v_order.status = 'room_charged' then
     update public.hotel_stays set charging = null where id = v_order.hotel_stay_id;
   end if;
+end;
+$function$;
+
+-- Mover de mesa: uno de servicio al cuarto no lleva mesa. Uno cargado desde su mesa sí se mueve, como
+-- uno cobrado: sus platos se siguen llevando.
+CREATE OR REPLACE FUNCTION public.restaurante_mover_pedido(p_order_id uuid, p_place_id uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_order public.restaurant_orders%rowtype;
+  v_place public.restaurant_places%rowtype;
+begin
+  select * into v_order from public.restaurant_orders where id = p_order_id;
+  if not found or not public._restaurante_alcance(v_order.branch_id, v_order.company_id) then
+    raise exception 'Pedido no encontrado.';
+  end if;
+  if not public.restaurante_tiene_permiso(v_order.branch_id, 'restaurant', 'edit') then
+    raise exception 'Tu rol no permite cambiar pedidos.';
+  end if;
+
+  -- El mismo candado que abrir pedido: nadie ocupa la mesa mientras tanto.
+  perform pg_advisory_xact_lock(hashtextextended('restaurant_orders:' || v_order.branch_id::text, 0));
+  select * into v_order from public.restaurant_orders where id = p_order_id for update;
+
+  if v_order.status = 'cancelled' then
+    raise exception 'Este pedido está cancelado.';
+  end if;
+  if v_order.order_type = 'room' and p_place_id is not null then
+    raise exception 'Un pedido para una habitación no lleva mesa.';
+  end if;
+  if p_place_id is null then
+    if v_order.order_type = 'table' then
+      raise exception 'Elige la mesa.';
+    end if;
+  else
+    select * into v_place from public.restaurant_places
+     where id = p_place_id and branch_id = v_order.branch_id and is_active;
+    if not found then
+      raise exception 'Esa mesa no es de esta sucursal.';
+    end if;
+    -- Ocupada por otra cuenta abierta (la mesa es suya, como principal o unida).
+    if v_order.status = 'open'
+       and coalesce(public._restaurante_cuenta_de_mesa(p_place_id), p_order_id) <> p_order_id then
+      raise exception 'La mesa % ya tiene una cuenta abierta.', v_place.name;
+    end if;
+  end if;
+
+  update public.restaurant_orders
+     set place_id = p_place_id, joined_place_ids = array_remove(joined_place_ids, p_place_id)
+   where id = p_order_id;
 end;
 $function$;
 
@@ -620,13 +693,10 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('restaurant_orders:' || v_order.branch_id::text, 0));
   select * into v_order from public.restaurant_orders where id = p_order_id for update;
 
-  if v_order.status <> 'paid'
-     or not exists (
-       select 1
-         from public.restaurant_order_items it
-         join public._restaurante_pagado(p_order_id) p on p.item_id = it.id
-        where it.order_id = p_order_id and it.status <> 'void' and p.pagado < it.quantity
-     ) then
+  if v_order.status = 'room_charged' then
+    raise exception 'El pedido #% ya está cargado a una habitación.', v_order.number;
+  end if;
+  if v_order.status <> 'paid' or not public._restaurante_le_falta(p_order_id) then
     raise exception 'Este pedido tiene una venta vigente.';
   end if;
 
@@ -746,12 +816,7 @@ begin
 
   -- Cubre todo: con esta venta, a ningún plato vigente le falta nada (cada plato al que
   -- le faltaba algo trae una línea con todo lo que le faltaba).
-  v_todo := not exists (
-    select 1
-      from public.restaurant_order_items it
-      join public._restaurante_pagado(v_order.id) p on p.item_id = it.id
-     where it.order_id = v_order.id and it.status <> 'void' and p.pagado < it.quantity
-  );
+  v_todo := not public._restaurante_le_falta(v_order.id);
 
   -- Una venta que no cubre todo solo entra con «cobrar al final» y si es la parte que se
   -- preparó en «Dividir»: los mismos platos con las mismas cantidades. Así un carrito de
