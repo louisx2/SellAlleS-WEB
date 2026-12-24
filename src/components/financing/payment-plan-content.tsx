@@ -99,10 +99,10 @@ export function PaymentPlanContent({ sale, compacto = false }: PaymentPlanConten
                 <span className="whitespace-nowrap">{formatCurrency(sale.itbisAmount)}</span>
               </div>
             )}
-            {propinaFueraDelPrecio(sale) && (
+            {propinaFueraDelPrecio(sale) > 0 && (
               <div className="flex justify-between gap-2">
                 <span>Propina legal (10 %)</span>
-                <span className="whitespace-nowrap">{formatCurrency(sale.propinaLegal ?? 0)}</span>
+                <span className="whitespace-nowrap">{formatCurrency(propinaFueraDelPrecio(sale))}</span>
               </div>
             )}
           </div>

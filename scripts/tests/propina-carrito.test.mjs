@@ -139,6 +139,6 @@ test('líneas «aparte» y «no» sin propina de pedido: el total y el 10 % de l
 });
 
 test('ese carrito en una venta exenta (E44): la última fila de la tabla', () => {
-  const { itbisIncluido, lineas, esperado } = CASOS.at(-1);
+  const { itbisIncluido, lineas, esperado } = caso('E44');
   assert.deepEqual(totalesDeCobro(lineas.map((l) => ({ ...l, itbis: true })), { itbisIncluido }, true), esperado);
 });

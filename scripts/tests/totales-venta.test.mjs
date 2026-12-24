@@ -280,17 +280,27 @@ test('10 % por línea: cuándo va dentro del precio, por línea y en la venta en
   const venta = ventaDelCaso('Los tres modos');
   assert.deepEqual(venta.items.map((i) => propinaDentroDelPrecio(venta, i)), [false, true, false]);
   assert.equal(propinaDentroDelPrecio(venta), false);
-  assert.equal(propinaFueraDelPrecio(venta), true);
   // Todo incluido o «no»: está dentro.
   const incluido = ventaDelCaso('Plato incluido');
   assert.equal(propinaDentroDelPrecio(incluido), true);
-  assert.equal(propinaFueraDelPrecio(incluido), false);
+  assert.equal(propinaFueraDelPrecio(incluido), 0);
   // La línea sin el dato, en una venta que sí lo trae, cuenta como «no».
   const suelta = { quantity: 1, product: { price: 50, itbis: true } };
   assert.equal(propinaDentroDelPrecio({ ...incluido, items: [...incluido.items, suelta] }, suelta), false);
   // Sin 10 % no hay nada dentro ni fuera.
   assert.equal(propinaDentroDelPrecio({ ...incluido, propinaLegal: 0 }), false);
-  assert.equal(propinaFueraDelPrecio({ ...venta, propinaLegal: 0 }), false);
+  assert.equal(propinaFueraDelPrecio({ ...venta, propinaLegal: 0 }), 0);
+});
+
+test('en financiamiento: la propina que se suma es solo la de fuera del precio', () => {
+  const lineas = (v) => v.items.reduce((s, i) => s + c(i.product.price * i.quantity), 0);
+  // Con una «incluida»: líneas + lo de fuera = total.
+  const mezcla = ventaDelCaso('Los tres modos');
+  assert.equal(propinaFueraDelPrecio(mezcla), 305.09);
+  assert.equal(lineas(mezcla) + c(propinaFueraDelPrecio(mezcla)), c(mezcla.total));
+  // Sin ninguna «incluida», la propina entera.
+  const aparte = ventaDelCaso('Diseño §5.7');
+  assert.equal(propinaFueraDelPrecio(aparte), aparte.propinaLegal);
 });
 
 test('una venta vieja del Restaurante con el 10 % incluido da lo mismo que hoy', () => {
@@ -298,9 +308,9 @@ test('una venta vieja del Restaurante con el 10 % incluido da lo mismo que hoy',
   const venta = { itbisIncluded: true, propinaLegal: 45, total: 558, items };
   assert.equal(propinaDentroDelPrecio(venta), true);
   assert.equal(propinaDentroDelPrecio(venta, items[0]), true);
-  assert.equal(propinaFueraDelPrecio(venta), false);
+  assert.equal(propinaFueraDelPrecio(venta), 0);
   assert.equal(c(itbisDeLaLinea(venta, items[0])), 6300);
   assert.deepEqual(lineasSinPropina(venta).map((i) => c(i.customPrice)), [41300, 10000]);
-  // Sumada encima: fuera del precio.
-  assert.equal(propinaFueraDelPrecio({ ...venta, total: 603 }), true);
+  // Sumada encima: fuera del precio, entera.
+  assert.equal(propinaFueraDelPrecio({ ...venta, total: 603 }), 45);
 });

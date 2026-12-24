@@ -363,7 +363,8 @@ export type CartItem = {
   hotelChargeId?: string;
   // El precio de la línea no se toca en el POS (la habitación, el tiempo extra y el depósito).
   precioFijo?: boolean;
-  // El 10 % de ley de esta línea (sale_items.propina). Ausente = como el resto de la venta.
+  // El 10 % de ley de esta línea (sale_items.propina). Ausente = `no` si otra línea lo trae; si
+  // ninguna, se deduce como antes.
   propina?: PropinaDeLinea;
   // Cuánto de esta línea ya se devolvió (devolución parcial). Lo que queda es
   // quantity − returnedQuantity. Ausente = nada devuelto.
@@ -559,7 +560,7 @@ export type Sale = {
   // Congelado al vender desde la config de la sucursal: true = los precios ya
   // traían el ITBIS (el recibo desglosa hacia adentro), false = se sumó encima.
   itbisIncluded?: boolean;
-  /** Propina legal del 10 % (restaurante), ya sumada al total. */
+  /** Propina legal del 10 % (restaurante y hotel), ya sumada al total. */
   propinaLegal?: number;
   paymentMethod: 'cash' | 'card' | 'transfer' | 'credit' | 'financing';
   paymentStatus: 'paid' | 'credit' | 'in_financing';

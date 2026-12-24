@@ -184,8 +184,18 @@ export function propinaDentroDelPrecio(venta: VentaHecha, item?: LineaVendida): 
   return Math.abs(Math.round(bruto * 100) - Math.round(venta.total * 100)) <= 1;
 }
 
-/** ¿La venta lleva un 10 % que no está dentro de los precios de sus líneas? */
-export const propinaFueraDelPrecio = (venta: VentaHecha) => !!venta.propinaLegal && !propinaDentroDelPrecio(venta);
+/**
+ * El 10 % de la venta que no está dentro de los precios de sus líneas (0 si no hay), para
+ * sumarlo debajo de ellas. Con dato por línea es el de las `aparte`: la propina entera si no hay
+ * ninguna `incluida`; si las hay (precios con ITBIS dentro), el total menos la suma de las líneas.
+ */
+export function propinaFueraDelPrecio(venta: VentaHecha): number {
+  const propina = venta.propinaLegal ?? 0;
+  if (!propina || propinaDentroDelPrecio(venta)) return 0;
+  if (!venta.items.some((i) => i.propina === 'incluida')) return propina; // también las ventas sin dato
+  const bruto = venta.items.reduce((s, i) => s + (i.customPrice ?? i.product.price) * i.quantity, 0);
+  return (Math.round(centavos(venta.total) * 100) - Math.round(centavos(bruto) * 100)) / 100;
+}
 
 /** El ITBIS que se imprime en la línea de una venta: sobre lo cobrado, hacia dentro del
  *  precio si la venta lo trae incluido. */

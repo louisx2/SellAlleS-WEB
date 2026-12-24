@@ -693,7 +693,7 @@ export const saleToRow = (s: Omit<Sale, 'id'>, branchUuid: string | null) => ({
   ...(isUuid(s.restaurantOrderId) ? { restaurant_order_id: s.restaurantOrderId } : {}),
   // Venta de una estadía del hotel: la base comprueba que sus líneas sean las de la cuenta.
   ...(isUuid(s.hotelStayId) ? { hotel_stay_id: s.hotelStayId } : {}),
-  // Propina legal (10 %): solo la lleva un pedido del restaurante; la base la comprueba.
+  // Propina legal (10 %): la llevan los pedidos del restaurante y las cuentas de hotel.
   ...(s.propinaLegal ? { propina_legal: s.propinaLegal } : {}),
 });
 

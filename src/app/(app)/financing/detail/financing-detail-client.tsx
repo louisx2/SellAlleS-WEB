@@ -325,10 +325,10 @@ export default function FinancingDetailClient() {
                       <TableCell className="text-right font-normal">{formatCurrency(sale.itbisAmount)}</TableCell>
                     </TableRow>
                   )}
-                  {propinaFueraDelPrecio(sale) && (
+                  {propinaFueraDelPrecio(sale) > 0 && (
                     <TableRow>
                       <TableCell colSpan={3} className="text-right font-normal">Propina legal (10 %)</TableCell>
-                      <TableCell className="text-right font-normal">{formatCurrency(sale.propinaLegal ?? 0)}</TableCell>
+                      <TableCell className="text-right font-normal">{formatCurrency(propinaFueraDelPrecio(sale))}</TableCell>
                     </TableRow>
                   )}
                   <TableRow>
