@@ -182,7 +182,8 @@
             "eNCF": "E320000000001",
             "IndicadorMontoGravado": 0,
             "TipoIngresos": "01",
-            "TipoPago": 2
+            "TipoPago": 2,
+            "FechaLimitePago": "29-11-2026"
           },
           "Emisor": {
             "RNCEmisor": "130000001",

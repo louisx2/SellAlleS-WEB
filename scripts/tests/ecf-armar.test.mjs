@@ -73,10 +73,10 @@ test('E32 contado: TipoPago 1 y sin fecha límite de pago', () => {
   assert.equal(ecf.Encabezado.IdDoc.FechaLimitePago, undefined);
 });
 
-test('E32 a crédito: TipoPago 2 pero sin fecha límite (solo la lleva el E31)', () => {
+test('E32 a crédito: TipoPago 2 y con su fecha límite de pago', () => {
   const ecf = armar({ aCredito: true, fechaLimitePago: '2026-11-29' });
   assert.equal(ecf.Encabezado.IdDoc.TipoPago, 2);
-  assert.equal(ecf.Encabezado.IdDoc.FechaLimitePago, undefined);
+  assert.equal(ecf.Encabezado.IdDoc.FechaLimitePago, '29-11-2026');
 });
 
 test('Emisor: nombre comercial solo si viene', () => {
@@ -326,15 +326,20 @@ test('E31 sin vencimiento de la secuencia no se arma', () => {
   assert.match(r.error, /vencimiento/i);
 });
 
-test('E31 a crédito sin fecha límite de pago no se arma', () => {
-  const r = armarEcf(datos({
-    tipo: 31,
-    vencimientoSecuencia: '2028-12-31',
-    comprador: { rnc: '101023122', nombre: 'Cliente Prueba SRL' },
-    aCredito: true,
-  }));
-  assert.equal(r.ok, false);
-  assert.match(r.error, /fecha límite/i);
+test('Ninguna factura a crédito se arma sin la fecha límite de pago', () => {
+  for (const tipo of [31, 32, 44, 45]) {
+    const r = armarEcf(datos({
+      tipo,
+      vencimientoSecuencia: '2028-12-31',
+      comprador: { rnc: '101023122', nombre: 'Cliente Prueba SRL' },
+      lineas: [exento('Cover', 1, 300)],
+      totalGuardado: 300,
+      itbisGuardado: 0,
+      aCredito: true,
+    }));
+    assert.equal(r.ok, false, String(tipo));
+    assert.match(r.error, /fecha límite de pago/, String(tipo));
+  }
 });
 
 test('E34 anula con referencia', () => {
@@ -419,6 +424,33 @@ test('Los demás tipos sí llevan IndicadorMontoGravado (el E45 lo llevó y fue 
     const ecf = armar({ tipo, comprador, vencimientoSecuencia: '2028-12-31' });
     assert.equal(ecf.Encabezado.IdDoc.IndicadorMontoGravado, 0, String(tipo));
   }
+});
+
+// La DGII rechazó el E440000000006 de la demo (24-dic-2026, código 1100) por ir a crédito
+// sin FechaLimitePago. En su formato v1.0 el campo es condicional «a que el tipo de pago
+// sea a crédito» en el 31, el 32, el 44 y el 45, no solo en el 31.
+test('E44 a crédito lleva la fecha límite de pago, justo después de TipoPago', () => {
+  const ecf = armar(datosE44({
+    lineas: [exento('Habitación', 1, 800)], totalGuardado: 800, itbisGuardado: 0,
+    aCredito: true, fechaLimitePago: '2027-01-23',
+  }));
+  assert.equal(ecf.Encabezado.IdDoc.FechaLimitePago, '23-01-2027');
+  assert.deepEqual(Object.keys(ecf.Encabezado.IdDoc), [
+    'TipoeCF', 'eNCF', 'FechaVencimientoSecuencia', 'TipoIngresos', 'TipoPago', 'FechaLimitePago',
+  ]);
+});
+
+test('E45 a crédito lleva la fecha límite de pago', () => {
+  const ecf = armar({
+    tipo: 45,
+    encf: 'E450000000001',
+    vencimientoSecuencia: '2028-12-31',
+    comprador: { rnc: '401506254', nombre: 'DGII' },
+    aCredito: true,
+    fechaLimitePago: '2026-11-29',
+  });
+  assert.equal(ecf.Encabezado.IdDoc.TipoPago, 2);
+  assert.equal(ecf.Encabezado.IdDoc.FechaLimitePago, '29-11-2026');
 });
 
 test('E44 con una línea gravada no se arma', () => {
@@ -527,7 +559,8 @@ test('Una venta de 2 x 450 con ITBIS aparte (desde sale_items) cuadra con 1062',
 // ---------------------------------------------------------------------------
 
 // JSON de referencia SIN propina, generado el 2026-12-02 con el armar.ts de antes de
-// la propina (commit 3cc12c6): los casos de este archivo y 10 carritos al azar.
+// la propina (commit 3cc12c6): los casos de este archivo y 10 carritos al azar. Lo único
+// que cambió después es la FechaLimitePago del «E32 a crédito» (24-dic-2026).
 const SIN_PROPINA = JSON.parse(readFileSync(new URL('./fixtures/ecf/sin-propina.json', import.meta.url), 'utf8'));
 
 test('Sin propina el JSON sale idéntico, byte a byte, al de antes de la propina', () => {
