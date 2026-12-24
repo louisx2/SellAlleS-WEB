@@ -853,7 +853,7 @@ begin
     reset role;
 
     foreach v_fn in array array[
-      'restaurante_abrir_pedido(uuid,text,uuid,text,text,uuid)',
+      'restaurante_abrir_pedido(uuid,text,uuid,text,text,uuid,uuid)',
       'restaurante_agregar_plato(uuid,uuid,numeric,uuid[],text,boolean,boolean)',
       'restaurante_enviar_a_cocina(uuid,boolean)',
       'restaurante_marcar_listo(uuid)',

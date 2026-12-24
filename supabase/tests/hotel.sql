@@ -17,6 +17,8 @@
 --      y terminan con pg_temp.sin_deposito(). D11 a D15, de la revisión final: ITBIS aparte, «resto»,
 --      cambiar de tarifa o habitación, a crédito, y un depósito que pasa de lo que vale la habitación.
 -- L* = el 10 % de ley en la habitación (entrega 3, Task A3, 20261226110000).
+-- P* = los pedidos del Restaurante a la habitación (entrega 3, Task B1, 20261228100000). Traen sus
+--      datos y ayudantes antes de P1.
 -- Los casos nuevos van antes del bloque final, que lista los que fallaron y comprueba
 -- cuántos corrieron: al agregar casos, sube ese número.
 --
@@ -28,6 +30,8 @@
 --   …e1f4 limpieza de …e1b1: hotel-housekeeping ver/editar.
 --   …e1f5 recepción de …e1b2 (mismo rol que …e1f2).
 --   …e1f6 configura …e1b1 sin ser administradora: solo hotel-config ver/editar.
+--   …e1f7 camarera de …e1b1 (nace antes de P1): restaurant ver/crear/editar, pos ver/crear.
+--   …e1f8 cocinera de …e1b1 (nace antes de P1): solo restaurant-kitchen ver/editar.
 --   …e2f1 administrador de la otra empresa …e2a0 (sucursal …e2b1).
 --
 -- Lo que T1 deja hecho para los demás casos, con ids fijos:
@@ -794,10 +798,11 @@ begin
            where stay_id = p_stay and kind = p_kind and status = 'active');
 end $$;
 
--- Todo libre y listo, con los dos interruptores encendidos: cada caso empieza igual.
+-- Todo libre y listo, sin pedidos y con los dos interruptores encendidos: cada caso empieza igual.
 create function pg_temp.vaciar() returns void
 language plpgsql security definer set search_path = public as $$
 begin
+  delete from restaurant_orders where company_id = pg_temp.u('e1a0');
   delete from hotel_stays where company_id = pg_temp.u('e1a0');
   update hotel_rooms set status = 'ready' where company_id = pg_temp.u('e1a0') and status <> 'ready';
   update hotel_settings set overtime_hourly = true, overtime_nightly = true, housekeeping = true
@@ -947,7 +952,8 @@ begin
         "status": "in_house", "checked_out_at": null, "guest_name": "Ana Prueba", "guest_doc_type": "passport", "guest_doc": "X1",
         "guest_nationality": "Francia", "guest_phone": "809", "guest_plate": "A1", "companions": [{"name": "Beto"}],
         "customer_id": "00000000-0000-0000-0000-00000000e181", "notes": "Llega tarde", "charging": null, "hold_at": null,
-        "hold_until": null, "unpaid_amount": null, "closed_reason": null, "opened_by": "00000000-0000-0000-0000-00000000e1f2"}'::jsonb,
+        "hold_until": null, "unpaid_amount": null, "closed_reason": null, "accepts_charges": true,
+        "opened_by": "00000000-0000-0000-0000-00000000e1f2"}'::jsonb,
       'estadía por noche');
     perform pg_temp.igual((select jsonb_build_array(checked_in_at, expected_out_at) from hotel_stays where id = v_noche),
                           jsonb_build_array(now(), v_out), 'entrada y salida por noche');
@@ -6343,13 +6349,863 @@ begin
   end;
 end $$;
 
+-- ---------------------------------------------------------------------------
+-- Restaurante a la habitación (P*, entrega 3, Task B1, 20261228100000)
+-- ---------------------------------------------------------------------------
+
+-- Lo que falta para los casos: el Restaurante encendido en …e1a0. …e1b1 cobra al final, sin el 10 %,
+-- con QR y con todos los tipos de pedido.
+--   …e121 Cena (850) y …e122 Desayuno (400), sin existencias · …e123 Cerveza (150, quedan 3).
+--   También está en el menú la Limonada …e178, que lleva el Limón …e177 (queda 1).
+--   …e131 y …e132, Mesas 1 y 2.
+-- pg_temp.vaciar() borra también los pedidos: cada caso empieza sin ninguno.
+select set_config('request.jwt.claims', '', true);
+insert into auth.users (id, instance_id, aud, role, email, raw_user_meta_data, raw_app_meta_data, created_at, updated_at) values
+  (pg_temp.u('e1f7'), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+   'hotel-camarera@prueba.invalid', '{"name":"Cami Camarera"}', '{}', now(), now()),
+  (pg_temp.u('e1f8'), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+   'hotel-cocinera@prueba.invalid', '{"name":"Coco Cocinera"}', '{}', now(), now());
+update profiles set company_id = pg_temp.u('e1a0'), role = 'cashier' where id in (pg_temp.u('e1f7'), pg_temp.u('e1f8'));
+insert into roles (id, company_id, name, is_system, permissions) values
+  (pg_temp.u('e1d5'), pg_temp.u('e1a0'), 'Camarera de prueba', false,
+   '{"restaurant":["view","create","edit"],"pos":["view","create"]}'),
+  (pg_temp.u('e1d6'), pg_temp.u('e1a0'), 'Cocinera de prueba', false, '{"restaurant-kitchen":["view","edit"]}');
+insert into profile_branches (profile_id, branch_id, company_id, role_id) values
+  (pg_temp.u('e1f7'), pg_temp.u('e1b1'), pg_temp.u('e1a0'), pg_temp.u('e1d5')),
+  (pg_temp.u('e1f8'), pg_temp.u('e1b1'), pg_temp.u('e1a0'), pg_temp.u('e1d6'));
+insert into company_modules (company_id, module_key, enabled) values (pg_temp.u('e1a0'), 'restaurant', true);
+insert into restaurant_settings (branch_id, company_id, charge_mode, uses_tables, order_types, qr_enabled) values
+  (pg_temp.u('e1b1'), pg_temp.u('e1a0'), 'at_end', true, '{table,counter,takeout,delivery,room}', true);
+insert into restaurant_places (id, company_id, branch_id, name) values
+  (pg_temp.u('e131'), pg_temp.u('e1a0'), pg_temp.u('e1b1'), 'Mesa 1'),
+  (pg_temp.u('e132'), pg_temp.u('e1a0'), pg_temp.u('e1b1'), 'Mesa 2');
+insert into products (id, company_id, branch_id, name, price, stock, tracks_stock) values
+  (pg_temp.u('e121'), pg_temp.u('e1a0'), pg_temp.u('e1b1'), 'Cena', 850, 0, false),
+  (pg_temp.u('e122'), pg_temp.u('e1a0'), pg_temp.u('e1b1'), 'Desayuno', 400, 0, false),
+  (pg_temp.u('e123'), pg_temp.u('e1a0'), pg_temp.u('e1b1'), 'Cerveza', 150, 3, true);
+insert into restaurant_menu_items (company_id, branch_id, product_id) values
+  (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e121')), (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e122')),
+  (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e123')), (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e178'));
+
+-- Abre un pedido en …e1b1 como quien esté puesto. Sin estadía, como lo llama la app de hoy: por
+-- nombre y sin `p_hotel_stay_id`.
+create function pg_temp.pedir(p_mesa text, p_tipo text default 'table', p_stay uuid default null) returns uuid language plpgsql as $$
+begin
+  if p_stay is null then
+    return (restaurante_abrir_pedido(p_branch_id => pg_temp.u('e1b1'), p_order_type => p_tipo, p_place_id => pg_temp.u(p_mesa),
+                                     p_customer_name => null, p_customer_phone => null, p_staff_id => null)).id;
+  end if;
+  return (restaurante_abrir_pedido(p_branch_id => pg_temp.u('e1b1'), p_order_type => p_tipo, p_place_id => pg_temp.u(p_mesa),
+                                   p_customer_name => null, p_customer_phone => null, p_staff_id => null, p_hotel_stay_id => p_stay)).id;
+end $$;
+
+create function pg_temp.plato(p_pedido uuid, p_producto text, p_cantidad numeric default 1, p_retener boolean default false)
+returns uuid language plpgsql as $$
+begin
+  return (restaurante_agregar_plato(p_pedido, pg_temp.u(p_producto), p_cantidad, '{}'::uuid[], null, p_retener)).id;
+end $$;
+
+-- Un pedido con una cena, cargado a esa estadía.
+create function pg_temp.cargado(p_mesa text, p_stay uuid) returns uuid language plpgsql as $$
+declare v uuid := pg_temp.pedir(p_mesa);
+begin
+  perform pg_temp.plato(v, 'e121');
+  perform restaurante_cargar_a_habitacion(v, p_stay);
+  return v;
+end $$;
+
+-- El pedido: [estado, estadía, mesa].
+create function pg_temp.pedido(p_pedido uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  return (select jsonb_build_array(status, hotel_stay_id, place_id) from restaurant_orders where id = p_pedido);
+end $$;
+
+-- Sus platos, por nombre: [[nombre, estado, ¿tiene ticket?], …].
+create function pg_temp.platos(p_pedido uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  return (select jsonb_agg(jsonb_build_array(i.name, i.status, exists (select 1 from restaurant_kitchen_tickets t where t.item_id = i.id))
+                           order by i.name)
+            from restaurant_order_items i where i.order_id = p_pedido);
+end $$;
+
+-- ¿La estadía tiene un cobro abierto?
+create function pg_temp.cobrando(p_stay uuid) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  return (select charging is not null from hotel_stays where id = p_stay);
+end $$;
+
+-- Cobra el pedido en el Restaurante: lo que le falta, o solo ese plato si va por partes.
+create function pg_temp.lineas_pedido(p_pedido uuid, p_plato uuid default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  return (select jsonb_agg(jsonb_build_object('product_id', i.product_id, 'product_name', i.name, 'quantity', i.quantity - p.pagado,
+                                              'price', i.unit_price, 'itbis', false, 'unit', 'und', 'restaurant_item_id', i.id) order by i.name)
+            from restaurant_order_items i join _restaurante_pagado(p_pedido) p on p.item_id = i.id
+           where i.status <> 'void' and p.pagado < i.quantity and (p_plato is null or i.id = p_plato));
+end $$;
+create function pg_temp.cobrar_pedido(p_pedido uuid, p_plato uuid default null) returns uuid language plpgsql as $$
+begin
+  if p_plato is not null then
+    perform restaurante_preparar_parte(p_pedido, jsonb_build_array(jsonb_build_object('item_id', p_plato, 'quantity', 1)));
+  end if;
+  return pg_temp.vender(null, pg_temp.lineas_pedido(p_pedido, p_plato), null, jsonb_build_object('restaurant_order_id', p_pedido));
+end $$;
+
+-- Enciende o apaga un módulo de …e1a0.
+create function pg_temp.modulo(p_cual text, p_encendido boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update company_modules set enabled = p_encendido where company_id = pg_temp.u('e1a0') and module_key = p_cual;
+end $$;
+
+-- P1. Cargar desde una mesa, cobrando al pedir y al final: el pedido queda cargado (quién y cuándo),
+--     lo pendiente va a cocina y lo retenido espera, la mesa queda libre y el cobro que recepción
+--     tuviera abierto ya no vale. La cocina sigue igual, y lo retenido se manda desde el pedido.
+do $$
+declare
+  v      uuid;
+  v_ped  uuid;
+  v_cena uuid;
+  v_modo text;
+  v_fila tid;
+begin
+  begin
+    foreach v_modo in array array['upfront', 'at_end'] loop
+      perform pg_temp.vaciar();
+      update restaurant_settings set charge_mode = v_modo where branch_id = pg_temp.u('e1b1');
+      set local role authenticated;
+      perform pg_temp.como(pg_temp.u('e1f2'));
+      v := pg_temp.entrar('e141', 'e161', 1);
+      perform hotel_preparar_cobro(v, null);
+      perform pg_temp.como(pg_temp.u('e1f7'));
+      v_ped := pg_temp.pedir('e131');
+      v_cena := pg_temp.plato(v_ped, 'e121');
+      perform pg_temp.plato(v_ped, 'e122', 1, true);
+      if v_modo = 'at_end' then
+        perform restaurante_preparar_parte(v_ped, jsonb_build_array(jsonb_build_object('item_id', v_cena, 'quantity', 1)));
+      end if;
+      perform restaurante_cargar_a_habitacion(v_ped, v);
+      perform pg_temp.igual((select jsonb_build_array(status, hotel_stay_id, place_id, room_charged_at, room_charged_by, charging_part, paid_at)
+                               from restaurant_orders where id = v_ped),
+                            jsonb_build_array('room_charged', v, pg_temp.u('e131'), now(), pg_temp.u('e1f7'), null, null), v_modo || ': el pedido');
+      perform pg_temp.igual(pg_temp.platos(v_ped), '[["Cena", "in_kitchen", true], ["Desayuno", "pending", false]]'::jsonb, v_modo || ': sus platos');
+      perform pg_temp.igual(pg_temp.cobrando(v), false, v_modo || ': el cobro abierto ya no vale');
+
+      -- La mesa es de quien llegue. Sin cobro abierto la estadía también se toca: así se entera la
+      -- pantalla de recepción.
+      reset role;
+      v_fila := (select ctid from hotel_stays where id = v);
+      set local role authenticated;
+      perform pg_temp.cargado('e131', v);
+      reset role;
+      perform pg_temp.igual((select ctid <> v_fila from hotel_stays where id = v), true, v_modo || ': recepción se entera');
+      set local role authenticated;
+
+      perform pg_temp.igual(restaurante_enviar_a_cocina(v_ped, true), 1, v_modo || ': manda lo retenido');
+      perform pg_temp.como(pg_temp.u('e1f8'));
+      perform restaurante_marcar_listo(t.id) from restaurant_kitchen_tickets t where t.order_id = v_ped;
+      perform pg_temp.como(pg_temp.u('e1f7'));
+      perform restaurante_entregar(array(select id from restaurant_order_items where order_id = v_ped));
+      perform pg_temp.igual(pg_temp.platos(v_ped), '[["Cena", "delivered", true], ["Desayuno", "delivered", true]]'::jsonb, v_modo || ': entregado');
+      perform pg_temp.igual(pg_temp.pedido(v_ped)->>0, 'room_charged', v_modo || ': y sigue cargado');
+      reset role;
+    end loop;
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('P1 cargar desde una mesa', null);
+  exception when others then
+    insert into hot_resultado values ('P1 cargar desde una mesa', sqlerrm);
+  end;
+end $$;
+
+-- P2. A un pedido cargado no se le agrega ni se le quita el 10 %, no se cancela, no se divide ni se
+--     une, no se carga otra vez y no se cobra solo. Ni el administrador.
+do $$
+declare
+  v     uuid;
+  v_ped uuid;
+  v_num int;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    v_ped := pg_temp.cargado('e131', v);
+    v_num := (select number from restaurant_orders where id = v_ped);
+    perform pg_temp.debe_fallar(format('select pg_temp.plato(%L, %L)', v_ped, 'e122'), 'Este pedido ya está cerrado.');
+    perform pg_temp.debe_fallar(format('select restaurante_quitar_propina(%L, %L)', v_ped, 'Amigo'), 'Este pedido ya está cerrado.');
+    perform pg_temp.debe_fallar(format('select restaurante_cancelar_pedido(%L, %L)', v_ped, 'Error'), 'Este pedido ya está cerrado.');
+    perform pg_temp.debe_fallar(format('select pg_temp.cobrar_pedido(%L, (select id from restaurant_order_items where order_id = %L))', v_ped, v_ped),
+                                'Este pedido ya no está abierto.');
+    perform pg_temp.debe_fallar(format('select restaurante_unir_mesa(%L, %L)', v_ped, pg_temp.u('e132')), 'Este pedido ya no está abierto.');
+    perform pg_temp.debe_fallar(format('select restaurante_cargar_a_habitacion(%L, %L)', v_ped, v),
+                                'El pedido #' || v_num || ' ya está cargado a una habitación.');
+    perform pg_temp.debe_fallar(format('select pg_temp.cobrar_pedido(%L)', v_ped),
+                                'El pedido #' || v_num || ' está cargado a una habitación: se cobra con la cuenta de la habitación.');
+    perform pg_temp.igual((select count(*)::int from sales where restaurant_order_id = v_ped), 0, 'sin venta');
+    perform pg_temp.igual(pg_temp.pedido(v_ped), jsonb_build_array('room_charged', v, pg_temp.u('e131')), 'sigue cargado');
+    perform pg_temp.igual(pg_temp.platos(v_ped), '[["Cena", "in_kitchen", true]]'::jsonb, 'con lo suyo');
+    reset role;
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('P2 un pedido cargado no se toca', null);
+  exception when others then
+    insert into hot_resultado values ('P2 un pedido cargado no se toca', sqlerrm);
+  end;
+end $$;
+
+-- P3. Lo que no se carga: a una estadía de otra sucursal, que ya salió, anulada o que no acepta
+--     cargos; con un módulo apagado; sin permiso; un pedido sin nada que cobrar, cancelado o cobrado.
+--     Ninguno de los intentos cambia el pedido ni lo manda a cocina.
+do $$
+declare
+  v       uuid;
+  v_otra  uuid;
+  v_ped   uuid;
+  v_vacio uuid;
+  v_sql   text;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f5'));
+    v_otra := (hotel_dar_entrada(pg_temp.u('e1b2'), pg_temp.u('e151'), pg_temp.u('e167'), 1,
+                                 '{"name": "Luis Prueba", "doc_type": "cedula", "doc": "001-0000000-2"}', null, null)).id;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_ped := pg_temp.pedir('e131');
+    perform pg_temp.plato(v_ped, 'e121');
+    v_sql := format('select restaurante_cargar_a_habitacion(%L, %L)', v_ped, v);
+
+    perform pg_temp.debe_fallar(format('select restaurante_cargar_a_habitacion(%L, %L)', v_ped, v_otra), 'Esa habitación no es de esta sucursal.');
+    perform pg_temp.debe_fallar(format('select restaurante_cargar_a_habitacion(%L, null)', v_ped), 'Esa habitación no es de esta sucursal.');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform hotel_acepta_cargos(v, false);
+    perform pg_temp.debe_fallar(v_sql, 'Tu rol no permite cambiar pedidos.');
+    perform pg_temp.como(pg_temp.u('e1f8'));
+    perform pg_temp.debe_fallar(v_sql, 'Tu rol no permite cambiar pedidos.');
+    perform pg_temp.como(pg_temp.u('e2f1'));
+    perform pg_temp.debe_fallar(v_sql, 'Pedido no encontrado.');
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.debe_fallar(v_sql, 'Esta habitación no acepta cargos.');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform hotel_acepta_cargos(v, true);
+
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    reset role;
+    update hotel_stays set status = 'checked_out', checked_out_at = now() where id = v;
+    set local role authenticated;
+    perform pg_temp.debe_fallar(v_sql, 'Este huésped ya salió.');
+    reset role;
+    update hotel_stays set status = 'void', checked_out_at = null where id = v;
+    set local role authenticated;
+    perform pg_temp.debe_fallar(v_sql, 'Esta estadía está anulada.');
+    reset role;
+    update hotel_stays set status = 'in_house' where id = v;
+    set local role authenticated;
+
+    perform pg_temp.modulo('hotel', false);
+    perform pg_temp.debe_fallar(v_sql, 'El módulo de Hotel está apagado.');
+    perform pg_temp.modulo('hotel', true);
+    perform pg_temp.modulo('restaurant', false);
+    perform pg_temp.debe_fallar(v_sql, 'El módulo de Restaurante está apagado.');
+    perform pg_temp.modulo('restaurant', true);
+    perform pg_temp.igual(pg_temp.pedido(v_ped), jsonb_build_array('open', null, pg_temp.u('e131')), 'sigue abierto en su mesa');
+    perform pg_temp.igual(pg_temp.platos(v_ped), '[["Cena", "pending", false]]'::jsonb, 'nada fue a cocina');
+
+    -- Vacío, y con todo anulado.
+    v_vacio := pg_temp.pedir('e132');
+    perform pg_temp.debe_fallar(format('select restaurante_cargar_a_habitacion(%L, %L)', v_vacio, v), 'El pedido no tiene nada que cargar.');
+    perform pg_temp.plato(v_vacio, 'e122');
+    perform restaurante_enviar_a_cocina(v_vacio, false);
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform restaurante_anular_plato((select id from restaurant_order_items where order_id = v_vacio), 'Prueba');
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.debe_fallar(format('select restaurante_cargar_a_habitacion(%L, %L)', v_vacio, v), 'El pedido no tiene nada que cargar.');
+    perform restaurante_cancelar_pedido(v_vacio, null);
+    perform pg_temp.debe_fallar(format('select restaurante_cargar_a_habitacion(%L, %L)', v_vacio, v), 'El pedido #% está cancelado.');
+    perform pg_temp.cobrar_pedido(v_ped);
+    perform pg_temp.debe_fallar(v_sql, 'El pedido #% ya fue cobrado.');
+    reset role;
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('P3 lo que no se carga', null);
+  exception when others then
+    insert into hot_resultado values ('P3 lo que no se carga', sqlerrm);
+  end;
+end $$;
+
+-- P4. Regresar al Restaurante: abierto otra vez, en su mesa y sin habitación, y el cobro abierto en
+--     recepción ya no vale. Con la mesa ocupada (o unida a otra cuenta) vuelve sin mesa y dice que no.
+--     Vale también con Hotel apagado y con el huésped ya fuera: ningún pedido se queda trancado.
+do $$
+declare
+  v      uuid;
+  v_ped  uuid;
+  v_otro uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_ped := pg_temp.cargado('e131', v);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform hotel_preparar_cobro(v, null);
+    perform pg_temp.debe_fallar(format('select restaurante_regresar_pedido(%L)', v_ped), 'Tu rol no permite cambiar pedidos.');
+    perform pg_temp.como(pg_temp.u('e2f1'));
+    perform pg_temp.debe_fallar(format('select restaurante_regresar_pedido(%L)', v_ped), 'Pedido no encontrado.');
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.igual(restaurante_regresar_pedido(v_ped), true, 'volvió a su mesa');
+    perform pg_temp.igual((select jsonb_build_array(status, hotel_stay_id, place_id, room_charged_at, room_charged_by) from restaurant_orders where id = v_ped),
+                          jsonb_build_array('open', null, pg_temp.u('e131'), null, null), 'abierto, sin habitación');
+    perform pg_temp.igual(pg_temp.platos(v_ped), '[["Cena", "in_kitchen", true]]'::jsonb, 'la cocina no cambia');
+    perform pg_temp.igual(pg_temp.cobrando(v), false, 'el cobro abierto ya no vale');
+    perform pg_temp.debe_fallar(format('select restaurante_regresar_pedido(%L)', v_ped), 'El pedido #% no está cargado a una habitación.');
+    -- Es un pedido como cualquiera: se le agrega.
+    perform pg_temp.plato(v_ped, 'e122');
+
+    -- Hay otra cuenta en su mesa.
+    perform restaurante_cargar_a_habitacion(v_ped, v);
+    v_otro := pg_temp.pedir('e131');
+    perform pg_temp.igual(restaurante_regresar_pedido(v_ped), false, 'su mesa está ocupada');
+    perform pg_temp.igual(pg_temp.pedido(v_ped), '["open", null, null]'::jsonb, 'abierto y sin mesa');
+    perform restaurante_mover_pedido(v_ped, pg_temp.u('e132'));
+
+    -- Su mesa se unió a la otra cuenta.
+    perform restaurante_cargar_a_habitacion(v_ped, v);
+    perform restaurante_unir_mesa(v_otro, pg_temp.u('e132'));
+    perform pg_temp.igual(restaurante_regresar_pedido(v_ped), false, 'su mesa está unida a otra cuenta');
+    perform pg_temp.igual(pg_temp.pedido(v_ped), '["open", null, null]'::jsonb, 'también sin mesa');
+
+    -- El que tenía mesas unidas vuelve solo con la suya.
+    perform restaurante_cargar_a_habitacion(v_otro, v) from pg_temp.plato(v_otro, 'e121');
+    perform pg_temp.igual(restaurante_regresar_pedido(v_otro), true, 'el de dos mesas');
+    perform pg_temp.igual((select jsonb_build_array(place_id, joined_place_ids) from restaurant_orders where id = v_otro),
+                          jsonb_build_array(pg_temp.u('e131'), '[]'::jsonb), 'sin mesas unidas');
+
+    -- Hotel apagado y el huésped ya fuera. El de mostrador nunca tuvo mesa: no la perdió.
+    v_otro := pg_temp.pedir(null, 'counter');
+    perform pg_temp.plato(v_otro, 'e121');
+    perform restaurante_cargar_a_habitacion(v_otro, v);
+    perform pg_temp.modulo('hotel', false);
+    reset role;
+    update hotel_stays set status = 'checked_out', checked_out_at = now() where id = v;
+    set local role authenticated;
+    perform pg_temp.igual(restaurante_regresar_pedido(v_otro), true, 'con Hotel apagado');
+    perform pg_temp.igual(pg_temp.pedido(v_otro), '["open", null, null]'::jsonb, 'el de mostrador');
+    perform pg_temp.cobrar_pedido(v_otro);
+    perform pg_temp.igual(pg_temp.pedido(v_otro)->>0, 'paid', 'y se cobra en el Restaurante');
+    perform pg_temp.modulo('hotel', true);
+    reset role;
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('P4 regresar al Restaurante', null);
+  exception when others then
+    insert into hot_resultado values ('P4 regresar al Restaurante', sqlerrm);
+  end;
+end $$;
+
+-- P5. Servicio al cuarto: el pedido nace abierto y pegado a la habitación, sin mesa. Se carga (a la
+--     suya o a otra) o se cobra ahí mismo, y mientras está abierto no tranca la salida.
+do $$
+declare
+  v     uuid;
+  v2    uuid;
+  v_ped uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    v2 := pg_temp.entrar('e142', 'e161', 1);
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    update restaurant_settings set order_types = '{table,counter,takeout,delivery}' where branch_id = pg_temp.u('e1b1');
+    perform pg_temp.debe_fallar(format('select pg_temp.pedir(null, %L, %L)', 'room', v), 'Ese tipo de pedido no está activo en esta sucursal.');
+    update restaurant_settings set order_types = '{table,counter,takeout,delivery,room}', tip_order_types = '{table,room}'
+     where branch_id = pg_temp.u('e1b1');
+    perform pg_temp.debe_fallar($q$update restaurant_settings set order_types = '{habitacion}'
+      where branch_id = pg_temp.u('e1b1')$q$, '%restaurant_settings_order_types_check%');
+    perform pg_temp.debe_fallar($q$update restaurant_settings set tip_order_types = '{habitacion}'
+      where branch_id = pg_temp.u('e1b1')$q$, '%restaurant_settings_tip_order_types_check%');
+
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.debe_fallar($q$select pg_temp.pedir(null, 'room')$q$, 'Elige la habitación.');
+    perform pg_temp.debe_fallar(format('select pg_temp.pedir(%L, %L, %L)', 'e131', 'room', v), 'Un pedido para una habitación no lleva mesa.');
+    perform pg_temp.debe_fallar(format('select pg_temp.pedir(null, %L, %L)', 'counter', v), 'Solo un pedido de tipo «Habitación» lleva habitación.');
+    perform pg_temp.debe_fallar(format('select pg_temp.pedir(null, %L, %L)', 'room', gen_random_uuid()), 'Esa habitación no es de esta sucursal.');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.debe_fallar(format('select pg_temp.pedir(null, %L, %L)', 'room', v), 'Tu rol no permite abrir pedidos.');
+    perform hotel_acepta_cargos(v, false);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.debe_fallar(format('select pg_temp.pedir(null, %L, %L)', 'room', v), 'Esta habitación no acepta cargos.');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform hotel_acepta_cargos(v, true);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.modulo('hotel', false);
+    perform pg_temp.debe_fallar(format('select pg_temp.pedir(null, %L, %L)', 'room', v), 'El módulo de Hotel está apagado.');
+    perform pg_temp.modulo('hotel', true);
+
+    v_ped := pg_temp.pedir(null, 'room', v);
+    perform pg_temp.igual(pg_temp.pedido(v_ped), jsonb_build_array('open', v, null), 'abierto y pegado a la 101');
+    perform pg_temp.plato(v_ped, 'e121');
+    perform restaurante_cargar_a_habitacion(v_ped, v);
+    perform pg_temp.igual(restaurante_regresar_pedido(v_ped), true, 'no pierde ninguna mesa');
+    perform pg_temp.igual(pg_temp.pedido(v_ped), jsonb_build_array('open', v, null), 'al regresar sigue siendo de la 101');
+    -- Era para la 102.
+    perform restaurante_cargar_a_habitacion(v_ped, v2);
+    perform pg_temp.igual(pg_temp.pedido(v_ped), jsonb_build_array('room_charged', v2, null), 'cargado a la 102');
+
+    -- Uno que se queda abierto no tranca la salida de la 101, y se cobra en la puerta.
+    v_ped := pg_temp.pedir(null, 'room', v);
+    perform pg_temp.plato(v_ped, 'e122');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.cobrar(v);
+    perform hotel_dar_salida(v);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.cobrar_pedido(v_ped);
+    perform pg_temp.igual(pg_temp.pedido(v_ped), jsonb_build_array('paid', v, null), 'cobrado');
+    reset role;
+    -- La tabla tampoco deja uno cargado, o de este tipo, sin habitación.
+    perform pg_temp.debe_fallar(format('update restaurant_orders set hotel_stay_id = null where id = %L', v_ped), '%restaurant_orders_habitacion_check%');
+    perform pg_temp.debe_fallar(format('update restaurant_orders set order_type = %L, status = %L, hotel_stay_id = null where id = %L',
+                                       'counter', 'room_charged', v_ped), '%restaurant_orders_habitacion_check%');
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('P5 servicio al cuarto', null);
+  exception when others then
+    insert into hot_resultado values ('P5 servicio al cuarto', sqlerrm);
+  end;
+end $$;
+
+-- P6. «Volver a abrir» un pedido cobrado que fue de una habitación lo deja abierto y sin ella; el de
+--     servicio al cuarto sigue pegado a la suya.
+do $$
+declare
+  v       uuid;
+  v_ped   uuid;
+  v_cena  uuid;
+  v_desa  uuid;
+  v_venta uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+
+    -- Pagó la cena, cargó el desayuno y se anuló: quedó cobrado. Luego se anula la factura de la cena.
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_ped := pg_temp.pedir('e131');
+    v_cena := pg_temp.plato(v_ped, 'e121');
+    v_desa := pg_temp.plato(v_ped, 'e122', 1, true);
+    v_venta := pg_temp.cobrar_pedido(v_ped, v_cena);
+    perform restaurante_cargar_a_habitacion(v_ped, v);
+    perform restaurante_anular_plato(v_desa, null);
+    perform pg_temp.igual(pg_temp.pedido(v_ped), jsonb_build_array('paid', v, pg_temp.u('e131')), 'cobrado');
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform restaurante_reabrir_pedido(v_ped);
+    perform pg_temp.igual((select jsonb_build_array(status, hotel_stay_id, place_id, room_charged_at, room_charged_by, paid_at)
+                             from restaurant_orders where id = v_ped),
+                          jsonb_build_array('open', null, pg_temp.u('e131'), null, null, null), 'abierto y sin habitación');
+
+    v_ped := pg_temp.pedir(null, 'room', v);
+    perform pg_temp.plato(v_ped, 'e121');
+    v_venta := pg_temp.cobrar_pedido(v_ped);
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform restaurante_reabrir_pedido(v_ped);
+    perform pg_temp.igual(pg_temp.pedido(v_ped), jsonb_build_array('open', v, null), 'el de servicio al cuarto');
+    reset role;
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('P6 volver a abrirlo', null);
+  exception when others then
+    insert into hot_resultado values ('P6 volver a abrirlo', sqlerrm);
+  end;
+end $$;
+
+-- P7. Anular un plato de un pedido cargado sigue las reglas de siempre (permiso y motivo si ya fue a
+--     cocina) y el cobro abierto en recepción deja de valer. El último, sin nada cobrado, deja el
+--     pedido cancelado; con partes cobradas, cobrado.
+do $$
+declare
+  v      uuid;
+  v_ped  uuid;
+  v_cena uuid;
+  v_desa uuid;
+  v_cerv uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_ped := pg_temp.pedir('e131');
+    v_cena := pg_temp.plato(v_ped, 'e121');
+    v_desa := pg_temp.plato(v_ped, 'e122');
+    v_cerv := pg_temp.plato(v_ped, 'e123', 1, true);
+    perform restaurante_cargar_a_habitacion(v_ped, v);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform hotel_preparar_cobro(v, null);
+
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.debe_fallar(format('select restaurante_anular_plato(%L, %L)', v_cena, 'Fría'), 'Tu rol no permite anular platos enviados a cocina.');
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform pg_temp.debe_fallar(format('select restaurante_anular_plato(%L, %L)', v_cena, ' '), 'Escribe el motivo de la anulación.');
+    perform pg_temp.igual(pg_temp.cobrando(v), true, 'el cobro sigue abierto');
+    perform restaurante_anular_plato(v_cena, 'Fría');
+    perform pg_temp.igual(pg_temp.cobrando(v), false, 'el cobro abierto ya no vale');
+    perform pg_temp.igual(pg_temp.platos(v_ped), '[["Cena", "void", false], ["Cerveza", "pending", false], ["Desayuno", "in_kitchen", true]]'::jsonb,
+                          'solo la cena');
+    perform pg_temp.igual(pg_temp.pedido(v_ped)->>0, 'room_charged', 'el pedido sigue cargado');
+    -- Lo que no ha ido a cocina lo quita la camarera.
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform restaurante_anular_plato(v_cerv, null);
+    perform pg_temp.igual(pg_temp.pedido(v_ped)->>0, 'room_charged', 'queda el desayuno');
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform restaurante_anular_plato(v_desa, ' Se arrepintió ');
+    perform pg_temp.igual((select jsonb_build_array(status, cancelled_at, cancelled_by, cancel_reason, paid_at) from restaurant_orders where id = v_ped),
+                          jsonb_build_array('cancelled', now(), pg_temp.u('e1f1'), 'Se arrepintió', null), 'era lo último: cancelado');
+
+    -- Con la cena ya cobrada en el Restaurante.
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_ped := pg_temp.pedir('e131');
+    v_cena := pg_temp.plato(v_ped, 'e121');
+    v_desa := pg_temp.plato(v_ped, 'e122');
+    perform pg_temp.cobrar_pedido(v_ped, v_cena);
+    perform restaurante_cargar_a_habitacion(v_ped, v);
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform pg_temp.debe_fallar(format('select restaurante_anular_plato(%L, %L)', v_cena, 'Fría'),
+                                'Ya se cobró una parte de este plato. Anula primero la factura de esa parte.');
+    perform restaurante_anular_plato(v_desa, 'Se arrepintió');
+    perform pg_temp.igual((select jsonb_build_array(status, paid_at, cancelled_at) from restaurant_orders where id = v_ped),
+                          jsonb_build_array('paid', now(), null), 'con una parte cobrada: cobrado');
+    reset role;
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('P7 anular un plato cargado', null);
+  exception when others then
+    insert into hot_resultado values ('P7 anular un plato cargado', sqlerrm);
+  end;
+end $$;
+
+-- P8. Una estadía con un pedido cargado no se anula hasta regresarlo. Uno abierto de servicio al
+--     cuarto no la tranca: no es de su cuenta.
+do $$
+declare
+  v     uuid;
+  v_ped uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.pedir(null, 'room', v);
+    v_ped := pg_temp.cargado('e131', v);
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform pg_temp.debe_fallar(format('select hotel_anular_estadia(%L, %L)', v, 'Error'),
+                                'Esta estadía tiene pedidos del Restaurante. Regrésalos primero.');
+    perform pg_temp.igual((select status from hotel_stays where id = v), 'in_house', 'sigue en casa');
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform restaurante_regresar_pedido(v_ped);
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform hotel_anular_estadia(v, 'Error');
+    perform pg_temp.igual((select status from hotel_stays where id = v), 'void', 'anulada');
+    reset role;
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('P8 anular una estadía con pedidos', null);
+  exception when others then
+    insert into hot_resultado values ('P8 anular una estadía con pedidos', sqlerrm);
+  end;
+end $$;
+
+-- P9. Quién ve qué. A quien toma pedidos le salen las habitaciones ocupadas que aceptan cargos, con
+--     el número y el nombre, nada más; a la cocina, solo la habitación de los pedidos que ve. Quién
+--     dice «No acepta cargos». Y los permisos de lo nuevo.
+do $$
+declare
+  v       uuid;
+  v2      uuid;
+  v_ped   uuid;
+  v_room  uuid;
+  v_venta uuid;
+  v_sql   text := 'select restaurante_habitaciones(''00000000-0000-0000-0000-00000000e1b1'')';
+  f       record;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v2 := pg_temp.entrar('e142', 'e161', 1);
+    v := pg_temp.entrar('e141', 'e161', 1);
+    v_room := pg_temp.entrar('e143', 'e161', 1);
+    perform hotel_acepta_cargos(v_room, false);
+    perform pg_temp.igual((select accepts_charges from hotel_stays where id = v_room), false, 'no acepta cargos');
+    perform pg_temp.debe_fallar(format('select hotel_acepta_cargos(%L, null)', v), 'Di si la habitación acepta cargos.');
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.debe_fallar(format('select hotel_acepta_cargos(%L, false)', v), 'Tu rol no permite cambiar estadías.');
+    perform pg_temp.como(pg_temp.u('e1f5'));
+    perform pg_temp.debe_fallar(format('select hotel_acepta_cargos(%L, false)', v), 'Estadía no encontrada.');
+
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.igual((select jsonb_agg(to_jsonb(h)) from restaurante_habitaciones(pg_temp.u('e1b1')) h),
+                          jsonb_build_array(jsonb_build_object('stay_id', v, 'room_name', '101', 'guest_name', 'Ana Prueba'),
+                                            jsonb_build_object('stay_id', v2, 'room_name', '102', 'guest_name', 'Ana Prueba')),
+                          'las que aceptan, en orden y sin más datos');
+    perform pg_temp.igual((select count(*)::int from hotel_stays), 0, 'las estadías no las ve');
+    perform pg_temp.debe_fallar($q$select restaurante_habitaciones('00000000-0000-0000-0000-00000000e1b2')$q$, 'Sucursal no encontrada.');
+    perform pg_temp.modulo('hotel', false);
+    perform pg_temp.debe_fallar(v_sql, 'El módulo de Hotel está apagado.');
+    perform pg_temp.modulo('hotel', true);
+    perform pg_temp.modulo('restaurant', false);
+    perform pg_temp.debe_fallar(v_sql, 'El módulo de Restaurante está apagado.');
+    perform pg_temp.modulo('restaurant', true);
+    v_ped := pg_temp.cargado('e131', v);
+    perform pg_temp.pedir('e132');
+
+    perform pg_temp.como(pg_temp.u('e1f8'));
+    perform pg_temp.debe_fallar(v_sql, 'Tu rol no permite cargar pedidos a una habitación.');
+    perform pg_temp.igual((select jsonb_agg(to_jsonb(h)) from restaurante_habitacion_de_pedidos(array(select id from restaurant_orders)) h),
+                          jsonb_build_array(jsonb_build_object('order_id', v_ped, 'room_name', '101')), 'la cocina ve la habitación');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.debe_fallar(v_sql, 'Tu rol no permite cargar pedidos a una habitación.');
+    perform pg_temp.igual((select count(*)::int from restaurante_habitacion_de_pedidos(array[v_ped])), 0, 'recepción no ve pedidos');
+    -- Se cambia de habitación: el pedido va con el huésped.
+    perform hotel_cambiar_habitacion(v, pg_temp.h104(), null, null, 'Ruido');
+    perform pg_temp.como(pg_temp.u('e1f8'));
+    perform pg_temp.igual((select room_name from restaurante_habitacion_de_pedidos(array[v_ped])), '104', 'la habitación de ahora');
+    perform pg_temp.como(pg_temp.u('e2f1'));
+    perform pg_temp.igual((select count(*)::int from restaurante_habitacion_de_pedidos(array[v_ped])), 0, 'ni otra empresa');
+
+    -- El reparto se ve como las ventas, y no lo escribe nadie por la tabla.
+    reset role;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v_venta := pg_temp.vender(null, pg_temp.toalla());
+    insert into restaurant_room_sales (company_id, branch_id, sale_id, order_id, subtotal, itbis_amount, propina_legal, total) values
+      (pg_temp.u('e1a0'), pg_temp.u('e1b1'), v_venta, v_ped, 850, 153, 85, 1088);
+    perform pg_temp.debe_fallar(format('insert into restaurant_room_sales (company_id, branch_id, sale_id, order_id, subtotal, itbis_amount, propina_legal, total)
+      values (%L, %L, %L, %L, 1, 0, 0, 1)', pg_temp.u('e1a0'), pg_temp.u('e1b1'), v_venta, v_ped), '%restaurant_room_sales_sale_order_uq%');
+    set local role authenticated;
+    for f in select * from (values ('e1f1', 1), ('e1f2', 1), ('e1f7', 1), ('e1f5', 0), ('e2f1', 0)) x(quien, ve) loop
+      perform pg_temp.como(pg_temp.u(f.quien));
+      perform pg_temp.igual((select count(*)::int from restaurant_room_sales), f.ve, 'el reparto que ve ' || f.quien);
+    end loop;
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform pg_temp.debe_fallar('update restaurant_room_sales set total = 0', '%permission denied%');
+    perform pg_temp.debe_fallar('delete from restaurant_room_sales', '%permission denied%');
+    perform pg_temp.debe_fallar('insert into restaurant_room_sales (total) values (1)', '%permission denied%');
+    reset role;
+    perform pg_temp.igual(has_table_privilege('anon', 'public.restaurant_room_sales', 'select, insert, update, delete, truncate'), false, 'anon y el reparto');
+    perform pg_temp.igual(has_table_privilege('service_role', 'public.restaurant_room_sales', 'select'), true, 'service_role y el reparto');
+    -- Con una llave o restricción única de dos FK, PostgREST la tomaría por tabla puente y los
+    -- pedidos con sus ventas responderían 300.
+    perform pg_temp.igual((select count(*)::int from pg_constraint
+                            where conrelid = 'public.restaurant_room_sales'::regclass and contype in ('p', 'u') and cardinality(conkey) > 1), 0, 'sin llave doble');
+    perform pg_temp.igual((select max(n)::int from (select count(*) as n from pg_constraint
+                            where conrelid in ('public.restaurant_orders'::regclass, 'public.restaurant_room_sales'::regclass) and contype = 'f'
+                            group by conrelid, confrelid) x), 1, 'una sola FK entre dos tablas');
+
+    for f in
+      select p.oid, p.oid::regprocedure::text as firma, p.proname like '\_%' as interna, p.proconfig
+        from pg_proc p
+       where p.pronamespace = 'public'::regnamespace
+         and p.proname in ('restaurante_habitaciones', 'restaurante_cargar_a_habitacion', 'restaurante_regresar_pedido', 'restaurante_abrir_pedido',
+                           'restaurante_habitacion_de_pedidos', 'hotel_acepta_cargos', '_restaurante_propina', '_restaurante_exigir_hotel',
+                           '_restaurante_tomar_estadia')
+    loop
+      perform pg_temp.igual(has_function_privilege('anon', f.oid, 'execute'), false, 'anon y ' || f.firma);
+      perform pg_temp.igual(has_function_privilege('authenticated', f.oid, 'execute'), not f.interna, 'authenticated y ' || f.firma);
+      perform pg_temp.igual(has_function_privilege('service_role', f.oid, 'execute'), not f.interna, 'service_role y ' || f.firma);
+      perform pg_temp.igual(coalesce('search_path=public' = any (f.proconfig), false), true, 'search_path de ' || f.firma);
+    end loop;
+    perform pg_temp.igual((select count(*)::int from pg_proc where pronamespace = 'public'::regnamespace and proname = 'restaurante_abrir_pedido'), 1,
+                          'una sola forma de abrir');
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('P9 quién ve la habitación', null);
+  exception when others then
+    insert into hot_resultado values ('P9 quién ve la habitación', sqlerrm);
+  end;
+end $$;
+
+-- P10. Lo cargado y sin cobrar aparta existencias como un pedido abierto, en el menú del camarero, en
+--      el del QR y en las recetas. Al cobrarse, deja de apartar.
+do $$
+declare
+  v     uuid;
+  v_ped uuid;
+  v_dos uuid;
+  v_qr  text;
+begin
+  begin
+    perform pg_temp.vaciar();
+    v_qr := (select qr_code from restaurant_places where id = pg_temp.u('e132'));
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_ped := pg_temp.pedir('e131');
+    perform pg_temp.plato(v_ped, 'e123', 2);
+    perform pg_temp.plato(v_ped, 'e178');
+    perform restaurante_cargar_a_habitacion(v_ped, v);
+    v_dos := pg_temp.pedir('e131');
+    perform pg_temp.debe_fallar(format('select pg_temp.plato(%L, %L, 2)', v_dos, 'e123'), '«Cerveza» no hay hoy (sin existencia).');
+    perform pg_temp.debe_fallar(format('select pg_temp.plato(%L, %L)', v_dos, 'e178'), 'Se acabó «Limón»: quedan 0 und y se necesitan 1 und.');
+    perform pg_temp.igual(jsonb_path_exists(restaurante_qr_menu(v_qr), '$.platos[*] ? (@.nombre == "Cerveza")'), true, 'queda una en el QR');
+    perform pg_temp.plato(v_dos, 'e123');
+    perform pg_temp.igual(jsonb_path_exists(restaurante_qr_menu(v_qr), '$.platos[*] ? (@.nombre == "Cerveza")'), false, 'ya no queda ninguna');
+
+    -- Se regresa y se cobra: bajan de verdad y dejan de estar apartadas.
+    perform restaurante_regresar_pedido(v_ped);
+    perform pg_temp.cobrar_pedido(v_ped);
+    perform pg_temp.igual((select stock from products where id = pg_temp.u('e123')), 1::numeric, 'queda la del otro pedido');
+    perform pg_temp.debe_fallar(format('select pg_temp.plato(%L, %L)', v_dos, 'e123'), '«Cerveza» no hay hoy (sin existencia).');
+    reset role;
+    update products set stock = 3 where id = pg_temp.u('e123');
+    update products set stock = 1 where id = pg_temp.u('e177');
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('P10 lo cargado aparta existencias', null);
+  exception when others then
+    insert into hot_resultado values ('P10 lo cargado aparta existencias', sqlerrm);
+  end;
+end $$;
+
+-- P11. Quien pidió por el QR de su mesa sigue viendo el pedido cargado hasta que se le entregue todo,
+--      como uno cobrado (y como ese, no el de anteayer). La mesa ya es de otra cuenta: lo que se pida
+--      ahora por el QR abre una nueva.
+do $$
+declare
+  v       uuid;
+  v_ped   uuid;
+  v_nuevo uuid;
+  v_qr    text;
+  v_req   uuid;
+  v_visto jsonb;
+begin
+  begin
+    perform pg_temp.vaciar();
+    v_qr := (select qr_code from restaurant_places where id = pg_temp.u('e131'));
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_ped := pg_temp.cargado('e131', v);
+    v_visto := restaurante_qr_estado(v_qr, 'telefono-de-prueba')->'pedido';
+    perform pg_temp.igual(v_visto, jsonb_build_object('numero', (select number from restaurant_orders where id = v_ped),
+                            'platos', '[{"nombre": "Cena", "cantidad": 1, "estado": "in_kitchen"}]'::jsonb), 'lo ve en cocina');
+    reset role;
+    update restaurant_orders set business_date = business_date - 2 where id = v_ped;
+    perform pg_temp.igual(restaurante_qr_estado(v_qr, 'telefono-de-prueba')->'pedido', 'null'::jsonb, 'uno de anteayer, no');
+    update restaurant_orders set business_date = business_date + 2 where id = v_ped;
+
+    v_req := restaurante_qr_enviar(v_qr, 'telefono-de-prueba', 'order',
+                                   jsonb_build_array(jsonb_build_object('productId', pg_temp.u('e122'), 'cantidad', 1)), null, null);
+    set local role authenticated;
+    v_nuevo := restaurante_qr_aceptar(v_req);
+    perform pg_temp.igual(v_nuevo <> v_ped, true, 'otra cuenta');
+    perform pg_temp.igual(pg_temp.pedido(v_nuevo), jsonb_build_array('open', null, pg_temp.u('e131')), 'en la misma mesa');
+    perform pg_temp.igual(pg_temp.platos(v_ped), '[["Cena", "in_kitchen", true]]'::jsonb, 'al cargado no le entró nada');
+
+    perform pg_temp.como(pg_temp.u('e1f8'));
+    perform restaurante_marcar_listo(t.id) from restaurant_kitchen_tickets t where t.order_id = v_ped;
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform restaurante_entregar(array(select id from restaurant_order_items where order_id = v_ped));
+    perform pg_temp.igual((select jsonb_agg(p->'nombre') from jsonb_array_elements(restaurante_qr_estado(v_qr, 'telefono-de-prueba')->'pedido'->'platos') p),
+                          '["Desayuno"]'::jsonb, 'entregado, ya no sale');
+    reset role;
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('P11 el QR de la mesa', null);
+  exception when others then
+    insert into hot_resultado values ('P11 el QR de la mesa', sqlerrm);
+  end;
+end $$;
+
+-- P12. El 10 % de un pedido, como lo dice una línea: según el ajuste, su tipo y si se quitó.
+do $$
+declare
+  v     uuid;
+  v_ped uuid;
+  c     record;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_ped := pg_temp.pedir(null, 'room', v);
+    reset role;
+    for c in
+      select * from (values
+        (false, '{table,room}', false, false, 'no'),
+        (true, '{table,room}', false, false, 'aparte'),
+        (true, '{table,room}', true, false, 'incluida'),
+        (true, '{table}', false, false, 'no'),
+        (true, '{table,room}', false, true, 'no')
+      ) x(encendido, tipos, incluido, quitado, lleva)
+    loop
+      update restaurant_settings set tip_enabled = c.encendido, tip_order_types = c.tipos::text[], tip_included = c.incluido
+       where branch_id = pg_temp.u('e1b1');
+      update restaurant_orders set tip_waived = c.quitado where id = v_ped;
+      perform pg_temp.igual(_restaurante_propina(v_ped), c.lleva, c::text);
+    end loop;
+    -- Una sucursal sin ajustes guardados.
+    delete from restaurant_settings where branch_id = pg_temp.u('e1b1');
+    perform pg_temp.igual(_restaurante_propina(v_ped), 'no', 'sin ajustes');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('P12 el 10 % del pedido', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
+-- P13. Borrar la empresa sigue pasando con un pedido cargado y con el reparto de una factura. Se
+--      deshace aquí mismo, como en C18.
+do $$
+declare
+  v     uuid;
+  v_ped uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_ped := pg_temp.cargado('e131', v);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    reset role;
+    insert into restaurant_room_sales (company_id, branch_id, sale_id, order_id, subtotal, itbis_amount, propina_legal, total) values
+      (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.cobrar(v), v_ped, 850, 153, 85, 1088);
+    perform set_config('request.jwt.claims', '', true);
+    delete from credit_notes where company_id = pg_temp.u('e1a0');
+    delete from recipe_items where company_id = pg_temp.u('e1a0');
+    insert into auth.users (id, instance_id, aud, role, email, raw_user_meta_data, raw_app_meta_data, created_at, updated_at) values
+      (pg_temp.u('e2f2'), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+       'hotel-super@prueba.invalid', '{"name":"Sol Súper"}', '{}', now(), now());
+    update profiles set is_super_admin = true where id = pg_temp.u('e2f2');
+    perform pg_temp.como(pg_temp.u('e2f2'));
+    perform delete_company_cascade(pg_temp.u('e1a0'));
+    perform pg_temp.igual((select (select count(*) from restaurant_orders where company_id = pg_temp.u('e1a0'))
+                                  + (select count(*) from restaurant_room_sales where company_id = pg_temp.u('e1a0'))
+                                  + (select count(*) from hotel_stays where company_id = pg_temp.u('e1a0'))), 0::bigint, 'no queda nada');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('P13 borrar la empresa con pedidos', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 101 then
-    raise exception 'corrieron % casos de 101', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 114 then
+    raise exception 'corrieron % casos de 114', (select count(*) from hot_resultado);
   end if;
 end $$;
 
