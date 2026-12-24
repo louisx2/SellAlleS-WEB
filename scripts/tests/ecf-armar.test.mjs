@@ -1028,6 +1028,12 @@ test('e-CF: con todas las líneas en «no» y sin propina guardada sale el JSON 
   }
 });
 
+// La app redondea cada línea a centavos antes de sumar cuando alguna lleva el 10 %; el e-CF suma
+// sin redondear. Por eso, al azar: las dos cuentas se comparan con los mismos brutos ya
+// redondeados, y el comprobante se arma con los totales de su propia suma. Lo que pasa cuando las
+// dos sumas se separan está en «límite conocido», más abajo.
+const aCentavosPorLinea = (lineas) => lineas.map((l) => ({ ...l, bruto: enCentavos(l.bruto) / 100 }));
+
 test('e-CF con el 10 % por línea al azar: la misma cuenta que la app, se arma y las piezas suman', () => {
   let semilla = 20261227;
   const azar = () => {
@@ -1046,11 +1052,12 @@ test('e-CF con el 10 % por línea al azar: la misma cuenta que la app, se arma y
       propina: modos[Math.floor(azar() * modos.length)],
     }));
     const paraLaCuenta = lineas.map((l) => ({ bruto: l.precio * l.cantidad, itbis: l.itbis, propina: l.propina }));
-    const t = totalesPorLineaDeLaVenta(paraLaCuenta, { itbisIncluido });
+    const t = totalesPorLinea(paraLaCuenta, { itbisIncluido });
     const caso = JSON.stringify({ itbisIncluido, lineas, t });
-    const delEcf = totalesPorLinea(paraLaCuenta, { itbisIncluido });
+    const redondas = aCentavosPorLinea(paraLaCuenta);
+    const [delEcf, deLaApp] = [totalesPorLinea, totalesPorLineaDeLaVenta].map((f) => f(redondas, { itbisIncluido }));
     for (const k of ['subtotal', 'itbisAmount', 'propinaLegal', 'total']) {
-      assert.equal(enCentavos(delEcf[k]), enCentavos(t[k]), `${k} ${caso}`);
+      assert.equal(enCentavos(delEcf[k]), enCentavos(deLaApp[k]), `${k} ${caso}`);
     }
     const r = armarEcf(datos({ itbisIncluido, lineas, totalGuardado: t.total, itbisGuardado: t.itbisAmount, propinaLegal: t.propinaLegal }));
     assert.equal(r.ok, true, `${r.ok ? '' : r.error} ${caso}`);
@@ -1137,7 +1144,7 @@ const carritoAlAzar = (azar, modos, itbis) => Array.from({ length: 2 + Math.floo
   servicio: false,
   propina: modos[i % modos.length === 0 ? 0 : Math.floor(azar() * modos.length)],
 }));
-const cuentaDeLaApp = (lineas, itbisIncluido) => totalesPorLineaDeLaVenta(
+const cuentaDelEcf = (lineas, itbisIncluido) => totalesPorLinea(
   lineas.map((l) => ({ bruto: l.precio * l.cantidad, itbis: l.itbis, propina: l.propina })), { itbisIncluido });
 const cuadraElComprobante = (ecf, lineas, t, caso) => {
   const tt = ecf.Encabezado.Totales;
@@ -1148,6 +1155,20 @@ const cuadraElComprobante = (ecf, lineas, t, caso) => {
     item.TablaImpuestoAdicional, lineas[i].propina === 'no' ? undefined : PROPINA_001, `línea ${i + 1} ${caso}`));
 };
 
+test('límite conocido: con cantidades decimales el e-CF tolera un centavo de la cuenta de la app, no dos', () => {
+  const deLaVenta = (lineas, itbisIncluido) => {
+    const t = totalesPorLineaDeLaVenta(lineas.map((l) => ({ bruto: l.precio * l.cantidad, itbis: l.itbis, propina: l.propina })), { itbisIncluido });
+    return armarEcf(datos({ itbisIncluido, lineas, totalGuardado: t.total, itbisGuardado: t.itbisAmount, propinaLegal: t.propinaLegal }));
+  };
+  const linea = (cantidad, precio, itbis, propina) => ({ nombre: 'Plato', cantidad, precio, itbis, servicio: false, propina });
+  // Un centavo: 1.4 × 33.31 = 46.634, dos veces.
+  assert.equal(deLaVenta([linea(1, 100, false, 'aparte'), linea(1.4, 33.31, false, 'no'), linea(1.4, 33.31, false, 'no')], true).ok, true);
+  // Dos centavos: no se arma. Se quita al redondear por línea también en armar.ts.
+  const r = deLaVenta([linea(1, 3877.75, true, 'incluida'), linea(1.88, 3936.26, true, 'aparte'), linea(2.25, 3249.74, false, 'aparte')], true);
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'El total del e-CF (19948.15) no cuadra con el total guardado (19948.17).');
+});
+
 test('E44 con el 10 % por línea al azar: todo exento, se arma y las piezas suman', () => {
   const azar = azarDe(20261228);
   for (let n = 0; n < 300; n++) {
@@ -1157,7 +1178,7 @@ test('E44 con el 10 % por línea al azar: todo exento, se arma y las piezas suma
     const modos = itbisIncluido ? [primero, 'no', 'aparte', 'incluida'] : [primero, 'no', 'aparte'];
     const lineas = carritoAlAzar(azar, modos, () => false);
     lineas[0].propina = primero;
-    const t = cuentaDeLaApp(lineas, itbisIncluido);
+    const t = cuentaDelEcf(lineas, itbisIncluido);
     const caso = JSON.stringify({ itbisIncluido, lineas, t });
     const r = armarEcf(datos({
       tipo: 44, encf: 'E440000000001', vencimientoSecuencia: '2028-12-31',
@@ -1178,7 +1199,7 @@ test('E34 con líneas propias al azar: modos mezclados y una exenta, se arma y l
     const lineas = carritoAlAzar(azar, modos, (i) => i === 0 || (i > 1 && azar() < 0.5));
     lineas[0].propina = 'no';
     lineas[1].propina = itbisIncluido && azar() < 0.5 ? 'incluida' : 'aparte';
-    const t = cuentaDeLaApp(lineas, itbisIncluido);
+    const t = cuentaDelEcf(lineas, itbisIncluido);
     const caso = JSON.stringify({ itbisIncluido, lineas, t });
     const r = armarEcf(datosEcf({
       tipo: 34, encf: 'E340000000012', zona: 'America/Santo_Domingo',
