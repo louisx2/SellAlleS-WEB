@@ -13,9 +13,9 @@ set local lock_timeout = '5s';
 --      nace la tabla; la escribe el cobro (Task B2).
 --   4. Cargar, regresar al Restaurante, abrir para una habitación y las consultas que ven el
 --      Restaurante (habitación y nombre) y la cocina (solo la habitación).
---   5. Un pedido cargado no se cobra solo, sigue apartando existencias y en el QR se ve hasta que se
---      entregue. Uno de servicio al cuarto no se pone en una mesa. Una estadía con pedidos cargados no
---      se anula.
+--   5. Un pedido cargado no se cobra solo, aparta existencias mientras el huésped está en casa y en el
+--      QR se ve hasta que se entregue. Uno de servicio al cuarto no se pone en una mesa. Una estadía con
+--      pedidos cargados no se anula.
 --
 -- Con Hotel o Restaurante apagado, todo queda como antes.
 --
@@ -870,7 +870,9 @@ begin
 end;
 $function$;
 
--- Las existencias: lo cargado y sin cobrar aparta como lo de un pedido abierto.
+-- Las existencias, aquí y en las dos que siguen: lo cargado y sin cobrar aparta como lo de un pedido
+-- abierto, pero solo con el huésped en casa, igual que los productos de Hotel (hotel_agregar_producto).
+-- Si salió sin pagar, el pedido se queda cargado: apartaría para siempre algo que ya se consumió.
 CREATE OR REPLACE FUNCTION public.restaurante_agregar_plato(p_order_id uuid, p_product_id uuid, p_quantity numeric, p_option_ids uuid[], p_note text, p_hold boolean, p_vender_igual boolean DEFAULT false)
  RETURNS restaurant_order_items
  LANGUAGE plpgsql
@@ -935,8 +937,8 @@ begin
     end if;
   -- Un plato que lleva inventario se descuenta al cobrar, y la venta falla si no
   -- alcanza. Para no cocinar algo que luego no se puede cobrar, se compara la
-  -- existencia con lo ya pedido en cuentas abiertas o cargadas a una habitación (lo que le
-  -- falta a cada plato: sus partes cobradas ya se descontaron) más lo que se pide
+  -- existencia con lo ya pedido en cuentas abiertas o cargadas a una habitación ocupada (lo que
+  -- le falta a cada plato: sus partes cobradas ya se descontaron) más lo que se pide
   -- ahora. (Sin dato, lleva inventario: como el trigger de la venta.)
   elsif coalesce(v_product.tracks_stock, true) and coalesce(v_product.stock, 0) < p_quantity + coalesce((
     select sum(i.quantity - p.pagado)
@@ -944,7 +946,9 @@ begin
       join public.restaurant_orders o on o.id = i.order_id
       join lateral public._restaurante_pagado(o.id) p on p.item_id = i.id
      where i.product_id = p_product_id and i.status <> 'void'
-       and o.company_id = v_order.company_id and o.status in ('open', 'room_charged')
+       and o.company_id = v_order.company_id
+       and (o.status = 'open' or (o.status = 'room_charged' and exists (
+         select 1 from public.hotel_stays e where e.id = o.hotel_stay_id and e.status = 'in_house')))
   ), 0) then
     raise exception '«%» no hay hoy (sin existencia).', v_product.name;
   end if;
@@ -1080,7 +1084,9 @@ AS $function$
            join public.restaurant_orders o on o.id = i.order_id
            join lateral public._restaurante_pagado(o.id) p on p.item_id = i.id
           where i.product_id = pr.id and i.status <> 'void'
-            and o.company_id = p_company_id and o.status in ('open', 'room_charged')
+            and o.company_id = p_company_id
+            and (o.status = 'open' or (o.status = 'room_charged' and exists (
+              select 1 from public.hotel_stays e where e.id = o.hotel_stay_id and e.status = 'in_house')))
        ), 0));
 $function$;
 
@@ -1095,7 +1101,9 @@ AS $function$
       from public.restaurant_orders o
       cross join lateral public._restaurante_pagado(o.id) p
       join public.restaurant_order_items i on i.id = p.item_id
-     where o.company_id = p_company_id and o.status in ('open', 'room_charged') and i.status <> 'void'
+     where o.company_id = p_company_id and i.status <> 'void'
+       and (o.status = 'open' or (o.status = 'room_charged' and exists (
+         select 1 from public.hotel_stays e where e.id = o.hotel_stay_id and e.status = 'in_house')))
   ),
   lineas as (
     select f.id, f.falta, r.ingredient_id, r.quantity

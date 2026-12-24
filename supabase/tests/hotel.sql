@@ -8264,6 +8264,104 @@ begin
   end;
 end $$;
 
+-- Q18. Un pedido cargado aparta existencias mientras el huésped está en casa. Cerrada la estadía sin pagar, ya
+--      no: se cuenta el inventario, queda una de cada cosa y se puede pedir, el artículo con existencias, el
+--      plato con receta y en el menú del QR. Si el huésped vuelve y paga, bajan una sola vez.
+do $$
+declare
+  v     uuid;
+  v_dos uuid;
+  v_qr  text;
+begin
+  begin
+    perform pg_temp.vaciar();
+    v_qr := (select qr_code from restaurant_places where id = pg_temp.u('e132'));
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.cargar(v, 'e123', 'e123', 'e178');
+    v_dos := pg_temp.pedir('e131');
+    reset role;
+    update products set stock = 1 where id in (pg_temp.u('e123'), pg_temp.u('e177'));
+    set local role authenticated;
+    perform pg_temp.debe_fallar(format('select pg_temp.plato(%L, %L)', v_dos, 'e123'), '«Cerveza» no hay hoy (sin existencia).');
+    perform pg_temp.debe_fallar(format('select pg_temp.plato(%L, %L)', v_dos, 'e178'), 'Se acabó «Limón»: quedan 0 und y se necesitan 1 und.');
+    perform pg_temp.igual(jsonb_path_exists(restaurante_qr_menu(v_qr), '$.platos[*] ? (@.nombre == "Cerveza")'), false, 'en casa, no sale en el QR');
+
+    perform pg_temp.como(pg_temp.u('e1f3'));
+    perform hotel_cerrar_sin_pagar(v, 'Se fue');
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.igual(jsonb_path_exists(restaurante_qr_menu(v_qr), '$.platos[*] ? (@.nombre == "Cerveza")'), true, 'ya salió: está en el QR');
+    perform pg_temp.plato(v_dos, 'e123');
+    perform pg_temp.plato(v_dos, 'e178');
+    perform pg_temp.debe_fallar(format('select pg_temp.plato(%L, %L)', v_dos, 'e123'), '«Cerveza» no hay hoy (sin existencia).');
+    perform pg_temp.debe_fallar(format('select pg_temp.plato(%L, %L)', v_dos, 'e178'), 'Se acabó «Limón»: quedan 0 und y se necesitan 1 und.');
+
+    reset role;
+    update products set stock = 5 where id in (pg_temp.u('e123'), pg_temp.u('e177'));
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.cobrar(v);
+    reset role;
+    perform pg_temp.igual((select jsonb_object_agg(name, stock) from products where id in (pg_temp.u('e123'), pg_temp.u('e177'))),
+                          '{"Cerveza": 3, "Limón": 4}'::jsonb, 'volvió y pagó: bajan una vez');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('Q18 cerrada sin pagar, no aparta', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
+-- Q19. Lo mismo si salió con el pedido cargado en RD$0 (se anuló la cena; quedan dos cervezas y una limonada de
+--      cortesía, que no frenan la salida). Regresado al Restaurante vuelve a apartar, y al cobrarlo bajan una vez.
+do $$
+declare
+  v     uuid;
+  v_ped uuid;
+  v_dos uuid;
+  v_qr  text;
+begin
+  begin
+    perform pg_temp.vaciar();
+    v_qr := (select qr_code from restaurant_places where id = pg_temp.u('e132'));
+    update products set price = 0 where id in (pg_temp.u('e123'), pg_temp.u('e178'));
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.cobrar(v);
+    v_ped := pg_temp.cargar(v, 'e121', 'e123', 'e123', 'e178');
+    v_dos := pg_temp.pedir('e131');
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform restaurante_anular_plato(pg_temp.su_plato(v_ped, 'e121'), 'Fría');
+    reset role;
+    update products set stock = 1 where id in (pg_temp.u('e123'), pg_temp.u('e177'));
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.debe_fallar(format('select pg_temp.plato(%L, %L)', v_dos, 'e123'), '«Cerveza» no hay hoy (sin existencia).');
+
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform hotel_dar_salida(v);
+    perform pg_temp.igual(pg_temp.pedido(v_ped)->>0, 'room_charged', 'sigue cargado');
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform pg_temp.igual(jsonb_path_exists(restaurante_qr_menu(v_qr), '$.platos[*] ? (@.nombre == "Cerveza")'), true, 'ya salió: está en el QR');
+    perform pg_temp.plato(v_dos, 'e123');
+    perform pg_temp.plato(v_dos, 'e178');
+
+    reset role;
+    update products set stock = 3 where id in (pg_temp.u('e123'), pg_temp.u('e177'));
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform restaurante_regresar_pedido(v_ped);
+    perform pg_temp.debe_fallar(format('select pg_temp.plato(%L, %L)', v_dos, 'e123'), '«Cerveza» no hay hoy (sin existencia).');
+    perform pg_temp.cobrar_pedido(v_ped);
+    reset role;
+    perform pg_temp.igual((select jsonb_object_agg(name, stock) from products where id in (pg_temp.u('e123'), pg_temp.u('e177'))),
+                          '{"Cerveza": 1, "Limón": 2}'::jsonb, 'cobrado en el Restaurante: bajan una vez');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('Q19 salió con el pedido en RD$0, no aparta', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
 -- ---------------------------------------------------------------------------
 -- Devolver y anular la factura de la habitación (S*, entrega 3, Task B3, 20261228110000)
 -- ---------------------------------------------------------------------------
@@ -8946,13 +9044,84 @@ begin
   end;
 end $$;
 
+-- S15. La factura con pedidos, a crédito y con un inicial: el cliente queda debiendo el resto con el 10 % de los
+--      platos, los pedidos quedan cobrados y el huésped se puede ir. Al anularla ya no debe eso, su inicial se
+--      anula, los pedidos y las existencias vuelven, y la habitación sale en «Salidas por cobrar» con todo. Se cobra
+--      otra vez, de contado.
+do $$
+declare
+  v         uuid;
+  v_a       uuid;
+  v_b       uuid;
+  v_venta   uuid;
+  v_debia   numeric;
+  v_credito jsonb := jsonb_build_object('payment_method', 'credit', 'payment_status', 'credit', 'amount_paid', 0, 'customer_id', pg_temp.u('e181'));
+begin
+  begin
+    perform pg_temp.vaciar();
+    perform pg_temp.diez('aparte', 'no');
+    update products set itbis = true where id in (pg_temp.u('e121'), pg_temp.u('e122'));
+    insert into recipe_items (company_id, product_id, ingredient_id, quantity) values (pg_temp.u('e1a0'), pg_temp.u('e121'), pg_temp.u('e177'), 2);
+    update products set stock = 10 where id = pg_temp.u('e177');
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    -- El cliente ya debe de otra venta.
+    perform pg_temp.vender(null, pg_temp.toalla(), null, v_credito);
+    reset role;
+    v_debia := (select credit_balance from customers where id = pg_temp.u('e181'));
+    set local role authenticated;
+    v := pg_temp.entrar('e141', 'e161', 1);
+    v_a := pg_temp.cargar(v, 'e121');
+    v_b := pg_temp.cargar(v, 'e122', 'e123');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v_venta := pg_temp.vender(v, pg_temp.lineas(hotel_preparar_cobro(v, null)), null, pg_temp.con_propina(3200, 549, 140)
+      || v_credito || '{"amount_paid": 1000}');
+    reset role;
+    perform pg_temp.igual((select jsonb_build_array(payment_status, total, amount_paid) from sales where id = v_venta),
+                          '["credit", 3889, 1000]'::jsonb, 'a crédito');
+    perform pg_temp.igual((select credit_balance from customers where id = pg_temp.u('e181')), v_debia + 2889, 'debe 2,889 más');
+    perform pg_temp.igual(pg_temp.reparto(v_venta), '[[850, 153, 85, 1088], [550, 72, 55, 677]]'::jsonb, 'lo de cada pedido');
+    perform pg_temp.igual(pg_temp.descuadres(v_venta), '[]'::jsonb, 'cuadra con la factura');
+    perform pg_temp.igual(jsonb_build_array(pg_temp.pedido(v_a)->0, pg_temp.pedido(v_b)->0), '["paid", "paid"]'::jsonb, 'los pedidos, cobrados');
+    perform pg_temp.igual((select jsonb_object_agg(name, stock) from products where id in (pg_temp.u('e123'), pg_temp.u('e177'))),
+                          '{"Cerveza": 2, "Limón": 8}'::jsonb, 'lo que bajó');
+    set local role authenticated;
+    perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'la habitación no debe');
+    perform hotel_dar_salida(v);
+
+    perform pg_temp.anular(v_venta, null);
+    reset role;
+    perform pg_temp.igual((select credit_balance from customers where id = pg_temp.u('e181')), v_debia, 'anulada: solo lo de antes');
+    perform pg_temp.igual((select jsonb_agg(jsonb_build_array(kind, amount, voided_at is not null)) from credit_payments where sale_id = v_venta),
+                          '[["down_payment", 1000, true]]'::jsonb, 'el inicial, anulado');
+    perform pg_temp.igual(jsonb_build_array(pg_temp.pedido(v_a), pg_temp.pedido(v_b)),
+                          jsonb_build_array(jsonb_build_array('room_charged', v, null), jsonb_build_array('room_charged', v, null)), 'los pedidos vuelven a la cuenta');
+    perform pg_temp.igual((select jsonb_object_agg(name, stock) from products where id in (pg_temp.u('e123'), pg_temp.u('e177'))),
+                          '{"Cerveza": 3, "Limón": 10}'::jsonb, 'y las existencias');
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.igual((select jsonb_agg(jsonb_build_array(stay_id, status, pending)) from hotel_saldos(pg_temp.u('e1b1'))),
+                          jsonb_build_array(jsonb_build_array(v, 'checked_out', 3200)), 'en «Salidas por cobrar», completo');
+
+    v_venta := pg_temp.vender(v, pg_temp.lineas(hotel_preparar_cobro(v, null)), null, pg_temp.con_propina(3200, 549, 140));
+    reset role;
+    perform pg_temp.igual(pg_temp.reparto(v_venta), '[[850, 153, 85, 1088], [550, 72, 55, 677]]'::jsonb, 'cobrados otra vez');
+    perform pg_temp.igual((select credit_balance from customers where id = pg_temp.u('e181')), v_debia, 'de contado, sin deuda nueva');
+    perform pg_temp.igual((select jsonb_object_agg(name, stock) from products where id in (pg_temp.u('e123'), pg_temp.u('e177'))),
+                          '{"Cerveza": 2, "Limón": 8}'::jsonb, 'bajan una sola vez');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('S15 a crédito con pedidos, y anularla', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 145 then
-    raise exception 'corrieron % casos de 145', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 148 then
+    raise exception 'corrieron % casos de 148', (select count(*) from hot_resultado);
   end if;
 end $$;
 
