@@ -1,0 +1,451 @@
+[
+  {
+    "nombre": "exenta, cuatro líneas de 46.634",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "vencimientoSecuencia": "2028-12-31",
+      "fechaEmision": "2026-12-24",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Hotel Ejemplo SRL",
+        "direccion": "Calle El Conde #1"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Queso 1",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 2",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 3",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 4",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 186.54,
+      "itbisGuardado": 0,
+      "propinaLegal": 0
+    },
+    "json": "{\"ECF\":{\"Encabezado\":{\"Version\":\"1.0\",\"IdDoc\":{\"TipoeCF\":32,\"eNCF\":\"E320000000001\",\"IndicadorMontoGravado\":0,\"TipoIngresos\":\"01\",\"TipoPago\":1},\"Emisor\":{\"RNCEmisor\":\"130000001\",\"RazonSocialEmisor\":\"Hotel Ejemplo SRL\",\"DireccionEmisor\":\"Calle El Conde #1\",\"FechaEmision\":\"24-12-2026\"},\"Comprador\":{\"RNCComprador\":\"00000000000\",\"RazonSocialComprador\":\"Consumidor Final\"},\"Totales\":{\"MontoExento\":186.54,\"MontoTotal\":186.54}},\"DetallesItems\":{\"Item\":[{\"NumeroLinea\":1,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 1\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63},{\"NumeroLinea\":2,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 2\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63},{\"NumeroLinea\":3,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 3\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63},{\"NumeroLinea\":4,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 4\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63}]},\"FechaHoraFirma\":\"\"}}"
+  },
+  {
+    "nombre": "ITBIS incluido, mixta",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "vencimientoSecuencia": "2028-12-31",
+      "fechaEmision": "2026-12-24",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Hotel Ejemplo SRL",
+        "direccion": "Calle El Conde #1"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Cena",
+          "cantidad": 1.88,
+          "precio": 3936.26,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Vino",
+          "cantidad": 2.25,
+          "precio": 3249.74,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Pan",
+          "cantidad": 0.33,
+          "precio": 100.05,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Cortesía",
+          "cantidad": 1,
+          "precio": 0,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 14745.1,
+      "itbisGuardado": 1133.88,
+      "propinaLegal": 0
+    },
+    "json": "{\"ECF\":{\"Encabezado\":{\"Version\":\"1.0\",\"IdDoc\":{\"TipoeCF\":32,\"eNCF\":\"E320000000001\",\"IndicadorMontoGravado\":1,\"TipoIngresos\":\"01\",\"TipoPago\":1},\"Emisor\":{\"RNCEmisor\":\"130000001\",\"RazonSocialEmisor\":\"Hotel Ejemplo SRL\",\"DireccionEmisor\":\"Calle El Conde #1\",\"FechaEmision\":\"24-12-2026\"},\"Comprador\":{\"RNCComprador\":\"00000000000\",\"RazonSocialComprador\":\"Consumidor Final\"},\"Totales\":{\"MontoGravadoTotal\":6299.31,\"MontoGravadoI1\":6299.31,\"MontoExento\":7311.91,\"ITBIS1\":18,\"TotalITBIS\":1133.88,\"TotalITBIS1\":1133.88,\"MontoTotal\":14745.1}},\"DetallesItems\":{\"Item\":[{\"NumeroLinea\":1,\"IndicadorFacturacion\":1,\"NombreItem\":\"Cena\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.88,\"PrecioUnitarioItem\":3936.26,\"MontoItem\":7400.17},{\"NumeroLinea\":2,\"IndicadorFacturacion\":4,\"NombreItem\":\"Vino\",\"IndicadorBienoServicio\":1,\"CantidadItem\":2.25,\"PrecioUnitarioItem\":3249.74,\"MontoItem\":7311.91},{\"NumeroLinea\":3,\"IndicadorFacturacion\":1,\"NombreItem\":\"Pan\",\"IndicadorBienoServicio\":1,\"CantidadItem\":0.33,\"PrecioUnitarioItem\":100.05,\"MontoItem\":33.02},{\"NumeroLinea\":4,\"IndicadorFacturacion\":1,\"NombreItem\":\"Cortesía\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1,\"PrecioUnitarioItem\":0,\"MontoItem\":0}]},\"FechaHoraFirma\":\"\"}}"
+  },
+  {
+    "nombre": "ITBIS aparte, mixta",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "vencimientoSecuencia": "2028-12-31",
+      "fechaEmision": "2026-12-24",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Hotel Ejemplo SRL",
+        "direccion": "Calle El Conde #1"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Cena",
+          "cantidad": 1.88,
+          "precio": 3936.26,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Vino",
+          "cantidad": 2.25,
+          "precio": 3249.74,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Pan",
+          "cantidad": 0.33,
+          "precio": 100.05,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Cortesía",
+          "cantidad": 1,
+          "precio": 0,
+          "itbis": true,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 16083.07,
+      "itbisGuardado": 1337.97,
+      "propinaLegal": 0
+    },
+    "json": "{\"ECF\":{\"Encabezado\":{\"Version\":\"1.0\",\"IdDoc\":{\"TipoeCF\":32,\"eNCF\":\"E320000000001\",\"IndicadorMontoGravado\":0,\"TipoIngresos\":\"01\",\"TipoPago\":1},\"Emisor\":{\"RNCEmisor\":\"130000001\",\"RazonSocialEmisor\":\"Hotel Ejemplo SRL\",\"DireccionEmisor\":\"Calle El Conde #1\",\"FechaEmision\":\"24-12-2026\"},\"Comprador\":{\"RNCComprador\":\"00000000000\",\"RazonSocialComprador\":\"Consumidor Final\"},\"Totales\":{\"MontoGravadoTotal\":7433.19,\"MontoGravadoI1\":7433.19,\"MontoExento\":7311.91,\"ITBIS1\":18,\"TotalITBIS\":1337.97,\"TotalITBIS1\":1337.97,\"MontoTotal\":16083.07}},\"DetallesItems\":{\"Item\":[{\"NumeroLinea\":1,\"IndicadorFacturacion\":1,\"NombreItem\":\"Cena\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.88,\"PrecioUnitarioItem\":3936.26,\"MontoItem\":7400.17},{\"NumeroLinea\":2,\"IndicadorFacturacion\":4,\"NombreItem\":\"Vino\",\"IndicadorBienoServicio\":1,\"CantidadItem\":2.25,\"PrecioUnitarioItem\":3249.74,\"MontoItem\":7311.91},{\"NumeroLinea\":3,\"IndicadorFacturacion\":1,\"NombreItem\":\"Pan\",\"IndicadorBienoServicio\":1,\"CantidadItem\":0.33,\"PrecioUnitarioItem\":100.05,\"MontoItem\":33.02},{\"NumeroLinea\":4,\"IndicadorFacturacion\":1,\"NombreItem\":\"Cortesía\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1,\"PrecioUnitarioItem\":0,\"MontoItem\":0}]},\"FechaHoraFirma\":\"\"}}"
+  },
+  {
+    "nombre": "E31 a un cliente",
+    "datos": {
+      "tipo": 31,
+      "encf": "E310000000001",
+      "vencimientoSecuencia": "2028-12-31",
+      "fechaEmision": "2026-12-24",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Hotel Ejemplo SRL",
+        "direccion": "Calle El Conde #1"
+      },
+      "comprador": {
+        "rnc": "130000002",
+        "nombre": "Agencia Ejemplo SRL"
+      },
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Cena",
+          "cantidad": 1.88,
+          "precio": 3936.26,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Vino",
+          "cantidad": 2.25,
+          "precio": 3249.74,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Pan",
+          "cantidad": 0.33,
+          "precio": 100.05,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Cortesía",
+          "cantidad": 1,
+          "precio": 0,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 1",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 2",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 3",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 4",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 14931.64,
+      "itbisGuardado": 1133.88,
+      "propinaLegal": 0
+    },
+    "json": "{\"ECF\":{\"Encabezado\":{\"Version\":\"1.0\",\"IdDoc\":{\"TipoeCF\":31,\"eNCF\":\"E310000000001\",\"FechaVencimientoSecuencia\":\"31-12-2028\",\"IndicadorMontoGravado\":1,\"TipoIngresos\":\"01\",\"TipoPago\":1},\"Emisor\":{\"RNCEmisor\":\"130000001\",\"RazonSocialEmisor\":\"Hotel Ejemplo SRL\",\"DireccionEmisor\":\"Calle El Conde #1\",\"FechaEmision\":\"24-12-2026\"},\"Comprador\":{\"RNCComprador\":\"130000002\",\"RazonSocialComprador\":\"Agencia Ejemplo SRL\"},\"Totales\":{\"MontoGravadoTotal\":6299.31,\"MontoGravadoI1\":6299.31,\"MontoExento\":7498.45,\"ITBIS1\":18,\"TotalITBIS\":1133.88,\"TotalITBIS1\":1133.88,\"MontoTotal\":14931.64}},\"DetallesItems\":{\"Item\":[{\"NumeroLinea\":1,\"IndicadorFacturacion\":1,\"NombreItem\":\"Cena\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.88,\"PrecioUnitarioItem\":3936.26,\"MontoItem\":7400.17},{\"NumeroLinea\":2,\"IndicadorFacturacion\":4,\"NombreItem\":\"Vino\",\"IndicadorBienoServicio\":1,\"CantidadItem\":2.25,\"PrecioUnitarioItem\":3249.74,\"MontoItem\":7311.91},{\"NumeroLinea\":3,\"IndicadorFacturacion\":1,\"NombreItem\":\"Pan\",\"IndicadorBienoServicio\":1,\"CantidadItem\":0.33,\"PrecioUnitarioItem\":100.05,\"MontoItem\":33.02},{\"NumeroLinea\":4,\"IndicadorFacturacion\":1,\"NombreItem\":\"Cortesía\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1,\"PrecioUnitarioItem\":0,\"MontoItem\":0},{\"NumeroLinea\":5,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 1\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63},{\"NumeroLinea\":6,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 2\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63},{\"NumeroLinea\":7,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 3\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63},{\"NumeroLinea\":8,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 4\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63}]},\"FechaHoraFirma\":\"\"}}"
+  },
+  {
+    "nombre": "E44",
+    "datos": {
+      "tipo": 44,
+      "encf": "E440000000001",
+      "vencimientoSecuencia": "2028-12-31",
+      "fechaEmision": "2026-12-24",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Hotel Ejemplo SRL",
+        "direccion": "Calle El Conde #1"
+      },
+      "comprador": {
+        "rnc": "130000002",
+        "nombre": "Zona Franca SRL"
+      },
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Queso 1",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 2",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 3",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 4",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 186.54,
+      "itbisGuardado": 0,
+      "propinaLegal": 0
+    },
+    "json": "{\"ECF\":{\"Encabezado\":{\"Version\":\"1.0\",\"IdDoc\":{\"TipoeCF\":44,\"eNCF\":\"E440000000001\",\"FechaVencimientoSecuencia\":\"31-12-2028\",\"TipoIngresos\":\"01\",\"TipoPago\":1},\"Emisor\":{\"RNCEmisor\":\"130000001\",\"RazonSocialEmisor\":\"Hotel Ejemplo SRL\",\"DireccionEmisor\":\"Calle El Conde #1\",\"FechaEmision\":\"24-12-2026\"},\"Comprador\":{\"RNCComprador\":\"130000002\",\"RazonSocialComprador\":\"Zona Franca SRL\"},\"Totales\":{\"MontoExento\":186.54,\"MontoTotal\":186.54}},\"DetallesItems\":{\"Item\":[{\"NumeroLinea\":1,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 1\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63},{\"NumeroLinea\":2,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 2\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63},{\"NumeroLinea\":3,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 3\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63},{\"NumeroLinea\":4,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 4\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"MontoItem\":46.63}]},\"FechaHoraFirma\":\"\"}}"
+  },
+  {
+    "nombre": "Restaurante, 10 % del pedido aparte",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "vencimientoSecuencia": "2028-12-31",
+      "fechaEmision": "2026-12-24",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Hotel Ejemplo SRL",
+        "direccion": "Calle El Conde #1"
+      },
+      "comprador": null,
+      "itbisIncluido": false,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Cena",
+          "cantidad": 1.88,
+          "precio": 3936.26,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Vino",
+          "cantidad": 2.25,
+          "precio": 3249.74,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Pan",
+          "cantidad": 0.33,
+          "precio": 100.05,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Cortesía",
+          "cantidad": 1,
+          "precio": 0,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 1",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 2",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 3",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 4",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 17762.77,
+      "itbisGuardado": 1337.97,
+      "propinaLegal": 1493.16,
+      "propinaIncluida": false
+    },
+    "json": "{\"ECF\":{\"Encabezado\":{\"Version\":\"1.0\",\"IdDoc\":{\"TipoeCF\":32,\"eNCF\":\"E320000000001\",\"IndicadorMontoGravado\":0,\"TipoIngresos\":\"01\",\"TipoPago\":1},\"Emisor\":{\"RNCEmisor\":\"130000001\",\"RazonSocialEmisor\":\"Hotel Ejemplo SRL\",\"DireccionEmisor\":\"Calle El Conde #1\",\"FechaEmision\":\"24-12-2026\"},\"Comprador\":{\"RNCComprador\":\"00000000000\",\"RazonSocialComprador\":\"Consumidor Final\"},\"Totales\":{\"MontoGravadoTotal\":7433.19,\"MontoGravadoI1\":7433.19,\"MontoExento\":7498.45,\"ITBIS1\":18,\"TotalITBIS\":1337.97,\"TotalITBIS1\":1337.97,\"MontoImpuestoAdicional\":1493.16,\"ImpuestosAdicionales\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\",\"TasaImpuestoAdicional\":10,\"OtrosImpuestosAdicionales\":1493.16}]},\"MontoTotal\":17762.77}},\"DetallesItems\":{\"Item\":[{\"NumeroLinea\":1,\"IndicadorFacturacion\":1,\"NombreItem\":\"Cena\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.88,\"PrecioUnitarioItem\":3936.26,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":7400.17},{\"NumeroLinea\":2,\"IndicadorFacturacion\":4,\"NombreItem\":\"Vino\",\"IndicadorBienoServicio\":1,\"CantidadItem\":2.25,\"PrecioUnitarioItem\":3249.74,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":7311.91},{\"NumeroLinea\":3,\"IndicadorFacturacion\":1,\"NombreItem\":\"Pan\",\"IndicadorBienoServicio\":1,\"CantidadItem\":0.33,\"PrecioUnitarioItem\":100.05,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":33.02},{\"NumeroLinea\":4,\"IndicadorFacturacion\":1,\"NombreItem\":\"Cortesía\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1,\"PrecioUnitarioItem\":0,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":0},{\"NumeroLinea\":5,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 1\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":46.63},{\"NumeroLinea\":6,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 2\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":46.63},{\"NumeroLinea\":7,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 3\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":46.63},{\"NumeroLinea\":8,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 4\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":33.31,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":46.63}]},\"FechaHoraFirma\":\"\"}}"
+  },
+  {
+    "nombre": "Restaurante, 10 % del pedido incluido",
+    "datos": {
+      "tipo": 32,
+      "encf": "E320000000001",
+      "vencimientoSecuencia": "2028-12-31",
+      "fechaEmision": "2026-12-24",
+      "emisor": {
+        "rnc": "130000001",
+        "razonSocial": "Hotel Ejemplo SRL",
+        "direccion": "Calle El Conde #1"
+      },
+      "comprador": null,
+      "itbisIncluido": true,
+      "aCredito": false,
+      "lineas": [
+        {
+          "nombre": "Cena",
+          "cantidad": 1.88,
+          "precio": 3936.26,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Vino",
+          "cantidad": 2.25,
+          "precio": 3249.74,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Pan",
+          "cantidad": 0.33,
+          "precio": 100.05,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Cortesía",
+          "cantidad": 1,
+          "precio": 0,
+          "itbis": true,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 1",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 2",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 3",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        },
+        {
+          "nombre": "Queso 4",
+          "cantidad": 1.4,
+          "precio": 33.31,
+          "itbis": false,
+          "servicio": false
+        }
+      ],
+      "totalGuardado": 14931.64,
+      "itbisGuardado": 1045.29,
+      "propinaLegal": 1262.4,
+      "propinaIncluida": true
+    },
+    "json": "{\"ECF\":{\"Encabezado\":{\"Version\":\"1.0\",\"IdDoc\":{\"TipoeCF\":32,\"eNCF\":\"E320000000001\",\"IndicadorMontoGravado\":1,\"TipoIngresos\":\"01\",\"TipoPago\":1},\"Emisor\":{\"RNCEmisor\":\"130000001\",\"RazonSocialEmisor\":\"Hotel Ejemplo SRL\",\"DireccionEmisor\":\"Calle El Conde #1\",\"FechaEmision\":\"24-12-2026\"},\"Comprador\":{\"RNCComprador\":\"00000000000\",\"RazonSocialComprador\":\"Consumidor Final\"},\"Totales\":{\"MontoGravadoTotal\":5807.18,\"MontoGravadoI1\":5807.18,\"MontoExento\":6816.77,\"ITBIS1\":18,\"TotalITBIS\":1045.29,\"TotalITBIS1\":1045.29,\"MontoImpuestoAdicional\":1262.4,\"ImpuestosAdicionales\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\",\"TasaImpuestoAdicional\":10,\"OtrosImpuestosAdicionales\":1262.4}]},\"MontoTotal\":14931.64}},\"DetallesItems\":{\"Item\":[{\"NumeroLinea\":1,\"IndicadorFacturacion\":1,\"NombreItem\":\"Cena\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.88,\"PrecioUnitarioItem\":3628.7397,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":6822.03},{\"NumeroLinea\":2,\"IndicadorFacturacion\":4,\"NombreItem\":\"Vino\",\"IndicadorBienoServicio\":1,\"CantidadItem\":2.25,\"PrecioUnitarioItem\":2954.3091,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":6647.2},{\"NumeroLinea\":3,\"IndicadorFacturacion\":1,\"NombreItem\":\"Pan\",\"IndicadorBienoServicio\":1,\"CantidadItem\":0.33,\"PrecioUnitarioItem\":92.2336,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":30.44},{\"NumeroLinea\":4,\"IndicadorFacturacion\":1,\"NombreItem\":\"Cortesía\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1,\"PrecioUnitarioItem\":0,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":0},{\"NumeroLinea\":5,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 1\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":30.2818,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":42.39},{\"NumeroLinea\":6,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 2\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":30.2818,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":42.39},{\"NumeroLinea\":7,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 3\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":30.2818,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":42.39},{\"NumeroLinea\":8,\"IndicadorFacturacion\":4,\"NombreItem\":\"Queso 4\",\"IndicadorBienoServicio\":1,\"CantidadItem\":1.4,\"PrecioUnitarioItem\":30.2818,\"TablaImpuestoAdicional\":{\"ImpuestoAdicional\":[{\"TipoImpuesto\":\"001\"}]},\"MontoItem\":42.39}]},\"FechaHoraFirma\":\"\"}}"
+  }
+]

@@ -7308,6 +7308,37 @@ begin
             from restaurant_room_sales where sale_id = p_venta);
 end $$;
 
+-- Lo que no cuadra en el reparto de una venta, por columna: los pedidos y la habitación (lo que resta) suman
+-- la venta sin partes negativas; sin líneas de la habitación, a ella no le toca nada; lo devuelto de cada
+-- uno va de 0 a lo suyo, y devuelta la venta completa, es todo lo suyo.
+create function pg_temp.descuadres(p_venta uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  return (
+    select coalesce(jsonb_agg(jsonb_build_array(c.col, c.venta, x.suyo, c.devuelto, x.devuelto)), '[]'::jsonb)
+      from sales s
+      cross join lateral (values ('subtotal', s.subtotal, s.returned_subtotal), ('itbis', s.itbis_amount, s.returned_itbis),
+                                 ('propina', s.propina_legal, s.returned_propina), ('total', s.total, s.returned_total)) c(col, venta, devuelto)
+      cross join lateral (
+        select sum(v.suyo) as suyo, sum(v.devuelto) as devuelto, bool_or(v.suyo < 0 or v.devuelto < 0 or v.devuelto > v.suyo) as mal
+          from restaurant_room_sales r
+          cross join lateral (values ('subtotal', r.subtotal, r.returned_subtotal), ('itbis', r.itbis_amount, r.returned_itbis),
+                                     ('propina', r.propina_legal, r.returned_propina), ('total', r.total, r.returned_total)) v(col, suyo, devuelto)
+         where r.sale_id = s.id and v.col = c.col) x
+      cross join lateral (
+        select bool_or(i.restaurant_item_id is null) as con_habitacion, bool_and(i.returned_quantity = i.quantity) as devuelta
+          from sale_items i where i.sale_id = s.id) l
+     where s.id = p_venta
+       and (x.mal or x.suyo > c.venta or c.devuelto - x.devuelto not between 0 and c.venta - x.suyo
+            or (not l.con_habitacion and x.suyo <> c.venta) or (l.devuelta and x.devuelto <> x.suyo)));
+end $$;
+
+-- Si alguien tomó la fila de ese plato (`for update` o una llave foránea) desde que se creó.
+create function pg_temp.tomado(p_plato uuid) returns boolean
+language sql security definer set search_path = public as $$
+  select xmax::text <> '0' from restaurant_order_items where id = p_plato;
+$$;
+
 -- Lo que se dio por perdido en la estadía.
 create function pg_temp.perdido(p_stay uuid) returns numeric
 language plpgsql security definer set search_path = public as $$
@@ -8029,14 +8060,14 @@ begin
         from pg_proc p
        where p.pronamespace = 'public'::regnamespace
          and p.proname in ('_hotel_lineas', '_hotel_consumos', '_hotel_linea_propina', '_hotel_bajar_perdido', '_restaurante_reparto',
-                           '_restaurante_cobrar_con_habitacion', 'hotel_tomar_pedidos')
+                           '_restaurante_cobrar_con_habitacion', 'hotel_tomar_pedidos', '_repartir_centavos')
     loop
       v_n := v_n + 1;
       perform pg_temp.igual(has_function_privilege('anon', f.oid, 'execute') or has_function_privilege('authenticated', f.oid, 'execute')
                             or has_function_privilege('service_role', f.oid, 'execute'), false, 'quién llama a ' || f.firma);
-      perform pg_temp.igual(f.prosecdef and coalesce('search_path=public' = any (f.proconfig), false), true, 'definer y search_path de ' || f.firma);
+      perform pg_temp.igual((f.prosecdef or f.firma like '\_repartir\_centavos%') and coalesce('search_path=public' = any (f.proconfig), false), true, 'definer y search_path de ' || f.firma);
     end loop;
-    perform pg_temp.igual(v_n, 7, 'funciones nuevas');
+    perform pg_temp.igual(v_n, 8, 'funciones nuevas');
     perform pg_temp.igual((select tgenabled::text from pg_trigger where tgrelid = 'public.sales'::regclass and tgname = 'trg_hotel_tomar_pedidos'), 'O',
                           'el trigger que toma los pedidos');
     perform pg_temp.igual(
@@ -8050,13 +8081,195 @@ begin
   end;
 end $$;
 
+-- Q15. Lo de cada pedido y lo de la habitación (lo que resta) suman la factura al centavo, en cada columna,
+--      y lo devuelto también. El centavo que sobra o falta se lo lleva el pedido de más monto, no una
+--      cortesía. Las líneas se redondean solo si alguna lleva el 10 %, como la venta.
+do $$
+declare
+  v       uuid;
+  v_a     uuid;
+  v_b     uuid;
+  v_c     uuid;
+  v_plato uuid;
+  v_venta uuid;
+  v_linea uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    perform pg_temp.diez('aparte', 'no');
+    update products set price = 100.05, itbis = true where id = pg_temp.u('e121');
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+
+    -- Una noche y dos pedidos de 100.05: a cada pedido solo le tocarían 10.01 de propina, y la venta lleva 20.01.
+    -- Uno lleva además un plato anulado: no va en la cuenta, pero la venta lo toma como a los demás.
+    v := pg_temp.entrar('e141', 'e161', 1);
+    v_a := pg_temp.cargar(v, 'e121', 'e124');
+    v_b := pg_temp.cargar(v, 'e121');
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform restaurante_anular_plato(pg_temp.su_plato(v_a, 'e124'), 'Fría');
+    reset role;
+    -- Una copia recién hecha: al original ya lo tomó su comanda.
+    insert into restaurant_order_items
+      select (jsonb_populate_record(i, jsonb_build_object('id', gen_random_uuid()))).* from restaurant_order_items i where id = pg_temp.su_plato(v_a, 'e124')
+      returning id into v_plato;
+    set local role authenticated;
+    perform pg_temp.igual(pg_temp.tomado(v_plato), false, 'el plato, antes de la venta');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v_venta := pg_temp.vender(v, pg_temp.lineas(hotel_preparar_cobro(v, null)), null, pg_temp.con_propina(2000.10, 360.02, 20.01));
+    perform pg_temp.igual(pg_temp.tomado(v_plato), true, 'la venta toma todos los platos de sus pedidos');
+    perform pg_temp.igual(pg_temp.reparto(v_venta), '[[100.05, 18.01, 10.01, 128.07], [100.05, 18.01, 10.00, 128.06]]'::jsonb, 'con la noche');
+    perform pg_temp.igual(pg_temp.descuadres(v_venta), '[]'::jsonb, 'con la noche, cuadra');
+
+    -- Se devuelve cada plato y después la noche.
+    foreach v_linea in array array(select id from sale_items where sale_id = v_venta order by restaurant_item_id nulls last) loop
+      perform pg_temp.como(pg_temp.u('e1f1'));
+      perform devolver_articulos(v_venta, jsonb_build_array(jsonb_build_object('sale_item_id', v_linea, 'quantity', 1)), 'none', 'Prueba');
+      reset role;
+      perform _restaurante_reparto(v_venta);
+      set local role authenticated;
+      perform pg_temp.igual(pg_temp.descuadres(v_venta), '[]'::jsonb, 'al devolver, cuadra');
+    end loop;
+
+    -- Solo platos: nada es de la habitación. El centavo que falta de propina (10.01 y 30.02, y la venta
+    -- lleva 40.02) es del pedido más grande, y no de una cortesía en RD$0.
+    v := pg_temp.entrar('e142', 'e161', 1);
+    v_a := pg_temp.cargar(v, 'e121');
+    v_b := pg_temp.cargar(v, 'e121', 'e121', 'e121');
+    v_c := pg_temp.cargar(v, 'e121', 'e124');
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    perform restaurante_anular_plato(pg_temp.su_plato(v_c, 'e121'), 'Fría');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    begin
+      v_venta := pg_temp.vender(v, pg_temp.lineas(hotel_preparar_cobro(v, array[v_a, v_b])), null, pg_temp.con_propina(400.20, 72.04, 40.02));
+      perform pg_temp.igual(pg_temp.reparto(v_venta), '[[300.15, 54.03, 30.01, 384.19], [100.05, 18.01, 10.01, 128.07]]'::jsonb, 'solo platos');
+      perform pg_temp.igual(pg_temp.descuadres(v_venta), '[]'::jsonb, 'solo platos, cuadra');
+      raise exception 'deshacer';
+    exception when others then
+      perform pg_temp.igual(sqlerrm, 'deshacer', 'sin la cortesía');
+    end;
+    v_venta := pg_temp.vender(v, pg_temp.lineas(hotel_preparar_cobro(v, array[v_a, v_b, v_c])), null, pg_temp.con_propina(400.20, 72.04, 40.02));
+    perform pg_temp.igual(pg_temp.reparto(v_venta), '[[300.15, 54.03, 30.01, 384.19], [100.05, 18.01, 10.01, 128.07], [0, 0, 0, 0]]'::jsonb,
+                          'la cortesía, en cero');
+    perform pg_temp.igual(pg_temp.descuadres(v_venta), '[]'::jsonb, 'con la cortesía, cuadra');
+
+    -- Uno exento de 400 y dos gravados de 100.02 (18.00 de ITBIS cada uno, y la venta lleva 36.01): el centavo
+    -- del ITBIS no es del exento, aunque sea el más grande, y cada pedido suma sus columnas.
+    perform pg_temp.diez('no', 'no');
+    reset role;
+    update products set price = 100.02 where id = pg_temp.u('e121');
+    update products set itbis = false where id = pg_temp.u('e122');
+    set local role authenticated;
+    v := pg_temp.entrar('e143', 'e161', 1);
+    v_a := pg_temp.cargar(v, 'e122');
+    v_b := pg_temp.cargar(v, 'e121');
+    v_c := pg_temp.cargar(v, 'e121');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    begin
+      v_venta := pg_temp.vender(v, pg_temp.lineas(hotel_preparar_cobro(v, array[v_a, v_b, v_c])), null, pg_temp.con_propina(600.04, 36.01, 0));
+      perform pg_temp.igual(pg_temp.reparto(v_venta), '[[400, 0, 0, 400], [100.02, 18.01, 0, 118.03], [100.02, 18.00, 0, 118.02]]'::jsonb, 'exento y gravados');
+      perform pg_temp.igual(pg_temp.descuadres(v_venta), '[]'::jsonb, 'exento y gravados, cuadra');
+      raise exception 'deshacer';
+    exception when others then
+      perform pg_temp.igual(sqlerrm, 'deshacer', 'el centavo del ITBIS');
+    end;
+
+    -- Dos pedidos de cuatro platos de 1.4 × 33.31 (46.634) sin el 10 %: la venta suma sin redondear cada
+    -- línea, y ellos también. Uno solo da 186.54, y los dos juntos, 373.07.
+    perform pg_temp.diez('no', 'no', true);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_a := pg_temp.pedir('e131');
+    v_b := pg_temp.pedir('e132');
+    perform pg_temp.plato(v_a, 'e122', 1.4), pg_temp.plato(v_b, 'e122', 1.4) from generate_series(1, 4);
+    reset role;
+    update restaurant_order_items set unit_price = 33.31 where order_id in (v_a, v_b);
+    set local role authenticated;
+    perform restaurante_cargar_a_habitacion(v_a, v), restaurante_cargar_a_habitacion(v_b, v);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    begin
+      v_venta := pg_temp.vender(v, pg_temp.lineas(hotel_preparar_cobro(v, array[v_a])), null, pg_temp.con_propina(186.54, 0, 0, true));
+      perform pg_temp.igual(pg_temp.reparto(v_venta), '[[186.54, 0, 0, 186.54]]'::jsonb, 'uno, sin el 10 %');
+      raise exception 'deshacer';
+    exception when others then
+      perform pg_temp.igual(sqlerrm, 'deshacer', 'uno solo');
+    end;
+    v_venta := pg_temp.vender(v, pg_temp.lineas(hotel_preparar_cobro(v, array[v_a, v_b])), null, pg_temp.con_propina(373.07, 0, 0, true));
+    perform pg_temp.igual(pg_temp.reparto(v_venta), '[[186.54, 0, 0, 186.54], [186.53, 0, 0, 186.53]]'::jsonb, 'los dos, sin el 10 %');
+    perform pg_temp.igual(pg_temp.descuadres(v_venta), '[]'::jsonb, 'sin el 10 %, cuadra');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('Q15 el reparto cuadra al centavo', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
+-- Q16. Lo pagado de un plato es lo de las ventas de su pedido o de una habitación. Colgado en una venta sin
+--      habitación y de otro pedido, no cuenta: sigue por cobrar.
+do $$
+declare
+  v_a     uuid;
+  v_b     uuid;
+  v_ia    uuid;
+  v_venta uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_a := pg_temp.pedir('e131');
+    v_ia := pg_temp.plato(v_a, 'e121');
+    v_b := pg_temp.pedir('e132');
+    perform pg_temp.plato(v_b, 'e121');
+    v_venta := pg_temp.cobrar_pedido(v_b);
+    reset role;
+    update sale_items set restaurant_item_id = v_ia where sale_id = v_venta;
+    perform pg_temp.igual((select pagado from _restaurante_pagado(v_a)), 0::numeric, 'no lo paga otro pedido');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('Q16 un plato en la venta de otro pedido', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
+-- Q17. Servicio al cuarto con una parte cobrada en el Restaurante y el resto con la habitación. Si esa parte
+--      se anula y el pedido se abre otra vez, la cuenta lo lleva una sola vez, entre los abiertos.
+do $$
+declare
+  v       uuid;
+  v_ped   uuid;
+  v_venta uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    v_ped := pg_temp.pedir(null, 'room', v);
+    perform pg_temp.plato(v_ped, 'e121'), pg_temp.plato(v_ped, 'e122');
+    v_venta := pg_temp.cobrar_pedido(v_ped, pg_temp.su_plato(v_ped, 'e121'));
+    perform restaurante_cargar_a_habitacion(v_ped, v);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.cobrar(v);
+    perform pg_temp.igual((select jsonb_build_array(c->'orders'->0->'status', c->'openOrders') from hotel_cuenta(v) c), '["paid", []]'::jsonb,
+                          'pagado con la habitación');
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.como(pg_temp.u('e1f7'));
+    perform restaurante_reabrir_pedido(v_ped);
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.igual((select jsonb_build_array(c->'orders', c->'openOrders') from hotel_cuenta(v) c),
+                          jsonb_build_array('[]'::jsonb, jsonb_build_array(jsonb_build_object('id', v_ped, 'number', 1))), 'una sola vez');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('Q17 un pedido de habitación abierto otra vez', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 128 then
-    raise exception 'corrieron % casos de 128', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 131 then
+    raise exception 'corrieron % casos de 131', (select count(*) from hot_resultado);
   end if;
 end $$;
 

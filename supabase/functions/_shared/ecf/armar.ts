@@ -174,7 +174,8 @@ export function totalesConPropina(
 /**
  * Copia de `totalesPorLinea` (src/lib/totales-venta.ts): el 10 % decidido línea por línea
  * (sin `propina` = `no`). Con todas en el mismo modo es la cuenta de siempre. En la mezcla
- * (N = no, A = aparte, I = incluida; `g` gravado, `e` exento; sumas sin redondear):
+ * (N = no, A = aparte, I = incluida; `g` gravado, `e` exento). Aquí no se redondea por línea:
+ * `armarEcf` ya trae cada bruto en centavos si alguna lleva el 10 %.
  *   ITBIS incluido: itbis = centavos((gN + gA) × 0.18 / 1.18 + gI / 1.28 × 0.18); baseA = gA / 1.18 + eA
  *   ITBIS aparte:   itbis = centavos((gN + gA) × 0.18);  baseA = gA + eA;  `I` no se admite
  *   baseI = gI / 1.28 + eI / 1.10
@@ -366,7 +367,13 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
     return falla('El 10 % incluido en el precio exige precios con ITBIS incluido.');
   }
   // Con propina, la regla con la que se cobró la venta (arriba), sobre los mismos brutos.
-  const brutos = d.lineas.map((l) => ({ bruto: l.precio * l.cantidad, itbis: l.itbis, propina: l.propina }));
+  // Si alguna línea lleva el 10 %, cada bruto va a centavos antes de sumar (`brutoEnCentavos` de la
+  // app, el `round` de la base); si ninguna lo lleva, sin redondear.
+  const redondear = d.lineas.some((l) => l.propina != null && l.propina !== 'no');
+  const brutoDe = (l: LineaEcf) => (redondear
+    ? Math.round(Math.round(l.precio * l.cantidad * 1e5) / 1e3) / 100
+    : l.precio * l.cantidad);
+  const brutos = d.lineas.map((l) => ({ bruto: brutoDe(l), itbis: l.itbis, propina: l.propina }));
   const t = porLinea
     ? totalesPorLinea(brutos, { itbisIncluido: d.itbisIncluido })
     : propinaGuardada > 0
@@ -380,10 +387,10 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
     return propinaIncluida ? 'incluida' : 'aparte';
   };
 
-  // Sumas brutas SIN redondear por línea (los precios tal cual se cobran), en
-  // el mismo orden que el carrito (cart-provider.tsx), para que los totales
-  // salgan igual que los que guardó la venta. Con cantidades decimales,
-  // redondear cada renglón y sumar daba centavos de más o de menos.
+  // Sumas brutas como las hace la app, en el mismo orden que el carrito
+  // (cart-provider.tsx), para que los totales salgan igual que los que guardó la
+  // venta: sin redondear por línea, salvo que alguna lleve el 10 % (`brutoDe`).
+  // Con cantidades decimales, hacerlo distinto da centavos de más o de menos.
   let brutoTotal = 0;
   let brutoGravado = 0;
   let brutoExento = 0;
@@ -391,7 +398,7 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
   let exentoConPropinaDentro = 0;
   let exentoSinNadaDentro = 0;
   const items = d.lineas.map((l, i) => {
-    const bruto = l.precio * l.cantidad;
+    const bruto = brutoDe(l);
     brutoTotal += bruto;
     if (l.itbis) brutoGravado += bruto;
     else brutoExento += bruto;

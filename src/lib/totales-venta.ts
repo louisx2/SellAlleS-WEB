@@ -119,7 +119,7 @@ export function totalesConPropina(
  * habitación de hotel con consumo del restaurante. Con todas las líneas en el mismo modo es la
  * cuenta de siempre. Si alguna línea lo lleva, el bruto de cada una se redondea a centavos antes de
  * sumar, como lo comprueba la base al vender (`_hotel_revisar_venta`) y al devolver
- * (`_devolucion_calcular`). El e-CF suma sin redondear y tolera un centavo.
+ * (`_devolucion_calcular`), y como suma el e-CF (`armarEcf`).
  * REGLA de la mezcla (misma nota de los tres sitios que en `totalesConPropina`):
  * N = no, A = aparte, I = incluida; `g` gravado, `e` exento.
  *

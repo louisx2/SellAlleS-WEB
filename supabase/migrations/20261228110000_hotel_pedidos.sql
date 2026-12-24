@@ -16,7 +16,8 @@ set local lock_timeout = '5s';
 --
 -- Una venta sin habitación da las mismas líneas, los mismos totales y los mismos mensajes que antes.
 --
--- Candados, siempre en este orden: mesas de la sucursal, cliente, pedidos por id, recetas, estadía.
+-- Candados, siempre en este orden: mesas de la sucursal, cliente, pedidos por id, sus platos por id, recetas,
+-- estadía.
 --
 -- Las funciones se rehacen desde su definición VIVA (o la de 20261228100000), con huella. Dueño,
 -- grants y search_path se quedan (create or replace), menos en `_hotel_lineas`: devuelve dos columnas
@@ -64,7 +65,7 @@ $$;
 -- -----------------------------------------------------------------------------
 -- 1. Lo que falta por cobrar, con los platos
 -- -----------------------------------------------------------------------------
--- Lo pagado de cada plato: en cualquier venta viva, la de su pedido o la de la habitación.
+-- Lo pagado de cada plato, en ventas vivas: las de su pedido, como siempre, y las de una habitación.
 CREATE OR REPLACE FUNCTION public._restaurante_pagado(p_order_id uuid)
  RETURNS TABLE(item_id uuid, pagado numeric)
  LANGUAGE sql
@@ -75,7 +76,7 @@ AS $function$
     from public.restaurant_order_items it
     left join (public.sale_items x
                join public.sales s on s.id = x.sale_id and s.cancelled_at is null)
-      on x.restaurant_item_id = it.id
+      on x.restaurant_item_id = it.id and (s.restaurant_order_id = it.order_id or s.hotel_stay_id is not null)
    where it.order_id = p_order_id
    group by it.id
 $function$;
@@ -396,10 +397,12 @@ begin
         from public.restaurant_orders o
        where o.hotel_stay_id = p_stay_id
          and (o.status = 'room_charged'
-              or exists (select 1
-                           from public.restaurant_room_sales r
-                           join public.sales s on s.id = r.sale_id
-                          where r.order_id = o.id and s.hotel_stay_id = p_stay_id and s.cancelled_at is null))),
+              -- Abierto otra vez, va en los de abajo.
+              or (o.status <> 'open'
+                  and exists (select 1
+                                from public.restaurant_room_sales r
+                                join public.sales s on s.id = r.sale_id
+                               where r.order_id = o.id and s.hotel_stay_id = p_stay_id and s.cancelled_at is null)))),
     'openOrders', (
       select coalesce(jsonb_agg(jsonb_build_object('id', o.id, 'number', o.number) order by o.business_date, o.number), '[]'::jsonb)
         from public.restaurant_orders o
@@ -671,22 +674,28 @@ $function$;
 -- -----------------------------------------------------------------------------
 -- La venta toma sus pedidos antes que nada: los cargados a la habitación que cobra, o el que cobra el
 -- Restaurante. Así nadie les cambia un plato a mitad del cobro, y dos cajas (una la habitación y otra el
--- pedido) hacen fila en vez de trabarse entre ellas. El cliente va antes, como en una venta a crédito y
--- al devolver: la venta lo pediría igual un momento después, ya con los pedidos tomados.
+-- pedido) hacen fila en vez de trabarse entre ellas. Después sus platos, por id como `restaurante_entregar`,
+-- que no toma el pedido: si no, cada línea de la venta tomaría el suyo en el orden de la cuenta. El cliente va
+-- antes, como en una venta a crédito y al devolver: la venta lo pediría igual un momento después, ya con los
+-- pedidos tomados.
 create function public.hotel_tomar_pedidos()
 returns trigger
 language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_pedidos uuid[];
 begin
   perform 1 from public.customers where id = new.customer_id for key share;
-  perform 1
-     from public.restaurant_orders o
-    where o.company_id = new.company_id
-      and (o.id = new.restaurant_order_id or (o.hotel_stay_id = new.hotel_stay_id and o.status = 'room_charged'))
-    order by o.id
-      for update;
+  select array_agg(x.id) into v_pedidos
+    from (select o.id
+            from public.restaurant_orders o
+           where o.company_id = new.company_id
+             and (o.id = new.restaurant_order_id or (o.hotel_stay_id = new.hotel_stay_id and o.status = 'room_charged'))
+           order by o.id
+             for update) x;
+  perform 1 from public.restaurant_order_items where order_id = any (v_pedidos) order by id for update;
   return new;
 end;
 $$;
@@ -855,37 +864,111 @@ begin
 end;
 $function$;
 
--- Lo que esa factura cobró de cada pedido, y lo devuelto: lo de las líneas vendidas, menos lo de lo que
--- les queda. Lo de la habitación es el resto de la venta; no se guarda. Se puede volver a llamar.
+-- Reparte un monto entre varias partes sin que sobre ni falte un centavo: cada una recibe lo suyo
+-- (p_ideal), entre 0 y su tope. La diferencia va a la primera de la lista que tenga algo; lo que no le quepa,
+-- a la siguiente, y solo al final a las que están en cero.
+create function public._repartir_centavos(p_monto numeric, p_ideal numeric[], p_tope numeric[] default null)
+returns numeric[]
+language plpgsql
+immutable
+set search_path = public
+as $$
+declare
+  v        numeric[];
+  v_falta  numeric := p_monto;
+  v_ajuste numeric;
+begin
+  for i in 1 .. cardinality(p_ideal) loop
+    v[i] := greatest(least(p_ideal[i], coalesce(p_tope[i], p_monto)), 0);
+    v_falta := v_falta - v[i];
+  end loop;
+  for v_vuelta in 1 .. 2 loop
+    for i in 1 .. cardinality(p_ideal) loop
+      exit when v_falta = 0;
+      continue when v_vuelta = 1 and p_ideal[i] <= 0;
+      v_ajuste := greatest(least(v_falta, coalesce(p_tope[i], p_monto) - v[i]), -v[i]);
+      v[i] := v[i] + v_ajuste;
+      v_falta := v_falta - v_ajuste;
+    end loop;
+  end loop;
+  return v;
+end;
+$$;
+revoke all on function public._repartir_centavos(numeric, numeric[], numeric[]) from public, anon, authenticated, service_role;
+
+-- Lo que esa factura cobró de cada pedido, y lo devuelto. Lo demás es de la habitación y no se guarda: es la
+-- venta menos esto, así que en cada columna tiene que restar bien (nunca menos de cero, y cero si la venta
+-- solo lleva platos). Cada parte es la cuenta de sus propias líneas, redondeadas como en la venta; por
+-- separado pueden sumar un centavo más o menos que juntas, y ese lo lleva el pedido de más monto que tenga
+-- algo en esa columna. El total de cada pedido es la suma de sus columnas. Lo devuelto se reparte igual, con lo
+-- de cada uno como tope. Se puede volver a llamar.
 create function public._restaurante_reparto(p_sale_id uuid)
 returns void
-language sql
+language plpgsql
 security definer
 set search_path = public
 as $$
-  insert into public.restaurant_room_sales as r
+declare
+  v_sale    public.sales%rowtype;
+  v_con     boolean := exists (select 1 from public.sale_items where sale_id = p_sale_id and propina in ('aparte', 'incluida'));
+  v_pedidos uuid[]; -- primero los pedidos, de más a menos; al final null, lo de la habitación
+  v_sub     numeric[];
+  v_itbis   numeric[];
+  v_propina numeric[];
+  v_total   numeric[];
+  d_sub     numeric[]; -- lo devuelto
+  d_itbis   numeric[];
+  d_propina numeric[];
+  d_total   numeric[];
+begin
+  select * into v_sale from public.sales where id = p_sale_id;
+
+  with partes as (
+    select it.order_id,
+           jsonb_agg(jsonb_build_object('bruto', case when v_con then round(b.vendido, 2) else b.vendido end,
+                                        'itbis', i.itbis, 'propina', i.propina)) as vendidas,
+           jsonb_agg(jsonb_build_object('bruto', round(b.devuelto, 2), 'itbis', i.itbis, 'propina', i.propina)) as devueltas
+      from public.sale_items i
+      left join public.restaurant_order_items it on it.id = i.restaurant_item_id
+      cross join lateral (select i.quantity * coalesce(i.custom_price, i.price) as vendido,
+                                 i.returned_quantity * coalesce(i.custom_price, i.price) as devuelto) b
+     where i.sale_id = p_sale_id
+     group by it.order_id
+  ), solas as (
+    select p.order_id, v.subtotal, v.itbis, v.propina, d.subtotal as d_sub, d.itbis as d_itbis, d.propina as d_propina,
+           row_number() over (order by p.order_id is null, v.total desc, p.order_id) as n
+      from partes p
+      cross join lateral public._totales_nota(p.vendidas, v_sale.itbis_included, false, false) v
+      cross join lateral public._totales_nota(p.devueltas, v_sale.itbis_included, false, false) d
+  )
+  select array_agg(s.order_id order by s.n),
+         array_agg(s.subtotal order by s.n), array_agg(s.itbis order by s.n), array_agg(s.propina order by s.n),
+         array_agg(s.d_sub order by s.n), array_agg(s.d_itbis order by s.n), array_agg(s.d_propina order by s.n)
+    into v_pedidos, v_sub, v_itbis, v_propina, d_sub, d_itbis, d_propina
+    from solas s;
+
+  v_sub     := public._repartir_centavos(v_sale.subtotal, v_sub);
+  v_itbis   := public._repartir_centavos(v_sale.itbis_amount, v_itbis);
+  v_propina := public._repartir_centavos(v_sale.propina_legal, v_propina);
+  v_total   := public._repartir_centavos(v_sale.total, (
+    select array_agg(x.a + x.b + x.c order by x.n) from unnest(v_sub, v_itbis, v_propina) with ordinality x(a, b, c, n)));
+
+  d_sub     := public._repartir_centavos(v_sale.returned_subtotal, d_sub, v_sub);
+  d_itbis   := public._repartir_centavos(v_sale.returned_itbis, d_itbis, v_itbis);
+  d_propina := public._repartir_centavos(v_sale.returned_propina, d_propina, v_propina);
+  d_total   := public._repartir_centavos(v_sale.returned_total, (
+    select array_agg(x.a + x.b + x.c order by x.n) from unnest(d_sub, d_itbis, d_propina) with ordinality x(a, b, c, n)), v_total);
+
+  insert into public.restaurant_room_sales
     (company_id, branch_id, sale_id, order_id, subtotal, itbis_amount, propina_legal, total,
      returned_subtotal, returned_itbis, returned_propina, returned_total)
-  select s.company_id, s.branch_id, s.id, x.order_id, v.subtotal, v.itbis, v.propina, v.total,
-         v.subtotal - q.subtotal, v.itbis - q.itbis, v.propina - q.propina, v.total - q.total
-    from public.sales s
-    cross join lateral (
-      select it.order_id,
-             jsonb_agg(jsonb_build_object('bruto', b.vendido, 'itbis', i.itbis, 'propina', i.propina)) as vendidas,
-             jsonb_agg(jsonb_build_object('bruto', b.vendido - b.devuelto, 'itbis', i.itbis, 'propina', i.propina)) as quedan
-        from public.sale_items i
-        join public.restaurant_order_items it on it.id = i.restaurant_item_id
-        cross join lateral (
-          select round(i.quantity * coalesce(i.custom_price, i.price), 2) as vendido,
-                 round(i.returned_quantity * coalesce(i.custom_price, i.price), 2) as devuelto) b
-       where i.sale_id = s.id
-       group by it.order_id) x
-    cross join lateral public._totales_nota(x.vendidas, s.itbis_included, false, false) v
-    cross join lateral public._totales_nota(x.quedan, s.itbis_included, false, false) q
-   where s.id = p_sale_id
+  select v_sale.company_id, v_sale.branch_id, v_sale.id, x.*
+    from unnest(v_pedidos, v_sub, v_itbis, v_propina, v_total, d_sub, d_itbis, d_propina, d_total) x(order_id)
+   where x.order_id is not null
   on conflict (sale_id, order_id) do update
     set returned_subtotal = excluded.returned_subtotal, returned_itbis = excluded.returned_itbis,
-        returned_propina = excluded.returned_propina, returned_total = excluded.returned_total
+        returned_propina = excluded.returned_propina, returned_total = excluded.returned_total;
+end;
 $$;
 revoke all on function public._restaurante_reparto(uuid) from public, anon, authenticated, service_role;
 
