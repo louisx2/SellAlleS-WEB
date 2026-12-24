@@ -1,6 +1,7 @@
 // Restaurante: una cuenta que se cobra en varias partes. Reglas puras de lo pagado,
 // lo que falta y cómo repartir en partes iguales. Las cantidades se suman en milésimas
 // (o centésimas) enteras para no arrastrar flotantes.
+import type { PedidoCobrado } from '@/lib/restaurante';
 import type { RestaurantOrderItem, RestaurantOrderSale } from '@/lib/types';
 
 export const MAX_PARTES = 20;
@@ -138,6 +139,27 @@ export function sumaDeVentas(ventas: Pick<RestaurantOrderSale, 'cancelled' | 'to
     total += c(v.totals.total) - c(d?.total ?? 0);
   }
   return { subtotal: subtotal / 100, itbisAmount: itbisAmount / 100, propinaLegal: propinaLegal / 100, total: total / 100 };
+}
+
+/** Los pedidos pagados, como los piden los reportes por camarero: cada uno una vez, con la suma
+ *  de sus ventas vivas (partes del Restaurante y facturas de habitación) sin lo devuelto. Uno sin
+ *  ninguna venta no sale. */
+export function pedidosCobrados(
+  filas: any[],
+): (Omit<PedidoCobrado, 'sale'> & { sale: PedidoCobrado['sale'] & { propinaLegal: number } })[] {
+  return filas.flatMap((p) => {
+    const ventas = ventasDelPedido(p);
+    if (!ventas.length) return [];
+    const suma = sumaDeVentas(ventas);
+    return [{
+      staffId: p.staff_id,
+      commissionRate: p.commission_rate,
+      sale: {
+        total: suma.total, itbisAmount: suma.itbisAmount, propinaLegal: suma.propinaLegal,
+        cancelled: !hayPartesCobradas(ventas),
+      },
+    }];
+  });
 }
 
 /** Reparte lo que falta en `partes` partes casi iguales y devuelve la primera: cantidades

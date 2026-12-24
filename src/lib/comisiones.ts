@@ -33,6 +33,52 @@ export function excluirComisionDeCamarero<T extends { id: string }>(ventas: T[],
   return ventas.filter((v) => !ventasConCamarero.has(v.id));
 }
 
+/** Lo que una factura de habitación cobró de un pedido con comisión de camarero, ya sin lo
+ *  devuelto. */
+export type RepartoDeHabitacion = {
+  saleId: string; subtotal: number; itbisAmount: number; propinaLegal: number; total: number;
+};
+
+/** Las filas de `restaurant_room_sales` (con `restaurant_orders(commission_rate)`) de los pedidos
+ *  con comisión de camarero congelada, en neto. */
+export function repartosDeCamarero(filas: any[]): RepartoDeHabitacion[] {
+  const neto = (vendido: unknown, devuelto: unknown) => round2(Number(vendido ?? 0) - Number(devuelto ?? 0));
+  return filas
+    .filter((f) => f.restaurant_orders?.commission_rate != null)
+    .map((f) => ({
+      saleId: f.sale_id,
+      subtotal: neto(f.subtotal, f.returned_subtotal),
+      itbisAmount: neto(f.itbis_amount, f.returned_itbis),
+      propinaLegal: neto(f.propina_legal, f.returned_propina),
+      total: neto(f.total, f.returned_total),
+    }));
+}
+
+/** En una factura de habitación solo se quitan los platos de los camareros: las noches y lo demás
+ *  siguen comisionando para su vendedor. Se aplica a las ventas ya netas (`ventaNeta`). Ningún
+ *  monto baja de 0: tras devolver una parte, la venta puede traer 1 o 2 centavos de diferencia. */
+export function descontarPlatosDeCamarero<T extends VentaComisionable & { id: string; subtotal?: number }>(
+  ventas: T[], repartos: RepartoDeHabitacion[],
+): T[] {
+  const resta = (a: number, b: number) => Math.max(0, round2(a - b));
+  return ventas.map((v) => {
+    const suyos = repartos.filter((r) => r.saleId === v.id);
+    if (!suyos.length) return v;
+    return suyos.reduce<T>((acc, r) => {
+      const itbisAmount = resta(acc.itbisAmount, r.itbisAmount);
+      const propinaLegal = resta(acc.propinaLegal ?? 0, r.propinaLegal);
+      return {
+        ...acc,
+        ...(acc.subtotal != null ? { subtotal: resta(acc.subtotal, r.subtotal) } : {}),
+        itbisAmount,
+        propinaLegal,
+        // Nunca menos que sus impuestos: la base comisionable no sale negativa.
+        total: Math.max(resta(acc.total, r.total), round2(itbisAmount + propinaLegal)),
+      };
+    }, v);
+  });
+}
+
 /** El % escrito por el admin, validado: número entre 0 y 100 con dos decimales. */
 export function parsePorcentaje(texto: string): number | null {
   const limpio = texto.trim().replace(',', '.').replace('%', '');

@@ -290,6 +290,17 @@ export function repartoDePropina(
   return Array.from(mapa.values()).sort((a, b) => b.propina - a.propina);
 }
 
+/** El 10 % de las facturas de Hotel que no es de ningún pedido (noches y depósitos), sin lo
+ *  devuelto: a cada venta se le resta lo de sus pedidos, que ya sale por camarero. Recibe las
+ *  ventas vivas con su `restaurant_room_sales`. */
+export function propinaDeHabitaciones(ventas: any[]): number {
+  const neto = (x: any) => Math.round(Number(x.propina_legal ?? 0) * 100) - Math.round(Number(x.returned_propina ?? 0) * 100);
+  return ventas.reduce((suma, v) => {
+    const dePedidos = ((v.restaurant_room_sales ?? []) as any[]).reduce((s, r) => s + neto(r), 0);
+    return suma + Math.max(0, neto(v) - dePedidos);
+  }, 0) / 100;
+}
+
 /** ¿Este pedido lleva la propina legal? Activada en la sucursal, para su tipo de
  *  pedido y sin que el gerente la haya quitado. */
 export function propinaAplica(

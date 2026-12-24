@@ -20,7 +20,10 @@ import { useModules } from '@/context/modules-provider';
 import { fetchAllByIds } from '@/lib/supabase/paginate';
 import { supabase } from '@/lib/supabase/client';
 import { formatCurrency } from '@/lib/utils';
-import { baseComisionable, comisionDeVenta, excluirComisionDeCamarero, formatPorcentaje } from '@/lib/comisiones';
+import {
+  baseComisionable, comisionDeVenta, descontarPlatosDeCamarero, excluirComisionDeCamarero, formatPorcentaje,
+  repartosDeCamarero, type RepartoDeHabitacion,
+} from '@/lib/comisiones';
 import type { Sale } from '@/lib/types';
 import { ventaNeta } from '@/lib/devolucion';
 
@@ -47,44 +50,61 @@ export default function ComisionesReportPage() {
   const { ventas: ventasDelPeriodo, loading: cargandoVentas, error, recargar } = useVentasPeriodo({ rango, branchId, conItems: false });
   const { isModuleEnabled } = useModules();
   const conRestaurante = isModuleEnabled('restaurant');
-  // Ventas de pedidos del restaurante con comisión de camarero: esa comisión es del
-  // camarero (reporte de Camareros), no del vendedor. Solo se consulta con el módulo encendido.
-  const [ventasDeCamarero, setVentasDeCamarero] = React.useState<{ clave: string; ids: Set<string> } | null>(null);
+  // La comisión de camarero se le paga al camarero, no dos veces: una venta del Restaurante con
+  // ella sale completa (`ids`), y de una factura de habitación solo sus platos (`repartos`). Solo
+  // se consulta con el Restaurante encendido; los repartos, si hay facturas de habitación.
+  const [deCamarero, setDeCamarero] = React.useState<{ clave: string; ids: Set<string>; repartos: RepartoDeHabitacion[] } | null>(null);
   const clavePedidos = React.useMemo(
     () => ventasDelPeriodo.map((s) => s.restaurantOrderId).filter(Boolean).sort().join(','),
     [ventasDelPeriodo],
   );
+  const claveHabitaciones = React.useMemo(
+    () => ventasDelPeriodo.filter((s) => s.hotelStayId && !s.cancelledAt).map((s) => s.id).sort().join(','),
+    [ventasDelPeriodo],
+  );
+  const clave = clavePedidos || claveHabitaciones ? `${clavePedidos}|${claveHabitaciones}` : '';
   React.useEffect(() => {
-    if (!conRestaurante || !clavePedidos) { setVentasDeCamarero(null); return; }
+    if (!conRestaurante || !clave) { setDeCamarero(null); return; }
     let cancelado = false;
-    const pedidos = Array.from(new Set(clavePedidos.split(',')));
-    fetchAllByIds<{ id: string; commission_rate: number | null }>(pedidos, (lote, ini, fin) =>
-      supabase.from('restaurant_orders').select('id, commission_rate').in('id', lote).order('id').range(ini, fin),
-    )
-      .then((filas) => {
+    const pedidos = clavePedidos ? Array.from(new Set(clavePedidos.split(','))) : [];
+    const facturas = claveHabitaciones ? claveHabitaciones.split(',') : [];
+    Promise.all([
+      fetchAllByIds<{ id: string; commission_rate: number | null }>(pedidos, (lote, ini, fin) =>
+        supabase.from('restaurant_orders').select('id, commission_rate').in('id', lote).order('id').range(ini, fin),
+      ),
+      fetchAllByIds<any>(facturas, (lote, ini, fin) =>
+        supabase.from('restaurant_room_sales')
+          .select('sale_id, subtotal, itbis_amount, propina_legal, total, returned_subtotal, returned_itbis, returned_propina, returned_total, restaurant_orders(commission_rate)')
+          .in('sale_id', lote).order('id').range(ini, fin) as any,
+      ),
+    ])
+      .then(([filas, repartos]) => {
         if (cancelado) return;
         const conPorcentaje = new Set(filas.filter((o) => o.commission_rate != null).map((o) => o.id));
-        setVentasDeCamarero({
-          clave: clavePedidos,
+        setDeCamarero({
+          clave,
           ids: new Set(ventasDelPeriodo.filter((s) => s.restaurantOrderId && conPorcentaje.has(s.restaurantOrderId)).map((s) => s.id)),
+          repartos: repartosDeCamarero(repartos),
         });
       })
       .catch((e: any) => {
         if (cancelado) return;
         console.error('No se pudieron leer los pedidos del restaurante:', e);
-        setVentasDeCamarero({ clave: clavePedidos, ids: new Set() });
+        setDeCamarero({ clave, ids: new Set(), repartos: [] });
         toast({ title: 'No se pudo separar la comisión de camareros', description: e?.message, variant: 'destructive' });
       });
     return () => { cancelado = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conRestaurante, clavePedidos]);
+  }, [conRestaurante, clave]);
   // Mientras se averigua, se espera: mostrar la comisión sin descontar y luego bajarla confunde.
-  const esperandoPedidos = conRestaurante && !!clavePedidos && ventasDeCamarero?.clave !== clavePedidos;
+  const esperandoPedidos = conRestaurante && !!clave && deCamarero?.clave !== clave;
   const loading = cargandoVentas || esperandoPedidos;
   // La comisión se saca de lo neto: lo devuelto no comisiona.
   const ventas = React.useMemo(
-    () => (ventasDeCamarero && conRestaurante ? excluirComisionDeCamarero(ventasDelPeriodo, ventasDeCamarero.ids) : ventasDelPeriodo).map(ventaNeta),
-    [ventasDelPeriodo, ventasDeCamarero, conRestaurante],
+    () => (deCamarero && conRestaurante
+      ? descontarPlatosDeCamarero(excluirComisionDeCamarero(ventasDelPeriodo, deCamarero.ids).map(ventaNeta), deCamarero.repartos)
+      : ventasDelPeriodo.map(ventaNeta)),
+    [ventasDelPeriodo, deCamarero, conRestaurante],
   );
   const { vendedores, loading: cargandoVendedores, recargar: recargarVendedores } = useVendedores(true);
   const [seleccion, setSeleccion] = React.useState<string | null>(null);
@@ -158,7 +178,7 @@ export default function ComisionesReportPage() {
           <FiltroPeriodo rango={rango} onRango={setRango} branchId={branchId} onBranch={setBranchId} esAdmin={esAdmin} />
           <ExportButton
             filename="comisiones_por_vendedor"
-            rows={filas}
+            rows={loading ? [] : filas}
             columns={[
               { header: 'Vendedor', value: (f) => f.nombre },
               { header: 'Ventas', value: (f) => f.ventas },

@@ -8,7 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ExportButton } from '@/components/reports/export-button';
 import { FiltroPeriodo, rangoMesActual, useFiltroSucursal } from '@/components/reports/filtro-periodo';
-import { usePedidosCobrados } from '@/hooks/use-pedidos-cobrados';
+import { usePedidosCobrados, usePropinaDeHabitaciones } from '@/hooks/use-pedidos-cobrados';
+import { useModules } from '@/context/modules-provider';
 import { formatCurrency } from '@/lib/utils';
 import { repartoDePropina } from '@/lib/restaurante';
 
@@ -16,6 +17,8 @@ export default function PropinaLegalReportPage() {
   const [rango, setRango] = React.useState<DateRange | undefined>(rangoMesActual);
   const { branchId, setBranchId, esAdmin } = useFiltroSucursal();
   const { pedidos, nombreDe, loading, error } = usePedidosCobrados(rango, branchId);
+  const { isModuleEnabled } = useModules();
+  const habitaciones = usePropinaDeHabitaciones(rango, branchId, isModuleEnabled('restaurant') && isModuleEnabled('hotel'));
 
   const filas = React.useMemo(
     () => repartoDePropina(pedidos.map((p) => ({
@@ -36,7 +39,10 @@ export default function PropinaLegalReportPage() {
           <FiltroPeriodo rango={rango} onRango={setRango} branchId={branchId} onBranch={setBranchId} esAdmin={esAdmin} />
           <ExportButton
             filename="propina_legal"
-            rows={filas}
+            // Con la línea de las habitaciones, como se ve en pantalla.
+            rows={habitaciones.monto > 0
+              ? [...filas, { staffId: null, nombre: '10 % cobrado en habitaciones (Hotel)', pedidos: '', propina: habitaciones.monto }]
+              : filas}
             columns={[
               { header: 'Camarero', value: (f) => f.nombre },
               { header: 'Pedidos', value: (f) => f.pedidos },
@@ -99,6 +105,14 @@ export default function PropinaLegalReportPage() {
                 </TableFooter>
               </Table>
             </div>
+          )}
+          {habitaciones.monto > 0 && (
+            <p className="mt-4 text-sm text-muted-foreground">
+              Además, {formatCurrency(habitaciones.monto)} del 10 % cobrado en habitaciones (Hotel).
+            </p>
+          )}
+          {habitaciones.error && (
+            <p className="mt-4 text-sm text-destructive">No se pudo leer el 10 % cobrado en habitaciones (Hotel).</p>
           )}
         </CardContent>
       </Card>
