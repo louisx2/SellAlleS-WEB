@@ -6243,13 +6243,113 @@ begin
   end;
 end $$;
 
+-- L10. Ventas de verdad y devoluciones de verdad: la noche y un producto con «se suma al precio».
+--      El 10 % vuelve entero con la noche, el producto sale sin él y la venta queda en cero.
+do $$
+declare
+  v       uuid;
+  v_venta uuid;
+  v_lod   uuid;
+  v_prod  uuid;
+begin
+  begin
+    perform pg_temp.vaciar();
+    perform set_config('request.jwt.claims', '', true);
+    insert into products (id, company_id, branch_id, name, price, stock, tracks_stock, itbis) values
+      (pg_temp.u('e17b'), pg_temp.u('e1a0'), pg_temp.u('e1b1'), 'Copa', 100, 0, false, true);
+    update hotel_settings set tip_mode = 'aparte' where branch_id = pg_temp.u('e1b1');
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform hotel_agregar_producto(v, pg_temp.u('e17b'), 1);
+    v_lod := pg_temp.cargo(v, 'lodging');
+    v_prod := pg_temp.cargo(v, 'product');
+    v_venta := pg_temp.vender(v, pg_temp.lineas(hotel_preparar_cobro(v, null)), null, pg_temp.con_propina(1900, 342, 180));
+
+    perform pg_temp.devolver(v_venta, v_lod, 1);
+    perform pg_temp.igual((select jsonb_agg(jsonb_build_array(subtotal, itbis_amount, propina_legal, total)) from credit_notes where sale_id = v_venta),
+                          '[[1800, 324, 180, 2304]]'::jsonb, 'la nota de la noche');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.igual((select jsonb_object_agg(c->>'kind', c->'billed') from jsonb_array_elements(hotel_cuenta(v)->'charges') c),
+                          '{"lodging": 0, "product": 100}'::jsonb, 'cobrado de cada cargo');
+    -- Lo devuelto de una noche no se vuelve a cobrar: se le resta a lo que vale la cuenta.
+    perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'por cobrar');
+    perform pg_temp.igual((select returned_value from hotel_charges where id = v_lod), 1800::numeric, 'esa noche ya no vale');
+
+    perform pg_temp.devolver(v_venta, v_prod, 1);
+    perform pg_temp.igual((select jsonb_agg(jsonb_build_array(subtotal, itbis_amount, propina_legal, total) order by total desc)
+                             from credit_notes where sale_id = v_venta),
+                          '[[1800, 324, 180, 2304], [100, 18, 0, 118]]'::jsonb, 'las dos notas');
+    perform pg_temp.igual((select jsonb_build_array(returned_subtotal - subtotal, returned_itbis - itbis_amount,
+                                                    returned_propina - propina_legal, returned_total - total) from sales where id = v_venta),
+                          '[0, 0, 0, 0]'::jsonb, 'la venta queda en cero');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'nada por cobrar');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    update hotel_settings set tip_mode = 'none' where branch_id = pg_temp.u('e1b1');
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('L10 devolver la noche y el producto', null);
+  exception when others then
+    insert into hot_resultado values ('L10 devolver la noche y el producto', sqlerrm);
+  end;
+end $$;
+
+-- L11. El ajuste cambia entre el depósito y el resto. Cada venta lleva el del día en que se cobra,
+--      y `hotel_deposito` dice el de la suya.
+do $$
+declare
+  v      uuid;
+  v_stay uuid;
+  v_dep  uuid;
+  v_rest uuid;
+  c      record;
+begin
+  begin
+    perform pg_temp.empezar('first_night');
+    for c in
+      select * from (values
+        ('none', 'aparte', 'e141', 0, 250, null::text, 'aparte'),
+        ('aparte', 'none', 'e142', 180, 0, 'aparte', null::text)
+      ) x(antes, despues, habitacion, prop_dep, prop_resto, linea_dep, linea_resto)
+    loop
+      reset role;
+      update hotel_settings set tip_mode = c.antes where branch_id = pg_temp.u('e1b1');
+      set local role authenticated;
+      perform pg_temp.como(pg_temp.u('e1f2'));
+      v := pg_temp.finde(jsonb_build_object('room_id', pg_temp.u(c.habitacion)));
+      v_dep := pg_temp.vender(null, pg_temp.carrito(v), null, pg_temp.con_propina(1800, 324, c.prop_dep));
+      reset role;
+      update hotel_settings set tip_mode = c.despues where branch_id = pg_temp.u('e1b1');
+      set local role authenticated;
+      perform pg_temp.como(pg_temp.u('e1f2'));
+      perform pg_temp.a_hoy(v);
+      v_stay := pg_temp.entrada(v);
+      v_rest := pg_temp.vender(v_stay, pg_temp.lineas(hotel_preparar_cobro(v_stay, null)), null, pg_temp.con_propina(2500, 450, c.prop_resto));
+      perform pg_temp.igual(pg_temp.propinas(v_rest), jsonb_build_array(c.linea_resto), c.antes || ': el resto');
+      perform pg_temp.igual(pg_temp.propinas(v_dep), jsonb_build_array(c.linea_dep), c.antes || ': el depósito no cambia');
+      perform pg_temp.igual((select propina_legal from sales where id = v_rest), c.prop_resto::numeric, c.antes || ': 10 % de lo que falta');
+      perform pg_temp.igual(hotel_deposito(v)->'sale'->'propina', coalesce(to_jsonb(c.linea_dep), 'null'::jsonb), c.antes || ': lo que dice el depósito');
+      perform pg_temp.igual(pg_temp.debe(v_stay), '[0, 0]'::jsonb, c.antes || ': pagada');
+    end loop;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    update hotel_settings set tip_mode = 'none' where branch_id = pg_temp.u('e1b1');
+    perform pg_temp.vaciar();
+    perform pg_temp.sin_deposito();
+    insert into hot_resultado values ('L11 el ajuste cambia entre depósito y resto', null);
+  exception when others then
+    insert into hot_resultado values ('L11 el ajuste cambia entre depósito y resto', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 99 then
-    raise exception 'corrieron % casos de 99', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 101 then
+    raise exception 'corrieron % casos de 101', (select count(*) from hot_resultado);
   end if;
 end $$;
 
