@@ -3,7 +3,7 @@
 // Los mensajes de validarEleccion se repiten igual en SQL: no los cambies sueltos.
 import type {
   ChosenOption, OptionGroup, RestaurantItemStatus, RestaurantOrder, RestaurantOrderItem,
-  RestaurantOrderType, RestaurantPlace, RestaurantSettings,
+  RestaurantOrderStatus, RestaurantOrderType, RestaurantPlace, RestaurantSettings,
 } from './types';
 import type { AjustesDelCarrito } from './totales-venta';
 
@@ -12,6 +12,7 @@ export const ORDER_TYPE_LABEL: Record<RestaurantOrderType, string> = {
   counter: 'Mostrador',
   takeout: 'Para llevar',
   delivery: 'Delivery',
+  room: 'Habitación',
 };
 
 export const ITEM_STATUS_LABEL: Record<RestaurantItemStatus, string> = {
@@ -137,7 +138,66 @@ export function mesasDelPedido(o: Pick<RestaurantOrder, 'placeId' | 'joinedPlace
   return [...(o.placeId ? [o.placeId] : []), ...o.joinedPlaceIds].map((id) => nombreDeMesa(places, id)).join(' + ') || null;
 }
 
-/** Un pedido pagado sigue activo mientras quede algún plato por entregar. */
+/** Los tipos que se pueden abrir: los de la sucursal; Mesa solo si usa mesas y Habitación solo
+ *  con Hotel encendido. */
+export function tiposDisponibles(
+  s: Pick<RestaurantSettings, 'orderTypes' | 'usesTables'>, conHotel: boolean,
+): RestaurantOrderType[] {
+  return s.orderTypes.filter((t) => (t !== 'table' || s.usesTables) && (t !== 'room' || conHotel));
+}
+
+/** Los tipos que se marcan en Configuración. */
+export const tiposQueSeConfiguran = (conHotel: boolean): RestaurantOrderType[] =>
+  (Object.keys(ORDER_TYPE_LABEL) as RestaurantOrderType[]).filter((t) => t !== 'room' || conHotel);
+
+// ── Habitaciones ─────────────────────────────────────────────────────────────
+
+/** «Cargado a la habitación 102»; si el número no se pudo leer, sin número (nunca vacío). */
+export const conHabitacion = (texto: string, habitacion: string | undefined): string =>
+  habitacion ? `${texto} ${habitacion}` : texto;
+
+/** «Hab. 102» en uno de servicio al cuarto o cargado a una habitación; en los demás, null. */
+export function habitacionDelPedido(
+  o: Pick<RestaurantOrder, 'orderType' | 'status'>, habitacion: string | undefined,
+): string | null {
+  if (o.orderType !== 'room' && o.status !== 'room_charged') return null;
+  return habitacion ? `Hab. ${habitacion}` : 'Habitación';
+}
+
+/** Dónde va el pedido: sus mesas y, sin ninguna, su habitación. */
+export function lugarDelPedido(
+  o: Pick<RestaurantOrder, 'placeId' | 'joinedPlaceIds' | 'orderType' | 'status'>,
+  places: Mesa[],
+  habitacion?: string,
+): string | null {
+  return mesasDelPedido(o, places) ?? habitacionDelPedido(o, habitacion);
+}
+
+/** El estado de un pedido activo, en la lista de una mesa con varios. */
+export function estadoDelPedidoEnTexto(status: RestaurantOrderStatus, habitacion?: string): string {
+  if (status === 'open') return 'Por cobrar';
+  return status === 'room_charged' ? conHabitacion('Cargado a la habitación', habitacion) : 'Cobrado';
+}
+
+/** Una habitación a la que se puede cargar. El Restaurante no ve nada más del huésped. */
+export type HabitacionParaCargar = { stayId: string; habitacion: string; huesped: string | null };
+
+/** «102 · Nombre»; por horas puede no haber huésped. */
+export const textoDeHabitacion = (h: HabitacionParaCargar): string => `${h.habitacion} · ${h.huesped || 'Sin nombre'}`;
+
+/** En orden natural («2» antes que «10»): la base las da por texto. */
+export const ordenarHabitaciones = (lista: HabitacionParaCargar[]): HabitacionParaCargar[] =>
+  [...lista].sort((a, b) => a.habitacion.localeCompare(b.habitacion, 'es', { numeric: true }));
+
+const sinTildes = (t: string) => t.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
+
+/** Por número o por nombre, sin mirar tildes ni mayúsculas. */
+export function buscarHabitaciones(lista: HabitacionParaCargar[], busqueda: string): HabitacionParaCargar[] {
+  const q = sinTildes(busqueda);
+  return q ? lista.filter((h) => sinTildes(`${h.habitacion} ${h.huesped ?? ''}`).includes(q)) : lista;
+}
+
+/** Un pedido pagado o cargado sigue activo mientras quede algún plato por entregar. */
 export function pedidoActivo(
   o: Pick<RestaurantOrder, 'status'>,
   items: Pick<RestaurantOrderItem, 'status'>[],

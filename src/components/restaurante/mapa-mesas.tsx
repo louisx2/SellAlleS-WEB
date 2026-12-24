@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { estadoDeLaMesa } from '@/lib/restaurante';
+import { estadoDeLaMesa, estadoDelPedidoEnTexto } from '@/lib/restaurante';
 import type { AvisosMesa } from '@/lib/restaurante-qr';
 import type { RestaurantOrder, RestaurantOrderItem, RestaurantPlace, RestaurantZone } from '@/lib/types';
 
@@ -24,6 +24,8 @@ type Props = {
   /** Pedidos activos de la sucursal (usePedidos). */
   orders: RestaurantOrder[];
   itemsByOrder: Map<string, RestaurantOrderItem[]>;
+  /** id del pedido → número de habitación (usePedidos). */
+  habitaciones: Map<string, string>;
   /** Para los minutos que lleva ocupada (se refresca desde la página). */
   now: number;
   /** Puede abrir pedidos (tocar una mesa libre). */
@@ -36,11 +38,11 @@ type Props = {
 
 /**
  * Mapa de mesas por zona. Una mesa puede tener a la vez su cuenta abierta y un
- * pedido ya cobrado (cobrar al pedir) con platos por entregar: el color sale de
+ * pedido ya cobrado (cobrar al pedir) o cargado a una habitación con platos por entregar: el color sale de
  * todos los platos vivos de la mesa, y al tocarla se abre la cuenta abierta; si
  * no hay, el pedido más reciente, o se pregunta cuál si hay varios.
  */
-export function MapaMesas({ zones, places, orders, itemsByOrder, now, canCreate, onFree, onOpenOrder, avisos }: Props) {
+export function MapaMesas({ zones, places, orders, itemsByOrder, habitaciones, now, canCreate, onFree, onOpenOrder, avisos }: Props) {
   const [elegir, setElegir] = useState<{ place: RestaurantPlace; orders: RestaurantOrder[] } | null>(null);
 
   const porMesa = useMemo(() => {
@@ -147,7 +149,7 @@ export function MapaMesas({ zones, places, orders, itemsByOrder, now, canCreate,
               >
                 <span className="font-medium">Pedido #{o.number}</span>
                 <span className="text-xs text-muted-foreground">
-                  {o.status === 'open' ? 'Por cobrar' : 'Cobrado'} · {Math.max(0, Math.floor((now - o.createdAt.getTime()) / 60_000))} min
+                  {estadoDelPedidoEnTexto(o.status, habitaciones.get(o.id))} · {Math.max(0, Math.floor((now - o.createdAt.getTime()) / 60_000))} min
                 </span>
               </button>
             ))}

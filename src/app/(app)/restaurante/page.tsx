@@ -12,7 +12,7 @@ import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { usePedidos, useRestauranteConfig, useSolicitudesQr } from '@/hooks/use-restaurante';
-import { ORDER_TYPE_LABEL, ajustesDeLaCuenta, mesasDelPedido, rutaDelPedido } from '@/lib/restaurante';
+import { ORDER_TYPE_LABEL, ajustesDeLaCuenta, conHabitacion, lugarDelPedido, rutaDelPedido } from '@/lib/restaurante';
 import { formatCurrency } from '@/lib/utils';
 import { totalesDelPedido } from '@/components/restaurante/cobrar';
 import { faltaAlgo, faltaPorPlato, hayPartesCobradas } from '@/lib/restaurante-dividir';
@@ -33,7 +33,7 @@ export default function RestaurantePedidosPage() {
   const config = useRestauranteConfig(branchId);
   const qr = useSolicitudesQr(canView ? branchId : '');
   const avisos = useMemo(() => avisosPorMesa(qr.solicitudes), [qr.solicitudes]);
-  const { orders, itemsByOrder, loading, error } = usePedidos(branchId);
+  const { orders, itemsByOrder, habitaciones, loading, error } = usePedidos(branchId);
   const { branches } = useBranches();
   // undefined hasta tener los ajustes y la sucursal: sin los dos no se enseña un total.
   const itbisIncluido = config.settings.branchId === branchId
@@ -74,9 +74,9 @@ export default function RestaurantePedidosPage() {
   );
 
   const abrirDetalle = (id: string) => router.push(rutaDelPedido(id));
-  // Las mesas como en el encabezado del pedido («Mesa 3 + Mesa 4»); sin mesa, el cliente.
+  // Las mesas como en el encabezado del pedido («Mesa 3 + Mesa 4») o la habitación; sin eso, el cliente.
   const nombreDelPedido = (o: RestaurantOrder) =>
-    mesasDelPedido(o, config.places) || o.customerName || ORDER_TYPE_LABEL[o.orderType];
+    lugarDelPedido(o, config.places, habitaciones.get(o.id)) || o.customerName || ORDER_TYPE_LABEL[o.orderType];
 
   if (!canView) {
     return (
@@ -123,6 +123,7 @@ export default function RestaurantePedidosPage() {
                   places={config.places}
                   orders={orders}
                   itemsByOrder={itemsByOrder}
+                  habitaciones={habitaciones}
                   now={now}
                   canCreate={canCreate}
                   onFree={(p: RestaurantPlace) => setNuevo({ placeId: p.id })}
@@ -187,6 +188,10 @@ export default function RestaurantePedidosPage() {
                           {o.status === 'open' ? (
                             <span className="text-xs text-muted-foreground">
                               {total != null && (conPartes ? `Falta ${formatCurrency(total)}` : formatCurrency(total))}
+                            </span>
+                          ) : o.status === 'room_charged' ? (
+                            <span className="max-w-[9rem] text-right text-xs font-medium text-purple-700">
+                              {conHabitacion('Cargado a la habitación', habitaciones.get(o.id))}
                             </span>
                           ) : faltaAlgo(items, o.ventas) ? (
                             <span className="text-xs font-medium text-red-700">

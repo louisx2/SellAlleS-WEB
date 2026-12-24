@@ -10,7 +10,7 @@ import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
 import { useSonido } from '@/hooks/use-sonido';
 import { VENTANA_LISTOS_MS, useCocina, useRestauranteConfig, type TicketDeCocina } from '@/hooks/use-restaurante';
-import { colorDelTiempo } from '@/lib/restaurante';
+import { colorDelTiempo, habitacionDelPedido } from '@/lib/restaurante';
 import { deshacerListo, marcarListo } from '@/lib/restaurante-api';
 import { TicketCocina } from '@/components/restaurante/ticket-cocina';
 import { ListosRecientes } from '@/components/restaurante/listos-recientes';
@@ -47,7 +47,7 @@ export default function CocinaClient() {
   const estaciones = useMemo(() => config.stations.filter((s) => s.isActive), [config.stations]);
   // Mientras la configuración carga se confía en el id guardado, para no pasar por «Todas».
   const estacionValida = estacionId && (config.loading || estaciones.some((s) => s.id === estacionId)) ? estacionId : '';
-  const { tickets, loading, error, reload } = useCocina(listoEstacion && canView ? branchId : '', estacionValida || null);
+  const { tickets, habitaciones, loading, error, reload } = useCocina(listoEstacion && canView ? branchId : '', estacionValida || null);
 
   const elegirEstacion = (id: string) => {
     setEstacionId(id);
@@ -72,8 +72,9 @@ export default function CocinaClient() {
   const lugares = useMemo(() => new Map(config.places.map((p) => [p.id, p.name])), [config.places]);
   const lugarDe = useCallback((t: TicketDeCocina) => {
     if (t.order.placeId) return lugares.get(t.order.placeId) ?? 'Mesa';
-    return t.order.customerName || 'Sin mesa';
-  }, [lugares]);
+    // De un huésped, la cocina ve solo la habitación.
+    return habitacionDelPedido(t.order, habitaciones.get(t.order.id)) || t.order.customerName || 'Sin mesa';
+  }, [lugares, habitaciones]);
 
   // Platos recién marcados: se esconden al instante, sin esperar la recarga.
   const [ocultos, setOcultos] = useState<Set<string>>(new Set());

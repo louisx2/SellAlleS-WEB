@@ -49,6 +49,10 @@ async function pedidoParaCobrar(orderId: string): Promise<PedidoResult> {
   if (error) return { ok: false, error: error.message };
   if (!fila) return { ok: false, error: 'Pedido no encontrado.' };
   const pedido = rowToRestaurantOrder(fila);
+  // Lo cargaron en otra pantalla: se dice antes de armar el carrito, con el mensaje de la base.
+  if (pedido.status === 'room_charged') {
+    return { ok: false, error: `El pedido #${pedido.number} está cargado a una habitación: se cobra con la cuenta de la habitación.` };
+  }
 
   const [ajustes, sucursal] = await Promise.all([
     supabase.from('restaurant_settings').select('*').eq('branch_id', pedido.branchId).maybeSingle(),

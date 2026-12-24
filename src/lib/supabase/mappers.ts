@@ -1,5 +1,6 @@
-import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelBlock, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
+import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelBlock, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
+import { ventasDelPedido } from '@/lib/restaurante-dividir';
 import { separarNotas, propinaDeLaNota } from '@/lib/devolucion';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
 import { normalizeUnitCode, DEFAULT_UNIT_CODE } from '@/lib/units';
@@ -1369,37 +1370,16 @@ export const rowToRestaurantStaff = (r: any): RestaurantStaff => ({
 export const PEDIDO_CON_VENTAS =
   '*, sales(id, ncf, created_at, cancelled_at, subtotal, itbis_amount, propina_legal, total, ' +
   'returned_total, returned_subtotal, returned_itbis, returned_propina, ' +
-  'sale_items(id, restaurant_item_id, quantity, returned_quantity))';
+  'sale_items(id, restaurant_item_id, quantity, returned_quantity)), ' +
+  // Lo cobrado con la habitación: el reparto del pedido, sin el total de la factura.
+  'restaurant_room_sales(subtotal, itbis_amount, propina_legal, total, ' +
+  'returned_total, returned_subtotal, returned_itbis, returned_propina, ' +
+  'sales(id, ncf, created_at, cancelled_at, ' +
+  'sale_items(id, restaurant_item_id, quantity, returned_quantity, restaurant_order_items(order_id))))';
 
-/** `sales` llega de un embed inverso (restaurant_orders → sales) y sale en `ventas`, por
- *  fecha y con las anuladas: una venta por parte cobrada. Los montos (`totals`) vienen si
- *  el embed trae `total`, y las líneas (`lineas`, solo las que son platos del pedido) si
- *  trae `sale_items`; `PEDIDO_CON_VENTAS` trae las dos cosas. */
+/** `ventas` sale de dos embeds inversos, `sales` y `restaurant_room_sales` (ver `ventasDelPedido`);
+ *  `PEDIDO_CON_VENTAS` trae los dos con sus montos y sus líneas. */
 export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
-  const ventas: any[] = Array.isArray(r.sales) ? r.sales : r.sales ? [r.sales] : [];
-  const orden = [...ventas].sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
-  const ventasMapeadas: RestaurantOrderSale[] = orden.map((s) => ({
-    id: s.id,
-    createdAt: new Date(s.created_at),
-    cancelled: !!s.cancelled_at,
-    ncf: s.ncf ?? null,
-    totals: s.total != null ? {
-      subtotal: Number(s.subtotal), itbisAmount: Number(s.itbis_amount),
-      propinaLegal: Number(s.propina_legal ?? 0), total: Number(s.total),
-    } : undefined,
-    // Lo devuelto de la venta (4C), que `sumaDeVentas` resta de `totals`.
-    devuelto: s.total != null ? {
-      subtotal: Number(s.returned_subtotal ?? 0), itbisAmount: Number(s.returned_itbis ?? 0),
-      propinaLegal: Number(s.returned_propina ?? 0), total: Number(s.returned_total ?? 0),
-    } : undefined,
-    lineas: Array.isArray(s.sale_items)
-      ? s.sale_items.filter((i: any) => i.restaurant_item_id)
-        .map((i: any) => ({
-          itemId: i.restaurant_item_id as string, quantity: Number(i.quantity),
-          saleItemId: i.id as string | undefined, returnedQuantity: Number(i.returned_quantity ?? 0),
-        }))
-      : undefined,
-  }));
   return {
     id: r.id,
     branchId: r.branch_id,
@@ -1417,9 +1397,10 @@ export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
     paidAt: r.paid_at ? new Date(r.paid_at) : undefined,
     tipWaived: !!(r.tip_waived ?? false),
     tipWaivedReason: r.tip_waived_reason ?? undefined,
-    ventas: ventasMapeadas,
+    ventas: ventasDelPedido(r),
     joinedPlaceIds: r.joined_place_ids ?? [],
     mergedInto: r.merged_into ?? null,
+    hotelStayId: r.hotel_stay_id ?? null,
     cancelReason: r.cancel_reason ?? undefined,
   };
 };

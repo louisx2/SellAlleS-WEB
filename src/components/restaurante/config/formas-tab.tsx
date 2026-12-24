@@ -9,8 +9,9 @@ import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/lib/supabase/client';
 import { useBranches } from '@/context/branch-provider';
+import { useModules } from '@/context/modules-provider';
 import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
-import { ORDER_TYPE_LABEL, propinaAGuardar } from '@/lib/restaurante';
+import { ORDER_TYPE_LABEL, propinaAGuardar, tiposQueSeConfiguran } from '@/lib/restaurante';
 import type { useRestauranteConfig } from '@/hooks/use-restaurante';
 import type { RestaurantChargeMode, RestaurantOrderType } from '@/lib/types';
 
@@ -50,6 +51,9 @@ function CasillasDeTipos({ id, titulo, tipos, elegidos, onChange, disabled }: {
 export function FormasTab({ branchId, config, canEdit }: { branchId: string; config: Config; canEdit: boolean }) {
   const { toast } = useToast();
   const s = config.settings;
+  // «Habitación» solo se ofrece con Hotel; lo que ya estaba marcado se guarda igual (ver `save`).
+  const visibles = tiposQueSeConfiguran(useModules().isModuleEnabled('hotel'));
+  const usados = (tipos: RestaurantOrderType[]) => visibles.filter((t) => tipos.includes(t));
   const [chargeMode, setChargeMode] = useState<RestaurantChargeMode>(s.chargeMode);
   const [usesTables, setUsesTables] = useState(s.usesTables);
   const [orderTypes, setOrderTypes] = useState<RestaurantOrderType[]>(s.orderTypes);
@@ -75,8 +79,8 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
 
   const save = async () => {
     const w = Number(warn); const l = Number(late);
-    if (orderTypes.length === 0) { toast({ title: 'Elige al menos un tipo de pedido', variant: 'destructive' }); return; }
-    const propina = propinaAGuardar({ tipEnabled, tipOrderTypes, tipIncluded }, orderTypes, itbisIncluido);
+    if (usados(orderTypes).length === 0) { toast({ title: 'Elige al menos un tipo de pedido', variant: 'destructive' }); return; }
+    const propina = propinaAGuardar({ tipEnabled, tipOrderTypes, tipIncluded }, usados(orderTypes), itbisIncluido);
     if (!propina.ok) { toast({ title: propina.error, variant: 'destructive' }); return; }
     if (!Number.isInteger(w) || w <= 0) { toast({ title: 'Los minutos de amarillo deben ser un entero mayor que 0', variant: 'destructive' }); return; }
     if (!Number.isInteger(l) || l <= w) { toast({ title: 'Los minutos de rojo deben ser mayores que los de amarillo', variant: 'destructive' }); return; }
@@ -130,7 +134,7 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
         </div>
 
         <CasillasDeTipos
-          id="rs-tipos" titulo="Tipos de pedido permitidos" tipos={TIPOS}
+          id="rs-tipos" titulo="Tipos de pedido permitidos" tipos={visibles}
           elegidos={orderTypes} onChange={setOrderTypes} disabled={!canEdit}
         />
 
@@ -153,7 +157,7 @@ export function FormasTab({ branchId, config, canEdit }: { branchId: string; con
           {tipEnabled && (
             <>
               <CasillasDeTipos
-                id="rs-tip-tipos" titulo="En qué pedidos se cobra" tipos={TIPOS.filter((t) => orderTypes.includes(t))}
+                id="rs-tip-tipos" titulo="En qué pedidos se cobra" tipos={usados(orderTypes)}
                 elegidos={tipOrderTypes} onChange={setTipOrderTypes} disabled={!canEdit}
               />
               <div className="space-y-1.5">

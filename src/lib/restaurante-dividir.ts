@@ -5,6 +5,62 @@ import type { RestaurantOrderItem, RestaurantOrderSale } from '@/lib/types';
 
 export const MAX_PARTES = 20;
 
+const lineasDe = (items: any[]) => items.map((i) => ({
+  itemId: i.restaurant_item_id as string, quantity: Number(i.quantity),
+  saleItemId: i.id as string | undefined, returnedQuantity: Number(i.returned_quantity ?? 0),
+}));
+
+/** Las ventas de un pedido tal como las trae `PEDIDO_CON_VENTAS`, por fecha y con las anuladas:
+ *  las del Restaurante (`sales`, una por parte cobrada) y las facturas de habitación
+ *  (`restaurant_room_sales`). De una de habitación el pedido solo trae lo suyo: los montos del
+ *  reparto y las líneas de sus platos (la factura lleva además las noches y otros pedidos).
+ *  Los montos (`totals`) vienen si el embed trae `total`, y las líneas si trae `sale_items`. */
+export function ventasDelPedido(r: any): RestaurantOrderSale[] {
+  const propias: any[] = Array.isArray(r.sales) ? r.sales : r.sales ? [r.sales] : [];
+  const filas = [
+    ...propias.map((s) => ({ venta: s, reparto: null as any })),
+    // Sin la factura (no se pudo leer) no se sabe si sigue viva: no cuenta.
+    ...((r.restaurant_room_sales ?? []) as any[]).filter((x) => x.sales).map((x) => ({ venta: x.sales, reparto: x })),
+  ].sort((a, b) => String(a.venta.created_at ?? '').localeCompare(String(b.venta.created_at ?? '')));
+
+  return filas.map(({ venta: s, reparto }) => {
+    const de = reparto ?? s;
+    const items: any[] | undefined = Array.isArray(s.sale_items)
+      ? s.sale_items.filter((i: any) => i.restaurant_item_id
+        && (!reparto || i.restaurant_order_items?.order_id === r.id))
+      : undefined;
+    return {
+      id: s.id,
+      createdAt: new Date(s.created_at),
+      cancelled: !!s.cancelled_at,
+      ncf: s.ncf ?? null,
+      totals: de.total != null ? {
+        subtotal: Number(de.subtotal), itbisAmount: Number(de.itbis_amount),
+        propinaLegal: Number(de.propina_legal ?? 0), total: Number(de.total),
+      } : undefined,
+      // Lo devuelto de la venta (4C), que `sumaDeVentas` resta de `totals`.
+      devuelto: de.total != null ? {
+        subtotal: Number(de.returned_subtotal ?? 0), itbisAmount: Number(de.returned_itbis ?? 0),
+        propinaLegal: Number(de.returned_propina ?? 0), total: Number(de.returned_total ?? 0),
+      } : undefined,
+      lineas: items && lineasDe(items),
+      ...(reparto ? { habitacion: true as const } : {}),
+    };
+  });
+}
+
+/** La factura de habitación viva con la que se cobró algo del pedido (la última). */
+export const cobradoConHabitacion = (ventas: RestaurantOrderSale[]): RestaurantOrderSale | undefined =>
+  [...ventas].reverse().find((v) => v.habitacion && !v.cancelled);
+
+/** ¿Lo que falta por cobrar suma más de RD$0? Un pedido en cero no se carga a la habitación. */
+export function hayQueCargar(
+  items: Pick<RestaurantOrderItem, 'id' | 'status' | 'quantity' | 'unitPrice'>[], ventas: VentaConLineas[],
+): boolean {
+  const falta = faltaPorPlato(items, ventas);
+  return items.some((i) => Math.round((falta.get(i.id) ?? 0) * i.unitPrice * 100) > 0);
+}
+
 export type LineaDeParte = { itemId: string; quantity: number };
 
 type VentaConLineas = Pick<RestaurantOrderSale, 'cancelled' | 'lineas' | 'totals'>;

@@ -1501,8 +1501,10 @@ export type EntregaRecibida = { settlementId: string; expected: number; received
 
 // ── Restaurante ──────────────────────────────────────────────────────────────
 export type RestaurantChargeMode = 'upfront' | 'at_end';
-export type RestaurantOrderType = 'table' | 'counter' | 'takeout' | 'delivery';
-export type RestaurantOrderStatus = 'open' | 'paid' | 'cancelled';
+/** `room` = «Habitación»: servicio al cuarto (solo con Hotel). */
+export type RestaurantOrderType = 'table' | 'counter' | 'takeout' | 'delivery' | 'room';
+/** `room_charged` = cargado a la habitación: se cobra en recepción con la cuenta del huésped. */
+export type RestaurantOrderStatus = 'open' | 'room_charged' | 'paid' | 'cancelled';
 export type RestaurantItemStatus = 'pending' | 'in_kitchen' | 'ready' | 'delivered' | 'void';
 
 export type ProductOption = {
@@ -1561,6 +1563,9 @@ export type RestaurantOrderSale = {
   devuelto?: { subtotal: number; itbisAmount: number; propinaLegal: number; total: number };
   /** Comprobante de la venta (null: sin comprobante). Solo viene con `PEDIDO_CON_VENTAS`. */
   ncf?: string | null;
+  /** La factura de una habitación: `totals` y `devuelto` son solo la parte de este pedido, y
+   *  `lineas`, solo sus platos. */
+  habitacion?: true;
   /** `saleItemId` es la línea de la venta; `returnedQuantity`, lo ya devuelto de ella. */
   lineas?: { itemId: string; quantity: number; saleItemId?: string; returnedQuantity?: number }[];
 };
@@ -1591,6 +1596,8 @@ export type RestaurantOrder = {
   joinedPlaceIds: string[];
   /** Si la cuenta se juntó con otra, la que quedó. */
   mergedInto: string | null;
+  /** La estadía a la que se cargó, o para la que se abrió (tipo `room`). */
+  hotelStayId: string | null;
   /** Por qué se canceló (la absorbida al unir: «Unida al pedido #N»). */
   cancelReason?: string;
 };

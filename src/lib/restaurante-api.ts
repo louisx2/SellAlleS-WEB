@@ -4,6 +4,7 @@
 // Las `_restaurante_*` y `restaurante_vincular_venta` no se llaman desde la app.
 import { supabase } from '@/lib/supabase/client';
 import { rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
+import { ordenarHabitaciones, type HabitacionParaCargar } from '@/lib/restaurante';
 import type { LineaDeParte } from '@/lib/restaurante-dividir';
 import { faltantesDelMenu, type LineaReceta } from '@/lib/recetas';
 import type { RestaurantOrder, RestaurantOrderItem, RestaurantOrderType } from '@/lib/types';
@@ -33,6 +34,8 @@ export type AbrirPedido = {
   customerName?: string | null;
   customerPhone?: string | null;
   staffId?: string | null;
+  /** Solo en el tipo `room` (servicio al cuarto). */
+  hotelStayId?: string | null;
 };
 
 export const abrirPedido = (a: AbrirPedido): Promise<RpcResult<RestaurantOrder>> =>
@@ -43,6 +46,8 @@ export const abrirPedido = (a: AbrirPedido): Promise<RpcResult<RestaurantOrder>>
     p_customer_name: a.customerName ?? null,
     p_customer_phone: a.customerPhone ?? null,
     p_staff_id: a.staffId ?? null,
+    // Solo cuando hay habitación: los demás pedidos se abren con la llamada de siempre.
+    ...(a.hotelStayId ? { p_hotel_stay_id: a.hotelStayId } : {}),
   }, rowToRestaurantOrder);
 
 export type AgregarPlato = {
@@ -146,6 +151,25 @@ export const unirMesa = (orderId: string, placeId: string): Promise<RpcResult<vo
 /** Suelta una mesa que se había unido a la cuenta. */
 export const soltarMesa = (orderId: string, placeId: string): Promise<RpcResult<void>> =>
   llamar('restaurante_soltar_mesa', { p_order_id: orderId, p_place_id: placeId }, nada);
+
+/** Las habitaciones ocupadas que aceptan cargos: número y nombre del huésped. */
+export const habitacionesParaCargar = (branchId: string): Promise<RpcResult<HabitacionParaCargar[]>> =>
+  llamar('restaurante_habitaciones', { p_branch_id: branchId }, (d) => ordenarHabitaciones(
+    ((d ?? []) as any[]).map((r) => ({ stayId: r.stay_id, habitacion: r.room_name, huesped: r.guest_name ?? null })),
+  ));
+
+/** El pedido pasa a la cuenta de la habitación y lo pendiente sale a cocina. */
+export const cargarAHabitacion = (orderId: string, stayId: string): Promise<RpcResult<void>> =>
+  llamar('restaurante_cargar_a_habitacion', { p_order_id: orderId, p_stay_id: stayId }, nada);
+
+/** Un pedido cargado vuelve abierto al Restaurante. `false`: volvió sin la mesa que tenía. */
+export const regresarPedido = (orderId: string): Promise<RpcResult<boolean>> =>
+  llamar('restaurante_regresar_pedido', { p_order_id: orderId }, (d) => d !== false);
+
+/** La habitación de cada pedido (id del pedido → número). Sin nombre: también la usa la cocina. */
+export const habitacionDePedidos = (orderIds: string[]): Promise<RpcResult<Map<string, string>>> =>
+  llamar('restaurante_habitacion_de_pedidos', { p_order_ids: orderIds },
+    (d) => new Map(((d ?? []) as any[]).map((r) => [r.order_id as string, r.room_name as string])));
 
 /** Guarda la receta de un plato o de una opción (reemplaza todas sus líneas). */
 export const guardarReceta = (
