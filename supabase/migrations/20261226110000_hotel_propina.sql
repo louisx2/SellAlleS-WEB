@@ -402,8 +402,9 @@ begin
   end if;
 
   -- El 10 % de ley. Si lo apuntado lo trae, cada línea de la venta guarda el suyo (las sueltas,
-  -- «no») y la venta tiene que dar lo de sus líneas, con 2 centavos de holgura: la app suma con
-  -- decimales de coma flotante. Si no lo trae, la venta no lo lleva.
+  -- «no») y la venta tiene que dar lo de sus líneas, con 1 centavo de holgura: la app suma con
+  -- decimales de coma flotante, y el e-CF y la devolución no admiten más. Si no lo trae, la venta
+  -- no lo lleva.
   select * into v_sale from public.sales where id = p_sale_id;
   if not exists (select 1 from jsonb_array_elements(p_charging) a where a->>'propina' <> 'no') then
     if v_sale.propina_legal <> 0 then
@@ -411,6 +412,9 @@ begin
     end if;
     return;
   end if;
+
+  -- La sucursal pudo dejar de traer el ITBIS con un cobro «incluida» ya abierto.
+  perform public._hotel_exigir_propina(v_sale.branch_id, p_charging);
 
   update public.sale_items i
      set propina = coalesce((select a.propina from jsonb_to_recordset(p_charging) as a("chargeId" uuid, propina text)
@@ -421,7 +425,8 @@ begin
     (select jsonb_agg(jsonb_build_object('bruto', quantity * coalesce(custom_price, price), 'itbis', itbis, 'propina', propina))
        from public.sale_items where sale_id = p_sale_id),
     v_sale.itbis_included, false, false); -- con `propina` en las líneas, los dos últimos no se miran
-  if abs(v_sale.propina_legal - t.propina) > 0.02 or abs(v_sale.itbis_amount - t.itbis) > 0.02
+  if abs(v_sale.propina_legal - t.propina) > 0.01 or abs(v_sale.itbis_amount - t.itbis) > 0.01
+     or abs(v_sale.total - t.total) > 0.01
      or abs(v_sale.total - (v_sale.subtotal + v_sale.itbis_amount + v_sale.propina_legal)) > 0.01 then
     raise exception 'El 10 %% de ley de esta cuenta no cuadra. Vuelve a abrir el cobro desde Hotel.';
   end if;
@@ -645,6 +650,12 @@ begin
   end loop;
 
   if v_mejor_err is null or v_mejor_err > 0.01 then
+    -- El 10 % «aparte» y el «incluida» se redondean cada uno por su lado: juntos en una nota
+    -- puede sobrar un centavo que ninguna línea absorbe.
+    if (select count(distinct l->>'propina') from jsonb_array_elements(v_lineas) l
+         where l->>'propina' in ('aparte', 'incluida')) = 2 then
+      raise exception 'Devuelve por separado lo que lleva el 10 %% aparte y lo que ya lo trae en el precio.';
+    end if;
     raise exception 'No se pudo cuadrar la nota con la factura. Escríbenos a soporte.';
   end if;
   if v_obj is not null and v_mejor <> 0 then
