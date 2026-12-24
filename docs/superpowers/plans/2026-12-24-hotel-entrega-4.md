@@ -27,7 +27,7 @@ Edge Function `c` (Deno), `node --test`.
 ## Global Constraints
 
 - **Dónde va el código.** Worktree `…/modulo-hotel-a89eed/SellAlleS-WEB`, rama
-  `claude/hotel-entrega-4`, desde `main` `dd974c2`. No se toca el checkout principal ni los otros
+  `claude/hotel-entrega-4`, desde `main` `2d1a99d`. No se toca el checkout principal ni los otros
   worktrees.
 - **Migraciones.**
   - Solo por `apply_migration` del MCP `732a3f20…` (project_id `qwpjclqinruhtxgkrxwr`), con el OK
