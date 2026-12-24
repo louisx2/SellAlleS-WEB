@@ -329,7 +329,10 @@ export type PrecioDeLista = Pick<Product, 'price' | 'itbis' | 'wholesalePrice' |
 
 /** Una línea del carrito, o un plato de un pedido, con lo que hace falta para cobrarla. */
 export type LineaACobrar =
-  Pick<CartItem, 'quantity' | 'customPrice' | 'isQuick' | 'presentation'> & { product: PrecioDeLista };
+  Pick<CartItem, 'quantity' | 'customPrice' | 'isQuick' | 'presentation' | 'propina'> & { product: PrecioDeLista };
+
+/** El 10 % de ley de una línea: no lo lleva, se suma al precio o ya va dentro de él. */
+export type PropinaDeLinea = 'no' | 'aparte' | 'incluida';
 
 export type CartItem = {
   cartItemId: string; // Unique identifier for the item in the cart
@@ -360,6 +363,9 @@ export type CartItem = {
   hotelChargeId?: string;
   // El precio de la línea no se toca en el POS (la habitación, el tiempo extra y el depósito).
   precioFijo?: boolean;
+  // El 10 % de ley de esta línea (sale_items.propina). Ausente = `no` si otra línea lo trae; si
+  // ninguna, se deduce como antes.
+  propina?: PropinaDeLinea;
   // Cuánto de esta línea ya se devolvió (devolución parcial). Lo que queda es
   // quantity − returnedQuantity. Ausente = nada devuelto.
   returnedQuantity?: number;
@@ -554,7 +560,7 @@ export type Sale = {
   // Congelado al vender desde la config de la sucursal: true = los precios ya
   // traían el ITBIS (el recibo desglosa hacia adentro), false = se sumó encima.
   itbisIncluded?: boolean;
-  /** Propina legal del 10 % (restaurante), ya sumada al total. */
+  /** Propina legal del 10 % (restaurante y hotel), ya sumada al total. */
   propinaLegal?: number;
   paymentMethod: 'cash' | 'card' | 'transfer' | 'credit' | 'financing';
   paymentStatus: 'paid' | 'credit' | 'in_financing';
@@ -1682,6 +1688,7 @@ export interface HotelSettings {
   housekeeping: boolean;
   depositMode: 'none' | 'first_night' | 'percent';
   depositPercent: number | null; // solo con 'percent'
+  tipMode: 'none' | 'aparte' | 'incluida'; // el 10 % de ley sobre la habitación
 }
 
 export type HotelReservationStatus = 'requested' | 'confirmed' | 'checked_in' | 'cancelled' | 'no_show' | 'rejected';
@@ -1717,7 +1724,9 @@ export interface DepositoDeReserva {
   billed: number; // cobrado, sin lo devuelto
   credit: number; // la parte de `billed` vendida a crédito o financiada que el cliente no ha terminado de pagar
   due: number; // lo que falta, solo con la reserva confirmada
-  sale: { id: string; ncf: string | null; fecha: Date } | null; // la primera venta viva que lo cobró; antes una pagada que una a crédito
+  /** La primera venta viva que lo cobró; antes una pagada que una a crédito. `propina`: el 10 % con que
+   *  se cobró su línea del depósito (null si no lo llevó o la venta es de antes). */
+  sale: { id: string; ncf: string | null; fecha: Date; propina?: PropinaDeLinea | null } | null;
 }
 
 /** Fechas en que una habitación no se reserva. `startsOn` y `endsOn` son 'YYYY-MM-DD', los dos incluidos. */
@@ -1831,6 +1840,7 @@ export interface LineaPendiente {
   quantity: number;
   unitPrice: number;
   itbis: boolean;
+  propina?: PropinaDeLinea; // el 10 % según el ajuste del día del cobro; los productos, `no`
 }
 
 /** Saldo de una estadía para el mapa: las que están en casa, y las que ya salieron y les

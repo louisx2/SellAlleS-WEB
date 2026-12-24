@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 import { useModules } from '@/context/modules-provider';
 import { exigir, useLectura } from '@/hooks/use-lectura';
 import { usePermission } from '@/hooks/use-permission';
-import { ESTADIA_NO_ENCONTRADA, type HorasPerdonadas } from '@/lib/hotel';
+import { ESTADIA_NO_ENCONTRADA, type HorasPerdonadas, impuestosDeLasLineas } from '@/lib/hotel';
 import { conLimite, leerCuenta, leerSaldos, textoDeError } from '@/lib/hotel-api';
 import { supabase } from '@/lib/supabase/client';
 import { fetchAllRows } from '@/lib/supabase/paginate';
@@ -103,8 +103,8 @@ export function useHotel(branchId: string) {
 }
 
 /** Una venta viva que cobró la habitación, el tiempo extra o el depósito de la reserva. `conItbis`, si se lo
- *  cobró a esas líneas; null si a unas sí y a otras no. */
-export type VentaDeEstadia = { id: string; ncf?: string; fecha: Date; conItbis: boolean | null };
+ *  cobró a esas líneas, y `propinaAparte`, si les sumó el 10 %; null si a unas sí y a otras no. */
+export type VentaDeEstadia = { id: string; ncf?: string; fecha: Date; conItbis: boolean | null; propinaAparte: boolean | null };
 
 export type DatosDeLaCuenta = {
   stay: HotelStay;
@@ -125,10 +125,9 @@ export type DatosDeLaCuenta = {
 const ventasDeHabitacion = (filas: any[]): VentaDeEstadia[] => filas.flatMap((v) => {
   const lineas = v.sale_items.filter((i: any) => Number(i.quantity) > Number(i.returned_quantity));
   if (lineas.length === 0) return [];
-  const gravadas = Number(v.itbis_amount) > 0 ? lineas.filter((i: any) => i.itbis).length : 0;
   return [{
     id: v.id, ncf: v.ncf ?? undefined, fecha: new Date(v.created_at),
-    conItbis: gravadas === lineas.length ? true : gravadas === 0 ? false : null,
+    ...impuestosDeLasLineas(lineas, Number(v.itbis_amount)),
   }];
 });
 
@@ -158,7 +157,7 @@ export function useCuenta(stayId: string) {
       // solo las ventas que traen uno de esos cargos, y de ellas, solo esas líneas.
       cuenta.overpaid > 0
         ? supabase.from('sales')
-          .select('id, ncf, created_at, itbis_amount, sale_items!inner(itbis, quantity, returned_quantity)')
+          .select('id, ncf, created_at, itbis_amount, sale_items!inner(itbis, propina, quantity, returned_quantity)')
           .in('sale_items.hotel_charge_id', cuenta.charges.filter((c) => c.kind !== 'product').map((c) => c.id))
           .is('cancelled_at', null).order('created_at', { ascending: false })
         : null,

@@ -8,7 +8,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { hayCarritoDeHotel } from '@/context/cart-provider';
 import type { DatosDeLaCuenta, VentaDeEstadia } from '@/hooks/use-hotel';
-import { quedaPorCobrar, restoDeCargo, seCobra } from '@/lib/hotel';
+import { quedaPorCobrar, restoDeCargo, seCobra, sinQue } from '@/lib/hotel';
 import { formatQty } from '@/lib/units';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { CargoDeEstadia } from '@/lib/types';
@@ -66,10 +66,12 @@ function Renglon({ nombre, monto }: { nombre: string; monto: string }) {
 
 /** La cuenta: los cargos, lo que falta con impuestos como lo cobrará el POS, y cobrar todo o lo
  *  marcado. */
-export function CuentaEstadia({ estadia, itbisIncluido, puede, cobro, apagado, onQuitar, verVentas }: {
+export function CuentaEstadia({ estadia, itbisIncluido, mas, puede, cobro, apagado, onQuitar, verVentas }: {
   estadia: DatosDeLaCuenta;
   /** undefined hasta saber cómo son los precios de la sucursal: entonces no se dice un total. */
   itbisIncluido: boolean | undefined;
+  /** Lo que se les suma a los precios de la lista (`masImpuestos`). */
+  mas: string;
   puede: { cobrar: boolean; quitar: boolean };
   cobro: Cobro;
   /** Algo cambió y la cuenta se está leyendo otra vez, o se está abriendo un cobro. */
@@ -101,7 +103,7 @@ export function CuentaEstadia({ estadia, itbisIncluido, puede, cobro, apagado, o
       <CardContent className="p-0">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-b px-4 py-3">
           <h2 className="text-lg font-semibold">Cuenta</h2>
-          {itbisIncluido === false && <p className="text-xs text-muted-foreground">Los precios de la lista van sin ITBIS.</p>}
+          {mas && <p className="text-xs text-muted-foreground">Los precios de la lista van sin {sinQue(mas)}.</p>}
         </div>
         {visibles.length === 0 ? <p className="p-4 text-sm text-muted-foreground">La cuenta está vacía.</p> : (
           <ul className="divide-y">
@@ -130,6 +132,7 @@ export function CuentaEstadia({ estadia, itbisIncluido, puede, cobro, apagado, o
                   {todo.descuento > 0 && <Renglon nombre="Descuento en productos" monto={`−${formatCurrency(todo.descuento)}`} />}
                   <Renglon nombre="Subtotal" monto={formatCurrency(todo.subtotal)} />
                   <Renglon nombre="ITBIS" monto={formatCurrency(todo.itbisAmount)} />
+                  {todo.propinaLegal > 0 && <Renglon nombre="10 % de ley" monto={formatCurrency(todo.propinaLegal)} />}
                   <div className="flex items-baseline justify-between gap-3">
                     <dt className="font-medium">{debe ? 'Por cobrar' : 'Por cobrar (se cerró sin pagar)'}</dt>
                     <dd className="text-xl font-bold tabular-nums">{formatCurrency(todo.total)}</dd>

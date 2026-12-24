@@ -21,9 +21,9 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { lineasDesdeItems } from '../_shared/ecf/armar.ts';
-import type { DatosEcf, TipoEcf } from '../_shared/ecf/armar.ts';
-import { datosEcf, vencimientoDeSecuencia, ventaDesdeFila } from '../_shared/ecf/datos.ts';
-import type { EntradaDatos, FilaSecuencia, FilaVenta } from '../_shared/ecf/datos.ts';
+import type { DatosEcf, PropinaDeLinea, TipoEcf } from '../_shared/ecf/armar.ts';
+import { datosEcf, lineasDeNota, vencimientoDeSecuencia, ventaDesdeFila } from '../_shared/ecf/datos.ts';
+import type { EntradaDatos, FilaLineaDeNota, FilaSecuencia, FilaVenta } from '../_shared/ecf/datos.ts';
 import { completarDocumento, emitirDocumento, emitirLote, emitirUno, ErrorDatosEcf } from '../_shared/ecf/emitir.ts';
 import type { CambioDocumento, DepsEmision, DepsLote, DocLote, DocReservado } from '../_shared/ecf/emitir.ts';
 import type { Ambiente } from '../_shared/ecf/mseller.ts';
@@ -137,7 +137,7 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
       created_at: string;
       kind: string | null;
       propina_legal: number | string | null;
-      items: Array<{ nombre: string; cantidad: number | string; precio: number | string; itbis: boolean; servicio: boolean }> | null;
+      items: FilaLineaDeNota[] | null;
     }>(
       admin
         .from('credit_notes')
@@ -170,13 +170,7 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
     // líneas; la de devolución lleva además su propio 10 %.
     if ((n.kind === 'recuperacion' || n.kind === 'devolucion') && Array.isArray(n.items) && n.items.length > 0) {
       nota.codigoModificacion = 3;
-      nota.lineas = n.items.map((it) => ({
-        nombre: it.nombre,
-        cantidad: numero(it.cantidad),
-        precio: numero(it.precio),
-        itbis: it.itbis === true,
-        servicio: it.servicio === true,
-      }));
+      nota.lineas = lineasDeNota(n.items);
       nota.propina_legal = numero(n.propina_legal ?? 0);
     }
   }
@@ -203,10 +197,13 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
     price: number | string;
     custom_price: number | string | null;
     itbis: boolean | null;
+    propina: PropinaDeLinea | null;
   }>(
     admin
       .from('sale_items')
-      .select('product_id, product_name, quantity, price, custom_price, itbis')
+      // `propina` llega con la migración 20261226100000_propina_por_linea: esta función se
+      // despliega después de aplicarla, o no saldría ningún e-CF.
+      .select('product_id, product_name, quantity, price, custom_price, itbis, propina')
       .eq('sale_id', ventaId),
     'las líneas de la venta',
   );
@@ -227,6 +224,7 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
       price: numero(i.price),
       custom_price: i.custom_price === null ? null : numero(i.custom_price),
       itbis: i.itbis === true,
+      propina: i.propina,
       es_servicio: i.product_id ? servicioPorProducto.get(i.product_id) ?? false : false,
     })),
   );

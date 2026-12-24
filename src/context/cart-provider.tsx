@@ -124,6 +124,7 @@ export const getEffectiveUnitPrice = (item: LineaACobrar, customer?: Customer): 
 export const lineaDeTotales = (item: LineaACobrar, customer?: Customer): LineaDelCarrito => ({
   bruto: getEffectiveUnitPrice(item, customer) * item.quantity,
   itbis: item.product.itbis,
+  ...(item.propina ? { propina: item.propina } : {}),
 });
 
 const createNewCart = (): Cart => {
@@ -707,12 +708,15 @@ export const useCart = () => {
   // graba con esta misma función.
   const calcularCobro = (exenta: boolean) => totalesDeCobro(lineas, ajustes, exenta);
   // Con esto no se cobra: el total en pantalla no es el del pedido.
-  const bloqueoDelCobro = propinaSinDesglosar(ajustes)
+  const bloqueoDelCobro = propinaSinDesglosar(ajustes, lineas)
     ? 'El 10 % va incluido en el precio, pero los precios de esta sucursal no traen el ITBIS. '
-      + 'Corrígelo en Configuración del restaurante, o recarga la página si ya lo cambiaste.'
+      + `Corrígelo en ${lineas.some((l) => l.propina === 'incluida') ? 'Configuración de Hotel' : 'Configuración del restaurante'}, `
+      + 'o recarga la página si ya lo cambiaste.'
     : undefined;
-  // Una cotización no lleva propina: al cobrarla es una venta sin pedido.
-  const totalesSinPropina = totalesDelCarrito(lineas, { itbisIncluido: itbisIncluded });
+  // Una cotización no lleva propina, ni la de las líneas: al cobrarla es una venta normal.
+  const totalesSinPropina = totalesDelCarrito(
+    lineas.map(({ propina: _propina, ...linea }) => linea), { itbisIncluido: itbisIncluded },
+  );
 
   const totalItems = roundQty(activeCart?.items.reduce((acc, item) => acc + item.quantity, 0) || 0);
   // Cantidad de renglones. Sumar cantidades no sirve para contar artículos
@@ -790,7 +794,7 @@ export const useCart = () => {
       subtotal: totales.subtotal,
       itbisAmount: totales.itbisAmount,
       total: totales.total,
-      propinaLegal: totales.propinaLegal, // 0 si no es un pedido con el 10 % de ley
+      propinaLegal: totales.propinaLegal, // 0 si nada del carrito lleva el 10 % de ley
       itbisIncluded, // congelado para que el recibo desglose igual siempre
       paymentMethod,
       paymentStatus: paymentStatus,

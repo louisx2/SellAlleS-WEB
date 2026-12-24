@@ -437,6 +437,8 @@ const rowToCartItem = (i: any): CartItem => ({
   isQuick: !!i.is_quick,
   // Presentación vendida (copia de ese momento); undefined = línea suelta.
   presentation: rowToLinePresentation(i),
+  // El 10 % de la línea: null (casi todas las ventas) es «sin dato» y la clave no se pone.
+  ...(i.propina != null ? { propina: i.propina } : {}),
   product: {
     id: i.product_id ?? '', name: i.product_name, price: Number(i.price), cost: 0,
     itbis: !!i.itbis, image: '', stock: 0, code: '', unit: normalizeUnitCode(i.unit),
@@ -691,7 +693,7 @@ export const saleToRow = (s: Omit<Sale, 'id'>, branchUuid: string | null) => ({
   ...(isUuid(s.restaurantOrderId) ? { restaurant_order_id: s.restaurantOrderId } : {}),
   // Venta de una estadía del hotel: la base comprueba que sus líneas sean las de la cuenta.
   ...(isUuid(s.hotelStayId) ? { hotel_stay_id: s.hotelStayId } : {}),
-  // Propina legal (10 %): solo la lleva un pedido del restaurante; la base la comprueba.
+  // Propina legal (10 %): la llevan los pedidos del restaurante y las cuentas de hotel.
   ...(s.propinaLegal ? { propina_legal: s.propinaLegal } : {}),
 });
 
@@ -1525,6 +1527,7 @@ export const defaultHotelSettings = (branchId: string): HotelSettings => ({
   housekeeping: true,
   depositMode: 'none',
   depositPercent: null,
+  tipMode: 'none',
 });
 
 export const rowToHotelRoomType = (r: any): HotelRoomType => ({

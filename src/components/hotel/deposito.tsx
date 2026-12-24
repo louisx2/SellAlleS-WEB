@@ -16,9 +16,10 @@ import { useModules } from '@/context/modules-provider';
 import { useLectura } from '@/hooks/use-lectura';
 import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
+import { alCobrarSeSuma } from '@/lib/hotel';
 import { fijarDeposito, leerDeposito } from '@/lib/hotel-api';
 import {
-  avisoDeDepositoDeMas, campoDeDeposito, comprobanteDelDeposito, partesDelDeposito, preciosDeReserva,
+  avisoDeDepositoDeMas, campoDeDeposito, comprobanteDelDeposito, masDelDeposito, partesDelDeposito, preciosDeReserva,
 } from '@/lib/hotel-reservas';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { cn, formatCurrency } from '@/lib/utils';
@@ -47,7 +48,7 @@ export function useDeposito(r: Pick<HotelReservation, 'id' | 'depositAmount'> | 
 export function Deposito({ r, deposito, mas, verVentas, puede, onCambio }: {
   r: HotelReservation;
   deposito: ReturnType<typeof useDeposito>;
-  /** « + ITBIS», si al precio se le suma. */
+  /** Lo que se le suma al precio (`masImpuestos`). */
   mas: string;
   verVentas: boolean;
   puede: { cobrar: boolean; cambiar: boolean };
@@ -82,7 +83,7 @@ export function Deposito({ r, deposito, mas, verVentas, puede, onCambio }: {
                   key={p.estado}
                   className={cn('break-words font-medium', p.estado === 'pagado' ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400')}
                 >
-                  Depósito {p.estado} <span className="tabular-nums">{formatCurrency(p.monto)}</span>{mas}
+                  Depósito {p.estado} <span className="tabular-nums">{formatCurrency(p.monto)}</span>{masDelDeposito(p.estado, venta ?? null, mas)}
                   {i === 0 && p.estado !== 'pendiente' && venta && (
                     <> ({verVentas
                       ? <Link href={`/sales/detail?id=${venta.id}`} prefetch={false} className="underline">{comprobanteDelDeposito(venta)}</Link>
@@ -166,7 +167,7 @@ function CambiarDeposito({ open, onClose, r, mas, onCambio }: {
       <DialogContent className="max-h-[90vh] gap-3 overflow-y-auto p-4 sm:max-w-md sm:gap-4 sm:p-6" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="break-words pr-4 leading-tight">Cambiar depósito: reserva R-{r.number}</DialogTitle>
-          <DialogDescription>Vacío o 0: sin depósito.{mas && ' Al cobrarlo se le suma el ITBIS.'}</DialogDescription>
+          <DialogDescription>Vacío o 0: sin depósito.{mas && ` ${alCobrarSeSuma(mas)}`}</DialogDescription>
         </DialogHeader>
         <fieldset disabled={guardando} className="min-w-0 space-y-1.5">
           <Label htmlFor={CAMPO}>Depósito</Label>

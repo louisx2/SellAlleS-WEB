@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useReservas } from '@/hooks/use-reservas';
 import { useToast } from '@/hooks/use-toast';
-import { MAX_NOCHES, cuando, enteroHasta, nochesDe, nombreDePiso, tarifasParaEntrar } from '@/lib/hotel';
+import { MAX_NOCHES, cuando, enteroHasta, nochesDe, nombreDePiso, tarifasParaEntrar, alCobrarSeSuma, masImpuestos, propinaDeHotel } from '@/lib/hotel';
 import { editarReserva, reservar, type DatosDeReserva } from '@/lib/hotel-api';
 import {
   avisoDeDepositoDeMas, cambiaAlgunPrecio, cambioDeReserva, campoDeDeposito, conQueChoca, diaDe, fechas, hhmmDe, llegadaYSalida,
@@ -24,7 +24,7 @@ import { CLASE_ERROR, CLASE_SELECT, enfocar, soloDinero } from './campos';
 import { useDeposito } from './deposito';
 import { DetalleDeNoches } from './detalle-de-noches';
 import { FacturarA } from './facturar-a';
-import { TarifaOpciones, masItbis } from './tarifa-opciones';
+import { TarifaOpciones } from './tarifa-opciones';
 
 /** «nueva»: crea. «editar» y «mover» cambian todo; «habitacion», solo la habitación (y la tarifa,
  *  si es de otro tipo). */
@@ -65,7 +65,7 @@ export function ReservaDialog({
   rates: HotelRate[];
   reglas: HotelRatePrice[];
   ajustes: HotelSettings;
-  /** undefined mientras no se sepa: entonces no se dice nada del ITBIS. */
+  /** undefined mientras no se sepa: entonces no se dice nada del ITBIS ni del 10 %. */
   itbisIncluido: boolean | undefined;
   /** La que se cambia; sin ella, `modo` es «nueva». */
   reserva?: HotelReservation;
@@ -162,7 +162,7 @@ export function ReservaDialog({
   // En cada tarjeta, el del día de llegada; la de la reserva, con sus mismas fechas, el que tiene.
   const precioDe = (t: HotelRate) => (mismasFechas && t.id === r!.rateId ? r!.unitPrice
     : /^\d{4}-\d{2}-\d{2}$/.test(dia) ? precioDeTarifa(t, reglas, dia) : t.price);
-  const mas = masItbis(itbisIncluido, tarifa?.itbis);
+  const mas = masImpuestos(itbisIncluido, tarifa?.itbis, propinaDeHotel(ajustes));
   const choque = room && choques.get(room.id);
   // Hasta saber si ya se cobró no se deja escribir: la base no cambia uno cobrado.
   const sabido = r?.depositAmount == null || !!deposito.datos;
@@ -314,7 +314,7 @@ export function ReservaDialog({
               ) : (
                 <div id="hr-tarifa" tabIndex={-1} role="group" aria-labelledby="hr-tarifas" className="grid gap-2 sm:grid-cols-2">
                   <TarifaOpciones
-                    tarifas={tarifas} escogidaId={tarifa?.id} actualId={r?.rateId} itbisIncluido={itbisIncluido}
+                    tarifas={tarifas} escogidaId={tarifa?.id} actualId={r?.rateId} itbisIncluido={itbisIncluido} propina={propinaDeHotel(ajustes)}
                     precioDe={precioDe}
                     onEscoger={(t) => { setTarifaId(t.id); limpiar(); }}
                   />
@@ -381,7 +381,7 @@ export function ReservaDialog({
               <p id="hr-deposito-nota" className="text-xs text-muted-foreground">
                 {cobrado ? 'Ya se cobró.'
                   : !sabido ? deposito.error ?? 'Revisando si ya se cobró…'
-                  : `Vacío o 0: sin depósito.${mas ? ' Al cobrarlo se le suma el ITBIS.' : ''}`}
+                  : `Vacío o 0: sin depósito.${mas ? ` ${alCobrarSeSuma(mas)}` : ''}`}
               </p>
               {campo.maximo != null && (
                 <p id="hr-falta-deposito" role="alert" className={CLASE_ERROR}>{avisoDeDepositoDeMas(campo.maximo, formatCurrency)}</p>

@@ -6,7 +6,7 @@ import { useToast } from '@/hooks/use-toast';
 import { cambiarHabitacion, cambiarTarifa, guardarHuesped } from '@/lib/hotel-api';
 import {
   MAX_NOCHES, cuando, cuentaConTarifa, faltaDelHuesped, grupoDeHabitacion, huespedObligatorio, noSePuedeEntrar, nochesDe,
-  nochesDeLaCuenta, nombreDePiso, preciosDeLaCuenta, salidaPrevista, tarifasParaEntrar, type FaltaDelHuesped,
+  nochesDeLaCuenta, nombreDePiso, preciosDeLaCuenta, salidaPrevista, tarifasParaEntrar, loQueSeSuma, masImpuestos, propinaDeHotel, type FaltaDelHuesped,
 } from '@/lib/hotel';
 import { diaDe, precioDeTarifa, precioUnico, preciosDeNoches, sumarDias } from '@/lib/hotel-reservas';
 import { cn, formatCurrency, round2 } from '@/lib/utils';
@@ -17,7 +17,7 @@ import { CambioDialog, useCambio, type PropsDeCambio } from './cambio';
 import { DetalleDeNoches } from './detalle-de-noches';
 import { HuespedCampos, enfocarHuesped, useHuespedEditado } from './huesped-campos';
 import { CampoMotivo, enfocarMotivo } from './motivo-dialog';
-import { TarifaOpciones, masItbis } from './tarifa-opciones';
+import { TarifaOpciones } from './tarifa-opciones';
 import { useHoraDeLaEstadia } from './use-ahora';
 
 /** Cambiar la tarifa o la habitación. Con la habitación, la cuenta se va igual; si la nueva es de
@@ -81,9 +81,10 @@ export function CambiarDialog({ que, rooms, types, rates, reglas, ajustes, itbis
   const nuevas = tarifa && porNoche && n != null ? preciosCon(tarifa)(primerDia(tarifa), n) : [];
   const tiene = preciosDeLaCuenta(cuenta);
   const variosPrecios = tiene.length > 0 && precioUnico(tiene) == null;
-  const mas = masItbis(itbisIncluido, tarifa?.itbis);
+  const propina = propinaDeHotel(ajustes);
+  const mas = masImpuestos(itbisIncluido, tarifa?.itbis, propina);
   // Una tarifa puede llevar ITBIS y la otra no: lo de antes se dice con el suyo.
-  const masDeAntes = masItbis(itbisIncluido, rates.find((t) => t.id === stay.rateId)?.itbis);
+  const masDeAntes = masImpuestos(itbisIncluido, rates.find((t) => t.id === stay.rateId)?.itbis, propina);
   const cobrado = round2(cuenta.charges.reduce((s, c) => (c.kind === 'product' ? s : s + c.billed), 0));
   const bajaSinPermiso = !!queda?.baja && !puedeBajar;
   const pideMotivo = puedeBajar && (!!queda?.baja || cambio.pideMotivo);
@@ -176,7 +177,7 @@ export function CambiarDialog({ que, rooms, types, rates, reglas, ajustes, itbis
               </button>
             )}
             <TarifaOpciones
-              tarifas={tarifas} escogidaId={tarifa?.id} actualId={stay.rateId} itbisIncluido={itbisIncluido}
+              tarifas={tarifas} escogidaId={tarifa?.id} actualId={stay.rateId} itbisIncluido={itbisIncluido} propina={propina}
               precioDe={(t) => precioDeTarifa(t, reglas, primerDia(t))}
               onEscoger={(t) => escoger(t.id)}
             />
@@ -213,7 +214,7 @@ export function CambiarDialog({ que, rooms, types, rates, reglas, ajustes, itbis
       )}
       {queda?.baja && (
         <p role="status" className="text-sm font-medium text-amber-700 dark:text-amber-400">
-          La cuenta baja {formatCurrency(round2(queda.antes - queda.despues))}{mas === masDeAntes ? mas : ', sin contar el ITBIS'}.
+          La cuenta baja {formatCurrency(round2(queda.antes - queda.despues))}{mas === masDeAntes ? mas : `, sin contar ${loQueSeSuma(mas + masDeAntes)}`}.
           {bajaSinPermiso && ' Para eso hace falta el permiso de anular y perdonar: pídeselo a quien lo tenga.'}
         </p>
       )}

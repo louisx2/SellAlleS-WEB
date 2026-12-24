@@ -8,6 +8,7 @@
 -- detiene con la lista. Datos con UUID fijos (…f4XX) en la empresa demo (e-CF activo
 -- en TesteCF), sucursal Principal (…0b1).
 --
+-- V18–V21: el 10 % por línea (Hotel, entrega 3, Task A3, 20261226110000).
 -- E1–E4: la estructura (Task 1). V1–V17: devolver artículos (Task 2): la nota, lo
 -- que queda, los centavos entre notas (V6, V15, V16), los decimales (V5, V17), el
 -- comprobante, el dinero y el inventario. K1–K2: los reportes de la base en neto (Task 3): el consolidado de hoy y
@@ -793,12 +794,182 @@ begin
   end;
 end $$;
 
+-- ============================================================================
+-- V18–V19: devolver de una factura con el 10 % por línea (Hotel, entrega 3, Task A3)
+-- ============================================================================
+
+-- «Diseño §5.7», ITBIS aparte: habitación 3,600 sin 10 %, platos de 850 y 400 con él. La demo no
+-- tiene Hotel, así que el dato de las líneas se pone a mano, como lo haría la venta.
+create function pg_temp.mixta() returns uuid
+language plpgsql as $$
+declare v_id uuid;
+begin
+  v_id := pg_temp.vender(jsonb_build_array(
+            pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Habitación prueba', 1, 3600, true),
+            pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato de 850', 1, 850, true),
+            pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato de 400', 1, 400, true)), 4850, 873, 5723, 'card');
+  perform set_config('sellalles.vendiendo', 'on', true);
+  update sale_items set propina = case when product_name = 'Habitación prueba' then 'no' else 'aparte' end where sale_id = v_id;
+  perform set_config('sellalles.vendiendo', '', true);
+  update sales set propina_legal = 125, total = 5848, amount_paid = 5848 where id = v_id;
+  perform pg_temp.e32(v_id);
+  return v_id;
+end $$;
+
+create function pg_temp.linea_llamada(p_sale uuid, p_nombre text) returns jsonb
+language sql as $$
+  select jsonb_build_array(jsonb_build_object('sale_item_id', id, 'quantity', 1))
+    from sale_items where sale_id = p_sale and product_name = p_nombre
+$$;
+
+-- Los montos de la nota, y que cuadren con sus propias líneas (lo que revisa el e-CF).
+create function pg_temp.nota_mixta(p_note uuid, p_total numeric, p_itbis numeric, p_propina numeric, p_modo text) returns void
+language plpgsql as $$
+declare n credit_notes%rowtype; t record;
+begin
+  select * into n from credit_notes where id = p_note;
+  perform pg_temp.igual(row(n.total, n.itbis_amount, n.propina_legal)::text,
+                        row(p_total::numeric(12,2), p_itbis::numeric(12,2), p_propina::numeric(12,2))::text, 'montos de la nota');
+  perform pg_temp.igual((select jsonb_agg(i->'propina') from jsonb_array_elements(n.items) i), jsonb_build_array(p_modo), 'su línea dice su 10 %');
+  select * into t from _totales_nota(
+    (select jsonb_agg(jsonb_build_object('bruto', (i->>'precio')::numeric, 'itbis', (i->>'itbis')::boolean, 'propina', i->>'propina'))
+       from jsonb_array_elements(n.items) i), false, false, false);
+  perform pg_temp.igual(row(t.total::numeric(12,2), t.itbis::numeric(12,2), t.propina::numeric(12,2))::text, row(p_total::numeric(12,2), p_itbis::numeric(12,2), p_propina::numeric(12,2))::text,
+                        'cuadra con sus líneas');
+end $$;
+
+-- V18. Todo en tres notas, empezando por el plato de 850: las sumas son la factura, exacta.
+do $$
+declare s uuid; r jsonb;
+begin
+  begin
+    perform pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
+    s := pg_temp.mixta();
+    perform pg_temp.igual((devolucion_vista_previa(s, pg_temp.linea_llamada(s, 'Plato de 850'))->>'total')::numeric, 1088::numeric, 'vista previa');
+    r := pg_temp.devolver(s, pg_temp.linea_llamada(s, 'Plato de 850'), 'card');
+    perform pg_temp.nota_mixta((r->>'credit_note_id')::uuid, 1088, 153, 85, 'aparte');
+    perform pg_temp.igual((select subtotal from credit_notes where id = (r->>'credit_note_id')::uuid), 850::numeric, 'subtotal');
+    r := pg_temp.devolver(s, pg_temp.linea_llamada(s, 'Habitación prueba'), 'card');
+    perform pg_temp.nota_mixta((r->>'credit_note_id')::uuid, 4248, 648, 0, 'no');
+    r := pg_temp.devolver(s, pg_temp.linea_llamada(s, 'Plato de 400'), 'card');
+    perform pg_temp.nota_mixta((r->>'credit_note_id')::uuid, 512, 72, 40, 'aparte');
+    perform pg_temp.igual((r->>'venta_en_cero')::boolean, true, 'queda en cero');
+    perform pg_temp.igual((select row(sum(subtotal), sum(itbis_amount), sum(propina_legal), sum(total))::text from credit_notes where sale_id = s),
+                          row(4850.00, 873.00, 125.00, 5848.00)::text, 'suma de las notas');
+    perform pg_temp.igual((select row(returned_subtotal, returned_itbis, returned_propina, returned_total)::text from sales where id = s),
+                          row(4850.00, 873.00, 125.00, 5848.00)::text, 'devuelto de la venta');
+    insert into dev_resultado values ('V18 10 % por línea en tres notas', null);
+  exception when others then
+    insert into dev_resultado values ('V18 10 % por línea en tres notas', sqlerrm);
+  end;
+end $$;
+
+-- V19. La habitación primero: 3,600 + 648 y 10 % en 0. Y la nota de una venta sin ese dato no lo trae.
+do $$
+declare s uuid; r jsonb;
+begin
+  begin
+    perform pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
+    s := pg_temp.mixta();
+    r := pg_temp.devolver(s, pg_temp.linea_llamada(s, 'Habitación prueba'), 'card');
+    perform pg_temp.nota_mixta((r->>'credit_note_id')::uuid, 4248, 648, 0, 'no');
+    perform pg_temp.igual((select subtotal from credit_notes where id = (r->>'credit_note_id')::uuid), 3600::numeric, 'subtotal');
+
+    s := pg_temp.vender(jsonb_build_array(pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato prueba', 2, 100, true)), 200, 36, 236, 'card');
+    perform pg_temp.e32(s);
+    r := pg_temp.devolver(s, pg_temp.linea_de(s, 1), 'card');
+    perform pg_temp.igual((select (items->0) ? 'propina' from credit_notes where id = (r->>'credit_note_id')::uuid), false, 'sin el dato, como antes');
+    insert into dev_resultado values ('V19 la habitación sola', null);
+  exception when others then
+    insert into dev_resultado values ('V19 la habitación sola', sqlerrm);
+  end;
+end $$;
+
+-- Una venta con ITBIS incluido y el 10 % por línea, a mano como en V18. `p_modos`: el de cada
+-- artículo, por su nombre.
+create function pg_temp.con_incluidas(p_items jsonb, p_modos jsonb, p_subtotal numeric, p_itbis numeric,
+                                      p_propina numeric, p_total numeric) returns uuid
+language plpgsql as $$
+declare v_id uuid;
+begin
+  v_id := pg_temp.vender(p_items, p_total, 0, p_total, 'card');
+  perform set_config('sellalles.vendiendo', 'on', true);
+  update sale_items set propina = p_modos->>product_name where sale_id = v_id;
+  perform set_config('sellalles.vendiendo', '', true);
+  update sales set itbis_included = true, subtotal = p_subtotal, itbis_amount = p_itbis, propina_legal = p_propina where id = v_id;
+  perform pg_temp.e32(v_id);
+  return v_id;
+end $$;
+
+-- [{sale_item_id, quantity}] de {"nombre del artículo": cantidad}.
+create function pg_temp.lineas_de(p_sale uuid, p_cuanto jsonb) returns jsonb
+language sql as $$
+  select jsonb_agg(jsonb_build_object('sale_item_id', id, 'quantity', (p_cuanto->>product_name)::numeric))
+    from sale_items where sale_id = p_sale and p_cuanto ? product_name
+$$;
+
+-- V20. «aparte» e «incluida» se redondean cada una por su lado: hay repartos que juntos no
+-- cuadran. El aviso dice cómo seguir, y por separado se llega a cero.
+do $$
+declare
+  s uuid; r jsonb; v_juntas jsonb;
+  v_error text := 'Devuelve por separado lo que lleva el 10 % aparte y lo que ya lo trae en el precio.';
+begin
+  begin
+    perform pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
+    s := pg_temp.con_incluidas(jsonb_build_array(
+           pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato aparte', 2, 2922, true),
+           pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato incluido', 2, 338, true)),
+         '{"Plato aparte": "aparte", "Plato incluido": "incluida"}', 5480.67, 986.52, 548.06, 7015.25);
+    r := pg_temp.devolver(s, pg_temp.lineas_de(s, '{"Plato aparte": 1, "Plato incluido": 1}'), 'card');
+    perform pg_temp.igual((r->>'total')::numeric, 3507.63::numeric, 'una de cada una');
+    v_juntas := pg_temp.lineas_de(s, '{"Plato aparte": 1, "Plato incluido": 1}');
+    perform pg_temp.debe_fallar(format('select devolucion_vista_previa(%L, %L)', s, v_juntas), v_error);
+    perform pg_temp.debe_fallar(format('select pg_temp.devolver(%L, %L, ''card'')', s, v_juntas), v_error);
+    perform pg_temp.devolver(s, pg_temp.lineas_de(s, '{"Plato aparte": 1}'), 'card');
+    r := pg_temp.devolver(s, pg_temp.lineas_de(s, '{"Plato incluido": 1}'), 'card');
+    perform pg_temp.igual((r->>'venta_en_cero')::boolean, true, 'queda en cero');
+    perform pg_temp.igual((select row(sum(subtotal), sum(itbis_amount), sum(propina_legal), sum(total))::text from credit_notes where sale_id = s),
+                          row(5480.67, 986.52, 548.06, 7015.25)::text, 'suma de las notas');
+    insert into dev_resultado values ('V20 aparte e incluida juntas', null);
+  exception when others then
+    insert into dev_resultado values ('V20 aparte e incluida juntas', sqlerrm);
+  end;
+end $$;
+
+-- V21. Centavos, cantidades partidas y líneas «incluida», en cuatro notas: cero exacto.
+do $$
+declare s uuid; r jsonb; v_paso text;
+begin
+  begin
+    perform pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
+    s := pg_temp.con_incluidas(jsonb_build_array(
+           pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Habitación con centavos', 1, 1999.99, true),
+           pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato por peso', 1.5, 345.75, true),
+           pg_temp.art('00000000-0000-0000-0000-00000000f4b3', 'Plato suelto', 3, 99.99, true)),
+         '{"Habitación con centavos": "no", "Plato por peso": "incluida", "Plato suelto": "incluida"}',
+         2334.44, 420.20, 63.95, 2818.59);
+    foreach v_paso in array array['{"Plato por peso": 0.5, "Plato suelto": 1}', '{"Habitación con centavos": 1}',
+                                  '{"Plato por peso": 0.625, "Plato suelto": 1}', '{"Plato por peso": 0.375, "Plato suelto": 1}'] loop
+      r := pg_temp.devolver(s, pg_temp.lineas_de(s, v_paso::jsonb), 'card');
+    end loop;
+    perform pg_temp.igual((r->>'venta_en_cero')::boolean, true, 'queda en cero');
+    perform pg_temp.igual((select row(count(*), sum(subtotal), sum(itbis_amount), sum(propina_legal), sum(total))::text from credit_notes where sale_id = s),
+                          row(4, 2334.44, 420.20, 63.95, 2818.59)::text, 'suma de las notas');
+    perform pg_temp.igual((select row(returned_subtotal, returned_itbis, returned_propina, returned_total)::text from sales where id = s),
+                          row(2334.44, 420.20, 63.95, 2818.59)::text, 'devuelto de la venta');
+    insert into dev_resultado values ('V21 incluida partida en cuatro notas', null);
+  exception when others then
+    insert into dev_resultado values ('V21 incluida partida en cuatro notas', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from dev_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from dev_resultado) <> 23 then raise exception 'corrieron % casos de 23', (select count(*) from dev_resultado); end if;
+  if (select count(*) from dev_resultado) <> 27 then raise exception 'corrieron % casos de 27', (select count(*) from dev_resultado); end if;
 end $$;
 
 select 'ok';

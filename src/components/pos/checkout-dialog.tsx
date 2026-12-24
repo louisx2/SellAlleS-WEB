@@ -166,13 +166,14 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   const conComprobante = ecfActiva || (ncfEmitible && hayComprobantes && ncfRequested);
   // Régimen especial (E44/B14) va exento de ITBIS: lo que se cobra y se muestra
   // aquí es lo mismo que guarda createSale (misma regla, ventaExentaDeItbis). El total
-  // ya incluye la propina legal si el carrito es un pedido que la lleva.
+  // ya incluye la propina legal si el carrito (el pedido o alguna de sus líneas) la lleva.
   const ventaExenta = ventaExentaDeItbis(conComprobante, ncfType);
   const { total, subtotal, itbisAmount, propinaLegal } = calcularCobro(ventaExenta);
   // El total que reinicia el diálogo al cambiar. En un pedido con propina es el de la
   // venta sin exención: elegir régimen especial a mano cambia lo que se cobra, pero no
   // puede borrar lo que el cajero ya eligió (el tipo, el pago). Sin propina es `total`.
-  const conPropina = !!activeCart?.propinaLegal;
+  const conPropina = !!activeCart?.propinaLegal
+    || !!activeCart?.items.some((item) => item.propina && item.propina !== 'no');
   const totalDelReinicio = conPropina ? calcularCobro(false).total : total;
   // Con e-CF la DGII acepta 2 decimales en la cantidad: con 2.375 lb el
   // documento no sale y el e-NCF se pierde. Se frena el cobro y se ofrece redondear.

@@ -13,7 +13,7 @@ import { estadoDelPrecioNuevo,
   precioDeTarifa, preciosDeEstadia, preciosDeReserva, preciosQueQuedan, sumaDePrecios, precioUnico, mismosPrecios,
   partesDeNoches, textoDeRegla, reglasEnOrden, reglaPasada,
   porcientoDe, campoDeDeposito, avisoDeDepositoDeMas, alDarEntrada, cambiaAlgunPrecio, partesDelDeposito,
-  comprobanteDelDeposito, avisosDelDepositoCobrado, cambioDeReserva,
+  comprobanteDelDeposito, avisosDelDepositoCobrado, cambioDeReserva, masDelDeposito,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -466,6 +466,13 @@ test('ajustes del hotel a la fila: el porciento solo se escribe con el modo perc
   assert.equal(otra.deposit_percent, null);
 });
 
+test('ajustes del hotel: el 10 % de ley va y vuelve; sin la columna, «No se cobra»', () => {
+  assert.equal(rowToHotelSettings(filaDeAjustes).tipMode, 'none');
+  for (const modo of ['none', 'aparte', 'incluida']) {
+    assert.equal(hotelSettingsToRow(rowToHotelSettings({ ...filaDeAjustes, tip_mode: modo })).tip_mode, modo);
+  }
+});
+
 test('una estadía: price_fixed, o false si no viene', () => {
   const s = {
     id: 's1', branch_id: 'b1', number: 3, room_id: 'h1', rate_id: 't1', rate_name: 'Noche', kind: 'night',
@@ -708,4 +715,49 @@ test('cambio de reserva: otro día, otra hora u otras noches sí son otro trato'
   assert.deepEqual(cambio(reservaPorHoras, { hora: '16:00', noches: null }), { mismasFechas: false, cambia: true });
   // La misma tarifa, que ahora es de otra forma: la base también la toma como otro trato.
   assert.equal(cambio(reserva, { kind: 'hours' }).cambia, true);
+});
+
+// El 10 % de un depósito ya cobrado es el de su venta, no el del ajuste de hoy.
+const ventaDelDeposito = (propina) => ({ id: 's1', ncf: 'E320000000012', fecha: rd('2026-11-20T10:00'), propina });
+
+test('depósito: lo pendiente lleva lo de hoy; lo cobrado, el 10 % solo si su venta lo sumó', () => {
+  // Cobrado sin 10 % y encendido después «se suma al precio».
+  for (const propina of [null, undefined, 'no', 'incluida']) {
+    assert.equal(masDelDeposito('pagado', ventaDelDeposito(propina), ' + ITBIS + 10 %'), ' + ITBIS');
+    assert.equal(masDelDeposito('a crédito', ventaDelDeposito(propina), ' + 10 %'), '');
+  }
+  // Cobrado con 10 % y apagado después.
+  assert.equal(masDelDeposito('pagado', ventaDelDeposito('aparte'), ' + ITBIS'), ' + ITBIS + 10 %');
+  assert.equal(masDelDeposito('a crédito', ventaDelDeposito('aparte'), ''), ' + 10 %');
+  for (const venta of [ventaDelDeposito(null), ventaDelDeposito('aparte'), null]) {
+    assert.equal(masDelDeposito('pendiente', venta, ' + ITBIS + 10 %'), ' + ITBIS + 10 %');
+    assert.equal(masDelDeposito('pendiente', venta, ''), '');
+  }
+  // Sin 10 % en el ajuste ni en la venta, lo de siempre.
+  for (const mas of ['', ' + ITBIS']) assert.equal(masDelDeposito('pagado', ventaDelDeposito(null), mas), mas);
+});
+
+test('depósito: el WhatsApp dice de lo pagado lo que dice su factura', () => {
+  const m = (propina, mas) => mensajeDeConfirmacion({
+    negocio: 'Hotel Prueba', r: reserva, tipo: 'Doble', habitacion: '101', total: 3600, mas, dinero: rd$,
+    deposito: partesDelDeposito({ billed: 900, credit: 0, due: 900 }), venta: ventaDelDeposito(propina),
+  }).split('\n').slice(-3);
+  assert.deepEqual(m(null, ' + 10 %'), ['Total: RD$3,600.00 + 10 %', 'Depósito: RD$900.00 (pagado)', 'Depósito: RD$900.00 + 10 % (pendiente)']);
+  assert.deepEqual(m('aparte', ' + ITBIS'), [
+    'Total: RD$3,600.00 + ITBIS', 'Depósito: RD$900.00 + ITBIS + 10 % (pagado)', 'Depósito: RD$900.00 + ITBIS (pendiente)',
+  ]);
+  assert.deepEqual(m(null, ' + ITBIS'), [
+    'Total: RD$3,600.00 + ITBIS', 'Depósito: RD$900.00 + ITBIS (pagado)', 'Depósito: RD$900.00 + ITBIS (pendiente)',
+  ]);
+});
+
+test('depósito: el aviso de cancelar dice lo que se cobró', () => {
+  const a = (propina, mas, credit = 0) => avisosDelDepositoCobrado({
+    deposito: { billed: 1800, credit, sale: ventaDelDeposito(propina) }, ahora: rd('2026-11-21T10:00'), mas, dinero: rd$,
+  })[0].split(' (')[0];
+  assert.equal(a(null, ' + 10 %'), 'El depósito de RD$1,800.00');
+  assert.equal(a('aparte', ''), 'El depósito de RD$1,800.00 + 10 %');
+  assert.equal(a('aparte', ' + ITBIS', 1800), 'El depósito de RD$1,800.00 + ITBIS + 10 %');
+  assert.equal(a(null, ' + ITBIS + 10 %', 1800), 'El depósito de RD$1,800.00 + ITBIS');
+  assert.equal(a(null, ' + ITBIS'), 'El depósito de RD$1,800.00 + ITBIS');
 });

@@ -12,7 +12,7 @@ import { useBranches } from '@/context/branch-provider';
 import { useModules } from '@/context/modules-provider';
 import { useCuenta, useHotel } from '@/hooks/use-hotel';
 import { usePermission } from '@/hooks/use-permission';
-import { ESTADIA_NO_ENCONTRADA, accionesDeEstadia, nombreDePiso, type AccionDeEstadia } from '@/lib/hotel';
+import { ESTADIA_NO_ENCONTRADA, accionesDeEstadia, masImpuestos, nombreDePiso, propinaDeHotel, type AccionDeEstadia } from '@/lib/hotel';
 import { formatCurrency, isUuid } from '@/lib/utils';
 import { AccionesEstadia } from '@/components/hotel/acciones-estadia';
 import { AgregarProductoDialog } from '@/components/hotel/agregar-producto-dialog';
@@ -26,7 +26,6 @@ import { HistorialEstadia } from '@/components/hotel/historial-estadia';
 import { HuespedDialog } from '@/components/hotel/huesped-dialog';
 import { RebajaDialog } from '@/components/hotel/rebaja-dialog';
 import { SalidaDialog } from '@/components/hotel/salida-dialog';
-import { masItbis } from '@/components/hotel/tarifa-opciones';
 import { TiempoDialog } from '@/components/hotel/tiempo-dialog';
 
 const AlMapa = () => (
@@ -120,7 +119,10 @@ function LaEstadia({ stayId, branchId, abrirSalida }: { stayId: string; branchId
   const sucursal = branches.find((b) => b.id === branchId);
   const itbisIncluido = sucursal && !!sucursal.itbisIncluded;
   // El ITBIS de la habitación y del tiempo extra es el del artículo de su tarifa.
-  const mas = masItbis(itbisIncluido, rates.find((t) => t.id === stay.rateId)?.itbis);
+  const propina = propinaDeHotel(settings);
+  const mas = masImpuestos(itbisIncluido, rates.find((t) => t.id === stay.rateId)?.itbis, propina);
+  // La cuenta y el historial no son de una sola tarifa: dicen lo que se les suma a los precios.
+  const sumados = masImpuestos(itbisIncluido, true, propina);
   const total = itbisIncluido === undefined ? null : totalesDePendientes(cuenta.pending, estadia.productos, estadia.cliente, itbisIncluido);
   const falta = total && formatCurrency(total.total);
 
@@ -170,8 +172,8 @@ function LaEstadia({ stayId, branchId, abrirSalida }: { stayId: string; branchId
         <RebajaDialog
           key={dialogo.vez} {...props} accion={accion} roomName={roomName} cargo={cargo} falta={falta ?? 'lo que debe'}
           limpieza={settings.housekeeping}
-          // El ITBIS de un producto es el suyo, no el de la tarifa.
-          mas={cargo ? masItbis(itbisIncluido, estadia.cuenta.pending.find((l) => l.chargeId === cargo.id)?.itbis) : mas}
+          // El ITBIS de un producto es el suyo, no el de la tarifa, y no lleva el 10 %.
+          mas={cargo ? masImpuestos(itbisIncluido, estadia.cuenta.pending.find((l) => l.chargeId === cargo.id)?.itbis, 'no') : mas}
         />
       );
     }
@@ -194,11 +196,11 @@ function LaEstadia({ stayId, branchId, abrirSalida }: { stayId: string; branchId
         </div>
         <div className="min-w-0 lg:row-span-2">
           <CuentaEstadia
-            estadia={estadia} itbisIncluido={itbisIncluido} puede={{ cobrar, quitar: acciones.has('quitar-producto') }}
+            estadia={estadia} itbisIncluido={itbisIncluido} mas={sumados} puede={{ cobrar, quitar: acciones.has('quitar-producto') }}
             cobro={cobro} apagado={apagado} onQuitar={(chargeId) => abrir('quitar-producto', { chargeId })} verVentas={verVentas}
           />
         </div>
-        <HistorialEstadia bitacora={estadia.bitacora} conHuesped sinItbis={itbisIncluido === false} />
+        <HistorialEstadia bitacora={estadia.bitacora} conHuesped mas={sumados} />
       </div>
       {elDialogo()}
     </div>

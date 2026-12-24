@@ -1,14 +1,9 @@
 'use client';
 
 import { Check } from 'lucide-react';
-import { aLas, enHoras } from '@/lib/hotel';
+import { aLas, enHoras, masImpuestos } from '@/lib/hotel';
 import { cn, formatCurrency } from '@/lib/utils';
-import type { HotelRate } from '@/lib/types';
-
-/** « + ITBIS» detrás de un precio al que el POS se lo suma. Sin saber cómo son los precios de la
- *  sucursal (`itbisIncluido` undefined), no se dice nada. */
-export const masItbis = (itbisIncluido: boolean | undefined, gravado: boolean | undefined) =>
-  (itbisIncluido === false && gravado ? ' + ITBIS' : '');
+import type { HotelRate, PropinaDeLinea } from '@/lib/types';
 
 /** Debajo del nombre de la tarifa; una que se llama «4 horas» no lo dice dos veces. */
 const incluye = (t: HotelRate) =>
@@ -16,12 +11,14 @@ const incluye = (t: HotelRate) =>
     : t.name.trim().toLowerCase() === enHoras(t.hours ?? 0) ? 'por horas' : enHoras(t.hours ?? 0);
 
 /** Las tarifas para escoger una. Va dentro de un grupo con su nombre. */
-export function TarifaOpciones({ tarifas, escogidaId, actualId, itbisIncluido, noCabe, precioDe, onEscoger }: {
+export function TarifaOpciones({ tarifas, escogidaId, actualId, itbisIncluido, propina, noCabe, precioDe, onEscoger }: {
   tarifas: HotelRate[];
   escogidaId: string | undefined;
   /** La que tiene la estadía. */
   actualId?: string;
   itbisIncluido: boolean | undefined;
+  /** El 10 % de la habitación (`propinaDeHotel`). */
+  propina: PropinaDeLinea;
   /** Las que saldrían después de que empiece lo que la habitación tiene apartado. */
   noCabe?: (t: HotelRate) => boolean;
   /** Lo que vale esa tarifa el día que se escogió (o el de la llegada): puede no ser su precio base. */
@@ -32,7 +29,7 @@ export function TarifaOpciones({ tarifas, escogidaId, actualId, itbisIncluido, n
     <>
       {tarifas.map((t) => {
         const suya = t.id === escogidaId;
-        const mas = masItbis(itbisIncluido, t.itbis);
+        const mas = masImpuestos(itbisIncluido, t.itbis, propina);
         const apagada = noCabe?.(t) ?? false;
         return (
           <button

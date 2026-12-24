@@ -8,13 +8,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useProducts } from '@/context/product-provider';
 import { useToast } from '@/hooks/use-toast';
 import { agregarProducto } from '@/lib/hotel-api';
-import { cantidadDe } from '@/lib/hotel';
+import { cantidadDe, masImpuestos } from '@/lib/hotel';
 import { isSoldLoose } from '@/lib/presentations';
 import { formatQuantity, getUnit, unitAllowsDecimals } from '@/lib/units';
 import { cn, formatCurrency, round2 } from '@/lib/utils';
 import { CLASE_ERROR, enfocar } from './campos';
 import { CambioDialog, useCambio, type PropsDeCambio } from './cambio';
-import { masItbis } from './tarifa-opciones';
 import { useTarifasOcultasEnPos } from './use-tarifas-ocultas';
 
 const A_LA_VISTA = 30;
@@ -43,7 +42,7 @@ export function AgregarProductoDialog({ itbisIncluido, ...props }: PropsDeCambio
   const escogido = ofrecidos.find((p) => p.id === escogidoId);
   const decimales = unitAllowsDecimals(escogido?.unit);
   const n = cantidadDe(cantidad, decimales);
-  const mas = masItbis(itbisIncluido, escogido?.itbis);
+  const mas = masImpuestos(itbisIncluido, escogido?.itbis, 'no'); // un producto no lleva el 10 %
 
   const guardar = async () => {
     cambio.setError('');

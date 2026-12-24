@@ -3,7 +3,7 @@
 import { Separator } from '@/components/ui/separator';
 import { useTicketProfile } from '@/hooks/use-ticket-profile';
 import { formatCurrency } from '@/lib/utils';
-import { propinaDentroDelPrecio } from '@/lib/totales-venta';
+import { propinaFueraDelPrecio } from '@/lib/totales-venta';
 import { FREQUENCY_LABEL } from '@/lib/frequency';
 import { parseYmd, scheduleDueDate } from '@/lib/financing-schedule';
 import { formatLineQty } from '@/lib/line-format';
@@ -99,10 +99,10 @@ export function PaymentPlanContent({ sale, compacto = false }: PaymentPlanConten
                 <span className="whitespace-nowrap">{formatCurrency(sale.itbisAmount)}</span>
               </div>
             )}
-            {!!sale.propinaLegal && !propinaDentroDelPrecio(sale) && (
+            {propinaFueraDelPrecio(sale) > 0 && (
               <div className="flex justify-between gap-2">
                 <span>Propina legal (10 %)</span>
-                <span className="whitespace-nowrap">{formatCurrency(sale.propinaLegal)}</span>
+                <span className="whitespace-nowrap">{formatCurrency(propinaFueraDelPrecio(sale))}</span>
               </div>
             )}
           </div>

@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
+import { useBranches } from '@/context/branch-provider';
 import { guardarAjustes } from '@/lib/hotel-api';
 import { porcientoDe } from '@/lib/hotel-reservas';
 import type { useHotel } from '@/hooks/use-hotel';
@@ -53,6 +54,10 @@ const enRango = (n: number) => Number.isInteger(n) && n >= 0 && n <= 120;
 export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hotel: Hotel; canEdit: boolean }) {
   const { toast } = useToast();
   const s = hotel.settings;
+  // El 10 % incluido en el precio exige que el precio ya traiga el ITBIS. undefined = cargando.
+  const { branches } = useBranches();
+  const sucursal = branches.find((b) => b.id === branchId);
+  const itbisIncluido = sucursal && !!sucursal.itbisIncluded;
   const [d, setD] = useState<HotelSettings>(s);
   const [gracia, setGracia] = useState(String(s.graceMinutes));
   const [aviso, setAviso] = useState(String(s.warnMinutes));
@@ -81,6 +86,7 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
       // Las dos son 'HH:MM' con ceros: como texto se comparan igual que como hora.
       : d.checkinTime < d.checkoutTime ? 'La hora de entrada no puede ser antes de la hora de salida.'
       : d.depositMode === 'percent' && p == null ? 'Escribe el porciento del depósito: un número entero de 1 a 100.'
+      : d.tipMode === 'incluida' && itbisIncluido === false ? 'Para guardar, activa el ITBIS incluido o escoge otra opción en «10 % de ley en la habitación».'
       : '';
     setError(falla);
     if (falla) return;
@@ -174,6 +180,33 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
                 onChange={(e) => setPorciento(e.target.value.replace(/\D/g, ''))}
               />
             </div>
+          )}
+        </div>
+
+        <div className="space-y-1.5 max-w-sm">
+          <Label htmlFor="h-propina">10 % de ley en la habitación</Label>
+          <select
+            id="h-propina" className={CLASE_SELECT} disabled={!canEdit} value={d.tipMode} aria-describedby="h-propina-nota"
+            onChange={(e) => poner({ tipMode: e.target.value as HotelSettings['tipMode'] })}
+          >
+            <option value="none">No se cobra</option>
+            <option value="aparte">Se suma al precio</option>
+            <option value="incluida" disabled={!itbisIncluido}>Ya va en el precio</option>
+          </select>
+          <p id="h-propina-nota" className="text-xs text-muted-foreground">
+            Se cobra en las noches, las horas, el tiempo extra y el depósito. Los productos que agregas en recepción no lo llevan.
+          </p>
+          {itbisIncluido === false && (
+            <p className="text-xs text-muted-foreground">
+              Para escoger «Ya va en el precio», los precios de esta sucursal tienen que traer el ITBIS incluido. Se activa en
+              Ajustes, en «Impuestos de la sucursal actual».
+            </p>
+          )}
+          {s.tipMode === 'incluida' && itbisIncluido === false && (
+            <p role="alert" className="text-xs text-destructive">
+              Los precios de esta sucursal ya no traen el ITBIS: no se puede cobrar ninguna habitación hasta que vuelvas a
+              activar el ITBIS incluido o escojas otra opción.
+            </p>
           )}
         </div>
 

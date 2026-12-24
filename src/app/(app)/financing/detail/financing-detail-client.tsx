@@ -9,7 +9,7 @@ import { useCompanyProfile } from '@/context/company-profile-provider';
 import { supabase } from '@/lib/supabase/client';
 import { rowToCreditPayment, rowToFinancingAmendment, rowToRefinancing } from '@/lib/supabase/mappers';
 import { cn, formatCurrency, calculateFinancingStatus } from '@/lib/utils';
-import { propinaDentroDelPrecio } from '@/lib/totales-venta';
+import { propinaFueraDelPrecio } from '@/lib/totales-venta';
 import { FREQUENCY_LABEL } from '@/lib/frequency';
 import { lateFeeDue, lateFeeModeHelp, overdueDays } from '@/lib/late-fee';
 import { formatLineQty } from '@/lib/line-format';
@@ -325,10 +325,10 @@ export default function FinancingDetailClient() {
                       <TableCell className="text-right font-normal">{formatCurrency(sale.itbisAmount)}</TableCell>
                     </TableRow>
                   )}
-                  {!!sale.propinaLegal && !propinaDentroDelPrecio(sale) && (
+                  {propinaFueraDelPrecio(sale) > 0 && (
                     <TableRow>
                       <TableCell colSpan={3} className="text-right font-normal">Propina legal (10 %)</TableCell>
-                      <TableCell className="text-right font-normal">{formatCurrency(sale.propinaLegal)}</TableCell>
+                      <TableCell className="text-right font-normal">{formatCurrency(propinaFueraDelPrecio(sale))}</TableCell>
                     </TableRow>
                   )}
                   <TableRow>

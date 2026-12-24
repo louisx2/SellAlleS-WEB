@@ -21,7 +21,7 @@ import { exigir, useLectura } from '@/hooks/use-lectura';
 import { usePermission } from '@/hooks/use-permission';
 import { useTicketProfile } from '@/hooks/use-ticket-profile';
 import { useToast } from '@/hooks/use-toast';
-import { cuando, enHoras, enNoches, nombreDePiso, rutaDeEstadia } from '@/lib/hotel';
+import { cuando, enHoras, enNoches, nombreDePiso, rutaDeEstadia, masImpuestos, propinaDeHotel } from '@/lib/hotel';
 import { cancelarReserva, conLimite, noLlego, textoDeError, type RpcResult } from '@/lib/hotel-api';
 import {
   avisosDelDepositoCobrado, diaDe, enSuVentana, estadoDeReserva, fechas, mensajeDeConfirmacion, ocupadaHasta,
@@ -40,7 +40,6 @@ import { usePuedeCobrarEstadias } from '@/components/hotel/cobrar';
 import { Deposito, useDeposito } from '@/components/hotel/deposito';
 import { EntradaDeReservaDialog } from '@/components/hotel/entrada-de-reserva-dialog';
 import { ReservaDialog, type ModoDeReserva } from '@/components/hotel/reserva-dialog';
-import { masItbis } from '@/components/hotel/tarifa-opciones';
 import { useAhora } from '@/components/hotel/use-ahora';
 
 type DatosDeLaReserva = {
@@ -113,7 +112,7 @@ function Dato({ nombre, children, ancho }: { nombre: string; children: ReactNode
   return (
     <div className={cn('min-w-0', ancho && 'sm:col-span-2')}>
       <dt className="text-xs text-muted-foreground">{nombre}</dt>
-      <dd className="whitespace-pre-wrap break-words text-sm font-medium">{children}</dd>
+      <dd className="whitespace-pre-wrap text-pretty break-words text-sm font-medium">{children}</dd>
     </div>
   );
 }
@@ -238,7 +237,7 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   const tarifa = rates.find((t) => t.id === r.rateId);
   const sucursal = branches.find((b) => b.id === branchId);
   const itbisIncluido = sucursal && !!sucursal.itbisIncluded;
-  const mas = masItbis(itbisIncluido, tarifa?.itbis);
+  const mas = masImpuestos(itbisIncluido, tarifa?.itbis, propinaDeHotel(settings));
   const estado = estadoDeReserva({
     r, ahora, ocupadaHasta: ocupadaHasta(r.roomId ? stays.get(r.roomId) : undefined, ahora), ajustes: settings,
     // Por su estadía y no por la habitación: al huésped lo pueden haber mudado.
@@ -272,7 +271,7 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   const cerrar = () => setDialogo((d) => d && { ...d, abierto: false });
   const confirmarPorWhatsApp = () => abrirWhatsAppConTexto(mensajeDeConfirmacion({
     negocio: ticket.name, r, tipo: tipo?.name ?? '', habitacion: roomName, total, mas, dinero: formatCurrency,
-    deposito: enQueVa ? partesDelDeposito(enQueVa) : undefined,
+    deposito: enQueVa ? partesDelDeposito(enQueVa) : undefined, venta: enQueVa?.sale,
   }), r.guestPhone);
 
   const elDialogo = () => {

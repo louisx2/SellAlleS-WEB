@@ -22,7 +22,7 @@ function Dato({ nombre, ancho, children }: { nombre: string; ancho?: boolean; ch
   return (
     <div className={cn('min-w-0', ancho && 'col-span-2')}>
       <dt className="text-xs text-muted-foreground">{nombre}</dt>
-      <dd className="break-words text-sm font-medium">{children}</dd>
+      <dd className="text-pretty break-words text-sm font-medium">{children}</dd>
     </div>
   );
 }
@@ -34,7 +34,7 @@ export function EncabezadoEstadia({ estadia, ajustes, tipo, piso, mas, apagado, 
   ajustes: HotelSettings;
   tipo: string | undefined;
   piso: string | undefined;
-  /** « + ITBIS», si a los precios se les suma. */
+  /** Lo que se les suma a los precios (`masImpuestos`). */
   mas: string;
   apagado: boolean;
   /** Las tres van undefined si el rol no puede. */

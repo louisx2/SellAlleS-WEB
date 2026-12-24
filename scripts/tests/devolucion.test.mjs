@@ -71,6 +71,13 @@ test('ventaNeta resta la propina devuelta', () => {
   assert.equal(n.propinaLegal, 20);
 });
 
+test('ventaNeta conserva el 10 % de cada línea', () => {
+  const n = ventaNeta(venta({
+    items: [linea('Habitación', 2, { returnedQuantity: 1, propina: 'aparte' }), linea('Plato', 1, { propina: 'incluida' })],
+  }));
+  assert.deepEqual(n.items.map((i) => [i.quantity, i.propina]), [[1, 'aparte'], [1, 'incluida']]);
+});
+
 test('ventaNeta sin devoluciones no cambia nada', () => {
   const v = venta({ propinaLegal: 30, items: [linea('Camisa', 3), linea('Gorra', 2.5)] });
   const n = ventaNeta(v);
