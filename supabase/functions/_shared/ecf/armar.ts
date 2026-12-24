@@ -311,9 +311,10 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
     return falla('La nota de crédito necesita la referencia al comprobante que modifica.');
   }
 
+  // Toda factura a crédito lleva la fecha límite de pago, sea del tipo que sea (formato e-CF
+  // v1.0 de la DGII, campo 10). Sin ella rechazó un E44 (código 1100, E440000000006 de la demo).
   const limitePago = d.fechaLimitePago;
-  const llevaLimitePago = d.tipo === 31 && d.aCredito;
-  if (llevaLimitePago && !limitePago) {
+  if (d.aCredito && !limitePago) {
     return falla('Falta la fecha límite de pago de la factura a crédito.');
   }
 
@@ -503,7 +504,7 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
   if (d.tipo !== 44) idDoc.IndicadorMontoGravado = d.itbisIncluido && hayGravado ? 1 : 0;
   idDoc.TipoIngresos = '01';
   idDoc.TipoPago = d.aCredito ? 2 : 1;
-  if (llevaLimitePago && limitePago) idDoc.FechaLimitePago = aFechaDgii(limitePago);
+  if (d.aCredito && limitePago) idDoc.FechaLimitePago = aFechaDgii(limitePago);
 
   const emisor: Record<string, string> = {
     RNCEmisor: soloDigitos(d.emisor.rnc),
