@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useReservas } from '@/hooks/use-reservas';
 import { useToast } from '@/hooks/use-toast';
-import { MAX_NOCHES, cuando, enteroHasta, nochesDe, nombreDePiso, tarifasParaEntrar, loQueSeSuma, masImpuestos, propinaDeHotel } from '@/lib/hotel';
+import { MAX_NOCHES, cuando, enteroHasta, nochesDe, nombreDePiso, tarifasParaEntrar, alCobrarSeSuma, masImpuestos, propinaDeHotel } from '@/lib/hotel';
 import { editarReserva, reservar, type DatosDeReserva } from '@/lib/hotel-api';
 import {
   avisoDeDepositoDeMas, cambiaAlgunPrecio, cambioDeReserva, campoDeDeposito, conQueChoca, diaDe, fechas, hhmmDe, llegadaYSalida,
@@ -381,7 +381,7 @@ export function ReservaDialog({
               <p id="hr-deposito-nota" className="text-xs text-muted-foreground">
                 {cobrado ? 'Ya se cobró.'
                   : !sabido ? deposito.error ?? 'Revisando si ya se cobró…'
-                  : `Vacío o 0: sin depósito.${mas ? ` Al cobrarlo se le suma ${loQueSeSuma(mas)}.` : ''}`}
+                  : `Vacío o 0: sin depósito.${mas ? ` ${alCobrarSeSuma(mas)}` : ''}`}
               </p>
               {campo.maximo != null && (
                 <p id="hr-falta-deposito" role="alert" className={CLASE_ERROR}>{avisoDeDepositoDeMas(campo.maximo, formatCurrency)}</p>

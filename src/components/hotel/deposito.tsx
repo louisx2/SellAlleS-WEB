@@ -16,7 +16,7 @@ import { useModules } from '@/context/modules-provider';
 import { useLectura } from '@/hooks/use-lectura';
 import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
-import { loQueSeSuma } from '@/lib/hotel';
+import { alCobrarSeSuma } from '@/lib/hotel';
 import { fijarDeposito, leerDeposito } from '@/lib/hotel-api';
 import {
   avisoDeDepositoDeMas, campoDeDeposito, comprobanteDelDeposito, partesDelDeposito, preciosDeReserva,
@@ -167,7 +167,7 @@ function CambiarDeposito({ open, onClose, r, mas, onCambio }: {
       <DialogContent className="max-h-[90vh] gap-3 overflow-y-auto p-4 sm:max-w-md sm:gap-4 sm:p-6" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="break-words pr-4 leading-tight">Cambiar depósito: reserva R-{r.number}</DialogTitle>
-          <DialogDescription>Vacío o 0: sin depósito.{mas && ` Al cobrarlo se le suma ${loQueSeSuma(mas)}.`}</DialogDescription>
+          <DialogDescription>Vacío o 0: sin depósito.{mas && ` ${alCobrarSeSuma(mas)}`}</DialogDescription>
         </DialogHeader>
         <fieldset disabled={guardando} className="min-w-0 space-y-1.5">
           <Label htmlFor={CAMPO}>Depósito</Label>

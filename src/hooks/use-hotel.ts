@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 import { useModules } from '@/context/modules-provider';
 import { exigir, useLectura } from '@/hooks/use-lectura';
 import { usePermission } from '@/hooks/use-permission';
-import { ESTADIA_NO_ENCONTRADA, type HorasPerdonadas } from '@/lib/hotel';
+import { ESTADIA_NO_ENCONTRADA, type HorasPerdonadas, impuestosDeLasLineas } from '@/lib/hotel';
 import { conLimite, leerCuenta, leerSaldos, textoDeError } from '@/lib/hotel-api';
 import { supabase } from '@/lib/supabase/client';
 import { fetchAllRows } from '@/lib/supabase/paginate';
@@ -125,12 +125,9 @@ export type DatosDeLaCuenta = {
 const ventasDeHabitacion = (filas: any[]): VentaDeEstadia[] => filas.flatMap((v) => {
   const lineas = v.sale_items.filter((i: any) => Number(i.quantity) > Number(i.returned_quantity));
   if (lineas.length === 0) return [];
-  const gravadas = Number(v.itbis_amount) > 0 ? lineas.filter((i: any) => i.itbis).length : 0;
-  const aparte = lineas.filter((i: any) => i.propina === 'aparte').length;
   return [{
     id: v.id, ncf: v.ncf ?? undefined, fecha: new Date(v.created_at),
-    conItbis: gravadas === lineas.length ? true : gravadas === 0 ? false : null,
-    propinaAparte: aparte === lineas.length ? true : aparte === 0 ? false : null,
+    ...impuestosDeLasLineas(lineas, Number(v.itbis_amount)),
   }];
 });
 

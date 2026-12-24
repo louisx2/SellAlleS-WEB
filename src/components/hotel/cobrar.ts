@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
 import { rowToCustomer, rowToProduct } from '@/lib/supabase/mappers';
 import { conLimite, prepararCobro, prepararDeposito, textoDeError, type RpcResult } from '@/lib/hotel-api';
-import { ESTADIA_NO_ENCONTRADA, impuestosDeLoPagadoDeMas, lineasDelCobro } from '@/lib/hotel';
+import { ESTADIA_NO_ENCONTRADA, lineaDePagadoDeMas, lineasDelCobro } from '@/lib/hotel';
 import { cabeCarritoDeHotel, lineaDeTotales, openHotelCart } from '@/context/cart-provider';
 import { useModules } from '@/context/modules-provider';
 import type { DatosDeLaCuenta } from '@/hooks/use-hotel';
@@ -162,7 +162,6 @@ export const YA_HAY_COBRO_DEL_DEPOSITO =
  *  líneas se les cobró ITBIS (o el 10 %) y a otras no, no se sabe de cuál sale, y se dice sin
  *  inventarlo. */
 export function textoDePagadoDeMas({ cuenta, ventas }: DatosDeLaCuenta, itbisIncluido: boolean): string {
-  const { itbis, propina, falta } = impuestosDeLoPagadoDeMas(ventas, itbisIncluido);
-  const linea = { bruto: cuenta.overpaid, itbis, ...(propina ? { propina: 'aparte' as const } : {}) };
+  const { linea, falta } = lineaDePagadoDeMas(cuenta.overpaid, ventas, itbisIncluido);
   return `${formatCurrency(totalesDeCobro([linea], { itbisIncluido }, false).total)}${falta}`;
 }

@@ -9,7 +9,7 @@ import {
 } from '@/lib/hotel-api';
 import {
   cuando, enHoras, enNoches, enteroHasta, extraSinCobrar, habitacionConPrecio, nochesDeLaCuenta, preciosDeLaCuenta,
-  valorDeNochesQuitadas, loQueSeSuma, type AccionDeEstadia,
+  valorDeNochesQuitadas, antesDe, type AccionDeEstadia,
 } from '@/lib/hotel';
 import { diaDe, precioUnico, sumarDias } from '@/lib/hotel-reservas';
 import { formatCurrency, round2 } from '@/lib/utils';
@@ -161,7 +161,7 @@ function CambiarPrecio(props: Props) {
       hacer={(motivo) => cambiarPrecio(stay.id, precio!, motivo)}
     >
       <div className="space-y-1.5">
-        <Label htmlFor="hr-precio">Precio nuevo{porNoche && ' de la noche'}{mas && `, antes d${loQueSeSuma(mas)}`}</Label>
+        <Label htmlFor="hr-precio">Precio nuevo{porNoche && ' de la noche'}{mas && `, ${antesDe(mas)}`}</Label>
         <Input
           id="hr-precio" inputMode="decimal" autoComplete="off" maxLength={13} value={texto}
           onChange={(e) => { setTexto(soloDinero(e.target.value)); setAviso(''); }}
