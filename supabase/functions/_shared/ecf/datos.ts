@@ -202,7 +202,7 @@ export function datosEcf(e: EntradaDatos): DatosEcf {
   const propina = lineasPropias ? propinaNota : propinaDeLaFila(e.venta.propina_legal);
   if (propina > 0) {
     d.propinaLegal = propina;
-    if (!d.lineas.some((l) => l.propina !== undefined)) {
+    if (!d.lineas.some((l) => l.propina != null)) {
       d.propinaIncluida = propinaIncluidaEnLineas(lineasPropias ? e.lineas : d.lineas, {
         itbisIncluido: d.itbisIncluido,
         propinaLegal: propina,

@@ -1107,3 +1107,93 @@ test('datosEcf: E34 que anula una venta con el 10 % por línea, y el de una devo
   assert.equal(r.json.ECF.Encabezado.Totales.MontoImpuestoAdicional, 39.06);
   assert.equal(r.json.ECF.Encabezado.Totales.MontoTotal, 500);
 });
+
+test('e-CF y datosEcf: `propina: null` es no traer el dato, y el 10 % de la venta sigue', () => {
+  const sinClave = [gravado('Chivo guisado', 1, 448), exento('Agua', 1, 110)];
+  const conNull = sinClave.map((l) => ({ ...l, propina: null }));
+  const venta = { itbisIncluido: true, propinaIncluida: true, totalGuardado: 558, itbisGuardado: 63, propinaLegal: 45 };
+  assert.equal(JSON.stringify(armar({ ...venta, lineas: conNull })), JSON.stringify(armar({ ...venta, lineas: sinClave })));
+
+  const d = datosEcf({
+    tipo: 32, encf: 'E320000000010', zona: 'America/Santo_Domingo',
+    emisor: { rnc: '130000001', razonSocial: 'Restaurante Ejemplo SRL', direccion: 'Calle El Conde #1' },
+    venta: { created_at: '2026-12-26T20:00:00Z', payment_status: 'paid', itbis_included: true, total: 558, itbis_amount: 63, propina_legal: 45 },
+    lineas: conNull, cliente: null,
+  });
+  assert.equal(d.propinaIncluida, true);
+});
+
+// Carritos al azar para E44 y E34: precios de 1 en adelante, así una línea con 10 % siempre
+// deja propina en la factura.
+const azarDe = (semilla) => () => {
+  semilla = (semilla * 1664525 + 1013904223) % 4294967296;
+  return semilla / 4294967296;
+};
+const carritoAlAzar = (azar, modos, itbis) => Array.from({ length: 2 + Math.floor(azar() * 3) }, (_, i) => ({
+  nombre: `P${i}`,
+  cantidad: Math.round((0.5 + azar() * 2.5) * 100) / 100,
+  precio: Math.round((1 + azar() * 500) * 100) / 100,
+  itbis: itbis(i),
+  servicio: false,
+  propina: modos[i % modos.length === 0 ? 0 : Math.floor(azar() * modos.length)],
+}));
+const cuentaDeLaApp = (lineas, itbisIncluido) => totalesPorLineaDeLaVenta(
+  lineas.map((l) => ({ bruto: l.precio * l.cantidad, itbis: l.itbis, propina: l.propina })), { itbisIncluido });
+const cuadraElComprobante = (ecf, lineas, t, caso) => {
+  const tt = ecf.Encabezado.Totales;
+  sumanElTotal(tt, caso);
+  assert.equal(tt.MontoTotal, t.total, caso);
+  assert.equal(tt.MontoImpuestoAdicional ?? 0, t.propinaLegal, caso);
+  ecf.DetallesItems.Item.forEach((item, i) => assert.deepEqual(
+    item.TablaImpuestoAdicional, lineas[i].propina === 'no' ? undefined : PROPINA_001, `línea ${i + 1} ${caso}`));
+};
+
+test('E44 con el 10 % por línea al azar: todo exento, se arma y las piezas suman', () => {
+  const azar = azarDe(20261228);
+  for (let n = 0; n < 300; n++) {
+    const itbisIncluido = azar() < 0.5;
+    // La primera línea siempre lleva el 10 %: `aparte`, o `incluida` si los precios lo admiten.
+    const primero = itbisIncluido && azar() < 0.5 ? 'incluida' : 'aparte';
+    const modos = itbisIncluido ? [primero, 'no', 'aparte', 'incluida'] : [primero, 'no', 'aparte'];
+    const lineas = carritoAlAzar(azar, modos, () => false);
+    lineas[0].propina = primero;
+    const t = cuentaDeLaApp(lineas, itbisIncluido);
+    const caso = JSON.stringify({ itbisIncluido, lineas, t });
+    const r = armarEcf(datos({
+      tipo: 44, encf: 'E440000000001', vencimientoSecuencia: '2028-12-31',
+      comprador: { rnc: '130000002', nombre: 'Zona Franca SRL' },
+      itbisIncluido, lineas, totalGuardado: t.total, itbisGuardado: t.itbisAmount, propinaLegal: t.propinaLegal,
+    }));
+    assert.equal(r.ok, true, `${r.ok ? '' : r.error} ${caso}`);
+    cuadraElComprobante(r.json.ECF, lineas, t, caso);
+  }
+});
+
+test('E34 con líneas propias al azar: modos mezclados y una exenta, se arma y las piezas suman', () => {
+  const azar = azarDe(20261229);
+  for (let n = 0; n < 300; n++) {
+    const itbisIncluido = azar() < 0.5;
+    const modos = itbisIncluido ? ['no', 'aparte', 'incluida'] : ['no', 'aparte'];
+    // La primera gravada, la segunda exenta, con modos distintos.
+    const lineas = carritoAlAzar(azar, modos, (i) => i === 0 || (i > 1 && azar() < 0.5));
+    lineas[0].propina = 'no';
+    lineas[1].propina = itbisIncluido && azar() < 0.5 ? 'incluida' : 'aparte';
+    const t = cuentaDeLaApp(lineas, itbisIncluido);
+    const caso = JSON.stringify({ itbisIncluido, lineas, t });
+    const r = armarEcf(datosEcf({
+      tipo: 34, encf: 'E340000000012', zona: 'America/Santo_Domingo',
+      emisor: { rnc: '130000001', razonSocial: 'Hotel Ejemplo SRL', direccion: 'Calle El Conde #1' },
+      venta: {
+        created_at: '2026-12-26T20:00:00Z', payment_status: 'paid', itbis_included: itbisIncluido,
+        total: 100000, itbis_amount: 0, propina_legal: 0,
+      },
+      lineas: [gravado('Línea de la venta', 1, 100000)], cliente: null,
+      nota: {
+        created_at: '2026-12-27T15:00:00Z', total: t.total, itbis_amount: t.itbisAmount, propina_legal: t.propinaLegal,
+        encfOriginal: 'E320000000010', codigoModificacion: 3, lineas,
+      },
+    }));
+    assert.equal(r.ok, true, `${r.ok ? '' : r.error} ${caso}`);
+    cuadraElComprobante(r.json.ECF, lineas, t, caso);
+  }
+});

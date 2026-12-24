@@ -216,3 +216,22 @@ test('10 % por línea: 200 carritos al azar (un solo modo = lo de hoy; mezclados
   }
   assert.ok(mezclas > 150, String(mezclas));
 });
+
+test('10 % por línea: `propina: null` es no traer el dato, y el 10 % del pedido se cobra', () => {
+  const sinClave = [{ bruto: 350, itbis: true }, { bruto: 100, itbis: false }];
+  const conNull = sinClave.map((l) => ({ ...l, propina: null }));
+  for (const a of [
+    { itbisIncluido: false, propina: { incluida: false } },
+    { itbisIncluido: true, propina: { incluida: true } },
+  ]) {
+    assert.deepEqual(totalesDelCarrito(conNull, a), totalesDelCarrito(sinClave, a));
+    for (const exenta of [false, true]) {
+      assert.deepEqual(totalesDeCobro(conNull, a, exenta), totalesDeCobro(sinClave, a, exenta));
+    }
+    assert.ok(totalesDeCobro(conNull, a, false).propinaLegal > 0);
+  }
+  // Junto a una línea con modo, el null cuenta como «no».
+  const mezcla = [{ bruto: 3600, itbis: true, propina: null }, { bruto: 850, itbis: true, propina: 'aparte' }];
+  assert.deepEqual(totalesPorLinea(mezcla, { itbisIncluido: false }),
+    { subtotal: 4450, itbisAmount: 801, propinaLegal: 85, total: 5336 });
+});

@@ -359,7 +359,7 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
     return falla(`La propina legal de la venta no es válida: ${d.propinaLegal}.`);
   }
   // Si alguna línea dice su modo, mandan las líneas; si no, el de la venta entera.
-  const porLinea = d.lineas.some((l) => l.propina !== undefined);
+  const porLinea = d.lineas.some((l) => l.propina != null);
   const propinaIncluida = !porLinea && propinaGuardada > 0 && d.propinaIncluida === true;
   const hayIncluida = porLinea ? d.lineas.some((l) => l.propina === 'incluida') : propinaIncluida;
   if (hayIncluida && !d.itbisIncluido) {

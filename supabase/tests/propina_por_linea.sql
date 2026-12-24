@@ -184,6 +184,9 @@ begin
     loop
       perform pg_temp.igual(has_function_privilege(r.rol, r.firma, 'execute'), false, r.rol || ' ' || r.firma);
     end loop;
+    -- La del candado no la ejecuta nadie; `_totales_nota` conserva el grant de service_role.
+    perform pg_temp.igual(has_function_privilege('service_role', 'public.sale_items_proteger_propina()', 'execute'),
+      false, 'service_role public.sale_items_proteger_propina()');
     insert into propina_resultado values ('P6 permisos', null);
   exception when others then
     insert into propina_resultado values ('P6 permisos', sqlerrm);

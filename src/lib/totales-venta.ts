@@ -210,7 +210,7 @@ export interface AjustesDelCarrito {
 export const propinaSinDesglosar = (a: AjustesDelCarrito, lineas: LineaDelCarrito[] = []) =>
   !a.itbisIncluido && (!!a.propina?.incluida || lineas.some((l) => l.propina === 'incluida'));
 
-const porLinea = (lineas: LineaDelCarrito[]) => lineas.some((l) => l.propina !== undefined);
+const porLinea = (lineas: LineaDelCarrito[]) => lineas.some((l) => l.propina != null);
 
 /** ¿Alguna línea de este carrito paga el 10 %? */
 const llevaPropina = (lineas: LineaDelCarrito[], a: AjustesDelCarrito) =>
