@@ -16,6 +16,7 @@
 -- D* = depósito de la reserva (entrega 2, Task B3, 20261224110000). Empiezan con pg_temp.empezar()
 --      y terminan con pg_temp.sin_deposito(). D11 a D15, de la revisión final: ITBIS aparte, «resto»,
 --      cambiar de tarifa o habitación, a crédito, y un depósito que pasa de lo que vale la habitación.
+-- L* = el 10 % de ley en la habitación (entrega 3, Task A3, 20261226110000).
 -- Los casos nuevos van antes del bloque final, que lista los que fallaron y comprueba
 -- cuántos corrieron: al agregar casos, sube ese número.
 --
@@ -147,9 +148,9 @@ begin
 
     -- Con fecha de ayer, para ver que al editar se mueve updated_at.
     insert into hotel_settings (branch_id, updated_at) values ('00000000-0000-0000-0000-00000000e1b1', now() - interval '1 day');
-    -- La hora de entrada es de la entrega 2: la mira R1. El depósito, D1.
+    -- La hora de entrada es de la entrega 2: la mira R1. El depósito, D1. El 10 %, L1 y L2.
     perform pg_temp.igual(
-      (select to_jsonb(s) - 'created_at' - 'updated_at' - 'checkin_time' - 'deposit_mode' - 'deposit_percent' from hotel_settings s where branch_id = '00000000-0000-0000-0000-00000000e1b1'),
+      (select to_jsonb(s) - 'created_at' - 'updated_at' - 'checkin_time' - 'deposit_mode' - 'deposit_percent' - 'tip_mode' from hotel_settings s where branch_id = '00000000-0000-0000-0000-00000000e1b1'),
       '{"branch_id": "00000000-0000-0000-0000-00000000e1b1", "company_id": "00000000-0000-0000-0000-00000000e1a0",
         "rents_nightly": true, "rents_hourly": true, "checkout_time": "13:00:00", "night_cutoff": "06:00:00",
         "charge_nightly": "checkout", "charge_hourly": "checkin", "overtime_hourly": false, "overtime_nightly": false,
@@ -2053,9 +2054,9 @@ begin
 
     v_pend := jsonb_build_array(
       jsonb_build_object('chargeId', v_lod, 'kind', 'lodging', 'productId', v_noche,
-                         'name', 'Habitación 101 · Noche (30 de dic. al 1 de ene.)', 'quantity', 2, 'unitPrice', 1800, 'itbis', true),
+                         'name', 'Habitación 101 · Noche (30 de dic. al 1 de ene.)', 'quantity', 2, 'unitPrice', 1800, 'itbis', true, 'propina', 'no'),
       jsonb_build_object('chargeId', v_agua, 'kind', 'product', 'productId', pg_temp.u('e171'),
-                         'name', 'Agua', 'quantity', 1, 'unitPrice', 50, 'itbis', false));
+                         'name', 'Agua', 'quantity', 1, 'unitPrice', 50, 'itbis', false, 'propina', 'no'));
     perform pg_temp.igual(hotel_cuenta(v), jsonb_build_object(
       'charges', jsonb_build_array(
         jsonb_build_object('id', v_lod, 'kind', 'lodging', 'name', 'Habitación 101 · Noche (30 de dic. al 1 de ene.)',
@@ -2659,7 +2660,7 @@ begin
                 'sale_id', v_sale.id, 'company_id', pg_temp.u('e2a0'), 'product_id', pg_temp.u('e271'), 'product_name', 'Refresco',
                 'quantity', l.q, 'price', 60, 'custom_price', l.c, 'itbis', true, 'cost', 30, 'unit', 'und', 'is_quick', false,
                 'presentation_id', null, 'presentation_name', null, 'units_per', 1, 'service_item_id', null, 'vehicle_id', null,
-                'restaurant_item_id', null, 'returned_quantity', 0, 'hotel_charge_id', null) order by l.q desc)
+                'restaurant_item_id', null, 'returned_quantity', 0, 'hotel_charge_id', null, 'propina', null) order by l.q desc)
          from (values (2, null), (1, 45)) l(q, c)), 'sus líneas');
     perform pg_temp.igual((select stock from products where id = pg_temp.u('e271')), 7::numeric, 'las existencias');
 
@@ -5114,7 +5115,7 @@ begin
     v_linea := hotel_preparar_deposito(v);
     perform pg_temp.igual(v_linea, jsonb_build_array(jsonb_build_object(
       'chargeId', pg_temp.su_cargo(v), 'kind', 'deposit', 'productId', (select product_id from hotel_rates where id = pg_temp.u('e161')),
-      'name', 'Reserva R-1 · depósito, Sencilla', 'quantity', 1, 'unitPrice', 1800, 'itbis', true)), 'la línea');
+      'name', 'Reserva R-1 · depósito, Sencilla', 'quantity', 1, 'unitPrice', 1800, 'itbis', true, 'propina', 'no')), 'la línea');
     perform pg_temp.igual((select charging from hotel_reservations where id = v), v_linea, 'queda apuntada');
     v_items := pg_temp.lineas(v_linea);
 
@@ -5892,13 +5893,223 @@ begin
   end;
 end $$;
 
+-- ---------------------------------------------------------------------------
+-- El 10 % de ley en la habitación (L*, entrega 3, Task A3, 20261226110000)
+-- ---------------------------------------------------------------------------
+
+-- Los montos de una venta con el 10 %, para pisar los de pg_temp.vender.
+create function pg_temp.con_propina(p_sub numeric, p_itbis numeric, p_propina numeric, p_incluido boolean default false,
+                                    p_total numeric default null) returns jsonb language sql as $$
+  select jsonb_build_object('subtotal', p_sub, 'itbis_amount', p_itbis, 'propina_legal', p_propina,
+                            'itbis_included', p_incluido, 'total', coalesce(p_total, p_sub + p_itbis + p_propina),
+                            'amount_paid', coalesce(p_total, p_sub + p_itbis + p_propina))
+$$;
+
+-- [[cargo, propina], …] de las líneas de una venta, de la más cara a la más barata.
+create function pg_temp.propinas(p_venta uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  return (select jsonb_agg(propina order by quantity * coalesce(custom_price, price) desc) from sale_items where sale_id = p_venta);
+end $$;
+
+-- L1. «Se suma al precio», con ITBIS aparte: dos noches de 1,800, un producto de 100 y una toalla
+--     suelta. El 10 % es solo de la habitación: 360.
+do $$
+declare
+  v       uuid;
+  v_venta uuid;
+  v_pend  jsonb;
+  v_items jsonb;
+  v_error text := 'El 10 % de ley de esta cuenta no cuadra. Vuelve a abrir el cobro desde Hotel.';
+begin
+  begin
+    perform pg_temp.vaciar();
+    perform set_config('request.jwt.claims', '', true);
+    insert into products (id, company_id, branch_id, name, price, stock, tracks_stock, itbis) values
+      (pg_temp.u('e179'), pg_temp.u('e1a0'), pg_temp.u('e1b1'), 'Vino', 100, 0, false, true);
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    update hotel_settings set tip_mode = 'aparte' where branch_id = pg_temp.u('e1b1');
+    perform pg_temp.debe_fallar($q$update hotel_settings set tip_mode = 'otra'
+      where branch_id = '00000000-0000-0000-0000-00000000e1b1'$q$, '%hotel_settings_tip_mode_check%');
+
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 2);
+    perform hotel_agregar_producto(v, pg_temp.u('e179'), 1);
+    v_pend := hotel_preparar_cobro(v, null);
+    perform pg_temp.igual((select jsonb_agg(jsonb_build_array(l->'kind', l->'propina') order by n)
+                             from jsonb_array_elements(v_pend) with ordinality x(l, n)),
+                          '[["lodging", "aparte"], ["product", "no"]]'::jsonb, 'lo que lleva cada línea');
+    v_items := pg_temp.lineas(v_pend) || pg_temp.toalla();
+
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v, v_items, pg_temp.con_propina(3725, 666, 370)), v_error);
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v, v_items, pg_temp.con_propina(3725, 666, 0)), v_error);
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v, v_items, pg_temp.con_propina(3725, 600, 360)), v_error);
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v, v_items, pg_temp.con_propina(3725, 666, 360, false, 4800)), v_error);
+    -- Sin el 10 % en la venta, como la mandaría una pantalla vieja.
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L)', v, v_items), v_error);
+
+    v_venta := pg_temp.vender(v, v_items, null, pg_temp.con_propina(3725, 666, 360));
+    perform pg_temp.igual((select jsonb_build_array(total, itbis_amount, propina_legal) from sales where id = v_venta),
+                          '[4751, 666, 360]'::jsonb, 'la venta');
+    perform pg_temp.igual(pg_temp.propinas(v_venta), '["aparte", "no", "no"]'::jsonb, 'sus líneas');
+    perform pg_temp.igual(pg_temp.debe(v), '[0, 0]'::jsonb, 'cobrada');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    update hotel_settings set tip_mode = 'none' where branch_id = pg_temp.u('e1b1');
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('L1 el 10 % se suma al precio', null);
+  exception when others then
+    insert into hot_resultado values ('L1 el 10 % se suma al precio', sqlerrm);
+  end;
+end $$;
+
+-- L2. «No se cobra»: entra sin 10 %, las líneas quedan sin ese dato y uno con 10 % se rechaza.
+do $$
+declare
+  v       uuid;
+  v_venta uuid;
+  v_pend  jsonb;
+  v_items jsonb;
+begin
+  begin
+    perform pg_temp.vaciar();
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.igual((select tip_mode from hotel_settings where branch_id = pg_temp.u('e1b1')), 'none', 'de fábrica');
+    v := pg_temp.entrar('e141', 'e161', 1);
+    v_pend := hotel_preparar_cobro(v, null);
+    perform pg_temp.igual(v_pend->0->>'propina', 'no', 'la línea no lo lleva');
+    v_items := pg_temp.lineas(v_pend);
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v, v_items, pg_temp.con_propina(1800, 0, 50)),
+                                'El 10 % de ley de esta cuenta no cuadra. Vuelve a abrir el cobro desde Hotel.');
+    v_venta := pg_temp.vender(v, v_items);
+    perform pg_temp.igual((select propina_legal from sales where id = v_venta), 0::numeric, 'la venta');
+    perform pg_temp.igual(pg_temp.propinas(v_venta), '[null]'::jsonb, 'las líneas quedan en null');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('L2 sin 10 %', null);
+  exception when others then
+    insert into hot_resultado values ('L2 sin 10 %', sqlerrm);
+  end;
+end $$;
+
+-- L3. «Ya va en el precio» en una sucursal cuyos precios no traen el ITBIS: no se abre el cobro (ni
+--     el del depósito), pero la cuenta se sigue leyendo. Con ITBIS incluido, se cobra.
+do $$
+declare
+  v       uuid;
+  v_res   uuid;
+  v_venta uuid;
+  v_pend  jsonb;
+  v_error text := 'El 10 % va incluido en el precio, pero los precios de esta sucursal no traen el ITBIS. Corrígelo en Configuración de Hotel.';
+begin
+  begin
+    perform pg_temp.empezar('first_night');
+    perform pg_temp.vaciar();
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    set local role authenticated;
+    update hotel_settings set tip_mode = 'incluida' where branch_id = pg_temp.u('e1b1');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.debe_fallar(format('select hotel_preparar_cobro(%L, null)', v), v_error);
+    perform pg_temp.igual(hotel_cuenta(v)->'pending'->0->>'propina', 'incluida', 'la cuenta se lee');
+    v_res := pg_temp.finde('{"room_id": "00000000-0000-0000-0000-00000000e142"}');
+    perform pg_temp.debe_fallar(format('select hotel_preparar_deposito(%L)', v_res), v_error);
+    perform pg_temp.igual(pg_temp.apuntado(v_res), false, 'no quedó apuntado');
+
+    reset role;
+    update branches set itbis_included = true where id = pg_temp.u('e1b1');
+    set local role authenticated;
+    v_pend := hotel_preparar_cobro(v, null);
+    v_venta := pg_temp.vender(v, pg_temp.lineas(v_pend), null, pg_temp.con_propina(1406.24, 253.13, 140.63, true, 1800));
+    perform pg_temp.igual(pg_temp.propinas(v_venta), '["incluida"]'::jsonb, 'incluida en la línea');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    update branches set itbis_included = false where id = pg_temp.u('e1b1');
+    update hotel_settings set tip_mode = 'none' where branch_id = pg_temp.u('e1b1');
+    perform pg_temp.vaciar();
+    perform pg_temp.sin_deposito();
+    insert into hot_resultado values ('L3 el 10 % incluido pide ITBIS incluido', null);
+  exception when others then
+    insert into hot_resultado values ('L3 el 10 % incluido pide ITBIS incluido', sqlerrm);
+  end;
+end $$;
+
+-- L4. El depósito también lo lleva: 1,800 con 180.
+do $$
+declare
+  v       uuid;
+  v_venta uuid;
+  v_pend  jsonb;
+  v_items jsonb;
+begin
+  begin
+    perform pg_temp.empezar('first_night');
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    update hotel_settings set tip_mode = 'aparte' where branch_id = pg_temp.u('e1b1');
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    v := pg_temp.finde();
+    v_pend := hotel_preparar_deposito(v);
+    perform pg_temp.igual(jsonb_build_array(v_pend->0->'kind', v_pend->0->'propina'), '["deposit", "aparte"]'::jsonb, 'su línea');
+    v_items := pg_temp.lineas(v_pend);
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(null, %L, null, %L)', v_items, pg_temp.con_propina(1800, 324, 0)),
+                                'El 10 % de ley de esta cuenta no cuadra. Vuelve a abrir el cobro desde Hotel.');
+    v_venta := pg_temp.vender(null, v_items, null, pg_temp.con_propina(1800, 324, 180));
+    perform pg_temp.igual((select jsonb_build_array(total, propina_legal, hotel_stay_id) from sales where id = v_venta),
+                          '[2304, 180, null]'::jsonb, 'la venta');
+    perform pg_temp.igual(pg_temp.propinas(v_venta), '["aparte"]'::jsonb, 'en la línea');
+    perform pg_temp.igual(pg_temp.va(v), '[1800, 1800, 0]'::jsonb, 'depósito cobrado');
+    perform pg_temp.como(pg_temp.u('e1f1'));
+    update hotel_settings set tip_mode = 'none' where branch_id = pg_temp.u('e1b1');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.sin_deposito();
+    insert into hot_resultado values ('L4 el depósito con 10 %', null);
+  exception when others then
+    insert into hot_resultado values ('L4 el depósito con 10 %', sqlerrm);
+  end;
+end $$;
+
+-- L5. Una venta sin pedido ni Hotel sigue sin poder llevar 10 %, y ninguna es de un pedido y de
+--     una habitación a la vez.
+do $$
+declare
+  v       uuid;
+  v_items jsonb;
+begin
+  begin
+    perform pg_temp.vaciar();
+    perform set_config('request.jwt.claims', '', true);
+    insert into restaurant_orders (id, company_id, branch_id, number, order_type) values
+      (pg_temp.u('e1a9'), pg_temp.u('e1a0'), pg_temp.u('e1b1'), 1, 'counter');
+    set local role authenticated;
+    perform pg_temp.como(pg_temp.u('e1f2'));
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(null, pg_temp.toalla(), null, %L)', pg_temp.con_propina(25, 0, 2.5)),
+                                'La propina legal solo va en pedidos del restaurante.');
+    v := pg_temp.entrar('e141', 'e161', 1);
+    v_items := pg_temp.lineas(hotel_preparar_cobro(v, null));
+    perform pg_temp.debe_fallar(format('select pg_temp.vender(%L, %L, null, %L)', v, v_items,
+                                       jsonb_build_object('restaurant_order_id', pg_temp.u('e1a9'))),
+                                'Una venta no puede ser de un pedido y de una habitación.');
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    perform pg_temp.vaciar();
+    insert into hot_resultado values ('L5 pedido y habitación', null);
+  exception when others then
+    insert into hot_resultado values ('L5 pedido y habitación', sqlerrm);
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 90 then
-    raise exception 'corrieron % casos de 90', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 95 then
+    raise exception 'corrieron % casos de 95', (select count(*) from hot_resultado);
   end if;
 end $$;
 
