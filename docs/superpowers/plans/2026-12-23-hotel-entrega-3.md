@@ -347,6 +347,22 @@ Todas las líneas en el mismo modo → `totalesConPropina` (A o I) o la cuenta s
 
 # Parte B — Pedidos a la habitación
 
+**Lo que enseñó la Parte A (24-dic-2026).** Estos puntos se resuelven aquí; en A no se alcanzan:
+
+- **B2, tolerancia:** `_hotel_revisar_venta` compara propina, ITBIS y total con `_totales_nota` a
+  ±0.01. Con los tres modos mezclados y un plato por peso, unas 3 de cada 100,000 cuentas difieren 2
+  centavos y no se podrían cobrar (ejemplo: 2 × 1,008.79 `incluida` + 4.915 × 443 `aparte`, exentos,
+  con ITBIS incluido). Se redondea el bruto igual en la app y en la base; subir solo la tolerancia
+  mueve el problema al e-CF y a la devolución. El ejemplo va como prueba.
+- **B2, emparejar:** `_hotel_revisar_venta` busca la `propina` de cada línea por `chargeId`. Un plato
+  no tiene: se empareja también por `restaurant_item_id`, o quedaría en `no` y la venta se rechazaría.
+- **B3, devolución:** en una venta con `aparte` e `incluida` hay notas de un solo modo que tampoco
+  cuadran (10 de 810,128 simuladas): dirían «Escríbenos a soporte» y separar no ayuda.
+- **B5, mensaje:** `bloqueoDelCobro` nombra «Configuración de Hotel» si la línea es `incluida`. Si la
+  línea es un plato (`restaurantItemId`), lo que se corrige está en «Configuración del restaurante».
+- **B6, reporte:** el de anulaciones de Hotel dice «sin ITBIS»; sus montos tampoco llevan el 10 % que
+  se suma.
+
 ### Task B1: El pedido se carga, se regresa y se abre para una habitación (base)
 
 **Files:**
