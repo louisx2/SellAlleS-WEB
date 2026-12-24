@@ -12,7 +12,8 @@ set local lock_timeout = '5s';
 --   2. Se cobran con la habitación en una venta normal, cada uno con el 10 % de su pedido. El pedido
 --      queda cobrado, y `restaurant_room_sales` guarda lo que la factura cobró de él.
 --   3. Con el cobro abierto, si algo cambia en la cuenta, la venta no entra.
---   4. Lo que se dio por perdido baja si el Restaurante regresa el pedido o le anula un plato.
+--   4. Lo que se dio por perdido baja si el Restaurante regresa el pedido o le anula un plato. Un pedido
+--      con una parte pagada con la habitación no se une a otra mesa ni se cancela.
 --   5. Devolver un plato de esa factura lo anula en su pedido y apunta lo devuelto. Anular la factura
 --      regresa sus pedidos a la cuenta de la habitación. El reporte de Cocina los cuenta.
 --
@@ -50,6 +51,8 @@ begin
       ('public.decrement_product_stock_for_sale_item()', 'f54ce4ed07a5c2b2675d36b18560304e'),
       ('public.devolver_articulos(uuid, jsonb, text, text)', '7ec8c79b939c25df3a381fd248cb54da'),
       ('public.restaurante_reporte_cocina(uuid, timestamp with time zone, timestamp with time zone)', '5d3565f33ab4777901c1c8758bbf4c55'),
+      ('public.restaurante_unir_mesa(uuid, uuid)', 'c4b0ddfca0be08326c0cdbf8abfbd772'),
+      ('public.restaurante_cancelar_pedido(uuid, text)', '3ff95015888fcbd1fe62dcede32558af'),
       -- Como las deja 20261228100000.
       ('public.restaurante_vincular_venta(uuid)', 'b302ce1a902963287db657c20d3d547d'),
       ('public.restaurante_cargar_a_habitacion(uuid, uuid)', 'b2ca13cd099c28119ac52bf9acbe80d0'),
@@ -84,6 +87,23 @@ AS $function$
    where it.order_id = p_order_id
    group by it.id
 $function$;
+
+-- ¿Se cobró algo de este pedido, en ventas vivas? En las suyas o en la factura de una habitación. Lo que se
+-- devolvió no cambia la respuesta: la venta sigue viva.
+create function public._restaurante_tiene_ventas(p_order_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from public.sales s where s.restaurant_order_id = p_order_id and s.cancelled_at is null)
+      or exists (select 1
+                   from public.restaurant_room_sales r
+                   join public.sales s on s.id = r.sale_id
+                  where r.order_id = p_order_id and s.cancelled_at is null)
+$$;
+revoke all on function public._restaurante_tiene_ventas(uuid) from public, anon, authenticated, service_role;
 
 -- Primero los cargos y después los platos de los pedidos cargados, en el orden en que se pidieron.
 drop function public._hotel_lineas(uuid);
@@ -655,7 +675,7 @@ begin
   -- Era lo último que faltaba. Con partes cobradas, la cuenta queda pagada. Sin nada cobrado, una
   -- cargada a una habitación queda cancelada (a la abierta se le puede seguir pidiendo).
   if not public._restaurante_le_falta(v_order.id) then
-    if exists (select 1 from public.sales s where s.restaurant_order_id = v_order.id and s.cancelled_at is null) then
+    if public._restaurante_tiene_ventas(v_order.id) then
       perform public._restaurante_cerrar_cuenta(v_order.id);
     elsif v_order.status = 'room_charged' then
       update public.restaurant_orders
@@ -670,6 +690,138 @@ begin
     update public.hotel_stays set charging = null where id = v_order.hotel_stay_id;
     perform public._hotel_bajar_perdido(v_order.hotel_stay_id);
   end if;
+end;
+$function$;
+
+-- Unir mesas y cancelar: una parte pagada con la habitación también es una parte cobrada. Un pedido así
+-- puede estar abierto: se anuló la parte que se cobró en el Restaurante y se volvió a abrir.
+CREATE OR REPLACE FUNCTION public.restaurante_unir_mesa(p_order_id uuid, p_place_id uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_order   public.restaurant_orders%rowtype;
+  v_place   public.restaurant_places%rowtype;
+  v_otra_id uuid;
+  v_otra    public.restaurant_orders%rowtype;
+begin
+  select * into v_order from public.restaurant_orders where id = p_order_id;
+  if not found or not public._restaurante_alcance(v_order.branch_id, v_order.company_id) then
+    raise exception 'Pedido no encontrado.';
+  end if;
+  if not public.restaurante_tiene_permiso(v_order.branch_id, 'restaurant', 'edit') then
+    raise exception 'Tu rol no permite cambiar pedidos.';
+  end if;
+
+  -- El mismo candado que abrir y mover: nadie ocupa ni suelta mesas mientras tanto.
+  perform pg_advisory_xact_lock(hashtextextended('restaurant_orders:' || v_order.branch_id::text, 0));
+  select * into v_order from public.restaurant_orders where id = p_order_id for update;
+
+  if v_order.status <> 'open' then
+    raise exception 'Este pedido ya no está abierto.';
+  end if;
+  if v_order.place_id is null then
+    raise exception 'Pon primero esta cuenta en una mesa.';
+  end if;
+  select * into v_place from public.restaurant_places
+   where id = p_place_id and branch_id = v_order.branch_id and is_active;
+  if not found then
+    raise exception 'Esa mesa no es de esta sucursal.';
+  end if;
+  if p_place_id = v_order.place_id or p_place_id = any(v_order.joined_place_ids) then
+    raise exception 'Esa mesa ya está en esta cuenta.';
+  end if;
+
+  -- La cuenta de la mesa, bloqueada como esta. Si mientras se esperaba se cobró o se
+  -- canceló (eso no pasa por el candado de la sucursal), la mesa quedó libre.
+  v_otra_id := public._restaurante_cuenta_de_mesa(p_place_id);
+  if v_otra_id is not null then
+    select * into v_otra from public.restaurant_orders where id = v_otra_id for update;
+    if v_otra.status <> 'open' then
+      v_otra_id := null;
+    end if;
+  end if;
+
+  if public._restaurante_tiene_ventas(p_order_id) or public._restaurante_tiene_ventas(v_otra_id) then
+    raise exception 'No se puede unir: una de las cuentas ya tiene partes cobradas.';
+  end if;
+
+  if v_otra_id is not null then
+    -- Platos antes que tickets, en el mismo orden que la cocina y _restaurante_enviar.
+    perform 1 from public.restaurant_order_items where order_id = v_otra_id order by id for update;
+    update public.restaurant_order_items set order_id = p_order_id where order_id = v_otra_id;
+    update public.restaurant_kitchen_tickets set order_id = p_order_id where order_id = v_otra_id;
+    update public.restaurant_qr_requests set order_id = p_order_id where order_id = v_otra_id;
+
+    update public.restaurant_orders
+       set joined_place_ids = joined_place_ids || array_remove(v_otra.place_id || v_otra.joined_place_ids, null),
+           staff_id = coalesce(staff_id, v_otra.staff_id),
+           charging_part = null
+     where id = p_order_id;
+
+    update public.restaurant_orders
+       set status = 'cancelled', cancelled_at = now(), cancelled_by = auth.uid(),
+           cancel_reason = 'Unida al pedido #' || v_order.number,
+           merged_into = p_order_id, joined_place_ids = '{}'
+     where id = v_otra_id;
+  else
+    update public.restaurant_orders
+       set joined_place_ids = joined_place_ids || p_place_id,
+           charging_part = null
+     where id = p_order_id;
+  end if;
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.restaurante_cancelar_pedido(p_order_id uuid, p_reason text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_order   public.restaurant_orders%rowtype;
+  v_reason  text := nullif(btrim(p_reason), '');
+begin
+  select * into v_order from public.restaurant_orders where id = p_order_id for update;
+  if not found or not public._restaurante_alcance(v_order.branch_id, v_order.company_id) then
+    raise exception 'Pedido no encontrado.';
+  end if;
+  if not public.restaurante_tiene_permiso(v_order.branch_id, 'restaurant', 'edit') then
+    raise exception 'Tu rol no permite cambiar pedidos.';
+  end if;
+  if v_order.status <> 'open' then
+    raise exception 'Este pedido ya está cerrado.';
+  end if;
+  if public._restaurante_tiene_ventas(p_order_id) then
+    raise exception 'Este pedido tiene partes cobradas. Anula sus facturas primero.';
+  end if;
+
+  -- Platos antes que tickets, en el mismo orden que la cocina (marcar listo).
+  perform 1 from public.restaurant_order_items where order_id = p_order_id order by id for update;
+
+  if exists (
+    select 1 from public.restaurant_order_items
+     where order_id = p_order_id and status in ('in_kitchen', 'ready', 'delivered')
+  ) then
+    if not public.restaurante_tiene_permiso(v_order.branch_id, 'restaurant-void', 'edit') then
+      raise exception 'Tu rol no permite anular platos enviados a cocina.';
+    end if;
+    if v_reason is null then
+      raise exception 'Escribe el motivo de la anulación.';
+    end if;
+  end if;
+
+  delete from public.restaurant_kitchen_tickets where order_id = p_order_id;
+  delete from public.restaurant_order_items where order_id = p_order_id and status = 'pending';
+  update public.restaurant_order_items
+     set status = 'void', cancelled_by = auth.uid(), cancelled_at = now(), cancel_reason = v_reason
+   where order_id = p_order_id and status in ('in_kitchen', 'ready', 'delivered');
+  update public.restaurant_orders
+     set status = 'cancelled', cancelled_at = now(), cancelled_by = auth.uid(), cancel_reason = v_reason
+   where id = p_order_id;
 end;
 $function$;
 
@@ -1574,10 +1726,10 @@ begin
     return null;
   end if;
 
-  -- Si entre tanto se abrió y se cobró en el Restaurante, ya no dice cuándo se cargó: es ahora.
+  -- Si entre tanto se abrió y se cobró en el Restaurante, ya no dice cuándo se cargó: vale cuándo se pagó.
   update public.restaurant_orders o
      set status = 'room_charged', hotel_stay_id = new.hotel_stay_id, paid_at = null, commission_rate = null,
-         room_charged_at = coalesce(o.room_charged_at, now()), room_charged_by = coalesce(o.room_charged_by, auth.uid())
+         room_charged_at = coalesce(o.room_charged_at, o.paid_at, now()), room_charged_by = coalesce(o.room_charged_by, auth.uid())
    where o.id = any (v_pedidos) and o.status = 'paid' and public._restaurante_le_falta(o.id);
 
   -- La cuenta cambió: el cobro que recepción tuviera abierto ya no vale.
