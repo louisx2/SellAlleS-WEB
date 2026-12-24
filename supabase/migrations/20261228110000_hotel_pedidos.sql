@@ -13,6 +13,8 @@ set local lock_timeout = '5s';
 --      queda cobrado, y `restaurant_room_sales` guarda lo que la factura cobró de él.
 --   3. Con el cobro abierto, si algo cambia en la cuenta, la venta no entra.
 --   4. Lo que se dio por perdido baja si el Restaurante regresa el pedido o le anula un plato.
+--   5. Devolver un plato de esa factura lo anula en su pedido y apunta lo devuelto. Anular la factura
+--      regresa sus pedidos a la cuenta de la habitación. El reporte de Cocina los cuenta.
 --
 -- Una venta sin habitación da las mismas líneas, los mismos totales y los mismos mensajes que antes.
 --
@@ -46,6 +48,8 @@ begin
       ('public._hotel_revisar_venta(uuid, jsonb, text)', 'a2cbf995d6347cd6c4265114516a1244'),
       ('public.hotel_vincular_venta(uuid)', '6fa9a24334b5287e2ed3a4ae34b9819d'),
       ('public.decrement_product_stock_for_sale_item()', 'f54ce4ed07a5c2b2675d36b18560304e'),
+      ('public.devolver_articulos(uuid, jsonb, text, text)', '7ec8c79b939c25df3a381fd248cb54da'),
+      ('public.restaurante_reporte_cocina(uuid, timestamp with time zone, timestamp with time zone)', '5d3565f33ab4777901c1c8758bbf4c55'),
       -- Como las deja 20261228100000.
       ('public.restaurante_vincular_venta(uuid)', 'b302ce1a902963287db657c20d3d547d'),
       ('public.restaurante_cargar_a_habitacion(uuid, uuid)', 'b2ca13cd099c28119ac52bf9acbe80d0'),
@@ -1286,5 +1290,473 @@ begin
   end if;
 
   return new;
+end;
+$function$;
+
+-- -----------------------------------------------------------------------------
+-- 5. Devolver y anular la factura
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.devolver_articulos(p_sale_id uuid, p_lineas jsonb, p_refund_method text DEFAULT NULL::text, p_motivo text DEFAULT NULL::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_sale          public.sales%rowtype;
+  v_motivo        text := nullif(btrim(coalesce(p_motivo, '')), '');
+  v_refund_method text;
+  v_calc          jsonb;
+  v_subtotal      numeric;
+  v_itbis         numeric;
+  v_propina       numeric;
+  v_total         numeric;
+  v_doc_estado    text;
+  v_seq           public.ncf_sequences%rowtype;
+  v_ncf           text;
+  v_session       public.caja_sessions%rowtype;
+  v_linea         record;
+  v_user_name     text;
+  v_note_id       uuid;
+  v_pedidos       uuid[];  -- los del Restaurante que cobró esta venta de una habitación
+begin
+  -- 1. Quién (la función salta RLS, así que el permiso se valida aquí).
+  if not (is_company_admin() or is_super_admin()) then
+    raise exception 'Solo un administrador puede devolver artículos.';
+  end if;
+
+  -- 2. La venta, bloqueada antes de leer lo devuelto: dos devoluciones a la vez se
+  --    esperan, y la segunda ve lo que dejó la primera.
+  select * into v_sale from sales where id = p_sale_id for update;
+  if not found or (v_sale.company_id <> current_company_id() and not is_super_admin()) then
+    raise exception 'Venta no encontrada.';
+  end if;
+
+  -- 3. Solo ventas de contado vivas, con motivo.
+  if v_sale.cancelled_at is not null then
+    raise exception 'Esta venta está anulada.';
+  end if;
+  if v_sale.payment_method::text not in ('cash', 'card', 'transfer') or v_sale.recovered_at is not null then
+    raise exception 'Solo se devuelven artículos de ventas de contado. Una venta a crédito o financiada se anula entera.';
+  end if;
+  if v_motivo is null then
+    raise exception 'Escribe el motivo de la devolución.';
+  end if;
+
+  -- 4. Por dónde sale el dinero: por donde entró, salvo que se pida otra vía o
+  --    «Sin devolución» (none). payment_method es un enum: se compara como texto.
+  v_refund_method := coalesce(p_refund_method, v_sale.payment_method::text);
+  if v_refund_method not in ('cash', 'card', 'transfer', 'none') then
+    raise exception 'Método de devolución no válido.';
+  end if;
+
+  -- 5. Las líneas y los totales de la nota.
+  v_calc     := _devolucion_calcular(v_sale, p_lineas);
+  v_subtotal := (v_calc->>'subtotal')::numeric;
+  v_itbis    := (v_calc->>'itbis_amount')::numeric;
+  v_propina  := (v_calc->>'propina_legal')::numeric;
+  v_total    := (v_calc->>'total')::numeric;
+
+  -- 6. El número de la nota, por el mismo camino que la anulación. Sin comprobante en
+  --    la venta, la devolución queda registrada sin nota fiscal.
+  if v_sale.ncf is not null then
+    if v_sale.ncf ~ '^E\d{12}$' then
+      if not ecf_activa(v_sale.company_id) then
+        raise exception 'La facturación electrónica de esta empresa no está activa; no se puede devolver una venta con comprobante electrónico hasta reactivarla.';
+      end if;
+
+      -- En qué quedó la factura (la vigente), leída bloqueada para que no cambie
+      -- mientras se decide.
+      select d.estado into v_doc_estado
+        from ecf_documentos d
+       where d.sale_id = v_sale.id and d.reemplazado_por is null
+       order by d.created_at desc
+       limit 1
+       for share;
+      if v_doc_estado in ('por_enviar', 'enviando', 'error_datos', 'sin_cupo') then
+        raise exception 'Esta venta tiene su e-CF todavía sin enviar a la DGII. Espera a que salga o reintenta el envío antes de devolver.';
+      end if;
+      if v_doc_estado = 'rechazado' then
+        raise exception 'La DGII rechazó la factura de esta venta. Reemítela antes de devolver.';
+      end if;
+      v_ncf := assign_ncf(v_sale.company_id, 'nota_credito');
+    else
+      select * into v_seq from ncf_sequences
+       where company_id = v_sale.company_id
+         and tipo = 'nota_credito'
+         and not electronica
+         and active
+         and (expires_at is null or expires_at >= company_today(v_sale.company_id))
+         and current_val <= range_to
+       order by created_at
+       limit 1
+       for update;
+      if not found then
+        raise exception 'No hay una secuencia de Notas de Crédito (B04) activa con números disponibles. Agrégala en Perfil de Sucursal → Facturación Fiscal.';
+      end if;
+      v_ncf := v_seq.prefix || lpad(v_seq.current_val::text, 8, '0');
+      update ncf_sequences set current_val = current_val + 1 where id = v_seq.id;
+    end if;
+  end if;
+
+  -- 6a. Los pedidos del Restaurante que cobró esta venta de una habitación, por id, y después todos sus
+  --     platos, por id, como los toma la venta; antes, el cliente, por lo mismo que en 6b. No va dentro
+  --     del `if` de 6b: sin recetas en la empresa se tomaría la estadía (hotel_devolucion, en el 9) antes
+  --     que los pedidos (9b), y quien carga o regresa un pedido va al revés.
+  if v_sale.hotel_stay_id is not null then
+    select array_agg(r.order_id) into v_pedidos from public.restaurant_room_sales r where r.sale_id = v_sale.id;
+    if v_pedidos is not null then
+      perform 1 from customers where id = v_sale.customer_id for key share;
+      perform 1 from public.restaurant_orders where id = any (v_pedidos) order by id for update;
+      perform 1 from public.restaurant_order_items where order_id = any (v_pedidos) order by id for update;
+    end if;
+  end if;
+
+  -- 6b. 4D: en una empresa con recetas, el candado de las recetas (el mismo de las ventas
+  --     y de anular) antes de reponer nada. Va antes de la caja (7), no entre la caja y
+  --     las existencias: anular toma el candado y luego la caja, y en orden cruzado una
+  --     devolución y una anulación en efectivo a la vez se esperarían una a otra.
+  --     Antes del candado, la fila del cliente de la venta (si tiene) en «for key share»:
+  --     la nota de crédito (10) la toma así por su llave a customers, y una venta a crédito
+  --     a ese cliente la tiene «for update» antes de pedir el candado; tomada aquí, las dos
+  --     van cliente → candado, como anular. Igual el pedido del restaurante de la venta
+  --     (si tiene): el cobro de otra parte del pedido lo toma «for key share» al grabar la
+  --     venta (su llave a restaurant_orders) antes de pedir el candado, y devolver lo
+  --     bloquea «for update» en 9b; aquí va antes del candado.
+  if exists (select 1 from recipe_items r where r.company_id = v_sale.company_id) then
+    if v_sale.customer_id is not null then
+      perform 1 from customers where id = v_sale.customer_id for key share;
+    end if;
+    if v_sale.restaurant_order_id is not null then
+      perform 1 from public.restaurant_orders where id = v_sale.restaurant_order_id for update;
+    end if;
+    perform pg_advisory_xact_lock(hashtextextended('recetas:' || v_sale.company_id::text, 0));
+  end if;
+
+  -- 7. El efectivo sale de la caja: con el módulo encendido exige caja abierta y deja
+  --    la salida por el total de la nota (no por lo que el cliente entregó).
+  if v_refund_method = 'cash' and caja_blocks_cash(v_sale.company_id, v_sale.branch_id) then
+    raise exception 'No hay una caja abierta en esta sucursal. Abre caja antes de devolver efectivo.';
+  end if;
+
+  select name into v_user_name from profiles where id = auth.uid();
+
+  if v_refund_method = 'cash' and v_total > 0 and is_module_enabled(v_sale.company_id, 'caja', false) then
+    select * into v_session from caja_sessions
+     where branch_id = v_sale.branch_id and status = 'open' for update;
+    if found then
+      insert into caja_movements
+        (session_id, company_id, branch_id, type, amount, reason, created_by, created_by_name)
+      values
+        (v_session.id, v_sale.company_id, v_sale.branch_id, 'out', v_total,
+         case when v_ncf is not null then 'Devolución · NC ' || v_ncf else 'Devolución de artículos' end,
+         auth.uid(), v_user_name);
+    end if;
+  end if;
+
+  -- 8. Existencias: lo devuelto vuelve en unidad base (cantidad × units_per de la
+  --    línea), solo en los productos que las llevan.
+  for v_linea in
+    select si.product_id, (l->>'devuelto')::numeric * si.units_per as base_qty
+      from jsonb_array_elements(v_calc->'items') l
+      join sale_items si on si.id = (l->>'sale_item_id')::uuid
+      join products p on p.id = si.product_id and p.company_id = v_sale.company_id
+     where p.tracks_stock
+  loop
+    update products set stock = stock + v_linea.base_qty
+     where id = v_linea.product_id and company_id = v_sale.company_id;
+  end loop;
+
+  -- 8b. 4D: los ingredientes de un plato del pedido que no se llegó a hacer (pendiente o
+  --     en cocina) vuelven en proporción a lo devuelto: cada copia, su cantidad × lo
+  --     devuelto ÷ lo vendido, a 3 decimales; si con esta devolución la línea queda
+  --     devuelta entera, lo que le falta a la copia (así la última la deja exacta, y
+  --     nunca vuelve más de lo que bajó). Plato listo, entregado o anulado, o línea sin
+  --     pedido: no vuelve nada. Va antes del 9 (lo devuelto de la línea aquí es el de
+  --     antes) y del 9b (que anula el plato).
+  for v_linea in
+    select c.id, c.ingredient_id,
+           case when si.returned_quantity + (l->>'devuelto')::numeric >= si.quantity
+                then c.quantity - c.returned_quantity
+                else least(round(c.quantity * (l->>'devuelto')::numeric / si.quantity, 3),
+                           c.quantity - c.returned_quantity)
+           end as vuelve
+      from jsonb_array_elements(v_calc->'items') l
+      join sale_items si on si.id = (l->>'sale_item_id')::uuid and si.sale_id = v_sale.id
+      join restaurant_order_items it on it.id = si.restaurant_item_id
+      join sale_item_ingredients c on c.sale_item_id = si.id
+     where it.status in ('pending', 'in_kitchen')
+     order by c.ingredient_id, c.id
+  loop
+    update products set stock = stock + v_linea.vuelve
+     where id = v_linea.ingredient_id and company_id = v_sale.company_id;
+    update sale_item_ingredients set returned_quantity = returned_quantity + v_linea.vuelve
+     where id = v_linea.id;
+  end loop;
+
+  -- 9. Lo devuelto en la línea y en la venta. Solo esta función lo escribe: levanta
+  --    la marca que pide proteger_devuelto y la vuelve a bajar.
+  perform set_config('sellalles.devolviendo', 'on', true);
+  update sale_items si
+     set returned_quantity = si.returned_quantity + (l->>'devuelto')::numeric
+    from jsonb_array_elements(v_calc->'items') l
+   where si.id = (l->>'sale_item_id')::uuid and si.sale_id = v_sale.id;
+  update sales
+     set returned_total    = returned_total + v_total,
+         returned_subtotal = returned_subtotal + v_subtotal,
+         returned_itbis    = returned_itbis + v_itbis,
+         returned_propina  = returned_propina + v_propina
+   where id = v_sale.id;
+  perform set_config('sellalles.devolviendo', '', true);
+
+  -- 9b. Restaurante: lo devuelto de cada plato queda en su pedido como plato anulado,
+  --     con el motivo de la devolución. Los platos van en orden de id, como los bloquea
+  --     restaurante_vincular_venta.
+  for v_linea in
+    select si.restaurant_item_id, (l->>'devuelto')::numeric as devuelto
+      from jsonb_array_elements(v_calc->'items') l
+      join sale_items si on si.id = (l->>'sale_item_id')::uuid
+     where si.sale_id = v_sale.id and si.restaurant_item_id is not null
+     order by si.restaurant_item_id
+  loop
+    perform public._restaurante_devolver_plato(v_linea.restaurant_item_id, v_linea.devuelto, v_motivo);
+  end loop;
+
+  -- 9c. Hotel: lo devuelto de cada pedido en esta venta.
+  if v_pedidos is not null then
+    perform public._restaurante_reparto(v_sale.id);
+  end if;
+
+  -- 10. La nota (si lleva E34, trg_ecf_encolar_nota_credito la pone en cola).
+  insert into credit_notes
+    (company_id, branch_id, sale_id, customer_id, ncf, ncf_modified,
+     subtotal, itbis_amount, total, refund_method, reason, user_id, user_name,
+     kind, items, propina_legal)
+  values
+    (v_sale.company_id, v_sale.branch_id, v_sale.id, v_sale.customer_id, v_ncf,
+     case when v_ncf is not null then v_sale.ncf end,
+     v_subtotal, v_itbis, v_total, v_refund_method, v_motivo, auth.uid(), v_user_name,
+     'devolucion', v_calc->'items', v_propina)
+  returning id into v_note_id;
+
+  return jsonb_build_object(
+    'credit_note_id', v_note_id,
+    'ncf',            v_ncf,
+    'total',          v_total,
+    'itbis_amount',   v_itbis,
+    'propina_legal',  v_propina,
+    'refund_method',  v_refund_method,
+    'venta_en_cero',  (v_calc->>'venta_en_cero')::boolean
+  );
+end $function$;
+
+-- Anular la factura: los pedidos que cobró vuelven a la cuenta de la habitación, con lo que no se devolvió, y
+-- sin la comisión del camarero (se congela otra vez al cobrarlos). Se quedan como están el que ya no debe nada y el
+-- que el Restaurante había vuelto a abrir. No mira si Hotel está encendido ni si el huésped salió: el pedido
+-- no se pierde, y sale en «Salidas por cobrar». Corre después de grabar la anulación, para que lo que cobró
+-- esta venta ya no cuente como pagado. Candados: pedidos por id, y después la estadía.
+create function public.restaurante_habitacion_anulada()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_pedidos uuid[];
+begin
+  select array_agg(x.id) into v_pedidos
+    from (select o.id
+            from public.restaurant_orders o
+           where o.id in (select r.order_id from public.restaurant_room_sales r where r.sale_id = new.id)
+           order by o.id
+             for update) x;
+  if v_pedidos is null then
+    return null;
+  end if;
+
+  -- Si entre tanto se abrió y se cobró en el Restaurante, ya no dice cuándo se cargó: es ahora.
+  update public.restaurant_orders o
+     set status = 'room_charged', hotel_stay_id = new.hotel_stay_id, paid_at = null, commission_rate = null,
+         room_charged_at = coalesce(o.room_charged_at, now()), room_charged_by = coalesce(o.room_charged_by, auth.uid())
+   where o.id = any (v_pedidos) and o.status = 'paid' and public._restaurante_le_falta(o.id);
+
+  -- La cuenta cambió: el cobro que recepción tuviera abierto ya no vale.
+  update public.hotel_stays set charging = null
+   where id in (select o.hotel_stay_id from public.restaurant_orders o where o.id = any (v_pedidos) and o.status = 'room_charged');
+  return null;
+end;
+$$;
+revoke all on function public.restaurante_habitacion_anulada() from public, anon, authenticated, service_role;
+
+create trigger trg_restaurante_habitacion_anulada after update of cancelled_at on public.sales
+  for each row when (old.cancelled_at is null and new.cancelled_at is not null and new.hotel_stay_id is not null)
+  execute function public.restaurante_habitacion_anulada();
+
+-- Cocina: las ventas de una habitación, con lo de cada pedido. Sin ellas, el reporte da lo mismo que antes.
+CREATE OR REPLACE FUNCTION public.restaurante_reporte_cocina(p_branch_id uuid, p_desde timestamp with time zone, p_hasta timestamp with time zone)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_estaciones jsonb;
+  v_horas      jsonb;
+  v_resumen    jsonb;
+  v_platos     jsonb;
+  v_opciones   jsonb;
+  v_mesas      jsonb;
+begin
+  -- Tiempos: los tickets enviados en el período que ya están listos, con la cantidad de
+  -- su plato.
+  with t as (
+    select t.item_id, t.station_id, t.branch_id, t.sent_at, t.ready_at,
+           extract(hour from t.sent_at at time zone 'America/Santo_Domingo')::int as hora,
+           (extract(epoch from t.ready_at - t.sent_at) / 60)::numeric as minutos,
+           it.quantity as cantidad,
+           coalesce(rs.late_minutes, 20) as tarde
+      from public.restaurant_kitchen_tickets t
+      join public.restaurant_order_items it on it.id = t.item_id
+      left join public.restaurant_settings rs on rs.branch_id = t.branch_id
+     where t.sent_at between p_desde and p_hasta
+       and t.ready_at is not null
+       and (p_branch_id is null or t.branch_id = p_branch_id)
+  ),
+  por_estacion as (
+    select t.station_id,
+           coalesce(s.name, 'Sin estación') as nombre,
+           b.name as sucursal,
+           sum(t.cantidad) as platos,
+           round(sum(t.minutos * t.cantidad) / sum(t.cantidad), 1) as promedio,
+           round(max(t.minutos), 1) as maximo,
+           coalesce(sum(t.cantidad) filter (where t.minutos >= t.tarde), 0) as atrasados
+      from t
+      left join public.restaurant_stations s on s.id = t.station_id
+      left join public.branches b on b.id = t.branch_id
+     group by t.station_id, t.branch_id, s.name, b.name
+  ),
+  por_hora as (
+    select t.hora, sum(t.cantidad) as platos,
+           round(sum(t.minutos * t.cantidad) / sum(t.cantidad), 1) as promedio
+      from t
+     group by t.hora
+  ),
+  -- Cada plato una vez: del primer envío al último listo de sus tickets.
+  por_plato as (
+    select t.item_id, max(t.cantidad) as cantidad, max(t.tarde) as tarde,
+           (extract(epoch from max(t.ready_at) - min(t.sent_at)) / 60)::numeric as minutos
+      from t
+     group by t.item_id
+  )
+  select coalesce((select jsonb_agg(jsonb_build_object(
+                     'stationId', e.station_id, 'nombre', e.nombre, 'sucursal', e.sucursal, 'platos', e.platos,
+                     'promedioMin', e.promedio, 'maxMin', e.maximo, 'atrasados', e.atrasados)
+                     order by e.nombre, e.sucursal, e.station_id)
+                     from por_estacion e), '[]'::jsonb),
+         coalesce((select jsonb_agg(jsonb_build_object('hora', h.hora, 'platos', h.platos, 'promedioMin', h.promedio)
+                     order by h.hora)
+                     from por_hora h), '[]'::jsonb),
+         (select jsonb_build_object(
+                   'platos', coalesce(sum(x.cantidad), 0),
+                   'promedioMin', coalesce(round(sum(x.minutos * x.cantidad) / nullif(sum(x.cantidad), 0), 1), 0),
+                   'atrasados', coalesce(sum(x.cantidad) filter (where x.minutos >= x.tarde), 0))
+            from por_plato x)
+    into v_estaciones, v_horas, v_resumen;
+
+  -- Más vendidos, opciones y mesas: las ventas vivas del período con pedido, en neto
+  -- (sin lo devuelto).
+  with v as (
+    select s.id, s.branch_id, s.restaurant_order_id,
+           s.total - s.itbis_amount - coalesce(s.propina_legal, 0) - s.returned_subtotal as neto
+      from public.sales s
+     where s.cancelled_at is null
+       and s.restaurant_order_id is not null
+       and s.created_at between p_desde and p_hasta
+       and (p_branch_id is null or s.branch_id = p_branch_id)
+    union all
+    -- Una factura de habitación puede traer varios pedidos: a cada uno, lo suyo.
+    select s.id, s.branch_id, r.order_id, r.subtotal - r.returned_subtotal
+      from public.restaurant_room_sales r
+      join public.sales s on s.id = r.sale_id
+     where s.cancelled_at is null
+       and s.created_at between p_desde and p_hasta
+       and (p_branch_id is null or s.branch_id = p_branch_id)
+  ),
+  -- Lo que queda de cada línea (vendido − devuelto); la que se devolvió entera no cuenta.
+  li as (
+    select v.branch_id, si.product_id, si.product_name, si.quantity - si.returned_quantity as quantity,
+           si.restaurant_item_id,
+           coalesce(si.custom_price, si.price) * (si.quantity - si.returned_quantity) as vendido
+      from (select distinct v.id, v.branch_id from v) v
+      join public.sale_items si on si.sale_id = v.id
+     where si.restaurant_item_id is not null
+       and si.quantity - si.returned_quantity > 0
+  ),
+  por_plato as (
+    select li.product_id,
+           coalesce(p.name, max(li.product_name)) as nombre,
+           b.name as sucursal,
+           sum(li.quantity) as cantidad,
+           round(sum(li.vendido), 2) as vendido
+      from li
+      left join public.products p on p.id = li.product_id
+      left join public.branches b on b.id = li.branch_id
+     group by li.product_id, li.branch_id, p.name, b.name
+  ),
+  por_opcion as (
+    select o.value ->> 'groupName' as grupo,
+           o.value ->> 'name' as nombre,
+           sum(li.quantity) as cantidad,
+           round(sum(coalesce((o.value ->> 'priceDelta')::numeric, 0) * li.quantity), 2) as extra
+      from li
+      join public.restaurant_order_items it on it.id = li.restaurant_item_id
+     cross join lateral jsonb_array_elements(it.options) o(value)
+     group by 1, 2
+  ),
+  -- Un pedido cargado a una habitación dejó la mesa al cargarse, no cuando pagó el huésped.
+  cuentas as (
+    select o.id, o.place_id, sum(v.neto) as vendido, pl.platos,
+           (extract(epoch from greatest(coalesce(o.room_charged_at, o.paid_at), pl.entregado) - o.created_at) / 60)::numeric as minutos
+      from v
+      join public.restaurant_orders o on o.id = v.restaurant_order_id
+     cross join lateral (
+       select coalesce(sum(it.quantity) filter (where it.status <> 'void'), 0) as platos,
+              max(it.delivered_at) as entregado
+         from public.restaurant_order_items it
+        where it.order_id = o.id
+     ) pl
+     where o.place_id is not null
+     group by o.id, o.place_id, o.paid_at, o.room_charged_at, o.created_at, pl.platos, pl.entregado
+  ),
+  por_mesa as (
+    select c.place_id, pl.name as nombre, z.name as zona, b.name as sucursal,
+           count(*)::int as cuentas,
+           sum(c.platos) as platos,
+           round(sum(c.vendido), 2) as vendido,
+           round(avg(c.minutos), 1) as minutos
+      from cuentas c
+      join public.restaurant_places pl on pl.id = c.place_id
+      left join public.restaurant_zones z on z.id = pl.zone_id
+      left join public.branches b on b.id = pl.branch_id
+     group by c.place_id, pl.name, z.name, b.name
+  )
+  select coalesce((select jsonb_agg(jsonb_build_object(
+                     'productId', x.product_id, 'nombre', x.nombre, 'sucursal', x.sucursal,
+                     'cantidad', x.cantidad, 'vendido', x.vendido)
+                     order by x.vendido desc, x.cantidad desc, x.nombre, x.sucursal)
+                     from por_plato x), '[]'::jsonb),
+         coalesce((select jsonb_agg(jsonb_build_object(
+                     'grupo', x.grupo, 'nombre', x.nombre, 'cantidad', x.cantidad, 'extra', x.extra)
+                     order by x.cantidad desc, x.extra desc, x.grupo, x.nombre)
+                     from por_opcion x), '[]'::jsonb),
+         coalesce((select jsonb_agg(jsonb_build_object(
+                     'placeId', x.place_id, 'nombre', x.nombre, 'zona', x.zona, 'sucursal', x.sucursal,
+                     'cuentas', x.cuentas, 'platos', x.platos, 'vendido', x.vendido, 'minutosPromedio', x.minutos)
+                     order by x.vendido desc, x.nombre, x.sucursal)
+                     from por_mesa x), '[]'::jsonb)
+    into v_platos, v_opciones, v_mesas;
+
+  return jsonb_build_object('estaciones', v_estaciones, 'horas', v_horas, 'resumen', v_resumen,
+                            'platos', v_platos, 'opciones', v_opciones, 'mesas', v_mesas);
 end;
 $function$;
