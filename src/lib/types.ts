@@ -331,6 +331,9 @@ export type PrecioDeLista = Pick<Product, 'price' | 'itbis' | 'wholesalePrice' |
 export type LineaACobrar =
   Pick<CartItem, 'quantity' | 'customPrice' | 'isQuick' | 'presentation'> & { product: PrecioDeLista };
 
+/** El 10 % de ley de una línea: no lo lleva, se suma al precio o ya va dentro de él. */
+export type PropinaDeLinea = 'no' | 'aparte' | 'incluida';
+
 export type CartItem = {
   cartItemId: string; // Unique identifier for the item in the cart
   product: Product;
@@ -360,6 +363,8 @@ export type CartItem = {
   hotelChargeId?: string;
   // El precio de la línea no se toca en el POS (la habitación, el tiempo extra y el depósito).
   precioFijo?: boolean;
+  // El 10 % de ley de esta línea (sale_items.propina). Ausente = como el resto de la venta.
+  propina?: PropinaDeLinea;
   // Cuánto de esta línea ya se devolvió (devolución parcial). Lo que queda es
   // quantity − returnedQuantity. Ausente = nada devuelto.
   returnedQuantity?: number;

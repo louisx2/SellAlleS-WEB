@@ -9,7 +9,7 @@
 // imports `.ts`.
 
 import { fechaLocal, propinaIncluidaEnLineas } from './armar.ts';
-import type { DatosEcf, LineaEcf, TipoEcf } from './armar.ts';
+import type { DatosEcf, LineaEcf, PropinaDeLinea, TipoEcf } from './armar.ts';
 
 export const DIAS_LIMITE_PAGO_FIADO = 30;
 export const DIAS_NOTA_SIN_INDICADOR = 30;
@@ -123,6 +123,28 @@ export function ventaDesdeFila(f: FilaVenta): EntradaDatos['venta'] {
   };
 }
 
+/** Una línea de `credit_notes.items` (jsonb: los números pueden venir como texto). */
+export interface FilaLineaDeNota {
+  nombre: string;
+  cantidad: number | string;
+  precio: number | string;
+  itbis: boolean;
+  servicio: boolean;
+  propina?: PropinaDeLinea | null;
+}
+
+/** Las líneas propias de una nota de crédito (de una devolución o una venta recuperada). */
+export function lineasDeNota(items: FilaLineaDeNota[]): LineaEcf[] {
+  return items.map((it) => ({
+    nombre: it.nombre,
+    cantidad: Number(it.cantidad),
+    precio: Number(it.precio),
+    itbis: it.itbis === true,
+    servicio: it.servicio === true,
+    ...(it.propina ? { propina: it.propina } : {}),
+  }));
+}
+
 /** Lo que se le pasa a `armarEcf`. Lanza si falta la nota de un E34. */
 export function datosEcf(e: EntradaDatos): DatosEcf {
   const fechaVenta = fechaLocal(e.venta.created_at, e.zona);
@@ -173,17 +195,20 @@ export function datosEcf(e: EntradaDatos): DatosEcf {
   // venta (credit_notes no la guarda, pero su total la incluye). La nota de una venta
   // recuperada va con sus líneas y sin propina. La de una devolución va con sus líneas
   // y con su propia propina (nota.propina_legal), si tiene. Si el 10 % venía dentro del
-  // precio, se mira con las líneas y el total de la venta, igual que en la venta.
+  // precio, se mira con las líneas y el total de la venta, igual que en la venta; salvo
+  // que las líneas digan su modo (`LineaEcf.propina`), que entonces lo decide cada una.
   const lineasPropias = esNota && !!e.nota?.lineas && e.nota.lineas.length > 0;
   const propinaNota = lineasPropias ? propinaDeLaFila(e.nota?.propina_legal) : 0;
   const propina = lineasPropias ? propinaNota : propinaDeLaFila(e.venta.propina_legal);
   if (propina > 0) {
     d.propinaLegal = propina;
-    d.propinaIncluida = propinaIncluidaEnLineas(lineasPropias ? e.lineas : d.lineas, {
-      itbisIncluido: d.itbisIncluido,
-      propinaLegal: propina,
-      total: e.venta.total,
-    });
+    if (!d.lineas.some((l) => l.propina !== undefined)) {
+      d.propinaIncluida = propinaIncluidaEnLineas(lineasPropias ? e.lineas : d.lineas, {
+        itbisIncluido: d.itbisIncluido,
+        propinaLegal: propina,
+        total: e.venta.total,
+      });
+    }
   }
 
   return d;

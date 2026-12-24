@@ -1,0 +1,50 @@
+[
+  {
+    "nombre": "Diseño §5.7",
+    "itbisIncluido": false,
+    "lineas": [
+      { "bruto": 3600, "itbis": true, "propina": "no" },
+      { "bruto": 850, "itbis": true, "propina": "aparte" },
+      { "bruto": 400, "itbis": true, "propina": "aparte" }
+    ],
+    "esperado": { "subtotal": 4850, "itbisAmount": 873, "propinaLegal": 125, "total": 5848 }
+  },
+  {
+    "nombre": "Plato incluido",
+    "itbisIncluido": true,
+    "lineas": [
+      { "bruto": 3600, "itbis": true, "propina": "no" },
+      { "bruto": 500, "itbis": true, "propina": "incluida" }
+    ],
+    "esperado": { "subtotal": 3441.47, "itbisAmount": 619.47, "propinaLegal": 39.06, "total": 4100 }
+  },
+  {
+    "nombre": "Los tres modos",
+    "itbisIncluido": true,
+    "lineas": [
+      { "bruto": 3600, "itbis": true, "propina": "aparte" },
+      { "bruto": 500, "itbis": true, "propina": "incluida" },
+      { "bruto": 100, "itbis": true, "propina": "no" }
+    ],
+    "esperado": { "subtotal": 3526.22, "itbisAmount": 634.72, "propinaLegal": 344.15, "total": 4505.09 }
+  },
+  {
+    "nombre": "Con exento",
+    "itbisIncluido": true,
+    "lineas": [
+      { "bruto": 3600, "itbis": true, "propina": "no" },
+      { "bruto": 850, "itbis": true, "propina": "aparte" },
+      { "bruto": 220, "itbis": false, "propina": "incluida" }
+    ],
+    "esperado": { "subtotal": 3971.19, "itbisAmount": 678.81, "propinaLegal": 92.03, "total": 4742.03 }
+  },
+  {
+    "nombre": "E44",
+    "itbisIncluido": false,
+    "lineas": [
+      { "bruto": 3600, "itbis": false, "propina": "no" },
+      { "bruto": 850, "itbis": false, "propina": "aparte" }
+    ],
+    "esperado": { "subtotal": 4450, "itbisAmount": 0, "propinaLegal": 85, "total": 4535 }
+  }
+]
