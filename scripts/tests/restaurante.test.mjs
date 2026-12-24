@@ -9,7 +9,7 @@ import {
   propinaAplica, ajustesDeLaCuenta, accionDePropina, propinaAGuardar,
   nombreBaseDelPlato, lineasDelTicket, mesasDelPedido, nombreDeMesa, rutaDelPedido,
   lugarDelPedido, habitacionDelPedido, conHabitacion, estadoDelPedidoEnTexto, tiposDisponibles, tiposQueSeConfiguran,
-  ordenarHabitaciones, buscarHabitaciones, textoDeHabitacion,
+  ordenarHabitaciones, buscarHabitaciones, textoDeHabitacion, grupoDelPedido, filtroDePedidos, momentoDeCarga,
 } from '../../src/lib/restaurante.ts';
 import { propinaSinDesglosar, totalesDeCobro } from '../../src/lib/totales-venta.ts';
 
@@ -360,6 +360,46 @@ test('lugarDelPedido: «Hab. 102» en servicio al cuarto y en uno cargado sin me
   assert.equal(lugarDelPedido(sinMesa, mesasDeHotel, undefined), null);
   assert.equal(lugarDelPedido({ ...sinMesa, placeId: 'm3', joinedPlaceIds: ['m4'] }, mesasDeHotel), 'Mesa 3 + Mesa 4');
   assert.equal(habitacionDelPedido(sinMesa, '102'), null);
+});
+
+test('pagado con la habitación y sin mesa, con platos en cocina, sigue diciendo «Hab. 102»', () => {
+  const pagado = { ...sinMesa, status: 'paid', hotelStayId: 's1' };
+  assert.equal(lugarDelPedido(pagado, mesasDeHotel, '102'), 'Hab. 102');
+  // Regresado o reabierto, la base le borra la habitación.
+  assert.equal(lugarDelPedido({ ...pagado, status: 'open', hotelStayId: null }, mesasDeHotel, '102'), null);
+});
+
+test('qué va arriba y qué va en «Cargados a habitaciones»', () => {
+  const entregado = [{ status: 'delivered' }, { status: 'void' }];
+  const porEntregar = [{ status: 'delivered' }, { status: 'ready' }];
+  const grupo = (status, items, anulada = false) => grupoDelPedido({ status }, items, anulada);
+  assert.equal(grupo('room_charged', porEntregar), 'activo');
+  assert.equal(grupo('room_charged', entregado), 'cargado');
+  // En RD$0 o sin platos vivos sigue a mano.
+  assert.equal(grupo('room_charged', []), 'cargado');
+  // Lo de siempre no cambia.
+  assert.equal(grupo('open', entregado), 'activo');
+  assert.equal(grupo('paid', porEntregar), 'activo');
+  assert.equal(grupo('paid', entregado), null);
+  assert.equal(grupo('paid', entregado, true), 'activo');
+  assert.equal(grupo('cancelled', porEntregar), null);
+});
+
+test('los pedidos que se consultan: cargados, solo los de los últimos 30 días', () => {
+  assert.equal(
+    filtroDePedidos(new Date('2026-12-24T02:00:00Z')),
+    'status.eq.open,'
+    + 'and(status.eq.room_charged,room_charged_at.gte."2026-11-24T02:00:00.000Z"),'
+    // Ayer en hora de RD (a esa hora en RD todavía es 23).
+    + 'and(status.eq.paid,business_date.gte.2026-12-22)',
+  );
+});
+
+test('la hora en que se cargó, en hora de RD; otro día lleva la fecha', () => {
+  const ahora = new Date('2026-12-24T23:00:00Z');
+  const hoy = momentoDeCarga(new Date('2026-12-24T19:05:00Z'), ahora);
+  assert.match(hoy, /^3:05/);
+  assert.match(momentoDeCarga(new Date('2026-12-22T19:05:00Z'), ahora), /^22\/12 3:05/);
 });
 
 test('los textos de la habitación, con y sin número', () => {

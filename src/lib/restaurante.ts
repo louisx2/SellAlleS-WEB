@@ -158,15 +158,16 @@ export const conHabitacion = (texto: string, habitacion: string | undefined): st
 
 /** «Hab. 102» en uno de servicio al cuarto o cargado a una habitación; en los demás, null. */
 export function habitacionDelPedido(
-  o: Pick<RestaurantOrder, 'orderType' | 'status'>, habitacion: string | undefined,
+  o: Pick<RestaurantOrder, 'orderType' | 'status' | 'hotelStayId'>, habitacion: string | undefined,
 ): string | null {
-  if (o.orderType !== 'room' && o.status !== 'room_charged') return null;
+  // `hotelStayId` queda en uno pagado con la habitación; la base lo borra al regresar o reabrir.
+  if (o.orderType !== 'room' && o.status !== 'room_charged' && !o.hotelStayId) return null;
   return habitacion ? `Hab. ${habitacion}` : 'Habitación';
 }
 
 /** Dónde va el pedido: sus mesas y, sin ninguna, su habitación. */
 export function lugarDelPedido(
-  o: Pick<RestaurantOrder, 'placeId' | 'joinedPlaceIds' | 'orderType' | 'status'>,
+  o: Pick<RestaurantOrder, 'placeId' | 'joinedPlaceIds' | 'orderType' | 'status' | 'hotelStayId'>,
   places: Mesa[],
   habitacion?: string,
 ): string | null {
@@ -205,6 +206,39 @@ export function pedidoActivo(
   if (o.status === 'open') return true;
   if (o.status === 'cancelled') return false;
   return items.some((i) => i.status !== 'delivered' && i.status !== 'void');
+}
+
+/** Dónde sale el pedido en Pedidos: arriba (`activo`), en «Cargados a habitaciones» (cargado y sin
+ *  nada por entregar: sigue a mano para regresarlo) o en ningún lado. `ventaAnulada` = a un cobrado
+ *  le falta algo por cobrar. */
+export function grupoDelPedido(
+  o: Pick<RestaurantOrder, 'status'>,
+  items: Pick<RestaurantOrderItem, 'status'>[],
+  ventaAnulada: boolean,
+): 'activo' | 'cargado' | null {
+  if (pedidoActivo(o, items) || (o.status === 'paid' && ventaAnulada)) return 'activo';
+  return o.status === 'room_charged' ? 'cargado' : null;
+}
+
+/** Cuántos días hacia atrás se consultan los cargados: los de estadías cerradas sin pagar no se
+ *  acumulan. Los más viejos se alcanzan desde la cuenta de la habitación. */
+const DIAS_DE_CARGADOS = 30;
+
+/** El `or` de la consulta de Pedidos: los abiertos, los cargados recientes y los cobrados de hoy y ayer. */
+export function filtroDePedidos(ahora: Date): string {
+  const haceDias = (n: number) => new Date(ahora.getTime() - n * 86_400_000);
+  return 'status.eq.open,'
+    + `and(status.eq.room_charged,room_charged_at.gte."${haceDias(DIAS_DE_CARGADOS).toISOString()}"),`
+    + `and(status.eq.paid,business_date.gte.${fechaDeNegocio(haceDias(1))})`;
+}
+
+/** La hora en que se cargó, en hora de RD; de otro día, con la fecha delante («22/12 3:05 p. m.»). */
+export function momentoDeCarga(cuando: Date, ahora: Date): string {
+  const hora = new Intl.DateTimeFormat('es-DO', {
+    timeZone: 'America/Santo_Domingo', hour: 'numeric', minute: '2-digit', hour12: true,
+  }).format(cuando);
+  const dia = fechaDeNegocio(cuando);
+  return dia === fechaDeNegocio(ahora) ? hora : `${dia.slice(8)}/${dia.slice(5, 7)} ${hora}`;
 }
 
 export function estadoDeLaMesa(

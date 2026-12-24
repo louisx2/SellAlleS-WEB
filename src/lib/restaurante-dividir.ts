@@ -10,6 +10,24 @@ const lineasDe = (items: any[]) => items.map((i) => ({
   saleItemId: i.id as string | undefined, returnedQuantity: Number(i.returned_quantity ?? 0),
 }));
 
+/** El pedido con sus ventas, sus montos (y lo devuelto de ellos) y sus líneas de platos:
+ *  lo que hace falta para saber lo pagado y lo que falta de cada plato. Se pide siempre con
+ *  `.not(LINEAS_DE_LA_HABITACION, 'is', null)`. */
+export const PEDIDO_CON_VENTAS =
+  '*, sales(id, ncf, created_at, cancelled_at, subtotal, itbis_amount, propina_legal, total, ' +
+  'returned_total, returned_subtotal, returned_itbis, returned_propina, ' +
+  'sale_items(id, restaurant_item_id, quantity, returned_quantity)), ' +
+  // Lo cobrado con la habitación: el reparto del pedido, sin el total de la factura.
+  'restaurant_room_sales(subtotal, itbis_amount, propina_legal, total, ' +
+  'returned_total, returned_subtotal, returned_itbis, returned_propina, ' +
+  'sales(id, ncf, created_at, cancelled_at, ' +
+  'sale_items(id, restaurant_item_id, quantity, returned_quantity, restaurant_order_items(order_id))))';
+
+/** De la factura de la habitación solo llegan las líneas que son platos: las noches y lo demás de
+ *  la cuenta no viajan al navegador. Es un filtro de columna sobre un embed sin `!inner`: no quita
+ *  la venta ni el pedido del resultado. */
+export const LINEAS_DE_LA_HABITACION = 'restaurant_room_sales.sales.sale_items.restaurant_item_id';
+
 /** Las ventas de un pedido tal como las trae `PEDIDO_CON_VENTAS`, por fecha y con las anuladas:
  *  las del Restaurante (`sales`, una por parte cobrada) y las facturas de habitación
  *  (`restaurant_room_sales`). De una de habitación el pedido solo trae lo suyo: los montos del
@@ -49,9 +67,18 @@ export function ventasDelPedido(r: any): RestaurantOrderSale[] {
   });
 }
 
-/** La factura de habitación viva con la que se cobró algo del pedido (la última). */
-export const cobradoConHabitacion = (ventas: RestaurantOrderSale[]): RestaurantOrderSale | undefined =>
-  [...ventas].reverse().find((v) => v.habitacion && !v.cancelled);
+/** Si algo del pedido se cobró con la habitación: las ventas vivas, cada una con su comprobante y
+ *  lo suyo (sin lo devuelto). `todo` = no hubo ninguna parte cobrada en el Restaurante. */
+export function cobroConHabitacion(ventas: RestaurantOrderSale[]) {
+  const vivas = ventas.filter((v) => !v.cancelled);
+  if (!vivas.some((v) => v.habitacion)) return undefined;
+  return {
+    todo: vivas.every((v) => v.habitacion),
+    comprobantes: vivas.map((v) => ({
+      id: v.id, ncf: v.ncf ?? null, habitacion: !!v.habitacion, total: sumaDeVentas([v]).total,
+    })),
+  };
+}
 
 /** ¿Lo que falta por cobrar suma más de RD$0? Un pedido en cero no se carga a la habitación. */
 export function hayQueCargar(

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 import {
   pagadoPorPlato, faltaPorPlato, faltaAlgo, hayPartesCobradas, sumaDeVentas, parteIgual, validarParte,
-  partesQueQuedan, ventasDelPedido, hayQueCargar, cobradoConHabitacion,
+  partesQueQuedan, ventasDelPedido, hayQueCargar, cobroConHabitacion, PEDIDO_CON_VENTAS, LINEAS_DE_LA_HABITACION,
 } from '../../src/lib/restaurante-dividir.ts';
 
 const viva = (lineas, total = 0) => ({ cancelled: false, lineas, totals: { subtotal: total, itbisAmount: 0, propinaLegal: 0, total } });
@@ -130,9 +130,83 @@ test('las ventas del pedido traen la de la habitación, con lo suyo y nada más'
 test('pagado con la habitación no falta nada; con esa venta anulada, sí', () => {
   const de = (cancelled) => ventasDelPedido({ id: 'o1', restaurant_room_sales: [reparto(factura(cancelled))] });
   assert.equal(faltaAlgo(platos, de(null)), false);
-  assert.equal(cobradoConHabitacion(de(null))?.ncf, 'E320000000001');
+  assert.deepEqual(cobroConHabitacion(de(null)), {
+    todo: true, comprobantes: [{ id: 'f1', ncf: 'E320000000001', habitacion: true, total: 1024 }],
+  });
   assert.equal(faltaAlgo(platos, de('2026-12-24T16:00:00Z')), true);
-  assert.equal(cobradoConHabitacion(de('2026-12-24T16:00:00Z')), undefined);
+  assert.equal(cobroConHabitacion(de('2026-12-24T16:00:00Z')), undefined);
+});
+
+test('una parte en el Restaurante y el resto con la habitación: los dos comprobantes, cada uno con lo suyo', () => {
+  const caja = {
+    id: 'v1', ncf: 'E320000000000', created_at: '2026-12-24T12:00:00Z', cancelled_at: null,
+    subtotal: 100, itbis_amount: 18, propina_legal: 0, total: 118, returned_total: 18, sale_items: [],
+  };
+  const ventas = ventasDelPedido({ id: 'o1', sales: [caja], restaurant_room_sales: [reparto(factura())] });
+  assert.deepEqual(cobroConHabitacion(ventas), {
+    todo: false,
+    comprobantes: [
+      { id: 'v1', ncf: 'E320000000000', habitacion: false, total: 100 },
+      { id: 'f1', ncf: 'E320000000001', habitacion: true, total: 1024 },
+    ],
+  });
+  // Anulada la del Restaurante, todo lo vivo es de la habitación; sin habitación no hay nada que decir.
+  assert.equal(cobroConHabitacion(ventasDelPedido({
+    id: 'o1', sales: [{ ...caja, cancelled_at: '2026-12-24T13:00:00Z' }], restaurant_room_sales: [reparto(factura())],
+  })).todo, true);
+  assert.equal(cobroConHabitacion(ventasDelPedido({ id: 'o1', sales: [caja] })), undefined);
+});
+
+// ── La consulta y lo que se lee de ella ─────────────────────────────────────
+
+/** El `select` de PostgREST como árbol: columna → true, embed → su árbol. */
+function arbol(select) {
+  const t = {};
+  let nivel = 0, desde = 0;
+  const partes = [];
+  [...select].forEach((c, i) => {
+    if (c === '(') nivel += 1;
+    else if (c === ')') nivel -= 1;
+    else if (c === ',' && nivel === 0) { partes.push(select.slice(desde, i)); desde = i + 1; }
+  });
+  partes.push(select.slice(desde));
+  for (const p of partes.map((x) => x.trim())) {
+    const m = p.match(/^(\w+)\((.*)\)$/s);
+    if (m) t[m[1]] = arbol(m[2]); else t[p] = true;
+  }
+  return t;
+}
+
+test('PEDIDO_CON_VENTAS trae todo lo que lee ventasDelPedido', () => {
+  const leidas = new Set();
+  const faltan = new Set();
+  // Una fila con lo que la consulta pide, que apunta qué se le lee.
+  const fila = (t, ruta) => new Proxy(
+    Object.fromEntries(Object.entries(t).filter(([k]) => k !== '*').map(([k, v]) => [k,
+      v === true ? (k === 'order_id' || k === 'id' ? 'o1' : k === 'cancelled_at' ? null : 1)
+        : k === 'restaurant_order_items' || (k === 'sales' && ruta) ? fila(v, `${ruta}${k}.`) : [fila(v, `${ruta}${k}.`)],
+    ])),
+    {
+      get(o, k) {
+        if (typeof k === 'string') {
+          leidas.add(`${ruta}${k}`);
+          if (!(k in o) && !(ruta === '' && k === 'id')) faltan.add(`${ruta}${k}`);
+        }
+        return o[k];
+      },
+    },
+  );
+  const consulta = arbol(PEDIDO_CON_VENTAS);
+  assert.equal(ventasDelPedido(fila(consulta, '')).length, 2);
+  assert.deepEqual([...faltan], []);
+  // Que de verdad se haya recorrido la factura de la habitación.
+  for (const k of ['restaurant_room_sales.returned_propina', 'restaurant_room_sales.sales.ncf',
+    'restaurant_room_sales.sales.sale_items.restaurant_order_items.order_id', 'sales.sale_items.returned_quantity']) {
+    assert.ok(leidas.has(k), k);
+  }
+  // El filtro de las líneas apunta a un embed y una columna que la consulta trae.
+  const columna = LINEAS_DE_LA_HABITACION.split('.').reduce((t, k) => t?.[k], consulta);
+  assert.equal(columna, true);
 });
 
 test('las ventas del Restaurante y las de la habitación van juntas, por fecha', () => {

@@ -1598,6 +1598,8 @@ export type RestaurantOrder = {
   mergedInto: string | null;
   /** La estadía a la que se cargó, o para la que se abrió (tipo `room`). */
   hotelStayId: string | null;
+  /** Cuándo se cargó a la habitación. */
+  roomChargedAt?: Date;
   /** Por qué se canceló (la absorbida al unir: «Unida al pedido #N»). */
   cancelReason?: string;
 };

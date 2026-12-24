@@ -1,6 +1,6 @@
 import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelBlock, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
-import { ventasDelPedido } from '@/lib/restaurante-dividir';
+import { ventasDelPedido, PEDIDO_CON_VENTAS, LINEAS_DE_LA_HABITACION } from '@/lib/restaurante-dividir';
 import { separarNotas, propinaDeLaNota } from '@/lib/devolucion';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
 import { normalizeUnitCode, DEFAULT_UNIT_CODE } from '@/lib/units';
@@ -1365,17 +1365,8 @@ export const rowToRestaurantStaff = (r: any): RestaurantStaff => ({
   profileId: r.profile_id ?? null, isActive: r.is_active !== false, position: Number(r.position ?? 0),
 });
 
-/** El pedido con sus ventas, sus montos (y lo devuelto de ellos) y sus líneas de platos:
- *  lo que hace falta para saber lo pagado y lo que falta de cada plato. */
-export const PEDIDO_CON_VENTAS =
-  '*, sales(id, ncf, created_at, cancelled_at, subtotal, itbis_amount, propina_legal, total, ' +
-  'returned_total, returned_subtotal, returned_itbis, returned_propina, ' +
-  'sale_items(id, restaurant_item_id, quantity, returned_quantity)), ' +
-  // Lo cobrado con la habitación: el reparto del pedido, sin el total de la factura.
-  'restaurant_room_sales(subtotal, itbis_amount, propina_legal, total, ' +
-  'returned_total, returned_subtotal, returned_itbis, returned_propina, ' +
-  'sales(id, ncf, created_at, cancelled_at, ' +
-  'sale_items(id, restaurant_item_id, quantity, returned_quantity, restaurant_order_items(order_id))))';
+// Van juntas en `restaurante-dividir`, con lo que se lee de ellas (y así se prueban).
+export { PEDIDO_CON_VENTAS, LINEAS_DE_LA_HABITACION };
 
 /** `ventas` sale de dos embeds inversos, `sales` y `restaurant_room_sales` (ver `ventasDelPedido`);
  *  `PEDIDO_CON_VENTAS` trae los dos con sus montos y sus líneas. */
@@ -1395,6 +1386,7 @@ export const rowToRestaurantOrder = (r: any): RestaurantOrder => {
     notes: r.notes ?? undefined,
     createdAt: new Date(r.created_at),
     paidAt: r.paid_at ? new Date(r.paid_at) : undefined,
+    roomChargedAt: r.room_charged_at ? new Date(r.room_charged_at) : undefined,
     tipWaived: !!(r.tip_waived ?? false),
     tipWaivedReason: r.tip_waived_reason ?? undefined,
     ventas: ventasDelPedido(r),

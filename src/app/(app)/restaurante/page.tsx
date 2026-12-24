@@ -20,6 +20,7 @@ import { avisosPorMesa } from '@/lib/restaurante-qr';
 import { SolicitudesQr } from '@/components/restaurante/solicitudes-qr';
 import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
 import { MapaMesas } from '@/components/restaurante/mapa-mesas';
+import { CargadosAHabitaciones } from '@/components/restaurante/cargados-a-habitaciones';
 import { NuevoPedidoDialog } from '@/components/restaurante/nuevo-pedido-dialog';
 import type { RestaurantOrder, RestaurantPlace } from '@/lib/types';
 
@@ -33,7 +34,7 @@ export default function RestaurantePedidosPage() {
   const config = useRestauranteConfig(branchId);
   const qr = useSolicitudesQr(canView ? branchId : '');
   const avisos = useMemo(() => avisosPorMesa(qr.solicitudes), [qr.solicitudes]);
-  const { orders, itemsByOrder, habitaciones, loading, error } = usePedidos(branchId);
+  const { orders, cargados, itemsByOrder, habitaciones, loading, error } = usePedidos(branchId);
   const { branches } = useBranches();
   // undefined hasta tener los ajustes y la sucursal: sin los dos no se enseña un total.
   const itbisIncluido = config.settings.branchId === branchId
@@ -208,6 +209,12 @@ export default function RestaurantePedidosPage() {
               </Card>
             )}
           </section>
+
+          {cargados.length > 0 && (
+            <CargadosAHabitaciones
+              key={branchId} branchId={branchId} orders={cargados} habitaciones={habitaciones} places={config.places} now={now}
+            />
+          )}
         </div>
       )}
 

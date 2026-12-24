@@ -20,7 +20,7 @@ import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
 import { useFaltantes, useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
 import { supabase } from '@/lib/supabase/client';
-import { PEDIDO_CON_VENTAS, PLATO_CON_PRECIO, rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
+import { LINEAS_DE_LA_HABITACION, PEDIDO_CON_VENTAS, PLATO_CON_PRECIO, rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import {
   ORDER_TYPE_LABEL, accionDePropina, ajustesDeLaCuenta, conHabitacion, fechaDeNegocio, lugarDelPedido, mesasDelPedido,
@@ -31,7 +31,7 @@ import {
   habitacionDePedidos, moverPedido, ponerPropina, quitarPropina, reabrirPedido, regresarPedido, soltarMesa, unirMesa,
 } from '@/lib/restaurante-api';
 import {
-  cobradoConHabitacion, faltaAlgo, faltaPorPlato, hayPartesCobradas, hayQueCargar, pagadoPorPlato, sumaDeVentas,
+  cobroConHabitacion, faltaAlgo, faltaPorPlato, hayPartesCobradas, hayQueCargar, pagadoPorPlato, sumaDeVentas,
   type LineaDeParte,
 } from '@/lib/restaurante-dividir';
 import { propinaSinDesglosar } from '@/lib/totales-venta';
@@ -80,7 +80,8 @@ export default function PedidoClient() {
   const load = useCallback(async () => {
     if (!id) { setEstado('no-existe'); return; }
     const [o, it] = await Promise.all([
-      supabase.from('restaurant_orders').select(PEDIDO_CON_VENTAS).eq('id', id).maybeSingle(),
+      supabase.from('restaurant_orders').select(PEDIDO_CON_VENTAS).eq('id', id)
+        .not(LINEAS_DE_LA_HABITACION, 'is', null).maybeSingle(),
       supabase.from('restaurant_order_items').select(PLATO_CON_PRECIO).eq('order_id', id).order('created_at').order('id'),
     ]);
     if (o.error || it.error) {
@@ -211,7 +212,7 @@ export default function PedidoClient() {
   const puedeCargar = !!order && abierto && conHotel && hayQueCargar(items, ventas);
   // Servicio al cuarto: ya sabe a cuál va, y cargar es lo principal.
   const stayDelCuarto = order?.orderType === 'room' ? order.hotelStayId : null;
-  const conCuarto = pagadoCompleto ? cobradoConHabitacion(ventas) : undefined;
+  const conCuarto = pagadoCompleto ? cobroConHabitacion(ventas) : undefined;
 
   const nombreMesa = (id: string) => nombreDeMesa(config.places, id);
   // Principal y después las unidas: «Mesa 3 + Mesa 4». Sin principal, solo las unidas.
@@ -519,7 +520,7 @@ export default function PedidoClient() {
     ? { t: 'Cancelado', c: 'bg-red-100 text-red-700' }
     : cargadoACuarto
     ? { t: conHabitacion('Cargado a la habitación', habitacion), c: 'bg-purple-100 text-purple-800' }
-    : conCuarto
+    : conCuarto?.todo
     ? { t: conHabitacion('Cobrado con la habitación', habitacion), c: 'bg-blue-100 text-blue-800' }
     : cobrado && pendiente
       ? { t: partes ? 'Parte anulada' : 'Venta anulada', c: 'bg-red-100 text-red-700' }
@@ -650,9 +651,17 @@ export default function PedidoClient() {
             <AjustesPendientes config={config} />
           )}
           {conCuarto && (
-            <p className="text-xs text-muted-foreground">
-              Comprobante: <span className="font-medium text-foreground">{conCuarto.ncf || 'Sin comprobante'}</span>
-            </p>
+            <div className="space-y-0.5 text-xs text-muted-foreground">
+              {!conCuarto.todo && <p>{conHabitacion('Una parte se cobró con la habitación', habitacion)}.</p>}
+              {conCuarto.comprobantes.map((c) => (
+                <p key={c.id}>
+                  Comprobante: <span className="font-medium text-foreground">{c.ncf || 'Sin comprobante'}</span>
+                  {/* Con dos sitios de cobro, cada comprobante con lo suyo. */}
+                  {!conCuarto.todo
+                    && ` · ${c.habitacion ? conHabitacion('Habitación', habitacion) : 'Restaurante'} · ${formatCurrency(c.total)}`}
+                </p>
+              ))}
+            </div>
           )}
           {order.tipWaived && (
             <p className="text-xs text-muted-foreground">
