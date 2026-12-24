@@ -369,8 +369,9 @@ export type CartItem = {
   // Cuánto de esta línea ya se devolvió (devolución parcial). Lo que queda es
   // quantity − returnedQuantity. Ausente = nada devuelto.
   returnedQuantity?: number;
-  // El cajero ya contestó «Vender igual» para esta línea (le faltaba un ingrediente):
-  // no se vuelve a preguntar al subirle la cantidad ni la frena el stock del POS.
+  // El stock del POS no frena esta línea ni se vuelve a preguntar al subirle la cantidad: el cajero ya
+  // contestó «Vender igual» (le faltaba un ingrediente), o es un plato de la cuenta de una habitación
+  // (`lineasDelCobro`): la falta no tranca la salida.
   // Si es plato con receta o ingrediente lo dicen las recetas, no esta marca.
   sinTope?: boolean;
 };

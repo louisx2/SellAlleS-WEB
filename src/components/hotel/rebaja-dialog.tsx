@@ -8,8 +8,8 @@ import {
   anularEstadia, cambiarPrecio, cerrarSinPagar, perdonarExtra, quitarCargo, quitarNoches,
 } from '@/lib/hotel-api';
 import {
-  cuando, enHoras, enNoches, enteroHasta, extraSinCobrar, habitacionConPrecio, nochesDeLaCuenta, preciosDeLaCuenta,
-  valorDeNochesQuitadas, antesDe, type AccionDeEstadia,
+  avisoDePedidosAbiertos, cuando, enHoras, enNoches, enteroHasta, extraSinCobrar, habitacionConPrecio, nochesDeLaCuenta,
+  preciosDeLaCuenta, valorDeNochesQuitadas, antesDe, type AccionDeEstadia,
 } from '@/lib/hotel';
 import { diaDe, precioUnico, sumarDias } from '@/lib/hotel-reservas';
 import { formatCurrency, round2 } from '@/lib/utils';
@@ -50,6 +50,9 @@ function Directo({ accion, roomName, cargo, falta, limpieza, mas, ...props }: Pr
   const { stay, cuenta } = props.estadia;
   const enCasa = stay.status === 'in_house';
   const queda = enCasa ? ` La habitación ${roomName} queda ${limpieza ? 'por limpiar' : 'lista'}.` : '';
+  // Como al dar salida: no tranca, se dice.
+  const pedidos = avisoDePedidosAbiertos(cuenta.openOrders);
+  const abiertos = pedidos && <p className="text-sm">{pedidos}</p>;
   if (accion === 'quitar-producto') {
     return (
       <MotivoDialog
@@ -76,7 +79,9 @@ function Directo({ accion, roomName, cargo, falta, limpieza, mas, ...props }: Pr
         {...props} peligro titulo="Cerrar sin pagar" boton="Cerrar sin pagar" hecho={`Estadía #${stay.number} cerrada sin pagar`}
         descripcion={`${enCasa ? 'El huésped se fue y quedan' : 'El huésped ya salió y quedan'} ${falta} sin cobrar.${queda}`}
         hacer={(motivo) => cerrarSinPagar(stay.id, motivo!)}
-      />
+      >
+        {abiertos}
+      </MotivoDialog>
     );
   }
   return (
@@ -85,7 +90,9 @@ function Directo({ accion, roomName, cargo, falta, limpieza, mas, ...props }: Pr
       descripcion={`La cuenta queda en cero y no se puede deshacer.${queda}${cuenta.charges.some((c) => c.billed > 0)
         ? ' Como ya se cobró algo, primero un administrador anula o devuelve esas ventas desde Movimientos.' : ''}`}
       hacer={(motivo) => anularEstadia(stay.id, motivo!)}
-    />
+    >
+      {abiertos}
+    </MotivoDialog>
   );
 }
 

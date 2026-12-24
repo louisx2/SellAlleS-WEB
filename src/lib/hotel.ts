@@ -296,8 +296,8 @@ export const seCobra = (stay: Pick<HotelStay, 'status'>, cuenta: CuentaDeEstadia
 
 /** Lo que se le puede hacer ahora a la estadía, según cómo está y el rol: `editar` es `hotel`
  *  editar; `cobrar` le suma el POS; `bajar` es `hotel-void`; `restaurante`, que el módulo está
- *  encendido. La que ya salió solo ofrece algo
- *  si quedó por cobrar, y cobrar también si se cerró sin pagar. Es lo que pide la base en cada RPC. */
+ *  encendido. La que ya salió solo ofrece algo si quedó por cobrar, y cobrar también si se cerró sin
+ *  pagar. Es lo que pide la base en cada RPC. */
 export function accionesDeEstadia(
   stay: Pick<HotelStay, 'status' | 'kind' | 'unpaidAmount'>, cuenta: CuentaDeEstadia,
   puede: { editar: boolean; cobrar: boolean; bajar: boolean; restaurante?: boolean },

@@ -316,12 +316,15 @@ const cartStore = create<CartStore>()(
               return cart;
             }
             if (itemToUpdate.restaurantItemId) {
-              set({ toast: 'La cantidad viene del pedido: cámbiala en Pedidos.' });
-              setTimeout(() => set({ toast: null }), 3000);
+              // El editor de precio manda siempre la cantidad: si es la misma, nada que avisar.
+              if (quantity !== itemToUpdate.quantity) {
+                set({ toast: 'La cantidad viene del pedido: cámbiala en Pedidos.' });
+                setTimeout(() => set({ toast: null }), 3000);
+              }
               return cart;
             }
             if (itemToUpdate.hotelChargeId) {
-              // El editor de precio manda siempre la cantidad: si es la misma, nada que avisar.
+              // Igual que con un plato.
               if (quantity !== itemToUpdate.quantity) {
                 set({ toast: cart.hotelReservationId
                   ? 'El depósito de una reserva va una sola vez.'
