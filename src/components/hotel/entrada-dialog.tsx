@@ -11,36 +11,41 @@ import {
 import { ToastAction } from '@/components/ui/toast';
 import { cabeCarritoDeHotel } from '@/context/cart-provider';
 import { useToast } from '@/hooks/use-toast';
-import { darEntrada, marcarHabitacion } from '@/lib/hotel-api';
+import { darEntrada, leerCuenta, marcarHabitacion } from '@/lib/hotel-api';
 import {
-  MAX_NOCHES, cobraAlEntrar, cuando, enNoches, faltaDelHuesped, grupoDeHabitacion, huespedObligatorio, noSePuedeEntrar,
-  nochesDe, rutaDeEstadia, salidaPrevista, tarifasParaEntrar, type FaltaDelHuesped,
+  MAX_NOCHES, cobraAlEntrar, cuando, faltaDelHuesped, grupoDeHabitacion, huespedObligatorio, noSePuedeEntrar,
+  nochesDe, preciosDeLaCuenta, rutaDeEstadia, salidaPrevista, tarifasParaEntrar, type FaltaDelHuesped,
 } from '@/lib/hotel';
-import { avisoDeApartado, cabeHasta, conQueChoca, hastaCuandoSePuede, rutaDeReserva } from '@/lib/hotel-reservas';
+import {
+  avisoDeApartado, cabeHasta, conQueChoca, hastaCuandoSePuede, mismosPrecios, precioUnico, preciosDeEstadia, rutaDeReserva,
+  sumaDePrecios,
+} from '@/lib/hotel-reservas';
 import type { useReservas } from '@/hooks/use-reservas';
-import { cn, formatCurrency, round2 } from '@/lib/utils';
-import type { Customer, HotelGuest, HotelRate, HotelRoom, HotelRoomType, HotelSettings } from '@/lib/types';
+import { cn, formatCurrency } from '@/lib/utils';
+import type { Customer, HotelGuest, HotelRate, HotelRatePrice, HotelRoom, HotelRoomType, HotelSettings } from '@/lib/types';
 import { CARRITOS_LLENOS, abrirCobroDeEstadia } from './cobrar';
 import { CampoCuantas } from './campo-cuantas';
 import { CLASE_ERROR, enfocar } from './campos';
+import { DetalleDeNoches } from './detalle-de-noches';
 import { FacturarA } from './facturar-a';
 import { HuespedCampos, enfocarHuesped } from './huesped-campos';
 import { TarifaOpciones, masItbis } from './tarifa-opciones';
 import { useAhora } from './use-ahora';
 
 /** A qué hora sale y cuánto es, con el reloj andando mientras el diálogo está abierto. */
-function Resumen({ tarifa, noches, ajustes, mas }: {
-  tarifa: HotelRate; noches: number; ajustes: HotelSettings; mas: string;
+function Resumen({ tarifa, reglas, noches, ajustes, mas }: {
+  tarifa: HotelRate; reglas: HotelRatePrice[]; noches: number; ajustes: HotelSettings; mas: string;
 }) {
   const ahora = useAhora(15_000);
   const porNoche = tarifa.kind === 'night';
   const salida = saleCon(tarifa, noches, ahora, ajustes);
+  const { desde, precios } = preciosDeEntrada(tarifa, reglas, noches, ahora, ajustes);
   return (
     <div className="space-y-1 rounded-md bg-muted p-3 text-sm">
       <p>Sale <span className="font-semibold">{cuando(salida, ahora)}</span></p>
       <p>
-        Total <span className="font-semibold">{formatCurrency(round2(tarifa.price * (porNoche ? noches : 1)))}</span>{mas}
-        {porNoche && noches > 1 && <span className="text-muted-foreground"> · {enNoches(noches)} a {formatCurrency(tarifa.price)}</span>}
+        Total <span className="font-semibold">{formatCurrency(sumaDePrecios(precios))}</span>{mas}
+        {porNoche && noches > 1 && <span className="text-muted-foreground"> · <DetalleDeNoches precios={precios} desde={desde} /></span>}
       </p>
     </div>
   );
@@ -52,10 +57,15 @@ const saleCon = (tarifa: HotelRate, noches: number, ahora: Date, ajustes: HotelS
   horaSalida: tarifa.checkoutTime ?? ajustes.checkoutTime, corte: ajustes.nightCutoff,
 });
 
+/** El precio de cada noche (o el de las horas) de quien entra en `ahora`. */
+const preciosDeEntrada = (
+  tarifa: HotelRate, reglas: HotelRatePrice[], noches: number, ahora: Date, ajustes: HotelSettings,
+) => preciosDeEstadia({ tarifa, reglas, llega: ahora, sale: saleCon(tarifa, noches, ahora, ajustes), noches });
+
 /** Dar entrada a una habitación libre. Se monta de nuevo en cada apertura (`key`): lo escrito no
  *  pasa de una habitación a otra, y lo que llega en vivo (la habitación, las tarifas, los
  *  ajustes) no borra lo que se está escribiendo. */
-export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes, branchId, itbisIncluido, puede, tomadas, onClose, onCambio }: {
+export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, reglas, ajustes, branchId, itbisIncluido, puede, tomadas, onClose, onCambio }: {
   open: boolean;
   room: HotelRoom;
   /** La estadía que hay en la habitación, si se ocupó con el diálogo abierto. */
@@ -65,6 +75,7 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
   tipo: HotelRoomType | undefined;
   /** Todas las de la sucursal. */
   rates: HotelRate[];
+  reglas: HotelRatePrice[];
   ajustes: HotelSettings;
   branchId: string;
   /** undefined mientras no se sepa: entonces no se dice nada del ITBIS. */
@@ -79,8 +90,9 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
   const router = useRouter();
   const { toast } = useToast();
   const tarifas = tarifasParaEntrar(rates, room.typeId, ajustes);
-  // Si hay una sola, ya está escogida. Se guarda el precio que se vio, por si cambia.
-  const [escogida, setEscogida] = useState(() => (tarifas.length === 1 ? { id: tarifas[0].id, precio: tarifas[0].price } : null));
+  // Si hay una sola, ya está escogida. Se guardan los precios que se vieron, por si cambian.
+  const vista = (t: HotelRate) => ({ id: t.id, precio: t.price, reglas });
+  const [escogida, setEscogida] = useState(() => (tarifas.length === 1 ? vista(tarifas[0]) : null));
   const [noches, setNoches] = useState('1');
   const [huesped, setHuesped] = useState<HotelGuest>({ companions: [] });
   const [notas, setNotas] = useState('');
@@ -105,13 +117,18 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
   const porNoche = tarifa?.kind === 'night';
   const n = nochesDe(noches);
   const obligatorio = !!tarifa && huespedObligatorio(tarifa.kind, ajustes);
-  const alEntrar = !!tarifa && tarifa.price > 0 && cobraAlEntrar(tarifa.kind, ajustes);
+  const ahora = useAhora(15_000, tomadas.apartados);
+  const cuantasDe = (t: HotelRate) => (t.kind === 'night' ? n ?? 1 : 1);
+  const actuales = tarifa && preciosDeEntrada(tarifa, reglas, cuantasDe(tarifa), ahora, ajustes).precios;
+  // Las mismas noches con lo que se vio al escoger: un precio de otro día no avisa nada.
+  const vistos = tarifa && escogida
+    && preciosDeEntrada({ ...tarifa, price: escogida.precio }, escogida.reglas, cuantasDe(tarifa), ahora, ajustes).precios;
+  const alEntrar = !!tarifa && !!actuales && sumaDePrecios(actuales) > 0 && cobraAlEntrar(tarifa.kind, ajustes);
   const conCobro = alEntrar && puede.cobrar;
   // Otro se adelantó, o la sacaron de servicio. Mientras se guarda no cuenta: la ocupó esta entrada.
   const yaNo = paso ? null : noSePuedeEntrar(room);
   // Lo que viene en esta habitación. Las estadías no: está libre, y una que se lea todavía en casa
   // acaba de salir.
-  const ahora = useAhora(15_000, tomadas.apartados);
   const vienen = tomadas.apartados.filter((a) => a.tipo !== 'estadia');
   const hasta = hastaCuandoSePuede(vienen, room.id, ahora);
   const apartado = hasta && vienen.find((a) => a.roomId === room.id && a.hasta > ahora
@@ -141,6 +158,8 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
     if (falla || malLasNoches || suFalta || !tarifa) return;
 
     empezar(cobrar ? 'entrada-y-cobro' : 'entrada');
+    // Lo que se le dijo al huésped, para compararlo con lo que cargue la base.
+    const visto = preciosDeEntrada(tarifa, reglas, cuantasDe(tarifa), new Date(), ajustes).precios;
     const r = await darEntrada({
       branchId, roomId: room.id, rateId: tarifa.id, noches: porNoche ? n : null,
       guest: huesped, customerId: cliente?.id ?? null, notes: notas,
@@ -154,8 +173,19 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
 
     // Desde aquí la estadía ya existe: pase lo que pase con el cobro, el diálogo se cierra y no
     // vuelve a ofrecer la entrada.
+    let otroPrecio = r.data.unitPrice !== visto[0] ? `Ojo: la tarifa había cambiado a ${formatCurrency(r.data.unitPrice)}.` : '';
+    // La estadía solo dice la primera noche: con varias se mira la cuenta. Si no se puede leer, queda
+    // lo que dijo la primera.
+    if (visto.length > 1) {
+      const c = await leerCuenta(r.data.id);
+      if (c.ok) {
+        const cargados = preciosDeLaCuenta(c.data);
+        otroPrecio = mismosPrecios(cargados, visto) ? ''
+          : precioUnico(cargados) != null ? `Ojo: la tarifa había cambiado a ${formatCurrency(cargados[0])}.`
+            : `Ojo: los precios habían cambiado: el total es ${formatCurrency(sumaDePrecios(cargados))}.`;
+      }
+    }
     const avisar = (title: string, texto: string, variant?: 'destructive') => {
-      const otroPrecio = r.data.unitPrice !== tarifa.price && `Ojo: la tarifa había cambiado a ${formatCurrency(r.data.unitPrice)}.`;
       toast({
         title, variant, description: [texto, otroPrecio].filter(Boolean).join(' '),
         // Que el precio no es el que se le dijo al huésped no se va solo: hay que leerlo.
@@ -178,7 +208,7 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
       return;
     }
     // En el POS el aviso taparía el cobro: solo sale si el precio no es el que se vio aquí.
-    if (r.data.unitPrice !== tarifa.price) avisar(`Entrada hecha: habitación ${room.name}`, '');
+    if (otroPrecio) avisar(`Entrada hecha: habitación ${room.name}`, '');
     router.push('/pos');
   };
 
@@ -232,7 +262,8 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
               <div role="group" aria-labelledby="he-tarifas" className="grid gap-2 sm:grid-cols-2">
                 <TarifaOpciones
                   tarifas={tarifas} escogidaId={escogida?.id} itbisIncluido={itbisIncluido} noCabe={(t) => noCabe(t)}
-                  onEscoger={(t) => { setEscogida({ id: t.id, precio: t.price }); setError(''); setFalta(null); }}
+                  precioDe={(t) => preciosDeEntrada(t, reglas, cuantasDe(t), ahora, ajustes).precios[0]}
+                  onEscoger={(t) => { setEscogida(vista(t)); setError(''); setFalta(null); }}
                 />
               </div>
               {seCorta && !tomada && (
@@ -241,8 +272,11 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
                 </p>
               )}
               {escogida && !tarifa && <p role="status" className={CLASE_ERROR}>La tarifa que escogiste ya no se puede usar. Escoge otra.</p>}
-              {escogida && tarifa && escogida.precio !== tarifa.price && (
-                <p role="status" className="text-sm font-medium text-amber-700 dark:text-amber-400">Esta tarifa acaba de cambiar de precio: ahora es {formatCurrency(tarifa.price)}.</p>
+              {vistos && actuales && !mismosPrecios(vistos, actuales) && (
+                <p role="status" className="text-sm font-medium text-amber-700 dark:text-amber-400">
+                  Esta tarifa acaba de cambiar de precio: {precioUnico(actuales) != null
+                    ? `ahora es ${formatCurrency(actuales[0])}` : `ahora el total es ${formatCurrency(sumaDePrecios(actuales))}`}.
+                </p>
               )}
             </div>
 
@@ -251,7 +285,7 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, ajustes,
                 {porNoche && (
                   <CampoCuantas id="he-noches" etiqueta="Noches" forma="noche" max={MAX_NOCHES} valor={noches} onValor={setNoches} />
                 )}
-                {(!porNoche || n != null) && <Resumen tarifa={tarifa} noches={n ?? 1} ajustes={ajustes} mas={masItbis(itbisIncluido, tarifa.itbis)} />}
+                {(!porNoche || n != null) && <Resumen tarifa={tarifa} reglas={reglas} noches={n ?? 1} ajustes={ajustes} mas={masItbis(itbisIncluido, tarifa.itbis)} />}
 
                 {obligatorio || verHuesped ? (
                   <HuespedCampos

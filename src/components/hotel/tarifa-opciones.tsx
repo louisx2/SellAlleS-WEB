@@ -16,7 +16,7 @@ const incluye = (t: HotelRate) =>
     : t.name.trim().toLowerCase() === enHoras(t.hours ?? 0) ? 'por horas' : enHoras(t.hours ?? 0);
 
 /** Las tarifas para escoger una. Va dentro de un grupo con su nombre. */
-export function TarifaOpciones({ tarifas, escogidaId, actualId, itbisIncluido, noCabe, onEscoger }: {
+export function TarifaOpciones({ tarifas, escogidaId, actualId, itbisIncluido, noCabe, precioDe, onEscoger }: {
   tarifas: HotelRate[];
   escogidaId: string | undefined;
   /** La que tiene la estadía. */
@@ -24,6 +24,8 @@ export function TarifaOpciones({ tarifas, escogidaId, actualId, itbisIncluido, n
   itbisIncluido: boolean | undefined;
   /** Las que saldrían después de que empiece lo que la habitación tiene apartado. */
   noCabe?: (t: HotelRate) => boolean;
+  /** Lo que vale esa tarifa el día que se escogió (o el de la llegada): puede no ser su precio base. */
+  precioDe: (t: HotelRate) => number;
   onEscoger: (t: HotelRate) => void;
 }) {
   return (
@@ -50,7 +52,7 @@ export function TarifaOpciones({ tarifas, escogidaId, actualId, itbisIncluido, n
               <span className="block text-xs opacity-80">{incluye(t)}{t.id === actualId && ' · la que tiene'}{apagada && ' · no cabe'}</span>
             </span>
             <span className="shrink-0 text-right">
-              <span className="block font-semibold">{formatCurrency(t.price)}</span>
+              <span className="block font-semibold">{formatCurrency(precioDe(t))}</span>
               {mas && <span className="block text-xs opacity-80">{mas.trim()}</span>}
             </span>
           </button>

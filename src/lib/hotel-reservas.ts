@@ -1,8 +1,11 @@
 // Reglas puras de las reservas del Hotel: horas de llegada y salida, choques entre apartados,
-// estado de la reserva, calendario, mensaje de confirmación, la fila de una reserva y el registro de
-// huéspedes. Sin React ni Supabase, y solo `import type` (Node la carga en las pruebas). La base
-// aplica las mismas horas: no las cambies sueltas.
-import type { Apartado, HotelBlock, HotelRateKind, HotelReservation, HotelRoom, HotelSettings, HotelStay } from './types';
+// estado de la reserva, calendario, precios por fecha, depósito, mensaje de confirmación, las filas de
+// la base y el registro de huéspedes. Sin React ni Supabase, y solo `import type` (Node la carga en las
+// pruebas). La base aplica las mismas horas: no las cambies sueltas.
+import type {
+  Apartado, DepositoDeReserva, HotelBlock, HotelRate, HotelRateKind, HotelRatePrice, HotelReservation, HotelRoom,
+  HotelSettings, HotelStay,
+} from './types';
 
 const MIN = 60_000;
 const HORA = 60 * MIN;
@@ -63,8 +66,81 @@ export function apartadosDe(o: {
   ];
 }
 
-/** Una fila de `hotel_reservations`. Vive aquí, y no en mappers.ts, para que Node la pruebe;
- *  mappers.ts la vuelve a exportar. */
+// Las filas viven aquí, y no en mappers.ts, para que Node las pruebe; mappers.ts las vuelve a exportar.
+const hora = (v: string) => v.slice(0, 5); // la base la da 'HH:MM:SS'
+const opcional = (v: any) => (v == null ? undefined : v);
+
+export const rowToHotelSettings = (r: any): HotelSettings => ({
+  branchId: r.branch_id,
+  rentsNightly: !!r.rents_nightly,
+  rentsHourly: !!r.rents_hourly,
+  checkinTime: hora(r.checkin_time ?? '15:00'),
+  checkoutTime: hora(r.checkout_time),
+  nightCutoff: hora(r.night_cutoff),
+  chargeNightly: r.charge_nightly,
+  chargeHourly: r.charge_hourly,
+  overtimeHourly: !!r.overtime_hourly,
+  overtimeNightly: !!r.overtime_nightly,
+  graceMinutes: Number(r.grace_minutes),
+  warnMinutes: Number(r.warn_minutes),
+  guestRequiredNightly: !!r.guest_required_nightly,
+  guestRequiredHourly: !!r.guest_required_hourly,
+  housekeeping: !!r.housekeeping,
+  depositMode: r.deposit_mode ?? 'none',
+  depositPercent: r.deposit_percent != null ? Number(r.deposit_percent) : null,
+});
+export const hotelSettingsToRow = (s: HotelSettings) => ({
+  branch_id: s.branchId,
+  rents_nightly: s.rentsNightly,
+  rents_hourly: s.rentsHourly,
+  checkin_time: s.checkinTime,
+  checkout_time: s.checkoutTime,
+  night_cutoff: s.nightCutoff,
+  charge_nightly: s.chargeNightly,
+  charge_hourly: s.chargeHourly,
+  overtime_hourly: s.overtimeHourly,
+  overtime_nightly: s.overtimeNightly,
+  grace_minutes: s.graceMinutes,
+  warn_minutes: s.warnMinutes,
+  guest_required_nightly: s.guestRequiredNightly,
+  guest_required_hourly: s.guestRequiredHourly,
+  housekeeping: s.housekeeping,
+  deposit_mode: s.depositMode,
+  deposit_percent: s.depositMode === 'percent' ? s.depositPercent : null,
+});
+
+export const rowToHotelStay = (r: any): HotelStay => ({
+  id: r.id, branchId: r.branch_id, number: Number(r.number), roomId: r.room_id,
+  rateId: r.rate_id, rateName: r.rate_name, kind: r.kind,
+  unitPrice: Number(r.unit_price),
+  priceFixed: !!r.price_fixed,
+  extraHourPrice: r.extra_hour_price != null ? Number(r.extra_hour_price) : null,
+  chargesOvertime: !!r.charges_overtime,
+  status: r.status,
+  checkedInAt: new Date(r.checked_in_at),
+  expectedOutAt: new Date(r.expected_out_at),
+  checkedOutAt: r.checked_out_at ? new Date(r.checked_out_at) : undefined,
+  guest: {
+    name: opcional(r.guest_name), docType: opcional(r.guest_doc_type), doc: opcional(r.guest_doc),
+    nationality: opcional(r.guest_nationality), phone: opcional(r.guest_phone), plate: opcional(r.guest_plate),
+    companions: r.companions ?? [],
+  },
+  customerId: r.customer_id ?? null,
+  notes: opcional(r.notes),
+  unpaidAmount: r.unpaid_amount != null ? Number(r.unpaid_amount) : null,
+  closedReason: opcional(r.closed_reason),
+});
+
+/** Una fila de `hotel_rate_prices`. */
+export const rowToHotelRatePrice = (r: any): HotelRatePrice => ({
+  id: r.id, rateId: r.rate_id,
+  weekdays: r.weekdays ? r.weekdays.map(Number) : null,
+  startsOn: r.starts_on ?? null, endsOn: r.ends_on ?? null,
+  price: Number(r.price),
+  label: opcional(r.label),
+});
+
+/** Una fila de `hotel_reservations`. */
 export const rowToHotelReservation = (r: any): HotelReservation => ({
   id: r.id, number: Number(r.number), roomId: r.room_id ?? null, rateId: r.rate_id, rateName: r.rate_name, kind: r.kind,
   nights: r.nights != null ? Number(r.nights) : null,
@@ -79,9 +155,235 @@ export const rowToHotelReservation = (r: any): HotelReservation => ({
   notes: r.notes ?? undefined,
   status: r.status,
   stayId: r.stay_id ?? null,
+  nightPrices: r.night_prices ? r.night_prices.map(Number) : null,
+  depositAmount: r.deposit_amount != null ? Number(r.deposit_amount) : null,
   closedReason: r.closed_reason ?? undefined,
   closedAt: r.closed_at ? new Date(r.closed_at) : undefined,
 });
+
+// ── Precios por fecha y depósito ─────────────────────────────────────────────
+
+/** Lo que vale la noche (o las horas) que empieza el día `dia`: una regla entre fechas manda sobre
+ *  una de día de la semana, y esta sobre el precio base. La base no deja que dos de una clase se
+ *  pisen. */
+export function precioDelDia(o: { base: number; reglas: HotelRatePrice[]; dia: string }): number {
+  const { base, reglas, dia } = o;
+  // Un 'YYYY-MM-DD' solo se lee como medianoche UTC: no depende de la zona de la máquina.
+  const semana = new Date(dia).getUTCDay();
+  const regla = reglas.find((x) => x.startsOn != null && x.endsOn != null && x.startsOn <= dia && dia <= x.endsOn)
+    ?? reglas.find((x) => x.weekdays?.includes(semana));
+  return regla ? regla.price : base;
+}
+
+/** El precio de cada noche desde `desde`. */
+export const preciosDeNoches = (o: { base: number; reglas: HotelRatePrice[]; desde: string; noches: number }): number[] =>
+  diasDelCalendario(o.desde, o.noches).map((dia) => precioDelDia({ base: o.base, reglas: o.reglas, dia }));
+
+/** Las noches seguidas del mismo precio, juntas. */
+export function tramos(precios: number[], desde: string): { desde: string; noches: number; precio: number }[] {
+  const juntos: { desde: string; noches: number; precio: number }[] = [];
+  precios.forEach((precio, i) => {
+    const ultimo = juntos[juntos.length - 1];
+    if (ultimo?.precio === precio) ultimo.noches += 1;
+    else juntos.push({ desde: sumarDias(desde, i), noches: 1, precio });
+  });
+  return juntos;
+}
+
+// Lo que enseñan las pantallas. Cada noche puede tener su precio: el total es la suma, como en la base.
+
+/** El precio de una tarifa el día `dia`, con sus reglas (`reglas` puede traer las de otras). */
+export const precioDeTarifa = (tarifa: Pick<HotelRate, 'id' | 'price'>, reglas: HotelRatePrice[], dia: string): number =>
+  precioDelDia({ base: tarifa.price, reglas: reglas.filter((x) => x.rateId === tarifa.id), dia });
+
+/** Los precios de las noches seguidas que empiezan el día `desde`. */
+export type Noches = { desde: string; precios: number[] };
+
+/** Lo que pagaría quien entra o reserva ahora, como `_hotel_poner_tarifa` y `_hotel_guardar_reserva`:
+ *  las noches se cuentan desde la salida hacia atrás; por horas es un solo precio, el del día de
+ *  calendario en que llega. */
+export function preciosDeEstadia(o: {
+  tarifa: Pick<HotelRate, 'id' | 'kind' | 'price'>; reglas: HotelRatePrice[]; llega: Date; sale: Date; noches: number;
+}): Noches {
+  const porNoche = o.tarifa.kind === 'night';
+  const desde = porNoche ? sumarDias(diaDe(o.sale), -o.noches) : diaDe(o.llega);
+  return {
+    desde,
+    precios: diasDelCalendario(desde, porNoche ? o.noches : 1).map((dia) => precioDeTarifa(o.tarifa, o.reglas, dia)),
+  };
+}
+
+/** Los precios congelados de una reserva; sin los de cada noche, todas al suyo. */
+export function preciosDeReserva(
+  r: Pick<HotelReservation, 'kind' | 'nights' | 'arrivesAt' | 'unitPrice' | 'nightPrices'>,
+): Noches {
+  return {
+    desde: diaDe(r.arrivesAt),
+    precios: r.kind === 'night' ? r.nightPrices ?? Array<number>(r.nights ?? 1).fill(r.unitPrice) : [r.unitPrice],
+  };
+}
+
+/** Lo que se cambia en el diálogo de una reserva. `mismasFechas`: el día, la hora y las noches son
+ *  los suyos, según la forma que ella tiene y no la de la tarifa escogida; entonces su tarifa enseña
+ *  el precio congelado. `cambia`: es otro trato y toma los precios de hoy. Sin `r`, es nueva. */
+export function cambioDeReserva(
+  r: Pick<HotelReservation, 'kind' | 'rateId' | 'arrivesAt' | 'nights'> | undefined,
+  o: {
+    /** La tarifa escogida y su forma; sin ninguna, '' y undefined. */
+    tarifaId: string; kind: HotelRateKind | undefined;
+    dia: string; hora: string; noches: number | null;
+  },
+): { mismasFechas: boolean; cambia: boolean } {
+  const mismasFechas = !!r && o.dia === diaDe(r.arrivesAt)
+    && (r.kind === 'night' ? o.noches === r.nights : o.hora === hhmmDe(r.arrivesAt));
+  return { mismasFechas, cambia: !r || o.tarifaId !== r.rateId || o.kind !== r.kind || !mismasFechas };
+}
+
+/** Las que se cobran al dar entrada: las últimas `noches` (`hotel_entrada_de_reserva`). */
+export function preciosQueQuedan(r: Parameters<typeof preciosDeReserva>[0], noches: number): Noches {
+  const todas = preciosDeReserva(r);
+  if (r.kind !== 'night') return todas;
+  const precios = todas.precios.slice(-noches);
+  return { desde: sumarDias(todas.desde, todas.precios.length - precios.length), precios };
+}
+
+/** Sumados en centavos enteros. */
+export const sumaDePrecios = (precios: number[]): number => precios.reduce((s, p) => s + Math.round(p * 100), 0) / 100;
+
+/** El precio de todas si cuestan igual; si no, null. */
+export const precioUnico = (precios: number[]): number | null =>
+  (precios.length > 0 && precios.every((p) => p === precios[0]) ? precios[0] : null);
+
+export const mismosPrecios = (a: number[], b: number[]): boolean => a.length === b.length && a.every((p, i) => p === b[i]);
+
+const DIAS_CORTOS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const diaDeSemana = (dia: string) => DIAS_CORTOS[new Date(dia).getUTCDay()];
+
+/** «vie RD$1,800.00», «sáb RD$2,500.00». De 8 noches en adelante el día lleva su número, y desde 10
+ *  las seguidas del mismo precio van juntas, para que no crezca sin fin. */
+export function partesDeNoches(precios: number[], desde: string, dinero: (n: number) => string): string[] {
+  if (precios.length >= 10) {
+    return tramos(precios, desde).map((t) =>
+      `${diaDeSemana(t.desde)} ${fechaDelDia(t.desde)}: ${t.noches > 1 ? `${t.noches} noches a ` : ''}${dinero(t.precio)}`);
+  }
+  return precios.map((p, i) => {
+    const dia = sumarDias(desde, i);
+    return `${diaDeSemana(dia)}${precios.length > 7 ? ` ${Number(dia.slice(8, 10))}` : ''} ${dinero(p)}`;
+  });
+}
+
+const DIAS_LARGOS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+// La semana como se lee: de lunes a domingo.
+const desdeLunes = (d: number) => (d + 6) % 7;
+
+/** «Sábado: RD$2,500.00», «24 al 26 de dic. (Navidad): RD$3,000.00». El año sale si no es el de `hoy`. */
+export function textoDeRegla(
+  r: Pick<HotelRatePrice, 'weekdays' | 'startsOn' | 'endsOn' | 'price' | 'label'>, dinero: (n: number) => string, hoy: string,
+): string {
+  let cuales: string;
+  if (r.weekdays) {
+    const dias = [...r.weekdays].sort((a, b) => desdeLunes(a) - desdeLunes(b)).map((d) => DIAS_LARGOS[d]);
+    cuales = dias.length > 1 ? `${dias.slice(0, -1).join(', ')} y ${dias[dias.length - 1]}` : dias[0];
+  } else {
+    const anio = r.endsOn!.slice(0, 4);
+    cuales = `${fechas(r.startsOn!, r.endsOn!).replace(/^(del|el) /, '')}${anio === hoy.slice(0, 4) ? '' : ` de ${anio}`}`;
+  }
+  return `${cuales[0].toUpperCase()}${cuales.slice(1)}${r.label ? ` (${r.label})` : ''}: ${dinero(r.price)}`;
+}
+
+/** Entre fechas que ya terminaron. Las de días de la semana no terminan. */
+export const reglaPasada = (r: Pick<HotelRatePrice, 'endsOn'>, hoy: string): boolean => r.endsOn != null && r.endsOn < hoy;
+
+/** Primero las de días de la semana, luego las de fechas por su comienzo, y las pasadas al final. */
+export function reglasEnOrden<T extends Pick<HotelRatePrice, 'weekdays' | 'startsOn' | 'endsOn'>>(reglas: T[], hoy: string): T[] {
+  const lugar = (r: T) => (reglaPasada(r, hoy) ? 2 : r.weekdays ? 0 : 1);
+  const clave = (r: T) => r.startsOn ?? String(Math.min(...(r.weekdays ?? []).map(desdeLunes)));
+  return [...reglas].sort((a, b) => lugar(a) - lugar(b) || clave(a).localeCompare(clave(b)));
+}
+
+/** El depósito que pide la sucursal; null si no pide, o si sale en cero. El porciento redondea la mitad hacia arriba,
+ *  como `round(x, 2)` en la base: se cuenta en enteros porque en binario 2.01 / 2 es 1.00499… */
+export function depositoSugerido(o: {
+  modo: HotelSettings['depositMode']; porciento: number | null; precios: number[];
+}): number | null {
+  const { modo, porciento, precios } = o;
+  if (modo === 'none' || precios.length === 0) return null;
+  if (modo === 'first_night') return precios[0] || null;
+  if (porciento == null) return null;
+  const centavos = precios.reduce((suma, p) => suma + Math.round(p * 100), 0);
+  return Math.floor((centavos * Math.round(porciento * 100) + 5000) / 10000) / 100 || null;
+}
+
+/** Pasados 30 días de la venta, el ITBIS del depósito ya no se recupera (DGII). */
+export const itbisDelDepositoPerdido = (venta: Date, ahora: Date): boolean =>
+  ahora.getTime() - venta.getTime() > 30 * DIA;
+
+/** El porciento tecleado en los ajustes: un número entero de 1 a 100 (así lo guarda la base). */
+export function porcientoDe(texto: string): number | null {
+  const t = texto.trim();
+  const n = /^\d+$/.test(t) ? Number(t) : 0;
+  return n >= 1 && n <= 100 ? n : null;
+}
+
+/** El campo «Depósito» del diálogo de la reserva. Sin tocarlo (`escrito` null), una nueva propone el
+ *  que pide la sucursal y sigue a la tarifa y las fechas; una que se cambia enseña el que tiene.
+ *  Vacío o 0 es sin depósito. `monto` es lo que se manda a la base (`deposit`) y `maximo` viene
+ *  cuando se pasó de lo que vale la habitación. Uno ya cobrado no cambia. */
+export function campoDeDeposito(o: {
+  escrito: string | null;
+  /** La que se cambia; sin ella, es nueva. */
+  reserva?: Pick<HotelReservation, 'depositAmount'>;
+  modo: HotelSettings['depositMode']; porciento: number | null;
+  /** El precio de cada noche; null mientras no haya tarifa y fechas. */
+  precios: number[] | null;
+  cobrado: boolean;
+}): { visible: boolean; texto: string; monto: number | null; maximo: number | null } {
+  const { reserva, modo, porciento, precios, cobrado } = o;
+  const escrito = cobrado ? null : o.escrito;
+  const propuesto = reserva ? reserva.depositAmount
+    : precios ? depositoSugerido({ modo, porciento, precios }) : null;
+  const tecleado = Math.round(Number(escrito) * 100) / 100;
+  const monto = escrito == null ? propuesto : tecleado > 0 ? tecleado : null;
+  const valor = precios ? sumaDePrecios(precios) : null;
+  return {
+    visible: modo !== 'none' || reserva?.depositAmount != null,
+    texto: escrito ?? (propuesto != null ? String(propuesto) : ''),
+    monto,
+    maximo: !cobrado && monto != null && valor != null && monto > valor ? valor : null,
+  };
+}
+
+export const avisoDeDepositoDeMas = (maximo: number, dinero: (n: number) => string): string =>
+  `El depósito no puede pasar de lo que vale la habitación (${dinero(maximo)}).`;
+
+/** Lo que queda por pagar al dar entrada, con lo cobrado del depósito ya restado. */
+export const alDarEntrada = (o: { total: number; cobrado: number }): number =>
+  Math.max(0, Math.round(o.total * 100) - Math.round(o.cobrado * 100)) / 100;
+
+/** Si cambia el precio de alguna noche: que haya más o menos noches no cuenta. Con la misma
+ *  cantidad se comparan una con otra; si no, las de los mismos días (y si no comparten ninguno,
+ *  una con otra hasta donde alcance). */
+export function cambiaAlgunPrecio(antes: Noches, despues: Noches): boolean {
+  const corrida = Math.round((Date.parse(despues.desde) - Date.parse(antes.desde)) / DIA);
+  const comparten = corrida < antes.precios.length && -corrida < despues.precios.length;
+  const salto = antes.precios.length !== despues.precios.length && comparten ? corrida : 0;
+  return despues.precios.some((p, i) => antes.precios[i + salto] !== undefined && antes.precios[i + salto] !== p);
+}
+
+/** Una parte del depósito. «a crédito» cuenta como cobrada, pero el cliente no la ha pagado todavía. */
+export type ParteDelDeposito = { monto: number; estado: 'pagado' | 'a crédito' | 'pendiente' };
+
+/** Lo pagado, lo vendido a crédito y lo que falta del depósito; con una devolución a medias puede salir
+ *  más de una. Cancelada o ya en casa sin haberlo cobrado, ninguna. La venta (`sale`) es la de la primera
+ *  que no esté pendiente. */
+export const partesDelDeposito = (d: Pick<DepositoDeReserva, 'billed' | 'credit' | 'due'>): ParteDelDeposito[] => {
+  const partes: ParteDelDeposito[] = [
+    { monto: (Math.round(d.billed * 100) - Math.round(d.credit * 100)) / 100, estado: 'pagado' },
+    { monto: d.credit, estado: 'a crédito' },
+    { monto: d.due, estado: 'pendiente' },
+  ];
+  return partes.filter((p) => p.monto > 0);
+};
 
 /** Si dos ratos [desde, hasta) se pisan, contados al minuto como en la base. */
 export const seCruzan = (a: { desde: Date; hasta: Date }, b: { desde: Date; hasta: Date }): boolean =>
@@ -324,9 +626,12 @@ export function mensajeDeConfirmacion(o: {
   negocio: string; r: HotelReservation; tipo: string; habitacion: string; total: number;
   /** « + ITBIS», si al precio se le suma: sin decirlo, el cliente espera pagar solo el total. */
   mas?: string;
-  dinero: (n: number) => string; deposito?: { monto: number; pagado: boolean };
+  dinero: (n: number) => string;
+  /** Uno, o sus partes (`partesDelDeposito`). */
+  deposito?: ParteDelDeposito | ParteDelDeposito[];
 }): string {
-  const { r, deposito } = o;
+  const { r } = o;
+  const depositos = [o.deposito ?? []].flat();
   const nombre = r.guestName.trim().split(' ')[0];
   const cuando = r.kind === 'night'
     ? [
@@ -340,8 +645,28 @@ export function mensajeDeConfirmacion(o: {
     `Habitación ${o.habitacion} (${o.tipo})`,
     ...cuando,
     `Total: ${o.dinero(o.total)}${o.mas ?? ''}`,
-    ...(deposito ? [`Depósito ${deposito.pagado ? 'pagado' : 'pendiente'}: ${o.dinero(deposito.monto)}`] : []),
+    ...depositos.map((d) => `Depósito: ${o.dinero(d.monto)}${o.mas ?? ''} (${d.estado})`),
   ].join('\n');
+}
+
+/** Con qué se cobró el depósito: el comprobante o, sin él, el día de la venta. */
+export const comprobanteDelDeposito = (venta: { ncf: string | null; fecha: Date }): string =>
+  venta.ncf ?? `venta del ${fecha(venta.fecha)}`;
+
+/** Lo que se avisa antes de cancelar o marcar «No llegó» con el depósito cobrado. */
+export function avisosDelDepositoCobrado(o: {
+  deposito: Pick<DepositoDeReserva, 'billed' | 'credit' | 'sale'>; ahora: Date; mas: string; dinero: (n: number) => string;
+}): string[] {
+  const { billed, credit, sale } = o.deposito;
+  if (billed <= 0) return [];
+  const cual = `El depósito de ${o.dinero(billed)}${o.mas}${sale ? ` (${comprobanteDelDeposito(sale)})` : ''}`;
+  return [
+    credit >= billed
+      ? `${cual} quedó a crédito: el cliente lo sigue debiendo. Si no se le va a cobrar, un administrador anula esa venta en Movimientos.`
+      : `${cual} se queda en su venta. Si se lo devuelven, un administrador anula esa venta en Movimientos.`,
+    ...(sale && itbisDelDepositoPerdido(sale.fecha, o.ahora)
+      ? ['Según la DGII, el ITBIS de un depósito cobrado hace más de 30 días ya no se recupera.'] : []),
+  ];
 }
 
 /** «18 de dic., 1:00 p. m.», en la hora de RD. */
@@ -367,4 +692,16 @@ export function filasDelRegistro(stays: HotelStay[], rooms: Map<string, HotelRoo
       // La hora en que salió o, si sigue en casa, la prevista.
       salida: s.checkedOutAt ? fechaYHora(s.checkedOutAt) : `En casa · sale el ${fechaYHora(s.expectedOutAt)}`,
     }));
+}
+
+/** Cómo está el precio por fecha nuevo del diálogo de la tarifa. Mientras está «guardando» el diálogo
+ *  no se cierra; «a medias» es el formulario abierto con algo escrito, y la tarifa no se guarda así. */
+export type PrecioNuevo = 'nada' | 'a medias' | 'guardando';
+
+export function estadoDelPrecioNuevo(f: {
+  guardando: boolean; agregando: boolean; dias: number[]; desde: string; hasta: string; precio: string; nombre: string;
+}): PrecioNuevo {
+  if (f.guardando) return 'guardando';
+  const escrito = f.dias.length > 0 || !!(f.desde || f.hasta || f.precio || f.nombre.trim());
+  return f.agregando && escrito ? 'a medias' : 'nada';
 }

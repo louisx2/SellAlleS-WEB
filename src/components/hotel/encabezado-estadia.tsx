@@ -4,9 +4,11 @@ import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import type { DatosDeLaCuenta } from '@/hooks/use-hotel';
-import { DOCUMENTO, avisoDePasada, cuando, quedaPorCobrar, tiempoDeEstadia, tiempoPasado } from '@/lib/hotel';
+import { DOCUMENTO, avisoDePasada, cuando, preciosDeLaCuenta, quedaPorCobrar, tiempoDeEstadia, tiempoPasado } from '@/lib/hotel';
+import { diaDe, precioUnico, sumarDias } from '@/lib/hotel-reservas';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { HotelSettings } from '@/lib/types';
+import { DetalleDeNoches } from './detalle-de-noches';
 import { useHoraDeLaEstadia } from './use-ahora';
 
 const ESTILO = {
@@ -16,9 +18,9 @@ const ESTILO = {
   fin: 'border-muted-foreground/60 bg-muted text-foreground',
 };
 
-function Dato({ nombre, children }: { nombre: string; children: ReactNode }) {
+function Dato({ nombre, ancho, children }: { nombre: string; ancho?: boolean; children: ReactNode }) {
   return (
-    <div className="min-w-0">
+    <div className={cn('min-w-0', ancho && 'col-span-2')}>
       <dt className="text-xs text-muted-foreground">{nombre}</dt>
       <dd className="break-words text-sm font-medium">{children}</dd>
     </div>
@@ -47,6 +49,9 @@ export function EncabezadoEstadia({ estadia, ajustes, tipo, piso, mas, apagado, 
   const tiempo = enCasa ? tiempoDeEstadia(stay, ahora, ajustes) : null;
   const minutos = Math.floor((ahora.getTime() - stay.expectedOutAt.getTime()) / 60_000);
   const pasada = avisoDePasada(stay, minutos, ajustes);
+  // Las noches de la cuenta se cuentan desde la salida prevista hacia atrás.
+  const noches = stay.kind === 'night' ? preciosDeLaCuenta(cuenta) : [];
+  const variosPrecios = noches.length > 0 && precioUnico(noches) == null;
   const estado = stay.status === 'void' ? 'Anulada'
     : tiempo ? `En casa · ${tiempo.detalle}`
       : quedaPorCobrar(stay, cuenta) ? 'Salió · por cobrar'
@@ -87,7 +92,12 @@ export function EncabezadoEstadia({ estadia, ajustes, tipo, piso, mas, apagado, 
             <span className={cn('rounded-full border px-3 py-1 text-sm font-semibold', ESTILO[tiempo?.clave ?? 'fin'])}>{estado}</span>
           </div>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-            <Dato nombre="Tarifa">{stay.rateName}<br />{formatCurrency(stay.unitPrice)}{stay.kind === 'night' && ' por noche'}{mas}</Dato>
+            <Dato nombre="Tarifa" ancho={variosPrecios}>
+              {stay.rateName}<br />
+              {variosPrecios
+                ? <><DetalleDeNoches precios={noches} desde={sumarDias(diaDe(stay.expectedOutAt), -noches.length)} />{mas}</>
+                : <>{formatCurrency(precioUnico(noches) ?? stay.unitPrice)}{stay.kind === 'night' && ' por noche'}{mas}</>}
+            </Dato>
             <Dato nombre="Entrada">{cuando(stay.checkedInAt, ahora)}</Dato>
             <Dato nombre="Salida prevista">{cuando(stay.expectedOutAt, ahora)}</Dato>
             {stay.checkedOutAt && <Dato nombre="Salió">{cuando(stay.checkedOutAt, ahora)}</Dato>}

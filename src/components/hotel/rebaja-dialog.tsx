@@ -3,14 +3,20 @@
 import { useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { usePermission } from '@/hooks/use-permission';
 import {
   anularEstadia, cambiarPrecio, cerrarSinPagar, perdonarExtra, quitarCargo, quitarNoches,
 } from '@/lib/hotel-api';
-import { cuando, enHoras, enNoches, enteroHasta, extraSinCobrar, nochesDeLaCuenta, type AccionDeEstadia } from '@/lib/hotel';
+import {
+  cuando, enHoras, enNoches, enteroHasta, extraSinCobrar, habitacionConPrecio, nochesDeLaCuenta, preciosDeLaCuenta,
+  valorDeNochesQuitadas, type AccionDeEstadia,
+} from '@/lib/hotel';
+import { diaDe, precioUnico, sumarDias } from '@/lib/hotel-reservas';
 import { formatCurrency, round2 } from '@/lib/utils';
 import type { CargoDeEstadia } from '@/lib/types';
 import { CampoCuantas } from './campo-cuantas';
 import { CLASE_ERROR, dineroDe, enfocar, soloDinero } from './campos';
+import { DetalleDeNoches } from './detalle-de-noches';
 import type { PropsDeCambio } from './cambio';
 import { MotivoDialog } from './motivo-dialog';
 import { useHoraDeLaEstadia } from './use-ahora';
@@ -90,6 +96,8 @@ function QuitarNoches(props: Props) {
   const tiene = nochesDeLaCuenta(cuenta);
   const n = enteroHasta(cuantas, Math.max(1, tiene - 1));
   const salida = new Date(stay.expectedOutAt.getTime() - (n ?? 0) * 86_400_000);
+  const precios = preciosDeLaCuenta(cuenta);
+  const baja = n == null ? 0 : valorDeNochesQuitadas(cuenta, n);
   return (
     <MotivoDialog
       {...props} titulo="Quitar noches" boton={n == null ? 'Quitar noches' : `Quitar ${enNoches(n)}`}
@@ -102,7 +110,13 @@ function QuitarNoches(props: Props) {
       {n != null && (
         <div className="space-y-1 rounded-md bg-muted p-3 text-sm">
           <p>{tiene - n === 1 ? 'Queda' : 'Quedan'} <span className="font-semibold">{enNoches(tiene - n)}</span> y sale <span className="font-semibold">{cuando(salida, ahora)}</span></p>
-          {cuenta.charges.some((c) => c.kind === 'lodging' && c.billed > 0) && (
+          {baja > 0 && <p>La cuenta baja <span className="font-semibold">{formatCurrency(baja)}</span>{props.mas}</p>}
+          {precioUnico(precios) == null && (
+            <p className="text-muted-foreground">
+              Las últimas: <DetalleDeNoches precios={precios.slice(-n)} desde={sumarDias(diaDe(stay.expectedOutAt), -n)} />
+            </p>
+          )}
+          {cuenta.charges.some((c) => (c.kind === 'lodging' || c.kind === 'deposit') && c.billed > 0) && (
             <p>Si esas noches ya se cobraron, la cuenta queda en «Pagado de más».</p>
           )}
           {stay.chargesOvertime && stay.extraHourPrice != null && salida < ahora && (
@@ -121,14 +135,29 @@ function CambiarPrecio(props: Props) {
   const [aviso, setAviso] = useState('');
   const precio = dineroDe(texto);
   const porNoche = stay.kind === 'night';
+  // Si no, las noches que se agreguen valen lo de su fecha (`hotel_cambiar_precio`).
+  const quedaFijo = usePermission('hotel-void', 'edit') || stay.priceFixed || !porNoche;
   const noches = nochesDeLaCuenta(cuenta);
-  const baja = precio != null && precio < stay.unitPrice;
+  // Con noches a distinto precio, si baja o no lo dice el total.
+  const precios = porNoche ? preciosDeLaCuenta(cuenta) : [];
+  const variosPrecios = precios.length > 0 && precioUnico(precios) == null;
+  const queda = precio == null ? null : habitacionConPrecio(cuenta, precio);
+  const baja = !!queda && queda.despues < queda.antes;
+  const yaLoTiene = precio === stay.unitPrice && precios.every((p) => p === precio);
   const poner = (a: string) => { setAviso(a); if (a) enfocar('hr-precio'); return !a; };
   return (
     <MotivoDialog
       {...props} titulo="Cambiar precio" boton="Cambiar precio" hecho="Precio cambiado" sinMotivo={!baja}
-      descripcion={`${porNoche ? 'La noche' : 'La habitación'} está a ${formatCurrency(stay.unitPrice)}${mas}. El precio nuevo vale para toda la estadía; el del tiempo extra no cambia.`}
-      revisar={() => poner(precio == null ? 'Escribe el precio.' : precio === stay.unitPrice ? 'Ese es el precio que ya tiene.' : '')}
+      descripcion={(
+        <>
+          {variosPrecios
+            ? <>Las noches están a: <DetalleDeNoches precios={precios} desde={sumarDias(diaDe(stay.expectedOutAt), -precios.length)} />{mas}.</>
+            : <>{porNoche ? 'La noche' : 'La habitación'} está a {formatCurrency(precioUnico(precios) ?? stay.unitPrice)}{mas}.</>}
+          {' '}{quedaFijo ? 'El precio nuevo vale para toda la estadía'
+            : 'El precio nuevo vale para las noches que ya están en la cuenta: las que se agreguen valen lo de su fecha'}; el del tiempo extra no cambia.
+        </>
+      )}
+      revisar={() => poner(precio == null ? 'Escribe el precio.' : yaLoTiene ? 'Ese es el precio que ya tiene.' : '')}
       hacer={(motivo) => cambiarPrecio(stay.id, precio!, motivo)}
     >
       <div className="space-y-1.5">
@@ -140,9 +169,10 @@ function CambiarPrecio(props: Props) {
         />
         {aviso && <p id="hr-falta-precio" role="alert" className={CLASE_ERROR}>{aviso}</p>}
       </div>
-      {precio != null && porNoche && noches > 1 && (
+      {queda && porNoche && (noches > 1 || variosPrecios) && (
         <p className="rounded-md bg-muted p-3 text-sm">
-          {enNoches(noches)}: <span className="font-semibold">{formatCurrency(round2(precio * noches))}</span>{mas}
+          {enNoches(noches)}: {variosPrecios && <>de {formatCurrency(queda.antes)} a </>}
+          <span className="font-semibold">{formatCurrency(queda.despues)}</span>{mas}
         </p>
       )}
     </MotivoDialog>

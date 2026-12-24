@@ -9,13 +9,14 @@ import { usePermission } from '@/hooks/use-permission';
 import { ESTADIA_NO_ENCONTRADA, type HorasPerdonadas } from '@/lib/hotel';
 import { conLimite, leerCuenta, leerSaldos, textoDeError } from '@/lib/hotel-api';
 import { supabase } from '@/lib/supabase/client';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import {
-  HOTEL_CON_QUIEN, TARIFA_CON_ITBIS, defaultHotelSettings, rowToCustomer, rowToHotelLog, rowToHotelRate, rowToHotelRoom,
-  rowToHotelRoomType, rowToHotelSettings, rowToHotelStay, rowToProduct,
+  HOTEL_CON_QUIEN, TARIFA_CON_ITBIS, defaultHotelSettings, rowToCustomer, rowToHotelLog, rowToHotelRate, rowToHotelRatePrice,
+  rowToHotelRoom, rowToHotelRoomType, rowToHotelSettings, rowToHotelStay, rowToProduct,
 } from '@/lib/supabase/mappers';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import type {
-  CuentaDeEstadia, Customer, HotelLogEntry, HotelRate, HotelRoom, HotelRoomType, HotelSettings, HotelStay, Product,
+  CuentaDeEstadia, Customer, HotelLogEntry, HotelRate, HotelRatePrice, HotelRoom, HotelRoomType, HotelSettings, HotelStay, Product,
   SaldoDeEstadia,
 } from '@/lib/types';
 
@@ -26,6 +27,8 @@ type DatosDelHotel = {
   types: HotelRoomType[];
   rooms: HotelRoom[];
   rates: HotelRate[];
+  /** Los precios por fecha de esas tarifas, también los de fechas que ya pasaron. */
+  reglas: HotelRatePrice[];
   /** La estadía en casa de cada habitación, por `roomId`. */
   stays: Map<string, HotelStay>;
   /** Por `stayId`. */
@@ -37,7 +40,7 @@ type DatosDelHotel = {
 };
 
 const SIN_DATOS: DatosDelHotel = {
-  settings: defaultHotelSettings(''), types: [], rooms: [], rates: [], stays: new Map(), saldos: new Map(), porCobrar: [],
+  settings: defaultHotelSettings(''), types: [], rooms: [], rates: [], reglas: [], stays: new Map(), saldos: new Map(), porCobrar: [],
   pedidaEn: 0,
 };
 
@@ -54,11 +57,15 @@ export function useHotel(branchId: string) {
     const pedidaEn = performance.now();
     const lista = (tabla: string, columnas: string) =>
       supabase.from(tabla).select(columnas).eq('branch_id', branchId).order('position').order('id');
-    const [ajustes, tipos, habitaciones, tarifas, estadias, saldos] = await conLimite(() => Promise.all([
+    const [ajustes, tipos, habitaciones, tarifas, reglas, estadias, saldos] = await conLimite(() => Promise.all([
       supabase.from('hotel_settings').select('*').eq('branch_id', branchId).maybeSingle(),
       lista('hotel_room_types', '*'),
       lista('hotel_rooms', HOTEL_CON_QUIEN),
       verTarifas ? lista('hotel_rates', TARIFA_CON_ITBIS) : null,
+      // Por páginas: las de fechas pasadas se acumulan y PostgREST corta en 1000. No se filtran: una
+      // noche de un día que ya pasó (cambiar la tarifa a quien lleva semanas) vale lo de su fecha.
+      verTarifas ? fetchAllRows((d, h) => supabase.from('hotel_rate_prices').select('*').eq('branch_id', branchId)
+        .order('id').range(d, h)) : null,
       recepcion ? supabase.from('hotel_stays').select('*').eq('branch_id', branchId).eq('status', 'in_house') : null,
       recepcion ? leerSaldos(branchId) : null,
     ]));
@@ -72,6 +79,7 @@ export function useHotel(branchId: string) {
       types: (exigir(tipos) ?? []).map(rowToHotelRoomType),
       rooms: (exigir(habitaciones) ?? []).map(rowToHotelRoom),
       rates: tarifas ? (exigir(tarifas) ?? []).map(rowToHotelRate) : [],
+      reglas: (reglas ?? []).map(rowToHotelRatePrice),
       stays: new Map(enCasa.map((e) => [e.roomId, e])),
       saldos: new Map(cuentas.map((s) => [s.stayId, s])),
       porCobrar: cuentas.filter((s) => s.status === 'checked_out'),
@@ -94,7 +102,7 @@ export function useHotel(branchId: string) {
   };
 }
 
-/** Una venta viva de la estadía que cobró la habitación o el tiempo extra. `conItbis`, si se lo
+/** Una venta viva que cobró la habitación, el tiempo extra o el depósito de la reserva. `conItbis`, si se lo
  *  cobró a esas líneas; null si a unas sí y a otras no. */
 export type VentaDeEstadia = { id: string; ncf?: string; fecha: Date; conItbis: boolean | null };
 
@@ -114,19 +122,15 @@ export type DatosDeLaCuenta = {
   pedidaEn: number;
 };
 
-const ventasDeHabitacion = (filas: any[], cuenta: CuentaDeEstadia): VentaDeEstadia[] => {
-  const productos = new Set(cuenta.charges.filter((c) => c.kind === 'product').map((c) => c.id));
-  return filas.flatMap((v) => {
-    const lineas = (v.sale_items ?? []).filter((i: any) =>
-      i.hotel_charge_id && !productos.has(i.hotel_charge_id) && Number(i.quantity) > Number(i.returned_quantity));
-    if (lineas.length === 0) return [];
-    const gravadas = Number(v.itbis_amount) > 0 ? lineas.filter((i: any) => i.itbis).length : 0;
-    return [{
-      id: v.id, ncf: v.ncf ?? undefined, fecha: new Date(v.created_at),
-      conItbis: gravadas === lineas.length ? true : gravadas === 0 ? false : null,
-    }];
-  });
-};
+const ventasDeHabitacion = (filas: any[]): VentaDeEstadia[] => filas.flatMap((v) => {
+  const lineas = v.sale_items.filter((i: any) => Number(i.quantity) > Number(i.returned_quantity));
+  if (lineas.length === 0) return [];
+  const gravadas = Number(v.itbis_amount) > 0 ? lineas.filter((i: any) => i.itbis).length : 0;
+  return [{
+    id: v.id, ncf: v.ncf ?? undefined, fecha: new Date(v.created_at),
+    conItbis: gravadas === lineas.length ? true : gravadas === 0 ? false : null,
+  }];
+});
 
 const CADA_MINUTO = 60_000;
 
@@ -150,10 +154,13 @@ export function useCuenta(stayId: string) {
       supabase.from('hotel_log').select(HOTEL_CON_QUIEN).eq('stay_id', stayId).order('created_at', { ascending: false }),
       // Sin filtrar los activos, como el cobro: el artículo de una tarifa apagada queda archivado.
       articulos.length ? supabase.from('products').select('*').in('id', articulos) : null,
+      // Por los cargos y no por la estadía: la venta del depósito no dice de cuál es. `!inner` deja
+      // solo las ventas que traen uno de esos cargos, y de ellas, solo esas líneas.
       cuenta.overpaid > 0
         ? supabase.from('sales')
-          .select('id, ncf, created_at, itbis_amount, sale_items(hotel_charge_id, itbis, quantity, returned_quantity)')
-          .eq('hotel_stay_id', stayId).is('cancelled_at', null).order('created_at', { ascending: false })
+          .select('id, ncf, created_at, itbis_amount, sale_items!inner(itbis, quantity, returned_quantity)')
+          .in('sale_items.hotel_charge_id', cuenta.charges.filter((c) => c.kind !== 'product').map((c) => c.id))
+          .is('cancelled_at', null).order('created_at', { ascending: false })
         : null,
       // De qué salida eran las horas perdonadas: con otra tarifa que sale a esa hora no se cobran.
       cuenta.charges.some((c) => c.status === 'waived')
@@ -167,7 +174,7 @@ export function useCuenta(stayId: string) {
       cliente: fila.customers ? rowToCustomer(fila.customers) : null,
       productos: new Map(productos ? (exigir(productos) ?? []).map((p) => [p.id as string, rowToProduct(p)]) : []),
       bitacora: (exigir(renglones) ?? []).map(rowToHotelLog),
-      ventas: ventas ? ventasDeHabitacion(exigir(ventas) ?? [], cuenta) : [],
+      ventas: ventas ? ventasDeHabitacion(exigir(ventas) ?? []) : [],
       perdonadas: (perdonadas ? exigir(perdonadas) ?? [] : [])
         .filter((c) => c.for_out_at) // las que se agregaron a mano no son de ninguna salida
         .map((c) => ({ horas: Number(c.quantity), salida: new Date(c.for_out_at) })),

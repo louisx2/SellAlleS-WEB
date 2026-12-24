@@ -11,13 +11,16 @@ import {
   accionesDeEstadia, restoDeCargo, nochesDeLaCuenta, avisoDePasada, horaDeLaEstadia, cuentaConTarifa,
   salidaAlAgregar, cantidadDe, enteroHasta, huellaDeEstadia, renglonDeBitacora, tiempoPasado,
   cambiosDelFormulario, FALTA_MOTIVO, ESTADIA_NO_ENCONTRADA, resumenAnulaciones, notasDeCierres, estadiasPorRevisar, valorAnulado,
-  quedaPorCobrar, seCobra,
+  quedaPorCobrar, seCobra, preciosDeLaCuenta, valorDeNochesQuitadas, habitacionConPrecio,
 } from '../../src/lib/hotel.ts';
+import { preciosDeNoches } from '../../src/lib/hotel-reservas.ts';
 import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
 import { formatCedula } from '../../src/lib/format.ts';
 
 const rd = (s, segundos = ':00') => new Date(s + segundos + '-04:00');
+/** Todas las noches al precio de la tarifa. */
+const fijo = (tarifa) => (_desde, n) => Array(n).fill(tarifa.price);
 
 test('salida prevista', () => {
   const n = (entrada, cantidad, horaSalida = '13:00') =>
@@ -39,7 +42,7 @@ test('salida prevista: no depende de la zona horaria de la máquina', () => {
 });
 
 test('tiempo extra por horas', () => {
-  const x = (ahora, precioExtra = 200) => tiempoExtra({ kind: 'hours', salida: rd('2026-12-15T18:00'), ahora: rd(ahora), gracia: 15, precioExtra, precioNoche: 800 });
+  const x = (ahora, precioExtra = 200) => tiempoExtra({ kind: 'hours', salida: rd('2026-12-15T18:00'), ahora: rd(ahora), gracia: 15, precioExtra, preciosNoches: [] });
   assert.deepEqual(x('2026-12-15T18:00'), { noches: 0, horas: 0, monto: 0, minutosPasados: 0 }); // justo a la salida
   assert.equal(x('2026-12-15T18:10').monto, 0);
   assert.equal(x('2026-12-15T18:15').monto, 0); // 15 minutos: gracia
@@ -50,12 +53,12 @@ test('tiempo extra por horas', () => {
 });
 
 test('tiempo extra: antes de la salida no hay nada', () => {
-  const r = tiempoExtra({ kind: 'hours', salida: rd('2026-12-15T18:00'), ahora: rd('2026-12-15T17:00'), gracia: 15, precioExtra: 200, precioNoche: 800 });
+  const r = tiempoExtra({ kind: 'hours', salida: rd('2026-12-15T18:00'), ahora: rd('2026-12-15T17:00'), gracia: 15, precioExtra: 200, preciosNoches: [] });
   assert.deepEqual(r, { noches: 0, horas: 0, monto: 0, minutosPasados: 0 });
 });
 
 test('tiempo extra por noche', () => {
-  const x = (ahora) => tiempoExtra({ kind: 'night', salida: rd('2026-12-16T13:00'), ahora: rd(ahora), gracia: 15, precioExtra: 300, precioNoche: 1800 });
+  const x = (ahora) => tiempoExtra({ kind: 'night', salida: rd('2026-12-16T13:00'), ahora: rd(ahora), gracia: 15, precioExtra: 300, preciosNoches: Array(9).fill(1800) });
   assert.deepEqual([x('2026-12-16T14:30').noches, x('2026-12-16T14:30').horas, x('2026-12-16T14:30').monto], [0, 2, 600]);
   assert.deepEqual([x('2026-12-16T18:30').noches, x('2026-12-16T18:30').horas], [1, 0]);
   assert.equal(x('2026-12-19T13:05').noches, 3); // tres días de más = tres noches
@@ -63,7 +66,7 @@ test('tiempo extra por noche', () => {
 
 test('tiempo extra por noche: recargo bajo, sin recargo y con centavos', () => {
   const x = (ahora, precioExtra, precioNoche = 1800) => {
-    const r = tiempoExtra({ kind: 'night', salida: rd('2026-12-16T13:00'), ahora: rd(ahora), gracia: 15, precioExtra, precioNoche });
+    const r = tiempoExtra({ kind: 'night', salida: rd('2026-12-16T13:00'), ahora: rd(ahora), gracia: 15, precioExtra, preciosNoches: Array(9).fill(precioNoche) });
     return [r.noches, r.horas, r.monto];
   };
   // 23 horas a 50 no llegan a la noche; la hora 24 es una noche aunque valga menos
@@ -320,6 +323,14 @@ test('líneas del cobro: la habitación con su precio fijo, el producto como en 
 
   const ids = [noche, extra, resto, agua, aguaVieja].map((i) => i.cartItemId);
   assert.equal(new Set(ids).size, 5);
+
+  // El depósito de una reserva, a 1,800 aunque la tarifa hoy valga otra cosa: precio fijo también.
+  const [deposito] = lineasDelCobro(
+    [pendiente('c6', 'deposit', 'p-noche', 'Reserva R-28 · depósito, Doble', 1, 1800)],
+    new Map([['p-noche', articulo('p-noche', { name: 'Doble · Noche', price: 2500, tracksStock: false })]]),
+  );
+  assert.deepEqual([deposito.precioFijo, deposito.customPrice, deposito.product.price, deposito.quantity], [true, 1800, 1800, 1]);
+  assert.deepEqual([deposito.product.name, deposito.hotelChargeId], ['Reserva R-28 · depósito, Doble', 'c6']);
 });
 
 // hotel_vincular_venta rechaza la venta de una estadía si `total + 0.01` es menor que la suma de
@@ -420,6 +431,10 @@ test('lo que falta, lo devuelto y lo cubierto de un cargo', () => {
   // Quitado y con algo cobrado: ni falta ni se devolvió.
   assert.deepEqual(de({ value: 0, billed: 800, status: 'void' }), { falta: 0, devuelto: 0, cubierto: 0 });
   assert.deepEqual(de({ unitPrice: 0, value: 0 }, { unitPrice: 0 }), { falta: 0, devuelto: 0, cubierto: 0 });
+  // El depósito vale cero en la cuenta: eso no es que se devolvió. Devuelto es lo que ya no está cobrado.
+  const deposito = { kind: 'deposit', unitPrice: 1800, value: 0 };
+  assert.deepEqual(de({ ...deposito, billed: 1800 }), { falta: 0, devuelto: 0, cubierto: 0 });
+  assert.deepEqual(de({ ...deposito, billed: 900 }), { falta: 0, devuelto: 900, cubierto: 0 });
   // Los centavos no dejan restos de flotante.
   assert.deepEqual(de({ quantity: 3, unitPrice: 33.1, value: 99.3, billed: 66.2 }, { quantity: 1, unitPrice: 33.1 }), { falta: 33.1, devuelto: 0, cubierto: 0 });
 });
@@ -472,7 +487,7 @@ test('cambiar la tarifa: cuánto queda y si baja', () => {
   const t4 = { id: 'r4', kind: 'hours', hours: 4, price: 800, extraHourPrice: 200, checkoutTime: null };
   const tn = { id: 'rn', kind: 'night', hours: null, price: 1800, extraHourPrice: 300, checkoutTime: null };
   const de = (tarifa, noches, charges, ahora, ajustes = sucursal) =>
-    cuentaConTarifa({ stay: estadia({}), cuenta: laCuenta(charges), tarifa, noches, ajustes, ahora: rd(ahora), perdonadas: [] });
+    cuentaConTarifa({ stay: estadia({}), cuenta: laCuenta(charges), tarifa, noches, ajustes, ahora: rd(ahora), perdonadas: [], preciosDesde: fijo(tarifa) });
   // De 4 horas con 2 horas extra (1,200) a una noche de 1,800; el agua no cuenta.
   const horas = [cargo({}), cargo({ id: 'x', kind: 'extra', quantity: 2, unitPrice: 200, value: 400 }), cargo({ id: 'a', kind: 'product', value: 50, unitPrice: 50 })];
   assert.deepEqual(de(tn, 1, horas, '2026-12-15T19:30'), { salida: rd('2026-12-16T13:00'), antes: 1200, despues: 1800, extra: 0, baja: false });
@@ -495,7 +510,7 @@ test('cambiar la tarifa: lo perdonado no se vuelve a cobrar, si es de esa misma 
   const otra4 = { kind: 'hours', hours: 4, price: 700, extraHourPrice: 200, checkoutTime: null };
   const charges = [cargo({}), cargo({ id: 'x', kind: 'extra', quantity: 2, unitPrice: 200, value: 0, status: 'waived' })];
   const de = (perdonadas, ahora = '2026-12-15T19:30', tarifa = otra4, noches = null) =>
-    cuentaConTarifa({ stay: estadia({}), cuenta: laCuenta(charges), tarifa, noches, ajustes: sucursal, ahora: rd(ahora), perdonadas });
+    cuentaConTarifa({ stay: estadia({}), cuenta: laCuenta(charges), tarifa, noches, ajustes: sucursal, ahora: rd(ahora), perdonadas, preciosDesde: fijo(tarifa) });
   const dos = [{ horas: 2, salida: rd('2026-12-15T18:00') }];
   // Entró a las 14:00, 2 horas perdonadas, y pasa a otra de 4 horas a 700: quedan 700.
   assert.deepEqual(de(dos), { salida: rd('2026-12-15T18:00'), antes: 800, despues: 700, extra: 0, baja: true });
@@ -565,6 +580,19 @@ test('la bitácora en palabras', () => {
   assert.deepEqual(de('void_stay'), ['Anuló la estadía']);
   // Algo de una entrega que este navegador todavía no tiene.
   assert.deepEqual(de('move_booking', { x: 1 }), ['Hizo otro cambio en la estadía']);
+});
+
+test('la bitácora: con noches a distinto precio dice el menor y el mayor', () => {
+  const dinero = (n) => `$${n}`;
+  const de = (action, details) => renglonDeBitacora({ action, details, amountBefore: 4300, amountAfter: 4000 }, dinero, true).detalles;
+  const antes = { from_rate: 'Noche', from_price: 1800, from_nights: 2, from_prices: [2500, 1800] };
+  assert.deepEqual(de('change_price', { ...antes, to_price: 2000 }), ['varios precios ($1800 a $2500) → $2000']);
+  assert.deepEqual(de('change_rate', { ...antes, to_rate: '4 horas', to_price: 800, to_hours: 4 }),
+    ['Noche a varios precios ($1800 a $2500), 2 noches → 4 horas a $800']);
+  assert.deepEqual(de('change_room', {
+    from_room: '101', to_room: '201', from_rate: 'Noche', from_price: 1800, from_nights: 1,
+    to_rate: 'Suite', to_price: 3000, to_nights: 2, to_prices: [3000, 3500],
+  }), ['101 → 201', 'Noche a $1800, 1 noche → Suite a varios precios ($3000 a $3500), 2 noches']);
 });
 
 test('del formulario solo se toma lo que la persona cambió', () => {
@@ -909,4 +937,72 @@ test('valor de las estadías anuladas', () => {
     { action: 'void_stay', isReduction: true, before: 1000.5, after: 0 },
     { action: 'closed_unpaid', isReduction: true, before: 700, after: 0 },
   ]), 1800.5);
+});
+
+// ── Noches a distinto precio ─────────────────────────────────────────────────
+
+test('tiempo extra por noche: el tope es el precio de cada noche que viene', () => {
+  // Salida el jueves 17; las noches que vienen: 1,000, 2,500 y 1,800. La hora tarde, 300.
+  const x = (ahora, preciosNoches = [1000, 2500, 1800]) => {
+    const r = tiempoExtra({ kind: 'night', salida: rd('2026-12-17T13:00'), ahora: rd(ahora), gracia: 15, precioExtra: 300, preciosNoches });
+    return [r.noches, r.horas, r.monto];
+  };
+  assert.deepEqual(x('2026-12-17T16:00'), [0, 3, 900]);
+  assert.deepEqual(x('2026-12-17T17:00'), [1, 0, 1000]); // 4 horas (1,200) pasan de la noche de 1,000
+  assert.deepEqual(x('2026-12-18T21:00'), [1, 8, 3400]); // la segunda vale 2,500: 8 horas (2,400) no llegan
+  assert.deepEqual(x('2026-12-18T22:00'), [2, 0, 3500]);
+  // Sin más precios en la lista, como en la base, cada vuelta es una noche que no suma.
+  assert.deepEqual(x('2026-12-17T14:00', []), [1, 0, 0]);
+});
+
+test('cambiar la tarifa con precios por fecha: cada noche a lo suyo', () => {
+  const sucursal = { checkoutTime: '13:00', nightCutoff: '06:00', graceMinutes: 15, overtimeHourly: true, overtimeNightly: true };
+  const reglas = [{ id: 'p', rateId: 'rn', weekdays: [5, 6], startsOn: null, endsOn: null, price: 2500 }]; // viernes y sábado
+  const tn = { id: 'rn', kind: 'night', hours: null, price: 1800, extraHourPrice: 300, checkoutTime: null };
+  const de = (noches, ahora, tarifa = tn) => cuentaConTarifa({
+    stay: estadia({ checkedInAt: rd('2026-12-17T20:00') }), cuenta: laCuenta([cargo()]), tarifa, noches, ajustes: sucursal,
+    ahora: rd(ahora), perdonadas: [],
+    preciosDesde: (desde, n) => preciosDeNoches({ base: tarifa.price, reglas, desde, noches: n }),
+  });
+  // Jueves y viernes.
+  assert.deepEqual(de(2, '2026-12-17T21:00'), { salida: rd('2026-12-19T13:00'), antes: 800, despues: 4300, extra: 0, baja: false });
+  // Se pasó 7 horas de la salida del viernes: 2,100 no llegan a la noche del viernes (2,500).
+  assert.equal(de(1, '2026-12-18T20:00').extra, 2100);
+  // 9 horas (2,700) sí: es la noche del viernes, a 2,500.
+  assert.deepEqual(de(1, '2026-12-18T22:00'), { salida: rd('2026-12-19T13:00'), antes: 800, despues: 4300, extra: 2500, baja: false });
+  // Por horas, el día de la entrada.
+  const viernes = cuentaConTarifa({
+    stay: estadia({ checkedInAt: rd('2026-12-18T14:00') }), cuenta: laCuenta([cargo()]),
+    tarifa: { ...tn, kind: 'hours', hours: 4 }, noches: null, ajustes: sucursal, ahora: rd('2026-12-18T15:00'), perdonadas: [],
+    preciosDesde: (desde, n) => preciosDeNoches({ base: 1800, reglas, desde, noches: n }),
+  });
+  assert.equal(viernes.despues, 2500);
+});
+
+const tresNoches = (o = {}) => laCuenta([
+  cargo({ quantity: 1, unitPrice: 1800, value: 1800 }),
+  cargo({ id: 'c2', quantity: 2, unitPrice: 2500, value: 5000, ...o }),
+  cargo({ id: 'v', quantity: 4, unitPrice: 9, value: 0, status: 'void' }),
+  cargo({ id: 'x', kind: 'extra', quantity: 1, unitPrice: 300, value: 300 }),
+]);
+
+test('el precio de cada noche de la cuenta', () => {
+  assert.deepEqual(preciosDeLaCuenta(tresNoches()), [1800, 2500, 2500]);
+});
+
+test('quitar noches: se va el valor de las últimas; primero las ya devueltas', () => {
+  assert.equal(valorDeNochesQuitadas(tresNoches(), 1), 2500);
+  assert.equal(valorDeNochesQuitadas(tresNoches(), 2), 5000);
+  // La primera noche está devuelta entera (vale 0): se quita ella y la cuenta no baja.
+  const conDevuelta = laCuenta([cargo({ unitPrice: 1800, value: 0 }), cargo({ id: 'c2', unitPrice: 2500, value: 2500 })]);
+  assert.equal(valorDeNochesQuitadas(conDevuelta, 1), 0);
+  // Devuelta a medias (1,000 de 2,500): al quitar esa noche bajan los 1,500 que valía.
+  assert.equal(valorDeNochesQuitadas(tresNoches({ value: 4000 }), 1), 1500);
+});
+
+test('cambiar el precio: baja según el total de la habitación', () => {
+  assert.deepEqual(habitacionConPrecio(tresNoches(), 2000), { antes: 6800, despues: 6000 });
+  assert.deepEqual(habitacionConPrecio(tresNoches(), 2300), { antes: 6800, despues: 6900 }); // menor que una noche, y sube
+  // Lo devuelto se ajusta en proporción: 1,000 devueltos de 2,500 son 800 de 2,000.
+  assert.deepEqual(habitacionConPrecio(tresNoches({ value: 4000 }), 2000), { antes: 5800, despues: 5200 });
 });

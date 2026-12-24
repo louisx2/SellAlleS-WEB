@@ -12,7 +12,7 @@ import { enSuVentana, llegadasDeHoy, ocupadaHasta, rutaDeReserva } from '@/lib/h
 import { supabase } from '@/lib/supabase/client';
 import { rowToCustomer } from '@/lib/supabase/mappers';
 import { cn } from '@/lib/utils';
-import type { Customer, HotelRate, HotelReservation, HotelRoom, HotelRoomType, HotelSettings, HotelStay } from '@/lib/types';
+import type { Customer, HotelRate, HotelRatePrice, HotelReservation, HotelRoom, HotelRoomType, HotelSettings, HotelStay } from '@/lib/types';
 import { EntradaDeReservaDialog } from './entrada-de-reserva-dialog';
 import { ReservaDialog } from './reserva-dialog';
 import { useAhora } from './use-ahora';
@@ -21,12 +21,13 @@ type Dialogo = { vez: number; abierto: boolean; que: 'entrada' | 'mover'; reserv
 
 /** Las que llegan hoy o no han llegado, encima del mapa, con «Dar entrada» o «Mover». Sin ninguna
  *  no se ve nada; el diálogo abierto sigue aunque su reserva salga de la lista. */
-export function LleganHoy({ datos, branchId, rooms, types, rates, stays, ajustes, itbisIncluido, puede, onCambio }: {
+export function LleganHoy({ datos, branchId, rooms, types, rates, reglas, stays, ajustes, itbisIncluido, puede, onCambio }: {
   datos: ReturnType<typeof useReservas>;
   branchId: string;
   rooms: HotelRoom[];
   types: HotelRoomType[];
   rates: HotelRate[];
+  reglas: HotelRatePrice[];
   /** La estadía en casa de cada habitación, por `roomId`. */
   stays: Map<string, HotelStay>;
   ajustes: HotelSettings;
@@ -82,7 +83,7 @@ export function LleganHoy({ datos, branchId, rooms, types, rates, stays, ajustes
     ) : (
       <ReservaDialog
         key={vez} open={abierto} onClose={cerrar} modo="mover" branchId={branchId} rooms={rooms} types={types} rates={rates}
-        ajustes={ajustes} itbisIncluido={itbisIncluido} reserva={r} cliente={cliente} onGuardada={() => void onCambio()}
+        reglas={reglas} ajustes={ajustes} itbisIncluido={itbisIncluido} reserva={r} cliente={cliente} onGuardada={() => void onCambio()}
       />
     );
   };

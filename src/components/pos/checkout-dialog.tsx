@@ -52,14 +52,19 @@ interface CheckoutDialogProps {
   onOpenChange: (isOpen: boolean) => void;
   /** `incluirDatosCliente`: lo que el cajero marcó en la casilla; la factura que
    *  se abre después arranca con eso. `hotel`: el cobro era de una estadía, y si se
-   *  abrió desde «Dar salida» (el recibo lleva de vuelta a la habitación). */
+   *  abrió desde «Dar salida», o del depósito de una reserva (el recibo lleva de vuelta). */
   onSaleComplete: (sale: Sale, opciones: OpcionesDelRecibo) => void;
 }
 
 export type OpcionesDelRecibo = {
   incluirDatosCliente: boolean;
-  hotel?: { stayId: string; darSalida: boolean };
+  hotel?: VueltaAHotel;
 };
+
+/** A dónde lleva de vuelta el recibo: a la estadía o a la reserva, siempre una de las dos. */
+export type VueltaAHotel =
+  | { stayId: string; reservaId?: never; darSalida: boolean }
+  | { reservaId: string; stayId?: never; darSalida: false };
 
 export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: CheckoutDialogProps) {
   const {
@@ -385,8 +390,8 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
         { ...savedSale, customer: clienteVigente(customers, savedSale.customer) },
         {
           incluirDatosCliente,
-          hotel: activeCart?.hotelStayId
-            ? { stayId: activeCart.hotelStayId, darSalida: !!activeCart.hotelDarSalida }
+          hotel: activeCart?.hotelStayId ? { stayId: activeCart.hotelStayId, darSalida: !!activeCart.hotelDarSalida }
+            : activeCart?.hotelReservationId ? { reservaId: activeCart.hotelReservationId, darSalida: false }
             : undefined,
         },
       );

@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { guardarAjustes } from '@/lib/hotel-api';
+import { porcientoDe } from '@/lib/hotel-reservas';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelSettings } from '@/lib/types';
 import { CLASE_SELECT } from '../campos';
@@ -55,6 +56,7 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
   const [d, setD] = useState<HotelSettings>(s);
   const [gracia, setGracia] = useState(String(s.graceMinutes));
   const [aviso, setAviso] = useState(String(s.warnMinutes));
+  const [porciento, setPorciento] = useState(String(s.depositPercent ?? ''));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -62,7 +64,7 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
   // datos no borra lo que se está escribiendo.
   const huella = JSON.stringify(s);
   useEffect(() => {
-    setD(s); setGracia(String(s.graceMinutes)); setAviso(String(s.warnMinutes)); setError('');
+    setD(s); setGracia(String(s.graceMinutes)); setAviso(String(s.warnMinutes)); setPorciento(String(s.depositPercent ?? '')); setError('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [huella]);
 
@@ -71,17 +73,19 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
   const save = async () => {
     if (saving) return;
     const g = aMinutos(gracia); const w = aMinutos(aviso);
+    const p = d.depositMode === 'percent' ? porcientoDe(porciento) : null;
     const falla = !d.rentsNightly && !d.rentsHourly ? 'Deja encendida al menos una forma de alquilar: por noche o por horas.'
       : !enRango(g) ? 'Los minutos de gracia van de 0 a 120.'
       : !enRango(w) ? 'Los minutos de aviso van de 0 a 120.'
       : !d.checkinTime || !d.checkoutTime || !d.nightCutoff ? 'Escribe las tres horas.'
       // Las dos son 'HH:MM' con ceros: como texto se comparan igual que como hora.
       : d.checkinTime < d.checkoutTime ? 'La hora de entrada no puede ser antes de la hora de salida.'
+      : d.depositMode === 'percent' && p == null ? 'Escribe el porciento del depósito: un número entero de 1 a 100.'
       : '';
     setError(falla);
     if (falla) return;
     setSaving(true);
-    const r = await guardarAjustes({ ...d, branchId, graceMinutes: g, warnMinutes: w });
+    const r = await guardarAjustes({ ...d, branchId, graceMinutes: g, warnMinutes: w, depositPercent: p });
     setSaving(false);
     if (!r.ok) {
       // Repetirlo no duplica nada. Si quedó guardado, el formulario se pone al día y el aviso se quita.
@@ -144,6 +148,34 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
         {d.rentsHourly && (
           <CuandoSeCobra id="h-cobro-horas" titulo="¿Cuándo se cobra la habitación por horas?" valor={d.chargeHourly} disabled={!canEdit} onChange={(v) => poner({ chargeHourly: v })} />
         )}
+
+        <div className="space-y-3">
+          <div className="space-y-1.5 max-w-sm">
+            <Label htmlFor="h-deposito">Depósito de reserva</Label>
+            <select
+              id="h-deposito" className={CLASE_SELECT} disabled={!canEdit} value={d.depositMode} aria-describedby="h-deposito-nota"
+              onChange={(e) => poner({ depositMode: e.target.value as HotelSettings['depositMode'] })}
+            >
+              <option value="none">No</option>
+              <option value="first_night">Primera noche</option>
+              <option value="percent">Un % de la estadía</option>
+            </select>
+            <p id="h-deposito-nota" className="text-xs text-muted-foreground">
+              {d.depositMode === 'none'
+                ? 'Al reservar no se pide depósito.'
+                : 'Al reservar se propone este depósito y recepción lo puede cambiar.'}
+            </p>
+          </div>
+          {d.depositMode === 'percent' && (
+            <div className="space-y-1.5 max-w-[12rem]">
+              <Label htmlFor="h-porciento">Porciento (%)</Label>
+              <Input
+                id="h-porciento" inputMode="numeric" maxLength={3} disabled={!canEdit} value={porciento}
+                onChange={(e) => setPorciento(e.target.value.replace(/\D/g, ''))}
+              />
+            </div>
+          )}
+        </div>
 
         <div className="space-y-3">
           <p className="text-sm font-medium">Tiempo extra</p>

@@ -29,6 +29,8 @@ import { useCompartirDocumento } from '@/hooks/use-compartir-documento';
 import { esperarQrEcf } from '@/lib/ecf';
 import { useModules } from '@/context/modules-provider';
 import { usePermission } from '@/hooks/use-permission';
+import { rutaDeReserva } from '@/lib/hotel-reservas';
+import type { OpcionesDelRecibo } from './checkout-dialog';
 
 interface ReceiptDialogProps {
   sale: Sale | null;
@@ -36,9 +38,10 @@ interface ReceiptDialogProps {
   onOpenChange: (isOpen: boolean) => void;
   /** Lo que el cajero marcó al cobrar; aquí se puede volver a cambiar. */
   incluirDatosClienteInicial?: boolean;
-  /** La venta cobró una estadía del hotel: un botón lleva de vuelta a la habitación y, si el
-   *  cobro se abrió desde «Dar salida», abre otra vez la salida para terminarla. */
-  volverAHotel?: { stayId: string; darSalida: boolean };
+  /** La venta cobró una estadía del hotel, o el depósito de una reserva: un botón lleva de vuelta
+   *  a la habitación o a la reserva y, si el cobro se abrió desde «Dar salida», abre otra vez la
+   *  salida para terminarla. */
+  volverAHotel?: OpcionesDelRecibo['hotel'];
 }
 
 type ActiveScreen = 'receipt' | 'email_confirm' | 'whatsapp_confirm';
@@ -131,11 +134,13 @@ function ReceiptDialogDeVenta({
                   size="sm"
                   onClick={() => {
                     onOpenChange(false);
-                    router.push(`/hotel/estadia?id=${volverAHotel.stayId}${volverAHotel.darSalida ? '&salida=1' : ''}`);
+                    router.push(volverAHotel.reservaId
+                      ? rutaDeReserva(volverAHotel.reservaId)
+                      : `/hotel/estadia?id=${volverAHotel.stayId}${volverAHotel.darSalida ? '&salida=1' : ''}`);
                   }}
                 >
                   <BedDouble className="mr-1.5 h-4 w-4" />
-                  {volverAHotel.darSalida ? 'Terminar la salida' : 'Volver a la habitación'}
+                  {volverAHotel.reservaId ? 'Volver a la reserva' : volverAHotel.darSalida ? 'Terminar la salida' : 'Volver a la habitación'}
                 </Button>
               )}
               <div className="flex items-center gap-2">

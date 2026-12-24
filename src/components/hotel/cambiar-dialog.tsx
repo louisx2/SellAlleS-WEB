@@ -6,13 +6,15 @@ import { useToast } from '@/hooks/use-toast';
 import { cambiarHabitacion, cambiarTarifa, guardarHuesped } from '@/lib/hotel-api';
 import {
   MAX_NOCHES, cuando, cuentaConTarifa, faltaDelHuesped, grupoDeHabitacion, huespedObligatorio, noSePuedeEntrar, nochesDe,
-  nochesDeLaCuenta, nombreDePiso, tarifasParaEntrar, type FaltaDelHuesped,
+  nochesDeLaCuenta, nombreDePiso, preciosDeLaCuenta, salidaPrevista, tarifasParaEntrar, type FaltaDelHuesped,
 } from '@/lib/hotel';
+import { diaDe, precioDeTarifa, precioUnico, preciosDeNoches, sumarDias } from '@/lib/hotel-reservas';
 import { cn, formatCurrency, round2 } from '@/lib/utils';
-import type { HotelRate, HotelRoom, HotelRoomType, HotelSettings } from '@/lib/types';
+import type { HotelRate, HotelRatePrice, HotelRoom, HotelRoomType, HotelSettings } from '@/lib/types';
 import { CampoCuantas } from './campo-cuantas';
 import { CLASE_ERROR, CLASE_SELECT, enfocar } from './campos';
 import { CambioDialog, useCambio, type PropsDeCambio } from './cambio';
+import { DetalleDeNoches } from './detalle-de-noches';
 import { HuespedCampos, enfocarHuesped, useHuespedEditado } from './huesped-campos';
 import { CampoMotivo, enfocarMotivo } from './motivo-dialog';
 import { TarifaOpciones, masItbis } from './tarifa-opciones';
@@ -20,12 +22,13 @@ import { useHoraDeLaEstadia } from './use-ahora';
 
 /** Cambiar la tarifa o la habitación. Con la habitación, la cuenta se va igual; si la nueva es de
  *  otro tipo se puede escoger además su tarifa, y entonces es también un cambio de tarifa. */
-export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido, puedeBajar, ...props }: PropsDeCambio & {
+export function CambiarDialog({ que, rooms, types, rates, reglas, ajustes, itbisIncluido, puedeBajar, ...props }: PropsDeCambio & {
   que: 'tarifa' | 'habitacion';
   /** Todas las de la sucursal. */
   rooms: HotelRoom[];
   types: HotelRoomType[];
   rates: HotelRate[];
+  reglas: HotelRatePrice[];
   ajustes: HotelSettings;
   itbisIncluido: boolean | undefined;
   puedeBajar: boolean;
@@ -58,7 +61,26 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
   const tarifa = tarifas.find((t) => t.id === tarifaId);
   const porNoche = tarifa?.kind === 'night';
   const n = porNoche ? nochesDe(noches) : null;
-  const queda = tarifa && (!porNoche || n != null) ? cuentaConTarifa({ stay, cuenta, tarifa, noches: n, ajustes, ahora, perdonadas: props.estadia.perdonadas }) : null;
+  const preciosCon = (t: HotelRate) => (desde: string, cuantas: number) => preciosDeNoches({
+    base: t.price, reglas: reglas.filter((x) => x.rateId === t.id), desde, noches: cuantas,
+  });
+  const queda = tarifa && (!porNoche || n != null) ? cuentaConTarifa({
+    stay, cuenta, tarifa, noches: n, ajustes, ahora, perdonadas: props.estadia.perdonadas, preciosDesde: preciosCon(tarifa),
+  }) : null;
+  // El día en que empieza la primera noche con esa tarifa, contada desde la entrada; por horas, el de
+  // la entrada.
+  const primerDia = (t: HotelRate) => {
+    if (t.kind === 'hours') return diaDe(stay.checkedInAt);
+    const cuantas = nochesDe(noches) ?? 1;
+    return sumarDias(diaDe(salidaPrevista({
+      kind: t.kind, entrada: stay.checkedInAt, cantidad: cuantas,
+      horaSalida: t.checkoutTime ?? ajustes.checkoutTime, corte: ajustes.nightCutoff,
+    })), -cuantas);
+  };
+  // Las noches contratadas con la escogida, para decirlas si no cuestan lo mismo.
+  const nuevas = tarifa && porNoche && n != null ? preciosCon(tarifa)(primerDia(tarifa), n) : [];
+  const tiene = preciosDeLaCuenta(cuenta);
+  const variosPrecios = tiene.length > 0 && precioUnico(tiene) == null;
   const mas = masItbis(itbisIncluido, tarifa?.itbis);
   // Una tarifa puede llevar ITBIS y la otra no: lo de antes se dice con el suyo.
   const masDeAntes = masItbis(itbisIncluido, rates.find((t) => t.id === stay.rateId)?.itbis);
@@ -132,7 +154,7 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
       ))}
       {!deHabitacion && tarifas.length === 0 && <p className="text-sm">Este tipo de habitación no tiene tarifas que se puedan usar.</p>}
 
-      {deHabitacion && destino && !yaEsta && !tarifaId && tarifas.length === 0 && <p className="text-sm">Sigue con «{stay.rateName}» al mismo precio.</p>}
+      {deHabitacion && destino && !yaEsta && !tarifaId && tarifas.length === 0 && <p className="text-sm">Sigue con «{stay.rateName}» {variosPrecios ? 'a los mismos precios' : 'al mismo precio'}.</p>}
       {tarifas.length > 0 && (
         <div className="space-y-2">
           <p id="hc-tarifas" className="text-sm font-medium leading-none">
@@ -147,12 +169,15 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
                   !tarifaId ? 'border-primary bg-primary/10' : 'border-input hover:bg-accent hover:text-accent-foreground',
                 )}
               >
-                <span className="block font-medium">Dejar el mismo precio</span>
-                <span className="block break-words text-xs opacity-80">{stay.rateName}, {formatCurrency(stay.unitPrice)}{masDeAntes}</span>
+                <span className="block font-medium">{variosPrecios ? 'Dejar los mismos precios' : 'Dejar el mismo precio'}</span>
+                <span className="block break-words text-xs opacity-80">
+                  {stay.rateName}, {variosPrecios ? 'varios precios' : formatCurrency(precioUnico(tiene) ?? stay.unitPrice)}{masDeAntes}
+                </span>
               </button>
             )}
             <TarifaOpciones
               tarifas={tarifas} escogidaId={tarifa?.id} actualId={stay.rateId} itbisIncluido={itbisIncluido}
+              precioDe={(t) => precioDeTarifa(t, reglas, primerDia(t))}
               onEscoger={(t) => escoger(t.id)}
             />
           </div>
@@ -167,6 +192,9 @@ export function CambiarDialog({ que, rooms, types, rates, ajustes, itbisIncluido
         <div className="space-y-1 rounded-md bg-muted p-3 text-sm">
           <p>{queda.salida < ahora ? 'La salida era' : 'Sale'} <span className="font-semibold">{cuando(queda.salida, ahora)}</span></p>
           <p>Habitación: de {formatCurrency(queda.antes)}{mas !== masDeAntes && masDeAntes} a <span className="font-semibold">{formatCurrency(queda.despues)}</span>{mas}</p>
+          {precioUnico(nuevas) == null && nuevas.length > 0 && (
+            <p className="text-muted-foreground"><DetalleDeNoches precios={nuevas} desde={primerDia(tarifa!)} /></p>
+          )}
           {queda.extra > 0 && <p>Incluye {formatCurrency(queda.extra)} de tiempo extra, porque ya se pasó de esa salida.</p>}
           {cobrado > 0 && <p>Lo ya cobrado ({formatCurrency(cobrado)}{masDeAntes}) se descuenta.</p>}
           {cobrado > queda.despues && (

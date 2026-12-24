@@ -355,10 +355,10 @@ export type CartItem = {
   // Plato de un pedido del restaurante (restaurant_order_items.id). Su cantidad
   // viene del pedido y no cambia en el POS; la base exige todos los platos, una vez.
   restaurantItemId?: string;
-  // Cargo de una estadía del hotel (hotel_charges.id). Su cantidad viene de la cuenta y no
+  // Cargo de una estadía o depósito del hotel (hotel_charges.id). Su cantidad viene de la cuenta y no
   // cambia en el POS; la base exige las mismas líneas que se abrieron para cobrar.
   hotelChargeId?: string;
-  // El precio de la línea no se toca en el POS (la habitación y el tiempo extra).
+  // El precio de la línea no se toca en el POS (la habitación, el tiempo extra y el depósito).
   precioFijo?: boolean;
   // Cuánto de esta línea ya se devolvió (devolución parcial). Lo que queda es
   // quantity − returnedQuantity. Ausente = nada devuelto.
@@ -391,6 +391,9 @@ export type Cart = {
   // El cobro se abrió desde «Dar salida»: después de cobrar, el recibo lleva de vuelta a
   // terminar la salida.
   hotelDarSalida?: boolean;
+  // Reserva del hotel de la que se cobra el depósito. Es solo para el recibo: la venta no lleva
+  // estadía, y la base comprueba la línea por su cargo.
+  hotelReservationId?: string;
 };
 
 // Plan de financiamiento tal como queda grabado en la venta. Lo arma el
@@ -1677,6 +1680,8 @@ export interface HotelSettings {
   guestRequiredNightly: boolean;
   guestRequiredHourly: boolean;
   housekeeping: boolean;
+  depositMode: 'none' | 'first_night' | 'percent';
+  depositPercent: number | null; // solo con 'percent'
 }
 
 export type HotelReservationStatus = 'requested' | 'confirmed' | 'checked_in' | 'cancelled' | 'no_show' | 'rejected';
@@ -1700,8 +1705,19 @@ export interface HotelReservation {
   notes?: string;
   status: HotelReservationStatus;
   stayId: string | null;
+  nightPrices: number[] | null; // el precio de cada noche, congelado al confirmar
+  depositAmount: number | null;
   closedReason?: string;
   closedAt?: Date;
+}
+
+/** En qué va el depósito de una reserva, en el precio de la tarifa, antes de impuestos. */
+export interface DepositoDeReserva {
+  amount: number | null; // lo que se pidió; null si no se pidió
+  billed: number; // cobrado, sin lo devuelto
+  credit: number; // la parte de `billed` vendida a crédito o financiada que el cliente no ha terminado de pagar
+  due: number; // lo que falta, solo con la reserva confirmada
+  sale: { id: string; ncf: string | null; fecha: Date } | null; // la primera venta viva que lo cobró; antes una pagada que una a crédito
 }
 
 /** Fechas en que una habitación no se reserva. `startsOn` y `endsOn` son 'YYYY-MM-DD', los dos incluidos. */
@@ -1761,6 +1777,17 @@ export interface HotelRate {
   position: number;
 }
 
+/** Un precio por fecha de una tarifa: por días de la semana o entre fechas. */
+export interface HotelRatePrice {
+  id: string;
+  rateId: string;
+  weekdays: number[] | null; // 0 es domingo
+  startsOn: string | null; // 'YYYY-MM-DD'
+  endsOn: string | null; // incluido
+  price: number;
+  label?: string;
+}
+
 export interface HotelGuest {
   name?: string;
   docType?: 'cedula' | 'passport' | 'other';
@@ -1780,6 +1807,7 @@ export interface HotelStay {
   rateName: string;
   kind: HotelRateKind;
   unitPrice: number;
+  priceFixed: boolean; // lo cambió alguien con «anular y perdonar»: vale también para las noches que se agreguen
   extraHourPrice: number | null;
   chargesOvertime: boolean; // congelado al dar entrada o cambiar de tarifa
   status: HotelStayStatus;
@@ -1797,7 +1825,7 @@ export interface HotelStay {
  *  tarifa, antes de impuestos. */
 export interface LineaPendiente {
   chargeId: string;
-  kind: 'lodging' | 'extra' | 'product';
+  kind: 'lodging' | 'extra' | 'product' | 'deposit';
   productId: string;
   name: string;
   quantity: number;
@@ -1822,7 +1850,7 @@ export interface SaldoDeEstadia {
  *  quitó o se perdonó) y `billed`, lo cobrado. */
 export interface CargoDeEstadia {
   id: string;
-  kind: 'lodging' | 'extra' | 'product';
+  kind: 'lodging' | 'extra' | 'product' | 'deposit'; // el depósito de la reserva vale 0: es dinero ya pagado
   name: string;
   quantity: number;
   unitPrice: number;

@@ -346,7 +346,7 @@ export function CartDisplay() {
                                       </p>
                                     ) : item.hotelChargeId ? (
                                       <p className="text-xs text-muted-foreground">
-                                        Cantidad: {formatQuantity(item.quantity, item.product.unit)} · viene de la estadía
+                                        Cantidad: {formatQuantity(item.quantity, item.product.unit)} · viene de la {cart.hotelReservationId ? 'reserva' : 'estadía'}
                                       </p>
                                     ) : (
                                     <div className="flex items-center gap-1.5">
@@ -434,8 +434,8 @@ export function CartDisplay() {
                 <Button className="w-full" size="lg" onClick={() => setCheckoutOpen(true)} disabled={hasStockError}>
                 Proceder al Pago
                 </Button>
-                {/* Lo de una estadía no se vende desde una cotización: la base lo rechaza. */}
-                {isModuleEnabled('quotes') && !activeCart.hotelStayId && (
+                {/* Lo de una estadía o una reserva no se vende desde una cotización: la base lo rechaza. */}
+                {isModuleEnabled('quotes') && !activeCart.hotelStayId && !activeCart.hotelReservationId && (
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>

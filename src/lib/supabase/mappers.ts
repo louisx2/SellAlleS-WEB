@@ -1,4 +1,4 @@
-import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelStay, HotelBlock, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
+import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderSale, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelBlock, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
 import { separarNotas, propinaDeLaNota } from '@/lib/devolucion';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
@@ -1506,41 +1506,6 @@ export const rowToRestaurantQrRequest = (r: any): RestaurantQrRequest => ({
 // ---------- Hotel ----------
 const hora = (v: string) => v.slice(0, 5); // la base la da 'HH:MM:SS'
 
-export const rowToHotelSettings = (r: any): HotelSettings => ({
-  branchId: r.branch_id,
-  rentsNightly: !!r.rents_nightly,
-  rentsHourly: !!r.rents_hourly,
-  checkinTime: hora(r.checkin_time ?? '15:00'),
-  checkoutTime: hora(r.checkout_time),
-  nightCutoff: hora(r.night_cutoff),
-  chargeNightly: r.charge_nightly,
-  chargeHourly: r.charge_hourly,
-  overtimeHourly: !!r.overtime_hourly,
-  overtimeNightly: !!r.overtime_nightly,
-  graceMinutes: Number(r.grace_minutes),
-  warnMinutes: Number(r.warn_minutes),
-  guestRequiredNightly: !!r.guest_required_nightly,
-  guestRequiredHourly: !!r.guest_required_hourly,
-  housekeeping: !!r.housekeeping,
-});
-export const hotelSettingsToRow = (s: HotelSettings) => ({
-  branch_id: s.branchId,
-  rents_nightly: s.rentsNightly,
-  rents_hourly: s.rentsHourly,
-  checkin_time: s.checkinTime,
-  checkout_time: s.checkoutTime,
-  night_cutoff: s.nightCutoff,
-  charge_nightly: s.chargeNightly,
-  charge_hourly: s.chargeHourly,
-  overtime_hourly: s.overtimeHourly,
-  overtime_nightly: s.overtimeNightly,
-  grace_minutes: s.graceMinutes,
-  warn_minutes: s.warnMinutes,
-  guest_required_nightly: s.guestRequiredNightly,
-  guest_required_hourly: s.guestRequiredHourly,
-  housekeeping: s.housekeeping,
-});
-
 /** Lo que valen sin fila de hotel_settings (los mismos de la tabla). */
 export const defaultHotelSettings = (branchId: string): HotelSettings => ({
   branchId,
@@ -1558,6 +1523,8 @@ export const defaultHotelSettings = (branchId: string): HotelSettings => ({
   guestRequiredNightly: true,
   guestRequiredHourly: false,
   housekeeping: true,
+  depositMode: 'none',
+  depositPercent: null,
 });
 
 export const rowToHotelRoomType = (r: any): HotelRoomType => ({
@@ -1589,28 +1556,9 @@ export const rowToHotelRate = (r: any): HotelRate => ({
   isActive: r.is_active !== false, position: num(r.position),
 });
 
-export const rowToHotelStay = (r: any): HotelStay => ({
-  id: r.id, branchId: r.branch_id, number: Number(r.number), roomId: r.room_id,
-  rateId: r.rate_id, rateName: r.rate_name, kind: r.kind,
-  unitPrice: Number(r.unit_price),
-  extraHourPrice: r.extra_hour_price != null ? Number(r.extra_hour_price) : null,
-  chargesOvertime: !!r.charges_overtime,
-  status: r.status,
-  checkedInAt: new Date(r.checked_in_at),
-  expectedOutAt: new Date(r.expected_out_at),
-  checkedOutAt: r.checked_out_at ? new Date(r.checked_out_at) : undefined,
-  guest: {
-    name: opcional(r.guest_name), docType: opcional(r.guest_doc_type), doc: opcional(r.guest_doc),
-    nationality: opcional(r.guest_nationality), phone: opcional(r.guest_phone), plate: opcional(r.guest_plate),
-    companions: r.companions ?? [],
-  },
-  customerId: r.customer_id ?? null,
-  notes: opcional(r.notes),
-  unpaidAmount: r.unpaid_amount != null ? Number(r.unpaid_amount) : null,
-  closedReason: opcional(r.closed_reason),
-});
-
-export { rowToHotelReservation } from '@/lib/hotel-reservas';
+export {
+  rowToHotelSettings, hotelSettingsToRow, rowToHotelStay, rowToHotelReservation, rowToHotelRatePrice,
+} from '@/lib/hotel-reservas';
 
 export const rowToHotelBlock = (r: any): HotelBlock => ({
   id: r.id, roomId: r.room_id, startsOn: r.starts_on, endsOn: r.ends_on, reason: r.reason,
