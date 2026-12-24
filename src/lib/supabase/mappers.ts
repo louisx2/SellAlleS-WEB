@@ -437,6 +437,8 @@ const rowToCartItem = (i: any): CartItem => ({
   isQuick: !!i.is_quick,
   // Presentación vendida (copia de ese momento); undefined = línea suelta.
   presentation: rowToLinePresentation(i),
+  // El 10 % de la línea: null (casi todas las ventas) es «sin dato» y la clave no se pone.
+  ...(i.propina != null ? { propina: i.propina } : {}),
   product: {
     id: i.product_id ?? '', name: i.product_name, price: Number(i.price), cost: 0,
     itbis: !!i.itbis, image: '', stock: 0, code: '', unit: normalizeUnitCode(i.unit),

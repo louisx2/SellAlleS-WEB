@@ -164,30 +164,50 @@ export function totalesPorLinea(lineas: LineaDelCarrito[], o: { itbisIncluido: b
 export const itbisDentroDelPrecio = (monto: number, conPropina: boolean) =>
   (monto * ITBIS_TASA) / (1 + ITBIS_TASA + (conPropina ? PROPINA_TASA : 0));
 
+type LineaVendida = { quantity: number; customPrice?: number; propina?: PropinaDeLinea; product: { price: number } };
+type VentaHecha = Pick<Sale, 'itbisIncluded' | 'propinaLegal' | 'total'> & { items: LineaVendida[] };
+
 /**
- * En una venta ya hecha, ¿el 10 % venía dentro del precio de las líneas? La venta no lo
- * guarda: con ITBIS incluido, lo estaba si las líneas ya suman el total. Misma regla que
- * `propinaIncluidaEnLineas` del e-CF (supabase/functions/_shared/ecf/armar.ts).
+ * En una venta ya hecha, ¿el 10 % venía dentro del precio? De una línea (`item`) o de la venta.
+ * Si la venta trae el dato en alguna línea (sale_items.propina), mandan las líneas: la línea
+ * sin él cuenta como `no`, y la venta entera lo tiene dentro si ninguna lo lleva `aparte`.
+ * Sin dato se deduce: con ITBIS incluido, lo estaba si las líneas ya suman el total. Misma
+ * regla que `propinaIncluidaEnLineas` del e-CF (supabase/functions/_shared/ecf/armar.ts).
  */
-export function propinaDentroDelPrecio(
-  venta: Pick<Sale, 'itbisIncluded' | 'propinaLegal' | 'total'>
-    & { items: { quantity: number; customPrice?: number; product: { price: number } }[] },
-): boolean {
+export function propinaDentroDelPrecio(venta: VentaHecha, item?: LineaVendida): boolean {
+  if (item?.propina != null) return item.propina === 'incluida';
+  if (venta.items.some((i) => i.propina != null)) {
+    return !item && !!venta.propinaLegal && !venta.items.some((i) => i.propina === 'aparte');
+  }
   if (!venta.itbisIncluded || !venta.propinaLegal) return false;
   const bruto = venta.items.reduce((s, i) => s + (i.customPrice ?? i.product.price) * i.quantity, 0);
   return Math.abs(Math.round(bruto * 100) - Math.round(venta.total * 100)) <= 1;
 }
 
-/** Las líneas de una venta para calcular la ganancia: si el 10 % de ley venía dentro del
- *  precio, con el precio sin él (la propina no es del negocio). Si no, tal cual. */
+/** ¿La venta lleva un 10 % que no está dentro de los precios de sus líneas? */
+export const propinaFueraDelPrecio = (venta: VentaHecha) => !!venta.propinaLegal && !propinaDentroDelPrecio(venta);
+
+/** El ITBIS que se imprime en la línea de una venta: sobre lo cobrado, hacia dentro del
+ *  precio si la venta lo trae incluido. */
+export function itbisDeLaLinea(venta: VentaHecha, item: LineaVendida & { product: { itbis: boolean } }): number {
+  if (!item.product.itbis) return 0;
+  const cobrado = (item.customPrice ?? item.product.price) * item.quantity;
+  return venta.itbisIncluded
+    ? itbisDentroDelPrecio(cobrado, propinaDentroDelPrecio(venta, item))
+    : cobrado * ITBIS_TASA;
+}
+
+/** Las líneas de una venta para calcular la ganancia: a la que lleva el 10 % de ley dentro
+ *  del precio, con el precio sin él (la propina no es del negocio). Las demás, tal cual. */
 export function lineasSinPropina(venta: Sale): CartItem[] {
   const items = venta.items ?? [];
-  if (!propinaDentroDelPrecio({ ...venta, items })) return items;
+  const dentro = items.map((i) => propinaDentroDelPrecio({ ...venta, items }, i));
+  if (!dentro.includes(true)) return items;
   const conItbis = (1 + ITBIS_TASA) / (1 + ITBIS_TASA + PROPINA_TASA);
   const exenta = 1 / (1 + PROPINA_TASA);
-  return items.map((i) => ({
-    ...i, customPrice: (i.customPrice ?? i.product.price) * (i.product.itbis ? conItbis : exenta),
-  }));
+  return items.map((i, n) => (dentro[n]
+    ? { ...i, customPrice: (i.customPrice ?? i.product.price) * (i.product.itbis ? conItbis : exenta) }
+    : i));
 }
 
 /** Una línea del carrito: el precio cobrado por la cantidad, y si lleva ITBIS. */

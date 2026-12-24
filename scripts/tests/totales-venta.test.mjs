@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 
 import {
   ventaExentaDeItbis, totalesDeLaVenta, totalesConPropina, propinaDentroDelPrecio, itbisDentroDelPrecio, lineasSinPropina,
-  totalesPorLinea, totalesDelCarrito, totalesDeCobro, propinaSinDesglosar,
+  totalesPorLinea, totalesDelCarrito, totalesDeCobro, propinaSinDesglosar, propinaFueraDelPrecio, itbisDeLaLinea,
 } from '../../src/lib/totales-venta.ts';
 
 test('propina encima de los precios', () => {
@@ -234,4 +234,73 @@ test('10 % por línea: `propina: null` es no traer el dato, y el 10 % del pedido
   const mezcla = [{ bruto: 3600, itbis: true, propina: null }, { bruto: 850, itbis: true, propina: 'aparte' }];
   assert.deepEqual(totalesPorLinea(mezcla, { itbisIncluido: false }),
     { subtotal: 4450, itbisAmount: 801, propinaLegal: 85, total: 5336 });
+});
+
+// ---------------------------------------------------------------------------
+// La venta ya hecha con el 10 % guardado en cada línea (sale_items.propina).
+// ---------------------------------------------------------------------------
+
+/** La venta que sale de un caso de la tabla: una unidad por línea, al precio `bruto`. */
+const ventaDelCaso = (nombre) => {
+  const caso = CASOS.find((x) => x.nombre === nombre);
+  return {
+    itbisIncluded: caso.itbisIncluido,
+    ...caso.esperado,
+    items: caso.lineas.map((l) => ({ quantity: 1, product: { price: l.bruto, itbis: l.itbis }, propina: l.propina })),
+  };
+};
+
+test('para la ganancia: con el dato por línea solo pierde el 10 % la que lo lleva incluido', () => {
+  const venta = ventaDelCaso('Los tres modos');
+  const [habitacion, plato, suelto] = lineasSinPropina(venta);
+  assert.equal(habitacion, venta.items[0]);
+  assert.equal(c(plato.customPrice), c(500 * 1.18 / 1.28));
+  assert.equal(c(plato.customPrice), 46094);
+  assert.equal(suelto, venta.items[2]);
+  // La exenta que lo lleva incluido se divide entre 1.10.
+  assert.equal(c(lineasSinPropina(ventaDelCaso('Con exento'))[2].customPrice), 20000);
+  // Sin ninguna «incluida», las mismas líneas, aunque las líneas sumen el total.
+  const aparte = ventaDelCaso('Diseño §5.7');
+  assert.equal(lineasSinPropina(aparte), aparte.items);
+});
+
+test('en el recibo: el ITBIS impreso de cada línea suma el de la venta', () => {
+  const venta = ventaDelCaso('Los tres modos');
+  const impresos = venta.items.map((i) => c(itbisDeLaLinea(venta, i)));
+  assert.deepEqual(impresos, [54915, 7031, 1525]);
+  assert.ok(Math.abs(impresos.reduce((a, b) => a + b, 0) - 63472) <= 1);
+  // Exenta: nada. ITBIS aparte: 18 % sobre lo cobrado, con el precio rebajado.
+  const exenta = ventaDelCaso('Con exento');
+  assert.equal(itbisDeLaLinea(exenta, exenta.items[2]), 0);
+  const aparte = ventaDelCaso('Diseño §5.7');
+  assert.equal(c(itbisDeLaLinea(aparte, { quantity: 2, customPrice: 100, product: { price: 120, itbis: true } })), 3600);
+});
+
+test('10 % por línea: cuándo va dentro del precio, por línea y en la venta entera', () => {
+  const venta = ventaDelCaso('Los tres modos');
+  assert.deepEqual(venta.items.map((i) => propinaDentroDelPrecio(venta, i)), [false, true, false]);
+  assert.equal(propinaDentroDelPrecio(venta), false);
+  assert.equal(propinaFueraDelPrecio(venta), true);
+  // Todo incluido o «no»: está dentro.
+  const incluido = ventaDelCaso('Plato incluido');
+  assert.equal(propinaDentroDelPrecio(incluido), true);
+  assert.equal(propinaFueraDelPrecio(incluido), false);
+  // La línea sin el dato, en una venta que sí lo trae, cuenta como «no».
+  const suelta = { quantity: 1, product: { price: 50, itbis: true } };
+  assert.equal(propinaDentroDelPrecio({ ...incluido, items: [...incluido.items, suelta] }, suelta), false);
+  // Sin 10 % no hay nada dentro ni fuera.
+  assert.equal(propinaDentroDelPrecio({ ...incluido, propinaLegal: 0 }), false);
+  assert.equal(propinaFueraDelPrecio({ ...venta, propinaLegal: 0 }), false);
+});
+
+test('una venta vieja del Restaurante con el 10 % incluido da lo mismo que hoy', () => {
+  const items = [{ quantity: 1, product: { price: 448, itbis: true } }, { quantity: 1, product: { price: 110, itbis: false } }];
+  const venta = { itbisIncluded: true, propinaLegal: 45, total: 558, items };
+  assert.equal(propinaDentroDelPrecio(venta), true);
+  assert.equal(propinaDentroDelPrecio(venta, items[0]), true);
+  assert.equal(propinaFueraDelPrecio(venta), false);
+  assert.equal(c(itbisDeLaLinea(venta, items[0])), 6300);
+  assert.deepEqual(lineasSinPropina(venta).map((i) => c(i.customPrice)), [41300, 10000]);
+  // Sumada encima: fuera del precio.
+  assert.equal(propinaFueraDelPrecio({ ...venta, total: 603 }), true);
 });

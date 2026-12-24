@@ -3,6 +3,7 @@
 // un carrito sin propina dé exactamente lo mismo que antes de que existiera.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { totalesDelCarrito, totalesDeCobro, totalesDeLaVenta, propinaSinDesglosar } from '../../src/lib/totales-venta.ts';
 
@@ -123,4 +124,21 @@ test('lo que se guarda pasa la comprobación de la base en los tres modos', () =
       }
     }
   }
+});
+
+// El carrito de una habitación: sin `cart.propinaLegal`, el 10 % lo traen las líneas.
+const CASOS = JSON.parse(readFileSync(new URL('./fixtures/propina-por-linea.json', import.meta.url), 'utf8'));
+const caso = (nombre) => CASOS.find((x) => x.nombre === nombre);
+
+test('líneas «aparte» y «no» sin propina de pedido: el total y el 10 % de la tabla', () => {
+  const { itbisIncluido, lineas, esperado } = caso('Diseño §5.7');
+  for (const t of [totalesDelCarrito(lineas, { itbisIncluido }), totalesDeCobro(lineas, { itbisIncluido }, false)]) {
+    assert.equal(t.total, esperado.total);
+    assert.equal(t.propinaLegal, esperado.propinaLegal);
+  }
+});
+
+test('ese carrito en una venta exenta (E44): la última fila de la tabla', () => {
+  const { itbisIncluido, lineas, esperado } = CASOS.at(-1);
+  assert.deepEqual(totalesDeCobro(lineas.map((l) => ({ ...l, itbis: true })), { itbisIncluido }, true), esperado);
 });

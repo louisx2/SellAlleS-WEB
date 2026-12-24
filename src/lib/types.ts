@@ -329,7 +329,7 @@ export type PrecioDeLista = Pick<Product, 'price' | 'itbis' | 'wholesalePrice' |
 
 /** Una línea del carrito, o un plato de un pedido, con lo que hace falta para cobrarla. */
 export type LineaACobrar =
-  Pick<CartItem, 'quantity' | 'customPrice' | 'isQuick' | 'presentation'> & { product: PrecioDeLista };
+  Pick<CartItem, 'quantity' | 'customPrice' | 'isQuick' | 'presentation' | 'propina'> & { product: PrecioDeLista };
 
 /** El 10 % de ley de una línea: no lo lleva, se suma al precio o ya va dentro de él. */
 export type PropinaDeLinea = 'no' | 'aparte' | 'incluida';

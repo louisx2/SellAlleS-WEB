@@ -2,9 +2,9 @@
 
 import type { Sale } from '@/lib/types';
 import { useTicketProfile } from '@/hooks/use-ticket-profile';
-import { formatCurrency, ITBIS_RATE } from '@/lib/utils';
+import { formatCurrency } from '@/lib/utils';
 import { formatLineQty } from '@/lib/line-format';
-import { itbisDentroDelPrecio, propinaDentroDelPrecio } from '@/lib/totales-venta';
+import { itbisDeLaLinea } from '@/lib/totales-venta';
 import { ECF_QR_ATRIBUTO, ecfConProblema, esEcf, nombreDeEncf } from '@/lib/ecf';
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '../ui/badge';
@@ -109,7 +109,6 @@ export function ReceiptItems({ sale }: ReceiptProps) {
     // Venta con precios ITBIS incluido: el impuesto se desglosa hacia adentro
     // (parte del precio), no se suma encima.
     const included = !!sale.itbisIncluded;
-    const conPropina = propinaDentroDelPrecio(sale);
     return (
         <div className="space-y-3 font-mono text-xs py-3 border-t border-b border-dashed border-foreground/50">
             {sale.items.map(item => {
@@ -124,10 +123,7 @@ export function ReceiptItems({ sale }: ReceiptProps) {
               const unitPrice = hasDiscount ? originalPrice : price;
               const itemGross = unitPrice * item.quantity;
               // El ITBIS es el que se cobró de verdad: sobre el precio rebajado.
-              const itemCharged = price * item.quantity;
-              const itemItbis = item.product.itbis
-                ? (included ? itbisDentroDelPrecio(itemCharged, conPropina) : itemCharged * ITBIS_RATE)
-                : 0;
+              const itemItbis = itbisDeLaLinea(sale, item);
               const itemDiscountAmount = hasDiscount ? (originalPrice - (item.customPrice ?? 0)) * item.quantity : 0;
 
               return (
