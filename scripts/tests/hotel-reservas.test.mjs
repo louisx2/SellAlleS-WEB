@@ -466,6 +466,13 @@ test('ajustes del hotel a la fila: el porciento solo se escribe con el modo perc
   assert.equal(otra.deposit_percent, null);
 });
 
+test('ajustes del hotel: el 10 % de ley va y vuelve; sin la columna, «No se cobra»', () => {
+  assert.equal(rowToHotelSettings(filaDeAjustes).tipMode, 'none');
+  for (const modo of ['none', 'aparte', 'incluida']) {
+    assert.equal(hotelSettingsToRow(rowToHotelSettings({ ...filaDeAjustes, tip_mode: modo })).tip_mode, modo);
+  }
+});
+
 test('una estadía: price_fixed, o false si no viene', () => {
   const s = {
     id: 's1', branch_id: 'b1', number: 3, room_id: 'h1', rate_id: 't1', rate_name: 'Noche', kind: 'night',

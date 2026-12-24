@@ -34,7 +34,7 @@ export function EncabezadoEstadia({ estadia, ajustes, tipo, piso, mas, apagado, 
   ajustes: HotelSettings;
   tipo: string | undefined;
   piso: string | undefined;
-  /** « + ITBIS», si a los precios se les suma. */
+  /** Lo que se les suma a los precios (`masImpuestos`). */
   mas: string;
   apagado: boolean;
   /** Las tres van undefined si el rol no puede. */

@@ -1527,6 +1527,7 @@ export const defaultHotelSettings = (branchId: string): HotelSettings => ({
   housekeeping: true,
   depositMode: 'none',
   depositPercent: null,
+  tipMode: 'none',
 });
 
 export const rowToHotelRoomType = (r: any): HotelRoomType => ({

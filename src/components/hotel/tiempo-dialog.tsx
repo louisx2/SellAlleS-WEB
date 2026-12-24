@@ -21,7 +21,7 @@ export function TiempoDialog({ inicial, ajustes, rates, reglas, mas, onCambiarTa
   ajustes: HotelSettings;
   rates: HotelRate[];
   reglas: HotelRatePrice[];
-  /** « + ITBIS», si a los precios se les suma. */
+  /** Lo que se les suma a los precios (`masImpuestos`). */
   mas: string;
   /** null si no se puede. */
   onCambiarTarifa: (() => void) | null;

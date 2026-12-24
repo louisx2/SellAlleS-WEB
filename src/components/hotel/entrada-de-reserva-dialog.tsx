@@ -11,7 +11,7 @@ import { useToast } from '@/hooks/use-toast';
 import { editarReserva, entradaDeReserva } from '@/lib/hotel-api';
 import {
   cobraAlEntrar, cuando, enHoras, enNoches, faltaDelHuesped, huespedObligatorio, rutaDeEstadia, salidaPrevista,
-  type FaltaDelHuesped,
+  masImpuestos, propinaDeHotel, type FaltaDelHuesped,
 } from '@/lib/hotel';
 import {
   alDarEntrada, comprobanteDelDeposito, nochesQueQuedan, partesDelDeposito, precioUnico, preciosQueQuedan, sumaDePrecios,
@@ -24,7 +24,6 @@ import { useDeposito } from './deposito';
 import { DetalleDeNoches } from './detalle-de-noches';
 import { FacturarA } from './facturar-a';
 import { HuespedCampos, enfocarHuesped } from './huesped-campos';
-import { masItbis } from './tarifa-opciones';
 import { useAhora } from './use-ahora';
 
 /** Las noches que se cobran (las que quedan hasta la salida reservada) o las horas, desde ahora. */
@@ -119,7 +118,7 @@ export function EntradaDeReservaDialog({ open, onClose, reserva: r, roomName, ta
   });
   const alEntrar = porPagar > 0 && cobraAlEntrar(r.kind, ajustes);
   const conCobro = alEntrar && puedeCobrar;
-  const mas = masItbis(itbisIncluido, tarifa?.itbis);
+  const mas = masImpuestos(itbisIncluido, tarifa?.itbis, propinaDeHotel(ajustes));
   // Mientras se da la entrada, la reserva deja de estar confirmada: es esta misma.
   const sigue = disponible || !!paso;
   const apagado = !!paso || !disponible;

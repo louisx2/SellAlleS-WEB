@@ -16,6 +16,7 @@ import { useModules } from '@/context/modules-provider';
 import { useLectura } from '@/hooks/use-lectura';
 import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
+import { loQueSeSuma } from '@/lib/hotel';
 import { fijarDeposito, leerDeposito } from '@/lib/hotel-api';
 import {
   avisoDeDepositoDeMas, campoDeDeposito, comprobanteDelDeposito, partesDelDeposito, preciosDeReserva,
@@ -47,7 +48,7 @@ export function useDeposito(r: Pick<HotelReservation, 'id' | 'depositAmount'> | 
 export function Deposito({ r, deposito, mas, verVentas, puede, onCambio }: {
   r: HotelReservation;
   deposito: ReturnType<typeof useDeposito>;
-  /** « + ITBIS», si al precio se le suma. */
+  /** Lo que se le suma al precio (`masImpuestos`). */
   mas: string;
   verVentas: boolean;
   puede: { cobrar: boolean; cambiar: boolean };
@@ -166,7 +167,7 @@ function CambiarDeposito({ open, onClose, r, mas, onCambio }: {
       <DialogContent className="max-h-[90vh] gap-3 overflow-y-auto p-4 sm:max-w-md sm:gap-4 sm:p-6" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="break-words pr-4 leading-tight">Cambiar depósito: reserva R-{r.number}</DialogTitle>
-          <DialogDescription>Vacío o 0: sin depósito.{mas && ' Al cobrarlo se le suma el ITBIS.'}</DialogDescription>
+          <DialogDescription>Vacío o 0: sin depósito.{mas && ` Al cobrarlo se le suma ${loQueSeSuma(mas)}.`}</DialogDescription>
         </DialogHeader>
         <fieldset disabled={guardando} className="min-w-0 space-y-1.5">
           <Label htmlFor={CAMPO}>Depósito</Label>

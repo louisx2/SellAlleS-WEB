@@ -12,6 +12,7 @@ import {
   salidaAlAgregar, cantidadDe, enteroHasta, huellaDeEstadia, renglonDeBitacora, tiempoPasado,
   cambiosDelFormulario, FALTA_MOTIVO, ESTADIA_NO_ENCONTRADA, resumenAnulaciones, notasDeCierres, estadiasPorRevisar, valorAnulado,
   quedaPorCobrar, seCobra, preciosDeLaCuenta, valorDeNochesQuitadas, habitacionConPrecio,
+  masImpuestos, propinaDeHotel, loQueSeSuma, sinQue, impuestosDeLoPagadoDeMas,
 } from '../../src/lib/hotel.ts';
 import { preciosDeNoches } from '../../src/lib/hotel-reservas.ts';
 import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
@@ -331,6 +332,81 @@ test('líneas del cobro: la habitación con su precio fijo, el producto como en 
   );
   assert.deepEqual([deposito.precioFijo, deposito.customPrice, deposito.product.price, deposito.quantity], [true, 1800, 1800, 1]);
   assert.deepEqual([deposito.product.name, deposito.hotelChargeId], ['Reserva R-28 · depósito, Doble', 'c6']);
+});
+
+test('líneas del cobro: cada una con el 10 % de su línea pendiente; sin el dato, sin la clave', () => {
+  const productos = new Map([['p1', { id: 'p1', name: 'Noche', price: 800, itbis: true }]]);
+  const items = lineasDelCobro([
+    linea({ chargeId: 'c1', propina: 'aparte' }),
+    linea({ chargeId: 'c2', kind: 'deposit', propina: 'incluida' }),
+    linea({ chargeId: 'c3', kind: 'product', propina: 'no' }),
+    linea({ chargeId: 'c4' }), // una base sin la columna todavía
+    linea({ chargeId: 'c5', kind: 'product' }),
+  ], productos);
+  assert.deepEqual(items.map((i) => i.propina), ['aparte', 'incluida', 'no', undefined, undefined]);
+  assert.deepEqual(items.map((i) => 'propina' in i), [true, true, true, false, false]);
+});
+
+test('«+ ITBIS» y «+ 10 %»: solo lo que de verdad se le suma al precio', () => {
+  // [ITBIS incluido, gravado, 10 %, lo que se dice]
+  for (const [incluido, gravado, propina, texto] of [
+    [false, true, 'no', ' + ITBIS'], [false, true, 'aparte', ' + ITBIS + 10 %'],
+    [false, false, 'no', ''], [false, false, 'aparte', ' + 10 %'],
+    [true, true, 'no', ''], [true, true, 'aparte', ' + 10 %'],
+    [true, false, 'no', ''], [true, false, 'aparte', ' + 10 %'],
+  ]) assert.equal(masImpuestos(incluido, gravado, propina), texto, `${incluido} ${gravado} ${propina}`);
+  // «Ya va en el precio» no agrega nada.
+  assert.equal(masImpuestos(false, true, 'incluida'), ' + ITBIS');
+  assert.equal(masImpuestos(true, true, 'incluida'), '');
+  // Sin saber cómo son los precios de la sucursal, no se dice nada.
+  assert.equal(masImpuestos(undefined, true, 'aparte'), '');
+  assert.equal(masImpuestos(undefined, true, 'no'), '');
+  // Sin el artículo de la tarifa a mano, el 10 % se dice igual: no depende de él.
+  assert.equal(masImpuestos(false, undefined, 'no'), '');
+  assert.equal(masImpuestos(false, undefined, 'aparte'), ' + 10 %');
+});
+
+test('el 10 % de la habitación según el ajuste', () => {
+  assert.equal(propinaDeHotel({ tipMode: 'none' }), 'no');
+  assert.equal(propinaDeHotel({ tipMode: 'aparte' }), 'aparte');
+  assert.equal(propinaDeHotel({ tipMode: 'incluida' }), 'incluida');
+});
+
+test('lo que se suma, en palabras: el ITBIS, el 10 % de ley o los dos', () => {
+  assert.equal(loQueSeSuma(' + ITBIS'), 'el ITBIS');
+  assert.equal(loQueSeSuma(' + 10 %'), 'el 10 % de ley');
+  assert.equal(loQueSeSuma(' + ITBIS + 10 %'), 'el ITBIS y el 10 % de ley');
+  // Dos montos con distinto ITBIS y el mismo 10 %: se nombra lo de cualquiera de los dos.
+  assert.equal(loQueSeSuma(' + 10 %' + ' + ITBIS + 10 %'), 'el ITBIS y el 10 % de ley');
+  // «Los montos van sin…»: sin el 10 %, como se decía antes.
+  assert.equal(sinQue(' + ITBIS'), 'ITBIS');
+  assert.equal(sinQue(' + 10 %'), 'el 10 % de ley');
+  assert.equal(sinQue(' + ITBIS + 10 %'), 'el ITBIS y el 10 % de ley');
+});
+
+test('pagado de más: qué impuestos lleva el monto, y lo que no se sabe se dice sin inventarlo', () => {
+  const v = (conItbis, propinaAparte = false) => ({ conItbis, propinaAparte });
+  const de = (ventas, incluido = false) => impuestosDeLoPagadoDeMas(ventas, incluido);
+  // Sin 10 %, lo de siempre.
+  assert.deepEqual(de([]), { itbis: false, propina: false, falta: '' });
+  assert.deepEqual(de([v(false)]), { itbis: false, propina: false, falta: '' });
+  assert.deepEqual(de([v(true), v(true)]), { itbis: true, propina: false, falta: '' });
+  assert.deepEqual(de([v(true), v(false)]), { itbis: false, propina: false, falta: ' más su ITBIS' });
+  assert.deepEqual(de([v(null)]), { itbis: false, propina: false, falta: ' más su ITBIS' });
+  assert.equal(de([v(true), v(false)], true).falta, '');
+  // Sumado aparte en todas, el monto lo lleva.
+  assert.deepEqual(de([v(true, true)]), { itbis: true, propina: true, falta: '' });
+  assert.deepEqual(de([v(false, true)]), { itbis: false, propina: true, falta: '' });
+  assert.deepEqual(de([v(true, true), v(false, true)]), { itbis: false, propina: true, falta: ' más su ITBIS' });
+  // Unas sí y otras no.
+  assert.deepEqual(de([v(true, true), v(true, false)]), { itbis: true, propina: false, falta: ' más su 10 %' });
+  assert.deepEqual(de([v(true, null)]), { itbis: true, propina: false, falta: ' más su 10 %' });
+  assert.deepEqual(de([v(true, true), v(false, false)]), { itbis: false, propina: false, falta: ' más su ITBIS y su 10 %' });
+  // Con ITBIS incluido el 10 % va sobre el precio sin él: hace falta saber si lo llevaba.
+  assert.deepEqual(de([v(true, true)], true), { itbis: true, propina: true, falta: '' });
+  assert.deepEqual(de([v(false, true)], true), { itbis: false, propina: true, falta: '' });
+  assert.deepEqual(de([v(true, true), v(false, true)], true), { itbis: false, propina: false, falta: ' más su 10 %' });
+  assert.deepEqual(de([v(true, true), v(true, false)], true), { itbis: true, propina: false, falta: ' más su 10 %' });
 });
 
 // hotel_vincular_venta rechaza la venta de una estadía si `total + 0.01` es menor que la suma de

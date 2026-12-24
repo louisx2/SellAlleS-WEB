@@ -88,6 +88,7 @@ export const rowToHotelSettings = (r: any): HotelSettings => ({
   housekeeping: !!r.housekeeping,
   depositMode: r.deposit_mode ?? 'none',
   depositPercent: r.deposit_percent != null ? Number(r.deposit_percent) : null,
+  tipMode: r.tip_mode ?? 'none',
 });
 export const hotelSettingsToRow = (s: HotelSettings) => ({
   branch_id: s.branchId,
@@ -107,6 +108,7 @@ export const hotelSettingsToRow = (s: HotelSettings) => ({
   housekeeping: s.housekeeping,
   deposit_mode: s.depositMode,
   deposit_percent: s.depositMode === 'percent' ? s.depositPercent : null,
+  tip_mode: s.tipMode,
 });
 
 export const rowToHotelStay = (r: any): HotelStay => ({
@@ -624,7 +626,7 @@ export function conQueChoca(a: Apartado, o: {
 /** El texto que recepción manda por WhatsApp. `dinero` le da formato a un monto. */
 export function mensajeDeConfirmacion(o: {
   negocio: string; r: HotelReservation; tipo: string; habitacion: string; total: number;
-  /** « + ITBIS», si al precio se le suma: sin decirlo, el cliente espera pagar solo el total. */
+  /** Lo que se le suma al precio (`masImpuestos`): sin decirlo, el cliente espera pagar solo el total. */
   mas?: string;
   dinero: (n: number) => string;
   /** Uno, o sus partes (`partesDelDeposito`). */

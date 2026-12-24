@@ -14,7 +14,7 @@ import { useToast } from '@/hooks/use-toast';
 import { darEntrada, leerCuenta, marcarHabitacion } from '@/lib/hotel-api';
 import {
   MAX_NOCHES, cobraAlEntrar, cuando, faltaDelHuesped, grupoDeHabitacion, huespedObligatorio, noSePuedeEntrar,
-  nochesDe, preciosDeLaCuenta, rutaDeEstadia, salidaPrevista, tarifasParaEntrar, type FaltaDelHuesped,
+  nochesDe, preciosDeLaCuenta, rutaDeEstadia, salidaPrevista, tarifasParaEntrar, masImpuestos, propinaDeHotel, type FaltaDelHuesped,
 } from '@/lib/hotel';
 import {
   avisoDeApartado, cabeHasta, conQueChoca, hastaCuandoSePuede, mismosPrecios, precioUnico, preciosDeEstadia, rutaDeReserva,
@@ -29,7 +29,7 @@ import { CLASE_ERROR, enfocar } from './campos';
 import { DetalleDeNoches } from './detalle-de-noches';
 import { FacturarA } from './facturar-a';
 import { HuespedCampos, enfocarHuesped } from './huesped-campos';
-import { TarifaOpciones, masItbis } from './tarifa-opciones';
+import { TarifaOpciones } from './tarifa-opciones';
 import { useAhora } from './use-ahora';
 
 /** A qué hora sale y cuánto es, con el reloj andando mientras el diálogo está abierto. */
@@ -78,7 +78,7 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, reglas, 
   reglas: HotelRatePrice[];
   ajustes: HotelSettings;
   branchId: string;
-  /** undefined mientras no se sepa: entonces no se dice nada del ITBIS. */
+  /** undefined mientras no se sepa: entonces no se dice nada del ITBIS ni del 10 %. */
   itbisIncluido: boolean | undefined;
   puede: { cobrar: boolean; marcar: boolean; configurar: boolean };
   /** Las reservas y bloqueos que vienen, para no dar entrada encima de uno. */
@@ -261,7 +261,7 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, reglas, 
               <p id="he-tarifas" className="text-sm font-medium leading-none">Tarifa</p>
               <div role="group" aria-labelledby="he-tarifas" className="grid gap-2 sm:grid-cols-2">
                 <TarifaOpciones
-                  tarifas={tarifas} escogidaId={escogida?.id} itbisIncluido={itbisIncluido} noCabe={(t) => noCabe(t)}
+                  tarifas={tarifas} escogidaId={escogida?.id} itbisIncluido={itbisIncluido} propina={propinaDeHotel(ajustes)} noCabe={(t) => noCabe(t)}
                   precioDe={(t) => preciosDeEntrada(t, reglas, cuantasDe(t), ahora, ajustes).precios[0]}
                   onEscoger={(t) => { setEscogida(vista(t)); setError(''); setFalta(null); }}
                 />
@@ -285,7 +285,7 @@ export function EntradaDialog({ open, room, stayId, alDia, tipo, rates, reglas, 
                 {porNoche && (
                   <CampoCuantas id="he-noches" etiqueta="Noches" forma="noche" max={MAX_NOCHES} valor={noches} onValor={setNoches} />
                 )}
-                {(!porNoche || n != null) && <Resumen tarifa={tarifa} reglas={reglas} noches={n ?? 1} ajustes={ajustes} mas={masItbis(itbisIncluido, tarifa.itbis)} />}
+                {(!porNoche || n != null) && <Resumen tarifa={tarifa} reglas={reglas} noches={n ?? 1} ajustes={ajustes} mas={masImpuestos(itbisIncluido, tarifa.itbis, propinaDeHotel(ajustes))} />}
 
                 {obligatorio || verHuesped ? (
                   <HuespedCampos

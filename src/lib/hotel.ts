@@ -3,7 +3,7 @@
 // La base aplica las mismas reglas: no las cambies sueltas.
 import type {
   CargoDeEstadia, CartItem, CuentaDeEstadia, HotelGuest, HotelLogEntry, HotelRate, HotelRateKind, HotelRoom,
-  HotelSettings, HotelStay, LineaPendiente, Product,
+  HotelSettings, HotelStay, LineaPendiente, Product, PropinaDeLinea,
 } from './types';
 
 const MIN = 60_000;
@@ -544,6 +544,43 @@ export function renglonDeBitacora(
   }
 }
 
+// ── Impuestos que se suman al precio ─────────────────────────────────────────
+
+/** El 10 % de ley de la habitación según el ajuste de la sucursal, como lo dice una línea. */
+export const propinaDeHotel = (s: Pick<HotelSettings, 'tipMode'>): PropinaDeLinea =>
+  (s.tipMode === 'none' ? 'no' : s.tipMode);
+
+/** « + ITBIS», « + 10 %», los dos o nada: lo que el POS le suma a un precio. Sin saber cómo son los
+ *  precios de la sucursal (`itbisIncluido` undefined), no se dice nada. */
+export const masImpuestos = (itbisIncluido: boolean | undefined, gravado: boolean | undefined, propina: PropinaDeLinea) => (
+  itbisIncluido === undefined ? ''
+    : `${!itbisIncluido && gravado ? ' + ITBIS' : ''}${propina === 'aparte' ? ' + 10 %' : ''}`);
+
+/** Lo de `masImpuestos`, para decirlo dentro de una frase. */
+export const loQueSeSuma = (mas: string) => [
+  mas.includes('ITBIS') && 'el ITBIS', mas.includes('10 %') && 'el 10 % de ley',
+].filter(Boolean).join(' y ');
+
+/** Detrás de «sin»: el ITBIS solo va sin artículo («sin ITBIS»). */
+export const sinQue = (mas: string) => (mas.includes('10 %') ? loQueSeSuma(mas) : 'ITBIS');
+
+/** De las ventas de habitación de una estadía, qué lleva el monto de lo «pagado de más» y qué se le
+ *  dice aparte (`falta`): lo que unas cobraron y otras no, no se sabe de cuál sale. `conItbis` y
+ *  `propinaAparte` son null si a unas líneas de la venta sí y a otras no. */
+export function impuestosDeLoPagadoDeMas(
+  ventas: { conItbis: boolean | null; propinaAparte: boolean | null }[], itbisIncluido: boolean,
+): { itbis: boolean; propina: boolean; falta: string } {
+  const todas = (k: 'conItbis' | 'propinaAparte') =>
+    (ventas.every((v) => v[k] === false) ? false : ventas.every((v) => v[k] === true) ? true : null);
+  const itbis = todas('conItbis');
+  const propina = todas('propinaAparte');
+  // Con el ITBIS incluido el monto ya lo trae; el 10 % va sobre el precio sin él.
+  const faltaItbis = !itbisIncluido && itbis === null;
+  const faltaPropina = propina === null || (propina && itbisIncluido && itbis === null);
+  const falta = [faltaItbis && 'su ITBIS', faltaPropina && 'su 10 %'].filter(Boolean).join(' y ');
+  return { itbis: itbis === true, propina: propina === true && !faltaPropina, falta: falta && ` más ${falta}` };
+}
+
 // ── Reporte de anulaciones ───────────────────────────────────────────────────
 
 /** Un renglón de `hotel_log` para sumar. Los campos de la estadía son opcionales: con ellos, lo
@@ -649,9 +686,9 @@ export function estadiasPorRevisar(filas: (FilaDeAnulacion & { id: string })[], 
  *  aunque sea igual, para que el descuento del cliente no los toque. Un producto va como en el
  *  POS, con `customPrice` solo si en la cuenta entró a otro precio. */
 export function lineasDelCobro(pendientes: LineaPendiente[], productos: Map<string, Product>): CartItem[] {
-  return pendientes.map(({ chargeId, kind, productId, name, quantity, unitPrice }) => {
+  return pendientes.map(({ chargeId, kind, productId, name, quantity, unitPrice, propina }) => {
     const articulo = productos.get(productId)!;
-    const linea = { cartItemId: `item-${chargeId}`, quantity, hotelChargeId: chargeId };
+    const linea = { cartItemId: `item-${chargeId}`, quantity, hotelChargeId: chargeId, ...(propina ? { propina } : {}) };
     if (kind !== 'product') {
       return { ...linea, product: { ...articulo, name, price: unitPrice }, customPrice: unitPrice, precioFijo: true };
     }

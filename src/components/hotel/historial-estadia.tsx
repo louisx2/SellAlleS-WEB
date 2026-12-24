@@ -1,17 +1,17 @@
 'use client';
 
 import { Card, CardContent } from '@/components/ui/card';
-import { cuando, renglonDeBitacora } from '@/lib/hotel';
+import { cuando, renglonDeBitacora, sinQue } from '@/lib/hotel';
 import { formatCurrency } from '@/lib/utils';
 import type { HotelLogEntry } from '@/lib/types';
 
 /** Lo que se le hizo a la estadía: quién, cuándo, qué, cuánto valía la cuenta y el motivo. */
-export function HistorialEstadia({ bitacora, conHuesped, sinItbis }: {
+export function HistorialEstadia({ bitacora, conHuesped, mas }: {
   bitacora: HotelLogEntry[];
   /** Quien lo mira puede ver los datos del huésped. */
   conHuesped: boolean;
-  /** A los precios se les suma el ITBIS al cobrar: los montos de aquí no lo llevan. */
-  sinItbis: boolean;
+  /** Lo que se les suma a los precios al cobrar (`masImpuestos`): los montos de aquí no lo llevan. */
+  mas: string;
 }) {
   const ahora = new Date();
   return (
@@ -19,7 +19,7 @@ export function HistorialEstadia({ bitacora, conHuesped, sinItbis }: {
       <CardContent className="p-0">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-b px-4 py-3">
           <h2 className="text-lg font-semibold">Historial</h2>
-          {sinItbis && bitacora.length > 0 && <p className="text-xs text-muted-foreground">Los montos van sin ITBIS.</p>}
+          {mas && bitacora.length > 0 && <p className="text-xs text-muted-foreground">Los montos van sin {sinQue(mas)}.</p>}
         </div>
         {bitacora.length === 0 ? <p className="p-4 text-sm text-muted-foreground">Todavía no se ha cambiado nada.</p> : (
           <ul className="divide-y">

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase/client';
 import { rowToCustomer, rowToProduct } from '@/lib/supabase/mappers';
 import { conLimite, prepararCobro, prepararDeposito, textoDeError, type RpcResult } from '@/lib/hotel-api';
-import { ESTADIA_NO_ENCONTRADA, lineasDelCobro } from '@/lib/hotel';
+import { ESTADIA_NO_ENCONTRADA, impuestosDeLoPagadoDeMas, lineasDelCobro } from '@/lib/hotel';
 import { cabeCarritoDeHotel, lineaDeTotales, openHotelCart } from '@/context/cart-provider';
 import { useModules } from '@/context/modules-provider';
 import type { DatosDeLaCuenta } from '@/hooks/use-hotel';
@@ -159,10 +159,10 @@ export const YA_HAY_COBRO_DEL_DEPOSITO =
   'Ya hay un cobro de este depósito abierto en el POS. Al cobrar desde aquí se cambia por el depósito de ahora.';
 
 /** Lo «pagado de más», con los impuestos con que se cobró: es lo que se devolvería. Si a unas
- *  líneas se les cobró ITBIS y a otras no, no se sabe de cuál sale, y se dice sin inventarlo. */
+ *  líneas se les cobró ITBIS (o el 10 %) y a otras no, no se sabe de cuál sale, y se dice sin
+ *  inventarlo. */
 export function textoDePagadoDeMas({ cuenta, ventas }: DatosDeLaCuenta, itbisIncluido: boolean): string {
-  const monto = (itbis: boolean) =>
-    formatCurrency(totalesDeCobro([{ bruto: cuenta.overpaid, itbis }], { itbisIncluido }, false).total);
-  if (itbisIncluido || ventas.every((v) => v.conItbis === false)) return monto(false);
-  return ventas.every((v) => v.conItbis) ? monto(true) : `${monto(false)} más su ITBIS`;
+  const { itbis, propina, falta } = impuestosDeLoPagadoDeMas(ventas, itbisIncluido);
+  const linea = { bruto: cuenta.overpaid, itbis, ...(propina ? { propina: 'aparte' as const } : {}) };
+  return `${formatCurrency(totalesDeCobro([linea], { itbisIncluido }, false).total)}${falta}`;
 }

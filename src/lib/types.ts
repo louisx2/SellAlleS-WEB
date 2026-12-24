@@ -1688,6 +1688,7 @@ export interface HotelSettings {
   housekeeping: boolean;
   depositMode: 'none' | 'first_night' | 'percent';
   depositPercent: number | null; // solo con 'percent'
+  tipMode: 'none' | 'aparte' | 'incluida'; // el 10 % de ley sobre la habitación
 }
 
 export type HotelReservationStatus = 'requested' | 'confirmed' | 'checked_in' | 'cancelled' | 'no_show' | 'rejected';
@@ -1837,6 +1838,7 @@ export interface LineaPendiente {
   quantity: number;
   unitPrice: number;
   itbis: boolean;
+  propina?: PropinaDeLinea; // el 10 % según el ajuste del día del cobro; los productos, `no`
 }
 
 /** Saldo de una estadía para el mapa: las que están en casa, y las que ya salieron y les
