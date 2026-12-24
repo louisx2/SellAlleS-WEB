@@ -945,6 +945,7 @@ test('Carritos con propina (los tres modos) cuadran con lo que guarda la venta, 
 // ---------------------------------------------------------------------------
 
 const CASOS = JSON.parse(readFileSync(new URL('./fixtures/propina-por-linea.json', import.meta.url), 'utf8'));
+const SIN_PROPINA_POR_LINEA = JSON.parse(readFileSync(new URL('./fixtures/ecf/sin-propina-por-linea.json', import.meta.url), 'utf8'));
 const lineasDeCaso = (lineas) => lineas.map((l, i) => ({
   nombre: `L${i + 1}`, cantidad: 1, precio: l.bruto, itbis: l.itbis, servicio: false, propina: l.propina,
 }));
@@ -1028,6 +1029,11 @@ test('e-CF: con todas las líneas en «no» y sin propina guardada sale el JSON 
   }
 });
 
+// Lo que entra en la copia de armar.ts: si alguna línea lleva el 10 %, armarEcf redondea antes cada una
+// a centavos, como la app (que lo hace dentro de `totalesPorLinea`).
+const paraLaCopia = (lineas) => (lineas.some((l) => l.propina !== 'no')
+  ? lineas.map((l) => ({ ...l, bruto: Math.round(Math.round(l.bruto * 1e5) / 1e3) / 100 })) : lineas);
+
 test('e-CF con el 10 % por línea al azar: la misma cuenta que la app, se arma y las piezas suman', () => {
   let semilla = 20261227;
   const azar = () => {
@@ -1048,13 +1054,17 @@ test('e-CF con el 10 % por línea al azar: la misma cuenta que la app, se arma y
     const paraLaCuenta = lineas.map((l) => ({ bruto: l.precio * l.cantidad, itbis: l.itbis, propina: l.propina }));
     const t = totalesPorLineaDeLaVenta(paraLaCuenta, { itbisIncluido });
     const caso = JSON.stringify({ itbisIncluido, lineas, t });
-    const delEcf = totalesPorLinea(paraLaCuenta, { itbisIncluido });
+    const delEcf = totalesPorLinea(paraLaCopia(paraLaCuenta), { itbisIncluido });
     for (const k of ['subtotal', 'itbisAmount', 'propinaLegal', 'total']) {
       assert.equal(enCentavos(delEcf[k]), enCentavos(t[k]), `${k} ${caso}`);
     }
     const r = armarEcf(datos({ itbisIncluido, lineas, totalGuardado: t.total, itbisGuardado: t.itbisAmount, propinaLegal: t.propinaLegal }));
     assert.equal(r.ok, true, `${r.ok ? '' : r.error} ${caso}`);
     const tt = r.json.ECF.Encabezado.Totales;
+    // Al centavo, no solo dentro de la holgura con que armarEcf acepta la venta.
+    for (const [clave, k] of [['MontoTotal', 'total'], ['TotalITBIS', 'itbisAmount'], ['MontoImpuestoAdicional', 'propinaLegal']]) {
+      assert.equal(enCentavos(tt[clave]), enCentavos(t[k]), `${clave} ${caso}`);
+    }
     if (t.propinaLegal > 0) sumanElTotal(tt, caso);
     for (const clave of ['MontoGravadoTotal', 'MontoExento', 'TotalITBIS', 'MontoImpuestoAdicional', 'MontoTotal']) {
       assert.ok(!(tt[clave] < 0), `${clave} = ${tt[clave]} ${caso}`);
@@ -1147,6 +1157,28 @@ const cuadraElComprobante = (ecf, lineas, t, caso) => {
   ecf.DetallesItems.Item.forEach((item, i) => assert.deepEqual(
     item.TablaImpuestoAdicional, lineas[i].propina === 'no' ? undefined : PROPINA_001, `línea ${i + 1} ${caso}`));
 };
+
+test('con cantidades decimales el e-CF da los totales de la venta: cada línea a centavos antes de sumar', () => {
+  // Sin redondear por línea suma 19,948.15, y no se armaba.
+  const linea = (cantidad, precio, itbis, propina) => ({ nombre: 'Plato', cantidad, precio, itbis, servicio: false, propina });
+  const lineas = [linea(1, 3877.75, true, 'incluida'), linea(1.88, 3936.26, true, 'aparte'), linea(2.25, 3249.74, false, 'aparte')];
+  const t = cuentaDeLaApp(lineas, true);
+  assert.equal(t.total, 19948.17);
+  const ecf = armar({ itbisIncluido: true, lineas, totalGuardado: t.total, itbisGuardado: t.itbisAmount, propinaLegal: t.propinaLegal });
+  cuadraElComprobante(ecf, lineas, t, 'dos centavos');
+});
+
+test('sin el 10 % por línea el comprobante no cambia ni un carácter', () => {
+  // `json` es lo que armaba armar.ts antes de redondear por línea (01dfea2), con cantidades decimales.
+  for (const { nombre, datos: d, json } of SIN_PROPINA_POR_LINEA) {
+    assert.equal(JSON.stringify(armarEcf(d).json), json, nombre);
+    // Con todas en «no», lo mismo. No va con el 10 % del pedido entero, que es de la venta y no de las líneas.
+    if (!d.propinaLegal) {
+      const lineas = d.lineas.map((l) => ({ ...l, propina: 'no' }));
+      assert.equal(JSON.stringify(armarEcf({ ...d, lineas }).json), json, `${nombre}, todas en «no»`);
+    }
+  }
+});
 
 test('E44 con el 10 % por línea al azar: todo exento, se arma y las piezas suman', () => {
   const azar = azarDe(20261228);

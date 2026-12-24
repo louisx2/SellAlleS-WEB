@@ -8,6 +8,8 @@ import {
   colorDelTiempo, pedidoActivo, estadoDeLaMesa, ORDER_TYPE_LABEL, ITEM_STATUS_LABEL,
   propinaAplica, ajustesDeLaCuenta, accionDePropina, propinaAGuardar,
   nombreBaseDelPlato, lineasDelTicket, mesasDelPedido, nombreDeMesa, rutaDelPedido,
+  lugarDelPedido, habitacionDelPedido, conHabitacion, estadoDelPedidoEnTexto, tiposDisponibles, tiposQueSeConfiguran,
+  ordenarHabitaciones, buscarHabitaciones, textoDeHabitacion, grupoDelPedido, filtroDePedidos, momentoDeCarga,
 } from '../../src/lib/restaurante.ts';
 import { propinaSinDesglosar, totalesDeCobro } from '../../src/lib/totales-venta.ts';
 
@@ -147,7 +149,7 @@ test('pedido activo y estado de la mesa', () => {
   assert.equal(estadoDeLaMesa(null), 'free');
 });
 test('etiquetas', () => {
-  assert.deepEqual(Object.values(ORDER_TYPE_LABEL), ['Mesa', 'Mostrador', 'Para llevar', 'Delivery']);
+  assert.deepEqual(Object.values(ORDER_TYPE_LABEL), ['Mesa', 'Mostrador', 'Para llevar', 'Delivery', 'Habitación']);
   assert.deepEqual(Object.values(ITEM_STATUS_LABEL), ['Por enviar', 'En cocina', 'Listo', 'Entregado', 'Anulado']);
 });
 
@@ -324,4 +326,117 @@ test('mesasDelPedido: la principal y las unidas, como el encabezado', () => {
   assert.equal(nombreDeMesa(places, 'm5'), 'Terraza');
   assert.equal(nombreDeMesa([], 'm5'), 'Mesa');
   assert.equal(rutaDelPedido('abc'), '/restaurante/pedido?id=abc');
+});
+
+// ── Cargar a la habitación ──────────────────────────────────────────────────
+
+const mesasDeHotel = [{ id: 'm3', name: 'Mesa 3' }, { id: 'm4', name: 'Mesa 4' }];
+const sinMesa = { placeId: null, joinedPlaceIds: [], orderType: 'counter', status: 'open' };
+
+test('pedidoActivo: uno cargado sigue activo mientras le quede algo por entregar', () => {
+  const cargado = { status: 'room_charged' };
+  assert.equal(pedidoActivo(cargado, [{ status: 'delivered' }, { status: 'ready' }]), true);
+  assert.equal(pedidoActivo(cargado, [{ status: 'pending' }]), true);
+  assert.equal(pedidoActivo(cargado, [{ status: 'delivered' }, { status: 'void' }]), false);
+});
+
+test('la mesa de un pedido cargado se comporta como la de uno cobrado', () => {
+  for (const items of [[{ status: 'ready' }], [{ status: 'in_kitchen' }], [{ status: 'delivered' }]]) {
+    const mesa = (status) => estadoDeLaMesa({ activo: pedidoActivo({ status }, items), items });
+    assert.equal(mesa('room_charged'), mesa('paid'));
+  }
+});
+
+test('lugarDelPedido: «Hab. 102» en servicio al cuarto y en uno cargado sin mesa', () => {
+  assert.equal(lugarDelPedido({ ...sinMesa, orderType: 'room' }, mesasDeHotel, '102'), 'Hab. 102');
+  assert.equal(lugarDelPedido({ ...sinMesa, status: 'room_charged' }, mesasDeHotel, '102'), 'Hab. 102');
+  // Servicio al cuarto ya cobrado: sigue siendo de su habitación.
+  assert.equal(lugarDelPedido({ ...sinMesa, orderType: 'room', status: 'paid' }, mesasDeHotel, '102'), 'Hab. 102');
+  // Cargado desde su mesa: la mesa, como uno cobrado.
+  assert.equal(lugarDelPedido({ ...sinMesa, placeId: 'm3', status: 'room_charged' }, mesasDeHotel, '102'), 'Mesa 3');
+  // Sin el número todavía, la etiqueta no queda vacía.
+  assert.equal(lugarDelPedido({ ...sinMesa, status: 'room_charged' }, mesasDeHotel, undefined), 'Habitación');
+  // Lo de siempre no cambia.
+  assert.equal(lugarDelPedido(sinMesa, mesasDeHotel, undefined), null);
+  assert.equal(lugarDelPedido({ ...sinMesa, placeId: 'm3', joinedPlaceIds: ['m4'] }, mesasDeHotel), 'Mesa 3 + Mesa 4');
+  assert.equal(habitacionDelPedido(sinMesa, '102'), null);
+});
+
+test('pagado con la habitación y sin mesa, con platos en cocina, sigue diciendo «Hab. 102»', () => {
+  const pagado = { ...sinMesa, status: 'paid', hotelStayId: 's1' };
+  assert.equal(lugarDelPedido(pagado, mesasDeHotel, '102'), 'Hab. 102');
+  // Regresado o reabierto, la base le borra la habitación.
+  assert.equal(lugarDelPedido({ ...pagado, status: 'open', hotelStayId: null }, mesasDeHotel, '102'), null);
+});
+
+test('qué va arriba y qué va en «Cargados a habitaciones»', () => {
+  const entregado = [{ status: 'delivered' }, { status: 'void' }];
+  const porEntregar = [{ status: 'delivered' }, { status: 'ready' }];
+  const grupo = (status, items, anulada = false) => grupoDelPedido({ status }, items, anulada);
+  assert.equal(grupo('room_charged', porEntregar), 'activo');
+  assert.equal(grupo('room_charged', entregado), 'cargado');
+  // En RD$0 o sin platos vivos sigue a mano.
+  assert.equal(grupo('room_charged', []), 'cargado');
+  // Lo de siempre no cambia.
+  assert.equal(grupo('open', entregado), 'activo');
+  assert.equal(grupo('paid', porEntregar), 'activo');
+  assert.equal(grupo('paid', entregado), null);
+  assert.equal(grupo('paid', entregado, true), 'activo');
+  assert.equal(grupo('cancelled', porEntregar), null);
+});
+
+test('los pedidos que se consultan: cargados, solo los de los últimos 30 días', () => {
+  assert.equal(
+    filtroDePedidos(new Date('2026-12-24T02:00:00Z')),
+    'status.eq.open,'
+    + 'and(status.eq.room_charged,room_charged_at.gte."2026-11-24T02:00:00.000Z"),'
+    // Ayer en hora de RD (a esa hora en RD todavía es 23).
+    + 'and(status.eq.paid,business_date.gte.2026-12-22)',
+  );
+});
+
+test('la hora en que se cargó, en hora de RD; otro día lleva la fecha', () => {
+  const ahora = new Date('2026-12-24T23:00:00Z');
+  const hoy = momentoDeCarga(new Date('2026-12-24T19:05:00Z'), ahora);
+  assert.match(hoy, /^3:05/);
+  assert.match(momentoDeCarga(new Date('2026-12-22T19:05:00Z'), ahora), /^22\/12 3:05/);
+});
+
+test('los textos de la habitación, con y sin número', () => {
+  assert.equal(conHabitacion('Cargado a la habitación', '102'), 'Cargado a la habitación 102');
+  assert.equal(conHabitacion('Cargado a la habitación', undefined), 'Cargado a la habitación');
+  assert.equal(estadoDelPedidoEnTexto('open'), 'Por cobrar');
+  assert.equal(estadoDelPedidoEnTexto('paid'), 'Cobrado');
+  assert.equal(estadoDelPedidoEnTexto('room_charged', '102'), 'Cargado a la habitación 102');
+  assert.equal(ORDER_TYPE_LABEL.room, 'Habitación');
+});
+
+test('tiposDisponibles ofrece «Habitación» solo con el tipo encendido y Hotel activo', () => {
+  const s = { orderTypes: ['table', 'counter', 'room'], usesTables: true };
+  assert.deepEqual(tiposDisponibles(s, true), ['table', 'counter', 'room']);
+  assert.deepEqual(tiposDisponibles(s, false), ['table', 'counter']);
+  assert.deepEqual(tiposDisponibles({ ...s, orderTypes: ['counter'] }, true), ['counter']);
+  assert.deepEqual(tiposDisponibles({ ...s, usesTables: false }, false), ['counter']);
+});
+
+test('en Configuración «Habitación» solo sale con Hotel', () => {
+  assert.deepEqual(tiposQueSeConfiguran(false), ['table', 'counter', 'takeout', 'delivery']);
+  assert.deepEqual(tiposQueSeConfiguran(true), ['table', 'counter', 'takeout', 'delivery', 'room']);
+});
+
+test('las habitaciones van en orden natural y se buscan por número o nombre', () => {
+  const lista = [
+    { stayId: 'a', habitacion: '10', huesped: 'José Peña' },
+    { stayId: 'b', habitacion: '2', huesped: null },
+    { stayId: 'c', habitacion: '102', huesped: 'Ana Ruiz' },
+  ];
+  const nums = (l) => l.map((h) => h.habitacion);
+  assert.deepEqual(nums(ordenarHabitaciones(lista)), ['2', '10', '102']);
+  assert.deepEqual(nums(lista), ['10', '2', '102']);
+  assert.deepEqual(nums(buscarHabitaciones(lista, '10')), ['10', '102']);
+  assert.deepEqual(nums(buscarHabitaciones(lista, ' jose pena ')), ['10']);
+  assert.deepEqual(nums(buscarHabitaciones(lista, '')), ['10', '2', '102']);
+  assert.deepEqual(buscarHabitaciones(lista, 'zzz'), []);
+  assert.equal(textoDeHabitacion(lista[2]), '102 · Ana Ruiz');
+  assert.equal(textoDeHabitacion(lista[1]), '2 · Sin nombre');
 });

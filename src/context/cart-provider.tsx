@@ -12,6 +12,7 @@ import { cuponAlCambiarCliente } from '@/lib/checkout-reinicio';
 import {
   ventaExentaDeItbis, totalesDelCarrito, totalesDeCobro, propinaSinDesglosar, type LineaDelCarrito,
 } from '@/lib/totales-venta';
+import { dondeSeCorrigeElDiez } from '@/lib/hotel';
 import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
 import { create, useStore } from 'zustand';
@@ -315,12 +316,15 @@ const cartStore = create<CartStore>()(
               return cart;
             }
             if (itemToUpdate.restaurantItemId) {
-              set({ toast: 'La cantidad viene del pedido: cámbiala en Pedidos.' });
-              setTimeout(() => set({ toast: null }), 3000);
+              // El editor de precio manda siempre la cantidad: si es la misma, nada que avisar.
+              if (quantity !== itemToUpdate.quantity) {
+                set({ toast: 'La cantidad viene del pedido: cámbiala en Pedidos.' });
+                setTimeout(() => set({ toast: null }), 3000);
+              }
               return cart;
             }
             if (itemToUpdate.hotelChargeId) {
-              // El editor de precio manda siempre la cantidad: si es la misma, nada que avisar.
+              // Igual que con un plato.
               if (quantity !== itemToUpdate.quantity) {
                 set({ toast: cart.hotelReservationId
                   ? 'El depósito de una reserva va una sola vez.'
@@ -710,7 +714,7 @@ export const useCart = () => {
   // Con esto no se cobra: el total en pantalla no es el del pedido.
   const bloqueoDelCobro = propinaSinDesglosar(ajustes, lineas)
     ? 'El 10 % va incluido en el precio, pero los precios de esta sucursal no traen el ITBIS. '
-      + `Corrígelo en ${lineas.some((l) => l.propina === 'incluida') ? 'Configuración de Hotel' : 'Configuración del restaurante'}, `
+      + `Corrígelo en ${dondeSeCorrigeElDiez(activeCart?.items ?? [])}, `
       + 'o recarga la página si ya lo cambiaste.'
     : undefined;
   // Una cotización no lleva propina, ni la de las líneas: al cobrarla es una venta normal.

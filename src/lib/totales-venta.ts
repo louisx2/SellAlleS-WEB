@@ -5,6 +5,11 @@ import type { CartItem, NcfType, PropinaDeLinea, Sale } from './types';
 
 const centavos = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
+/** El bruto de una línea (cantidad con 3 decimales × precio con 2) a centavos, medio centavo hacia
+ *  arriba como el `round` de la base: 4.915 × 443 en coma flotante queda un pelo por debajo de
+ *  2177.345 y tiene que dar 2177.35. */
+const brutoEnCentavos = (n: number) => Math.round(Math.round(n * 1e5) / 1e3) / 100;
+
 /**
  * Una venta con comprobante de régimen especial (E44 o B14: zonas francas y
  * demás regímenes) va exenta de ITBIS. La DGII no acepta un E44 con líneas
@@ -112,8 +117,11 @@ export function totalesConPropina(
 /**
  * Totales con el 10 % de ley decidido línea por línea (`propina`; sin ella = `no`), como en una
  * habitación de hotel con consumo del restaurante. Con todas las líneas en el mismo modo es la
- * cuenta de siempre. REGLA de la mezcla (misma nota de los tres sitios que en `totalesConPropina`):
- * N = no, A = aparte, I = incluida; `g` gravado, `e` exento; las sumas sin redondear.
+ * cuenta de siempre. Si alguna línea lo lleva, el bruto de cada una se redondea a centavos antes de
+ * sumar, como lo comprueba la base al vender (`_hotel_revisar_venta`) y al devolver
+ * (`_devolucion_calcular`), y como suma el e-CF (`armarEcf`).
+ * REGLA de la mezcla (misma nota de los tres sitios que en `totalesConPropina`):
+ * N = no, A = aparte, I = incluida; `g` gravado, `e` exento.
  *
  *   ITBIS incluido: itbis = centavos((gN + gA) × 0.18 / 1.18 + gI / 1.28 × 0.18); baseA = gA / 1.18 + eA
  *   ITBIS aparte:   itbis = centavos((gN + gA) × 0.18);  baseA = gA + eA;  `I` no se admite
@@ -122,15 +130,16 @@ export function totalesConPropina(
  *   total = centavos(bruto) [incluido] o centavos(bruto + itbis) [aparte], + 10 % de baseA
  *   subtotal = total − itbis − propina
  */
-export function totalesPorLinea(lineas: LineaDelCarrito[], o: { itbisIncluido: boolean }): TotalesConPropina {
-  const modos = new Set<PropinaDeLinea>(lineas.map((l) => l.propina ?? 'no'));
+export function totalesPorLinea(delCarrito: LineaDelCarrito[], o: { itbisIncluido: boolean }): TotalesConPropina {
+  const modos = new Set<PropinaDeLinea>(delCarrito.map((l) => l.propina ?? 'no'));
   if (modos.has('incluida') && !o.itbisIncluido) {
     throw new Error('El 10 % incluido exige precios con ITBIS incluido.');
   }
-  if (modos.size <= 1) {
-    return modos.has('aparte') || modos.has('incluida')
-      ? totalesConPropina(lineas, { itbisIncluido: o.itbisIncluido, propinaIncluida: modos.has('incluida') })
-      : totalesSinPropina(lineas, o.itbisIncluido);
+  if (!modos.has('aparte') && !modos.has('incluida')) return totalesSinPropina(delCarrito, o.itbisIncluido);
+
+  const lineas = delCarrito.map((l) => ({ ...l, bruto: brutoEnCentavos(l.bruto) }));
+  if (modos.size === 1) {
+    return totalesConPropina(lineas, { itbisIncluido: o.itbisIncluido, propinaIncluida: modos.has('incluida') });
   }
 
   let bruto = 0;
@@ -187,13 +196,14 @@ export function propinaDentroDelPrecio(venta: VentaHecha, item?: LineaVendida): 
 /**
  * El 10 % de la venta que no está dentro de los precios de sus líneas (0 si no hay), para
  * sumarlo debajo de ellas. Con dato por línea es el de las `aparte`: la propina entera si no hay
- * ninguna `incluida`; si las hay (precios con ITBIS dentro), el total menos la suma de las líneas.
+ * ninguna `incluida`; si las hay (precios con ITBIS dentro), el total menos la suma de las líneas,
+ * cada una a centavos como en `totalesPorLinea`.
  */
 export function propinaFueraDelPrecio(venta: VentaHecha): number {
   const propina = venta.propinaLegal ?? 0;
   if (!propina || propinaDentroDelPrecio(venta)) return 0;
   if (!venta.items.some((i) => i.propina === 'incluida')) return propina; // también las ventas sin dato
-  const bruto = venta.items.reduce((s, i) => s + (i.customPrice ?? i.product.price) * i.quantity, 0);
+  const bruto = venta.items.reduce((s, i) => s + brutoEnCentavos((i.customPrice ?? i.product.price) * i.quantity), 0);
   return (Math.round(centavos(venta.total) * 100) - Math.round(centavos(bruto) * 100)) / 100;
 }
 

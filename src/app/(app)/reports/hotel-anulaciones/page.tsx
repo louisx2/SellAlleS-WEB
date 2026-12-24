@@ -181,8 +181,8 @@ export default function HotelAnulacionesReportPage() {
               { header: 'Estadía', value: (f) => f.stayNumber },
               { header: 'Huésped', value: (f) => f.guestName ?? '' },
               { header: 'Qué pasó', value: queHizo },
-              { header: 'Antes (sin ITBIS)', value: (f) => (sinMonto(f) ? '' : f.amountBefore) },
-              { header: 'Después (sin ITBIS)', value: (f) => (sinMonto(f) ? '' : f.amountAfter) },
+              { header: 'Antes (sin ITBIS ni 10 % sumado)', value: (f) => (sinMonto(f) ? '' : f.amountBefore) },
+              { header: 'Después (sin ITBIS ni 10 % sumado)', value: (f) => (sinMonto(f) ? '' : f.amountAfter) },
               { header: 'Motivo', value: (f) => f.reason ?? '' },
               { header: 'Quién', value: quien },
               { header: 'Nota', value: (f) => notas.get(f.id) ?? '' },
@@ -234,7 +234,7 @@ export default function HotelAnulacionesReportPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2"><BedDouble className="h-5 w-5" /><span>Lo que se quitó de las cuentas</span></CardTitle>
             <CardDescription>
-              Los montos van sin ITBIS. Cada renglón es lo que pasó ese día. Una venta de Hotel anulada o devuelta no sale aquí: búscala en Movimientos.
+              Los montos van sin ITBIS y sin el 10 % de ley que se suma al precio. Cada renglón es lo que pasó ese día. Una venta de Hotel anulada o devuelta no sale aquí: búscala en Movimientos.
             </CardDescription>
           </CardHeader>
           <CardContent>

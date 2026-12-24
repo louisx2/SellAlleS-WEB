@@ -6,11 +6,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { fetchAllByIds, fetchAllRows } from '@/lib/supabase/paginate';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
-import { faltantes } from '@/lib/restaurante-api';
-import { fechaDeNegocio, pedidoActivo } from '@/lib/restaurante';
+import { faltantes, habitacionDePedidos } from '@/lib/restaurante-api';
+import { filtroDePedidos, grupoDelPedido } from '@/lib/restaurante';
 import { faltaAlgo } from '@/lib/restaurante-dividir';
 import {
-  PEDIDO_CON_VENTAS, PLATO_CON_PRECIO, defaultRestaurantSettings, rowToKitchenTicket, rowToOptionGroup, rowToProduct,
+  LINEAS_DE_LA_HABITACION, PEDIDO_CON_VENTAS, PLATO_CON_PRECIO, defaultRestaurantSettings, rowToKitchenTicket, rowToOptionGroup, rowToProduct,
   rowToRestaurantOrder, rowToRestaurantOrderItem, rowToRestaurantPlace, rowToRestaurantQrRequest, rowToRestaurantSettings,
   rowToRestaurantStaff, rowToRestaurantStation, rowToRestaurantZone,
 } from '@/lib/supabase/mappers';
@@ -70,20 +70,33 @@ export function useRestauranteConfig(branchId: string) {
   return { settings, settingsError, zones, places, stations, staff, loading, reload };
 }
 
+/** La habitación de los pedidos que la tienen. Sin ninguno no se pregunta nada. null = falló:
+ *  se conserva lo último que se supo. */
+async function habitacionesDe(pedidos: RestaurantOrder[]): Promise<Map<string, string> | null> {
+  const ids = [...new Set(pedidos.filter((o) => o.hotelStayId).map((o) => o.id))];
+  if (ids.length === 0) return new Map();
+  const r = await habitacionDePedidos(ids);
+  return r.ok ? r.data : null;
+}
+
 /**
  * Pedidos que siguen activos: todos los abiertos (aunque sean de días atrás:
- * siguen ocupando su mesa) y los cobrados de hoy y de ayer con platos por
- * entregar o con la venta anulada.
+ * siguen ocupando su mesa), los cargados a una habitación con platos por entregar
+ * y los cobrados de hoy y de ayer con platos por entregar o con la venta anulada.
+ * `cargados` = los cargados sin nada por entregar (no van al mapa ni a turnos). De
+ * los cargados solo se consultan los de los últimos 30 días.
  */
 export function usePedidos(branchId: string) {
   const [orders, setOrders] = useState<RestaurantOrder[]>([]);
+  const [cargados, setCargados] = useState<RestaurantOrder[]>([]);
   const [itemsByOrder, setItemsByOrder] = useState<Map<string, RestaurantOrderItem[]>>(new Map());
+  /** id del pedido → número de habitación. */
+  const [habitaciones, setHabitaciones] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    if (!branchId) { setOrders([]); setItemsByOrder(new Map()); setError(null); setLoading(false); return; }
-    const desde = fechaDeNegocio(new Date(Date.now() - AYER_MS));
+    if (!branchId) { setOrders([]); setCargados([]); setItemsByOrder(new Map()); setError(null); setLoading(false); return; }
     let todos: RestaurantOrder[];
     const porPedido = new Map<string, RestaurantOrderItem[]>();
     try {
@@ -91,7 +104,8 @@ export function usePedidos(branchId: string) {
         .from('restaurant_orders')
         .select(PEDIDO_CON_VENTAS)
         .eq('branch_id', branchId)
-        .or(`status.eq.open,and(status.eq.paid,business_date.gte.${desde})`)
+        .or(filtroDePedidos(new Date()))
+        .not(LINEAS_DE_LA_HABITACION, 'is', null)
         .order('business_date', { ascending: false })
         .order('number', { ascending: false })
         .order('id')
@@ -120,11 +134,21 @@ export function usePedidos(branchId: string) {
     setError(null);
     // Un pedido cobrado al que le falta algo por cobrar (venta o parte anulada) sigue a la vista aunque ya se haya
     // entregado todo: desde aquí se abre de nuevo para cobrarlo.
-    const activos = todos.filter((o) =>
-      pedidoActivo(o, porPedido.get(o.id) ?? []) || (o.status === 'paid' && faltaAlgo(porPedido.get(o.id) ?? [], o.ventas)));
+    const activos: RestaurantOrder[] = [];
+    const entregados: RestaurantOrder[] = [];
+    for (const o of todos) {
+      const platos = porPedido.get(o.id) ?? [];
+      const grupo = grupoDelPedido(o, platos, o.status === 'paid' && faltaAlgo(platos, o.ventas));
+      if (grupo === 'activo') activos.push(o);
+      else if (grupo === 'cargado') entregados.push(o);
+    }
+    entregados.sort((a, b) => (b.roomChargedAt?.getTime() ?? 0) - (a.roomChargedAt?.getTime() ?? 0));
     const vivos = new Map<string, RestaurantOrderItem[]>();
     for (const o of activos) vivos.set(o.id, porPedido.get(o.id) ?? []);
+    const cuartos = await habitacionesDe([...activos, ...entregados]);
+    if (cuartos) setHabitaciones(cuartos);
     setOrders(activos);
+    setCargados(entregados);
     setItemsByOrder(vivos);
     setLoading(false);
   }, [branchId]);
@@ -133,7 +157,7 @@ export function usePedidos(branchId: string) {
   useRealtimeReload('restaurant_orders', reload);
   useRealtimeReload('restaurant_order_items', reload);
 
-  return { orders, itemsByOrder, loading, error, reload };
+  return { orders, cargados, itemsByOrder, habitaciones, loading, error, reload };
 }
 
 /** Solicitudes del QR por confirmar en la sucursal, las más viejas primero. */
@@ -178,6 +202,8 @@ export type TicketDeCocina = KitchenTicket & { order: RestaurantOrder; item: Res
 /** Tickets de la cocina (en cocina y listos aún sin entregar). `stationId` null = todas las estaciones. */
 export function useCocina(branchId: string, stationId: string | null) {
   const [tickets, setTickets] = useState<TicketDeCocina[]>([]);
+  /** id del pedido → número de habitación (la cocina no ve el nombre del huésped). */
+  const [habitaciones, setHabitaciones] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -200,7 +226,7 @@ export function useCocina(branchId: string, stationId: string | null) {
           .gte('sent_at', enviadosDesde)
           .or(`status.eq.in_kitchen,and(status.eq.ready,ready_at.gte."${listosDesde}")`)
           .in('restaurant_order_items.status', ['in_kitchen', 'ready'])
-          .in('restaurant_orders.status', ['open', 'paid']);
+          .in('restaurant_orders.status', ['open', 'room_charged', 'paid']);
         if (stationId) q = q.eq('station_id', stationId);
         return q.order('sent_at').order('id').range(d, h);
       });
@@ -218,6 +244,8 @@ export function useCocina(branchId: string, stationId: string | null) {
       if (item.status === 'delivered' || item.status === 'void' || order.status === 'cancelled') continue;
       lista.push({ ...rowToKitchenTicket(r), order, item });
     }
+    const cuartos = await habitacionesDe(lista.map((t) => t.order));
+    if (cuartos) setHabitaciones(cuartos);
     setTickets(lista);
     setLoading(false);
   }, [branchId, stationId]);
@@ -229,7 +257,7 @@ export function useCocina(branchId: string, stationId: string | null) {
   useRealtimeReload('restaurant_order_items', reload);
   useRealtimeReload('restaurant_orders', reload);
 
-  return { tickets, loading, error, reload };
+  return { tickets, habitaciones, loading, error, reload };
 }
 
 export type PlatoDelMenu = {

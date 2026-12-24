@@ -92,8 +92,11 @@ Function `ecf-emitir` (Deno), `node --test`.
   partes cobradas, queda cobrado.
 - **El 10 % de un pedido cargado** no se quita desde recepción: se regresa, se quita con motivo y se
   vuelve a cargar.
-- **Existencias.** Lo cargado y sin cobrar aparta existencias como un pedido abierto. Al cobrar la
+- **Existencias.** Lo cargado y sin cobrar aparta existencias como un pedido abierto, pero solo con el
+  huésped en casa (si se va sin pagar, ya se consumió y no aparta para siempre). Al cobrar la
   habitación, un plato sin existencia suficiente no tranca la salida (como los productos de Hotel).
+- **Cargado y ya entregado.** Sale de los activos y queda en «Cargados a habitaciones», plegado, por 30
+  días: desde ahí, o desde la cuenta, se regresa si era otra habitación.
 - **Estadía con pedidos.** No se anula hasta regresarlos. Al cambiar de habitación, van con ella.
 - **Quién puede.** Cargar, regresar y abrir para una habitación: `restaurant` editar (abrir:
   crear). «No acepta cargos»: `hotel` editar.

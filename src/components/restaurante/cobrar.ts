@@ -2,7 +2,7 @@
 
 import { supabase } from '@/lib/supabase/client';
 import {
-  PEDIDO_CON_VENTAS, defaultRestaurantSettings, rowToProduct, rowToRestaurantOrder, rowToRestaurantSettings,
+  LINEAS_DE_LA_HABITACION, PEDIDO_CON_VENTAS, defaultRestaurantSettings, rowToProduct, rowToRestaurantOrder, rowToRestaurantSettings,
 } from '@/lib/supabase/mappers';
 import { ajustesDeLaCuenta } from '@/lib/restaurante';
 import { faltaPorPlato, validarParte, type LineaDeParte } from '@/lib/restaurante-dividir';
@@ -45,10 +45,15 @@ type PedidoResult =
  *  plato) y el 10 % de ley que le toca (lo mismo que comprueba al guardar la venta): los
  *  ajustes o «Quitar el 10 %» pudieron cambiar en otra pantalla. */
 async function pedidoParaCobrar(orderId: string): Promise<PedidoResult> {
-  const { data: fila, error } = await supabase.from('restaurant_orders').select(PEDIDO_CON_VENTAS).eq('id', orderId).maybeSingle();
+  const { data: fila, error } = await supabase.from('restaurant_orders').select(PEDIDO_CON_VENTAS).eq('id', orderId)
+    .not(LINEAS_DE_LA_HABITACION, 'is', null).maybeSingle();
   if (error) return { ok: false, error: error.message };
   if (!fila) return { ok: false, error: 'Pedido no encontrado.' };
   const pedido = rowToRestaurantOrder(fila);
+  // Lo cargaron en otra pantalla: se dice antes de armar el carrito, con el mensaje de la base.
+  if (pedido.status === 'room_charged') {
+    return { ok: false, error: `El pedido #${pedido.number} está cargado a una habitación: se cobra con la cuenta de la habitación.` };
+  }
 
   const [ajustes, sucursal] = await Promise.all([
     supabase.from('restaurant_settings').select('*').eq('branch_id', pedido.branchId).maybeSingle(),

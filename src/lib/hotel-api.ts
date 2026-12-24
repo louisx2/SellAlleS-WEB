@@ -284,7 +284,11 @@ export const anularEstadia = (stayId: string, reason: string): Promise<RpcResult
 
 /** La cuenta al día: corre el reloj del tiempo extra antes de leerla. */
 export const leerCuenta = (stayId: string): Promise<RpcResult<CuentaDeEstadia>> =>
-  llamar('hotel_cuenta', { p_stay_id: stayId }, (d) => d as CuentaDeEstadia);
+  llamar('hotel_cuenta', { p_stay_id: stayId }, (d) => ({ orders: [], openOrders: [], ...d }) as CuentaDeEstadia);
+
+/** «No acepta cargos»: si el Restaurante puede cargarle pedidos a la habitación. */
+export const aceptaCargos = (stayId: string, acepta: boolean): Promise<RpcResult<void>> =>
+  llamar('hotel_acepta_cargos', { p_stay_id: stayId, p_acepta: acepta }, nada);
 
 /** Lo que falta en cada estadía en casa, y en las que ya salieron y les anularon una venta. No
  *  corre el reloj: el tiempo extra entra en `pending` cuando algo lo apunta en la cuenta
@@ -293,8 +297,8 @@ export const leerCuenta = (stayId: string): Promise<RpcResult<CuentaDeEstadia>> 
 export const leerSaldos = (branchId: string): Promise<RpcResult<SaldoDeEstadia[]>> =>
   llamar('hotel_saldos', { p_branch_id: branchId }, (d) => (d ?? []).map(rowToSaldoDeEstadia));
 
-/** Apunta en la estadía lo que se va a cobrar (sin `chargeIds`, todo lo que falta) y lo
- *  devuelve. Para abrirlo en el POS, `abrirCobroDeEstadia`. */
+/** Apunta en la estadía lo que se va a cobrar (sin `chargeIds`, todo lo que falta; caben cargos y
+ *  pedidos) y lo devuelve. Para abrirlo en el POS, `abrirCobroDeEstadia`. */
 export const prepararCobro = (stayId: string, chargeIds?: string[]): Promise<RpcResult<LineaPendiente[]>> =>
   llamar('hotel_preparar_cobro', { p_stay_id: stayId, p_charge_ids: chargeIds ?? null }, (d) => d as LineaPendiente[]);
 

@@ -8,8 +8,9 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import { abrirPedido } from '@/lib/restaurante-api';
-import { ORDER_TYPE_LABEL } from '@/lib/restaurante';
+import { useModules } from '@/context/modules-provider';
+import { abrirPedido, habitacionesParaCargar } from '@/lib/restaurante-api';
+import { ORDER_TYPE_LABEL, textoDeHabitacion, tiposDisponibles, type HabitacionParaCargar } from '@/lib/restaurante';
 import type {
   RestaurantOrder, RestaurantOrderType, RestaurantPlace, RestaurantSettings, RestaurantStaff, RestaurantZone,
 } from '@/lib/types';
@@ -37,22 +38,24 @@ type Props = {
   onCreated: (order: RestaurantOrder) => void;
 };
 
-/** Tipos que se pueden abrir: los de la sucursal; Mesa solo si usa mesas. */
-export function tiposDisponibles(s: RestaurantSettings): RestaurantOrderType[] {
-  return s.orderTypes.filter((t) => t !== 'table' || s.usesTables);
-}
-
 export function NuevoPedidoDialog({
   open, onOpenChange, branchId, settings, zones, places, staff, ocupadas, initialPlaceId, defaultStaffId, onCreated,
 }: Props) {
   const { toast } = useToast();
-  const tipos = useMemo(() => tiposDisponibles(settings), [settings]);
+  const conHotel = useModules().isModuleEnabled('hotel');
+  const tipos = useMemo(() => tiposDisponibles(settings, conHotel), [settings, conHotel]);
   const [tipo, setTipo] = useState<RestaurantOrderType | ''>('');
   const [placeId, setPlaceId] = useState('');
   const [nombre, setNombre] = useState('');
   const [telefono, setTelefono] = useState('');
   const [staffId, setStaffId] = useState(SIN_CAMARERO);
   const [busy, setBusy] = useState(false);
+  // Servicio al cuarto: null = cargando las habitaciones.
+  const [habitaciones, setHabitaciones] = useState<HabitacionParaCargar[] | null>(null);
+  const [errorHabitaciones, setErrorHabitaciones] = useState<string | null>(null);
+  const [stayId, setStayId] = useState('');
+  const [intento, setIntento] = useState(0);
+  const esCuarto = tipo === 'room';
 
   const activos = useMemo(() => staff.filter((s) => s.isActive), [staff]);
   const mesas = useMemo(() => {
@@ -72,27 +75,48 @@ export function NuevoPedidoDialog({
     setTelefono('');
     const enlazado = defaultStaffId && activos.some((s) => s.id === defaultStaffId) ? defaultStaffId : SIN_CAMARERO;
     setStaffId(enlazado);
+    setStayId('');
     setBusy(false);
     // Solo al abrir: si la lista de personal se recarga no se pisa lo elegido.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Las habitaciones se piden al elegir «Habitación», y de nuevo si abrir falla (pudo salir).
+  useEffect(() => {
+    if (!open || !esCuarto) return;
+    let viejo = false;
+    setHabitaciones(null);
+    setErrorHabitaciones(null);
+    void habitacionesParaCargar(branchId).then((r) => {
+      if (viejo) return;
+      if (r.ok) setHabitaciones(r.data); else setErrorHabitaciones(r.error);
+    });
+    return () => { viejo = true; };
+  }, [open, esCuarto, branchId, intento]);
+  const elegida = habitaciones?.find((h) => h.stayId === stayId);
 
   const esMesa = tipo === 'table';
 
   const abrir = async () => {
     if (!tipo) return;
     if (esMesa && !placeId) { toast({ title: 'Elige la mesa', variant: 'destructive' }); return; }
+    if (esCuarto && !elegida) { toast({ title: 'Elige la habitación', variant: 'destructive' }); return; }
     setBusy(true);
     const r = await abrirPedido({
       branchId,
       orderType: tipo,
       placeId: esMesa ? placeId : null,
-      customerName: esMesa ? null : nombre.trim() || null,
-      customerPhone: esMesa ? null : telefono.trim() || null,
+      customerName: esMesa || esCuarto ? null : nombre.trim() || null,
+      customerPhone: esMesa || esCuarto ? null : telefono.trim() || null,
       staffId: staffId || null,
+      hotelStayId: esCuarto ? elegida!.stayId : null,
     });
     setBusy(false);
-    if (!r.ok) { toast({ title: 'No se pudo abrir el pedido', description: r.error, variant: 'destructive' }); return; }
+    if (!r.ok) {
+      toast({ title: 'No se pudo abrir el pedido', description: r.error, variant: 'destructive' });
+      if (esCuarto) setIntento((n) => n + 1);
+      return;
+    }
     onOpenChange(false);
     onCreated(r.data);
   };
@@ -142,6 +166,23 @@ export function NuevoPedidoDialog({
                   ))}
                 </select>
               </div>
+            ) : esCuarto ? (
+              <div className="space-y-2">
+                <Label htmlFor="np-habitacion">Habitación</Label>
+                {errorHabitaciones ? (
+                  <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm text-destructive">
+                    <span>{errorHabitaciones}</span>
+                    <Button type="button" variant="outline" size="sm" onClick={() => setIntento((n) => n + 1)}>Reintentar</Button>
+                  </div>
+                ) : habitaciones && habitaciones.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No hay habitaciones ocupadas que acepten cargos.</p>
+                ) : (
+                  <select id="np-habitacion" className={SELECT_CLASS} value={elegida?.stayId ?? ''} disabled={!habitaciones} onChange={(e) => setStayId(e.target.value)}>
+                    <option value="">{habitaciones ? 'Elige la habitación…' : 'Cargando…'}</option>
+                    {habitaciones?.map((h) => <option key={h.stayId} value={h.stayId}>{textoDeHabitacion(h)}</option>)}
+                  </select>
+                )}
+              </div>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
@@ -168,7 +209,7 @@ export function NuevoPedidoDialog({
         <DialogFooter className="gap-2">
           <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cerrar</Button>
           {tipos.length > 0 && (
-            <Button type="submit" form="nuevo-pedido" disabled={busy || !tipo || (esMesa && !placeId)}>
+            <Button type="submit" form="nuevo-pedido" disabled={busy || !tipo || (esMesa && !placeId) || (esCuarto && !elegida)}>
               {busy ? 'Abriendo…' : 'Abrir pedido'}
             </Button>
           )}

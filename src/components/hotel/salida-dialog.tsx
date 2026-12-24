@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { hayCarritoDeHotel } from '@/context/cart-provider';
 import { useToast } from '@/hooks/use-toast';
 import { darSalida } from '@/lib/hotel-api';
-import { avisoDePasada, quedaPorCobrar, tiempoPasado } from '@/lib/hotel';
+import { avisoDePasada, avisoDePedidosAbiertos, quedaPorCobrar, tiempoPasado } from '@/lib/hotel';
 import type { HotelSettings } from '@/lib/types';
 import { CambioDialog, useCambio, type PropsDeCambio } from './cambio';
 import { CLASE_ERROR } from './campos';
@@ -33,6 +33,8 @@ export function SalidaDialog({ roomName, ajustes, falta, itbisIncluido, puede, c
   const debe = quedaPorCobrar(stay, cuenta);
   const minutos = Math.floor((useHoraDeLaEstadia(props.estadia).getTime() - stay.expectedOutAt.getTime()) / 60_000);
   const tarde = avisoDePasada(stay, minutos, ajustes) != null;
+  // No frena la salida: se dice, para que no se vaya sin que nadie lo sepa.
+  const abiertos = avisoDePedidosAbiertos(cuenta.openOrders);
   const queda = `La habitación ${roomName} queda ${ajustes.housekeeping ? 'por limpiar' : 'lista para otro huésped'}.`;
 
   // Con algo por cobrar, un rechazo o un envío que no llegó no se dicen aparte: la salida no se hizo
@@ -67,13 +69,15 @@ export function SalidaDialog({ roomName, ajustes, falta, itbisIncluido, puede, c
     >
       {debe ? (
         <div className="space-y-2 text-sm">
+          {abiertos && <p>{abiertos}</p>}
           {!puede.cobrar && <p>Tu rol no puede cobrar: pídeselo a quien lleva la caja.</p>}
           {puede.bajar && <p>Si se fue sin pagar, usa «Cerrar sin pagar», en «Más».</p>}
           {puede.cobrar && hayCarritoDeHotel(stay.id) && <p>{YA_HAY_COBRO}</p>}
           {cobro.error && <p role="alert" className={CLASE_ERROR}>{cobro.error}</p>}
         </div>
-      ) : (tarde || cuenta.overpaid > 0) && (
+      ) : (tarde || cuenta.overpaid > 0 || abiertos) && (
         <div className="space-y-2 text-sm">
+          {abiertos && <p>{abiertos}</p>}
           {tarde && <p>Se pasó {tiempoPasado(minutos)} y ese tiempo no se cobra. Queda en el reporte de anulaciones.</p>}
           {cuenta.overpaid > 0 && <p>Tiene {textoDePagadoDeMas(props.estadia, itbisIncluido)} pagado de más. Lo devuelve un administrador desde Movimientos.</p>}
         </div>

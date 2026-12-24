@@ -15,27 +15,31 @@ import {
 } from '@/components/ui/dialog';
 import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
+import { useModules } from '@/context/modules-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { useToast } from '@/hooks/use-toast';
 import { useFaltantes, useMenuDeHoy, useRestauranteConfig, type PlatoDelMenu } from '@/hooks/use-restaurante';
 import { supabase } from '@/lib/supabase/client';
-import { PEDIDO_CON_VENTAS, PLATO_CON_PRECIO, rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
+import { LINEAS_DE_LA_HABITACION, PEDIDO_CON_VENTAS, PLATO_CON_PRECIO, rowToRestaurantOrder, rowToRestaurantOrderItem } from '@/lib/supabase/mappers';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import {
-  ORDER_TYPE_LABEL, accionDePropina, ajustesDeLaCuenta, fechaDeNegocio, mesasDelPedido, nombreDeMesa, rutaDelPedido,
+  ORDER_TYPE_LABEL, accionDePropina, ajustesDeLaCuenta, conHabitacion, fechaDeNegocio, lugarDelPedido, mesasDelPedido,
+  nombreDeMesa, rutaDelPedido,
 } from '@/lib/restaurante';
 import {
-  agregarPlato, anularPlato, cambiarCamarero, cancelarPedido, entregar, enviarACocina, moverPedido, ponerPropina,
-  quitarPropina, reabrirPedido, soltarMesa, unirMesa,
+  agregarPlato, anularPlato, cambiarCamarero, cancelarPedido, cargarAHabitacion, entregar, enviarACocina,
+  habitacionDePedidos, moverPedido, ponerPropina, quitarPropina, reabrirPedido, regresarPedido, soltarMesa, unirMesa,
 } from '@/lib/restaurante-api';
 import {
-  faltaAlgo, faltaPorPlato, hayPartesCobradas, pagadoPorPlato, sumaDeVentas, type LineaDeParte,
+  cobroConHabitacion, faltaAlgo, faltaPorPlato, hayPartesCobradas, hayQueCargar, pagadoPorPlato, sumaDeVentas,
+  type LineaDeParte,
 } from '@/lib/restaurante-dividir';
 import { propinaSinDesglosar } from '@/lib/totales-venta';
 import { formatCurrency } from '@/lib/utils';
 import { abrirCobroDelPedido, totalesDelPedido } from '@/components/restaurante/cobrar';
 import { AjustesPendientes } from '@/components/restaurante/ajustes-pendientes';
 import { DividirDialog } from '@/components/restaurante/dividir-dialog';
+import { CargarHabitacionDialog } from '@/components/restaurante/cargar-habitacion-dialog';
 import { ElegirOpciones } from '@/components/restaurante/elegir-opciones';
 import { VenderIgualDialog } from '@/components/restaurante/vender-igual-dialog';
 import { PlatoFila } from '@/components/restaurante/plato-fila';
@@ -62,9 +66,12 @@ export default function PedidoClient() {
   // (restaurante_tiene_permiso): los roles de antes no la traen.
   const canTip = usePermission('restaurant-tip', 'edit') || !!appUser?.isCompanyAdmin;
   const { branches, loading: sucursalesCargando } = useBranches();
+  const conHotel = useModules().isModuleEnabled('hotel');
 
   const [order, setOrder] = useState<RestaurantOrder | null>(null);
   const [items, setItems] = useState<RestaurantOrderItem[]>([]);
+  // Número de la habitación del pedido; solo se pregunta si tiene una.
+  const [habitacion, setHabitacion] = useState<string | undefined>();
   const [estado, setEstado] = useState<'cargando' | 'listo' | 'no-existe' | 'error'>('cargando');
   const cargado = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -73,7 +80,8 @@ export default function PedidoClient() {
   const load = useCallback(async () => {
     if (!id) { setEstado('no-existe'); return; }
     const [o, it] = await Promise.all([
-      supabase.from('restaurant_orders').select(PEDIDO_CON_VENTAS).eq('id', id).maybeSingle(),
+      supabase.from('restaurant_orders').select(PEDIDO_CON_VENTAS).eq('id', id)
+        .not(LINEAS_DE_LA_HABITACION, 'is', null).maybeSingle(),
       supabase.from('restaurant_order_items').select(PLATO_CON_PRECIO).eq('order_id', id).order('created_at').order('id'),
     ]);
     if (o.error || it.error) {
@@ -84,13 +92,21 @@ export default function PedidoClient() {
       return;
     }
     if (!o.data) { setOrder(null); setEstado('no-existe'); return; }
-    setOrder(rowToRestaurantOrder(o.data));
+    const pedido = rowToRestaurantOrder(o.data);
+    if (pedido.hotelStayId) {
+      // Antes de enseñar el pedido, para que la etiqueta no parpadee sin número.
+      const h = await habitacionDePedidos([pedido.id]);
+      if (h.ok) setHabitacion(h.data.get(pedido.id));
+    } else {
+      setHabitacion(undefined);
+    }
+    setOrder(pedido);
     setItems((it.data ?? []).map(rowToRestaurantOrderItem));
     cargado.current = true;
     setEstado('listo');
   }, [id]);
 
-  useEffect(() => { cargado.current = false; setEstado('cargando'); void load(); }, [load]);
+  useEffect(() => { cargado.current = false; setEstado('cargando'); setHabitacion(undefined); void load(); }, [load]);
   useRealtimeReload('restaurant_orders', load);
   useRealtimeReload('restaurant_order_items', load);
   useEffect(() => {
@@ -149,6 +165,8 @@ export default function PedidoClient() {
   const mismaSucursal = !!order && order.branchId === appUser?.activeBranchId;
   const abierto = order?.status === 'open';
   const cobrado = order?.status === 'paid';
+  // Cargado a una habitación: lo cobra recepción. Aquí se entrega, se anula o se regresa.
+  const cargadoACuarto = order?.status === 'room_charged';
   const cancelado = order?.status === 'cancelled';
   const modo = config.settings.chargeMode;
   const puedeOperar = canEdit && mismaSucursal;
@@ -189,11 +207,17 @@ export default function PedidoClient() {
   const hayEnviados = items.some((i) => ENVIADO.has(i.status));
   // En «cobrar al final» se envía con la cuenta abierta; ya cobrado, en los dos modos
   // (lo retenido, o lo que quedó sin enviar).
-  const puedeEnviar = puedeOperar && ((modo === 'at_end' && abierto) || cobrado);
+  const puedeEnviar = puedeOperar && ((modo === 'at_end' && abierto) || cobrado || cargadoACuarto);
+  // Cargar a habitación: abierto, con Hotel encendido y con algo por cobrar.
+  const puedeCargar = !!order && abierto && conHotel && hayQueCargar(items, ventas);
+  // Servicio al cuarto: ya sabe a cuál va, y cargar es lo principal.
+  const stayDelCuarto = order?.orderType === 'room' ? order.hotelStayId : null;
+  const conCuarto = pagadoCompleto ? cobroConHabitacion(ventas) : undefined;
 
   const nombreMesa = (id: string) => nombreDeMesa(config.places, id);
   // Principal y después las unidas: «Mesa 3 + Mesa 4». Sin principal, solo las unidas.
-  const lugar = order ? mesasDelPedido(order, config.places) : null;
+  const mesas = order ? mesasDelPedido(order, config.places) : null;
+  const lugar = order ? lugarDelPedido(order, config.places, habitacion) : null;
   const camarero = order?.staffId ? config.staff.find((s) => s.id === order.staffId)?.name : undefined;
   const minutos = order ? Math.max(0, Math.floor((now - order.createdAt.getTime()) / 60_000)) : 0;
 
@@ -280,6 +304,27 @@ export default function PedidoClient() {
   const entregarPlatos = async (ids: string[]) => {
     const r = await correr(() => entregar(ids), 'No se pudo entregar');
     if (r) toast({ title: ids.length === 1 ? 'Plato entregado' : `${ids.length} platos entregados` });
+  };
+
+  // ── Habitación ───────────────────────────────────────────────────────────────
+  const [cargando, setCargando] = useState(false);
+  const avisarCargado = (cuarto: string | undefined) =>
+    toast({ title: conHabitacion('Cargado a la habitación', cuarto) });
+  // Servicio al cuarto: a la habitación para la que se abrió, sin preguntar cuál.
+  const cargarALaSuya = async () => {
+    if (!order || !stayDelCuarto) return;
+    const r = await correr(() => cargarAHabitacion(order.id, stayDelCuarto), 'No se pudo cargar a la habitación');
+    if (r) avisarCargado(habitacion); else void load();
+  };
+  const regresar = async () => {
+    if (!order) return;
+    const cuenta = conHabitacion('la habitación', habitacion);
+    if (!window.confirm(`¿Regresar el pedido #${order.number} al Restaurante? Sale de la cuenta de ${cuenta} y queda por cobrar aquí.`)) return;
+    const r = await correr(() => regresarPedido(order.id), 'No se pudo regresar');
+    if (!r) { void load(); return; }
+    toast(r.data
+      ? { title: 'El pedido volvió al Restaurante' }
+      : { title: 'El pedido volvió sin mesa', description: 'La mesa que tenía ya no está libre. Ponlo donde toque.' });
   };
 
   const reabrir = async () => {
@@ -473,6 +518,10 @@ export default function PedidoClient() {
 
   const etiquetaEstado = cancelado
     ? { t: 'Cancelado', c: 'bg-red-100 text-red-700' }
+    : cargadoACuarto
+    ? { t: conHabitacion('Cargado a la habitación', habitacion), c: 'bg-purple-100 text-purple-800' }
+    : conCuarto?.todo
+    ? { t: conHabitacion('Cobrado con la habitación', habitacion), c: 'bg-blue-100 text-blue-800' }
     : cobrado && pendiente
       ? { t: partes ? 'Parte anulada' : 'Venta anulada', c: 'bg-red-100 text-red-700' }
       : cobrado
@@ -481,7 +530,7 @@ export default function PedidoClient() {
 
   const accionesSecundarias = (puedeOperar || accionPropina) && !cancelado && (
     <div className="flex flex-wrap gap-2">
-      {puedeOperar && ((config.settings.usesTables && config.places.length > 0) || order.placeId) && (
+      {puedeOperar && order.orderType !== 'room' && ((config.settings.usesTables && config.places.length > 0) || order.placeId) && (
         <Button variant="outline" size="sm" disabled={busy} onClick={() => void abrirMover()}>
           {order.placeId ? 'Mover de mesa' : 'Poner en mesa'}
         </Button>
@@ -540,7 +589,7 @@ export default function PedidoClient() {
                 item={it}
                 canDeliver={puedeOperar}
                 // Un plato con algo cobrado no se anula: primero se anula la factura de esa parte.
-                canVoid={puedeOperar && abierto && (it.status === 'pending' || canVoidSent) && !((pagadoDe.get(it.id) ?? 0) > 0)}
+                canVoid={puedeOperar && (abierto || cargadoACuarto) && (it.status === 'pending' || canVoidSent) && !((pagadoDe.get(it.id) ?? 0) > 0)}
                 busy={busy}
                 // Pagada completa no se marca plato por plato: ya lo dice «Cobrado».
                 pagado={pagadoCompleto ? 0 : pagadoDe.get(it.id) ?? 0}
@@ -601,6 +650,19 @@ export default function PedidoClient() {
           ) : (
             <AjustesPendientes config={config} />
           )}
+          {conCuarto && (
+            <div className="space-y-0.5 text-xs text-muted-foreground">
+              {!conCuarto.todo && <p>{conHabitacion('Una parte se cobró con la habitación', habitacion)}.</p>}
+              {conCuarto.comprobantes.map((c) => (
+                <p key={c.id}>
+                  Comprobante: <span className="font-medium text-foreground">{c.ncf || 'Sin comprobante'}</span>
+                  {/* Con dos sitios de cobro, cada comprobante con lo suyo. */}
+                  {!conCuarto.todo
+                    && ` · ${c.habitacion ? conHabitacion('Habitación', habitacion) : 'Restaurante'} · ${formatCurrency(c.total)}`}
+                </p>
+              ))}
+            </div>
+          )}
           {order.tipWaived && (
             <p className="text-xs text-muted-foreground">
               Sin el 10 % de ley{order.tipWaivedReason && `: ${order.tipWaivedReason}`}
@@ -638,17 +700,40 @@ export default function PedidoClient() {
                   {porEnviar.length > 0 ? 'Enviar también lo retenido' : 'Enviar lo retenido'}
                 </Button>
               )}
+              {puedeCargar && stayDelCuarto && (
+                <div className="flex flex-wrap gap-2 sm:col-span-2">
+                  <Button className="flex-1" disabled={busy} onClick={() => void cargarALaSuya()}>
+                    {conHabitacion('Cargar a la habitación', habitacion)}
+                  </Button>
+                  <Button variant="outline" disabled={busy} onClick={() => setCargando(true)}>
+                    Otra habitación
+                  </Button>
+                </div>
+              )}
               {abierto && (
-                <div className="flex gap-2 sm:col-span-2">
+                <div className="flex flex-wrap gap-2 sm:col-span-2">
                   {puedeDividir && (
                     <Button variant="outline" disabled={busy || !ajustes} onClick={() => setDividiendo(true)}>
                       Dividir
                     </Button>
                   )}
-                  <Button className="flex-1" disabled={busy || vivos.length === 0 || !pendiente} onClick={() => void cobrar()}>
+                  <Button
+                    className="flex-1" variant={puedeCargar && stayDelCuarto ? 'outline' : 'default'}
+                    disabled={busy || vivos.length === 0 || !pendiente} onClick={() => void cobrar()}
+                  >
                     {partes ? 'Cobrar lo que falta' : modo === 'upfront' ? 'Cobrar y enviar' : 'Cobrar'}
                   </Button>
+                  {puedeCargar && !stayDelCuarto && (
+                    <Button variant="outline" className="flex-1" disabled={busy} onClick={() => setCargando(true)}>
+                      Cargar a habitación
+                    </Button>
+                  )}
                 </div>
+              )}
+              {cargadoACuarto && (
+                <Button variant="outline" className="sm:col-span-2" disabled={busy} onClick={() => void regresar()}>
+                  Regresar al Restaurante
+                </Button>
               )}
               {cobrado && pendiente && (
                 <Button className="sm:col-span-2" disabled={busy} onClick={() => void reabrir()}>
@@ -827,6 +912,17 @@ export default function PedidoClient() {
         />
       )}
 
+      {/* Cargar a habitación. No se cierra si el pedido cambia: así se lee el porqué. */}
+      <CargarHabitacionDialog
+        open={cargando}
+        onOpenChange={setCargando}
+        branchId={order.branchId}
+        orderId={order.id}
+        orderNumber={order.number}
+        onCargado={(cuarto) => { avisarCargado(cuarto); void load(); }}
+        onFallo={() => void load()}
+      />
+
       {/* ¿De cuál factura se devuelve el plato? */}
       <Dialog open={!!eligiendo} onOpenChange={(o) => !o && setEligiendo(null)}>
         <DialogContent className="sm:max-w-md">
@@ -890,7 +986,7 @@ export default function PedidoClient() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{order.placeId ? 'Mover de mesa' : 'Poner en mesa'}</DialogTitle>
-            <DialogDescription>Pedido #{order.number}{lugar ? `, ahora en ${lugar}` : ''}.</DialogDescription>
+            <DialogDescription>Pedido #{order.number}{mesas ? `, ahora en ${mesas}` : ''}.</DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
             <Label htmlFor="mover-mesa">Mesa</Label>
@@ -926,7 +1022,7 @@ export default function PedidoClient() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Unir mesa</DialogTitle>
-            <DialogDescription>Pedido #{order.number}{lugar ? `, ahora en ${lugar}` : ''}.</DialogDescription>
+            <DialogDescription>Pedido #{order.number}{mesas ? `, ahora en ${mesas}` : ''}.</DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
             <Label htmlFor="unir-mesa">Mesa</Label>

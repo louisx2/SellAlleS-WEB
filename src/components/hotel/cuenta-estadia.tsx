@@ -8,12 +8,13 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { hayCarritoDeHotel } from '@/context/cart-provider';
 import type { DatosDeLaCuenta, VentaDeEstadia } from '@/hooks/use-hotel';
-import { quedaPorCobrar, restoDeCargo, seCobra, sinQue } from '@/lib/hotel';
+import { avisoDePedidosAbiertos, idDeCobro, quedaPorCobrar, restoDeCargo, seCobra, sinQue } from '@/lib/hotel';
 import { formatQty } from '@/lib/units';
 import { cn, formatCurrency } from '@/lib/utils';
 import type { CargoDeEstadia } from '@/lib/types';
 import { CLASE_ERROR } from './campos';
 import { YA_HAY_COBRO, textoDePagadoDeMas, totalesDePendientes, type Cobro } from './cobrar';
+import { EnlaceAlPedido, PedidoEnLaCuenta } from './pedidos-de-la-cuenta';
 
 /** Un cargo: lo que vale y en qué va. Los montos, en el precio de la tarifa. */
 function Cargo({ cargo, estadia, marcado, apagado, conEquis, onMarcar, onQuitar }: {
@@ -64,9 +65,9 @@ function Renglon({ nombre, monto }: { nombre: string; monto: string }) {
   return <div className="flex justify-between gap-3 text-muted-foreground"><dt>{nombre}</dt><dd className="tabular-nums">{monto}</dd></div>;
 }
 
-/** La cuenta: los cargos, lo que falta con impuestos como lo cobrará el POS, y cobrar todo o lo
- *  marcado. */
-export function CuentaEstadia({ estadia, itbisIncluido, mas, puede, cobro, apagado, onQuitar, verVentas }: {
+/** La cuenta: los cargos, los pedidos del Restaurante, lo que falta con impuestos como lo cobrará
+ *  el POS, y cobrar todo o lo marcado. */
+export function CuentaEstadia({ estadia, itbisIncluido, mas, puede, cobro, apagado, onQuitar, verVentas, verPedidos }: {
   estadia: DatosDeLaCuenta;
   /** undefined hasta saber cómo son los precios de la sucursal: entonces no se dice un total. */
   itbisIncluido: boolean | undefined;
@@ -78,9 +79,11 @@ export function CuentaEstadia({ estadia, itbisIncluido, mas, puede, cobro, apaga
   apagado: boolean;
   onQuitar: (chargeId: string) => void;
   verVentas: boolean;
+  /** Puede entrar al Restaurante: cada pedido lleva su enlace. */
+  verPedidos: boolean;
 }) {
   const { stay, cuenta, productos, cliente } = estadia;
-  const { charges, pending } = cuenta;
+  const { charges, pending, orders, openOrders } = cuenta;
   const [marcas, setMarcas] = useState<ReadonlySet<string>>(new Set());
   const debe = quedaPorCobrar(stay, cuenta);
   // Una cerrada sin pagar no «debe», pero se cobra si el huésped vuelve a pagar.
@@ -92,11 +95,20 @@ export function CuentaEstadia({ estadia, itbisIncluido, mas, puede, cobro, apaga
   const visibles = charges.filter((c) => c.billed > 0 || (c.kind !== 'deposit' && (stay.status === 'void' || c.status !== 'void')));
   const seQuita = (c: CargoDeEstadia) => puede.quitar && c.kind === 'product' && c.status === 'active' && c.billed === 0;
   const sueltos = pending.filter((l) => l.quantity * l.unitPrice > 0); // lo que vale RD$0 no hace factura solo
-  const seEscoge = cobrable && sueltos.length > 1;
-  const escogidos = seEscoge ? pending.filter((l) => marcas.has(l.chargeId)) : [];
+  // Lo que se puede marcar: cada cargo y cada pedido entero.
+  const marcables = new Set(sueltos.map(idDeCobro));
+  const seEscoge = cobrable && marcables.size > 1;
+  const escogidos = seEscoge ? pending.filter((l) => marcas.has(idDeCobro(l))) : [];
   const todo = pending.length > 0 ? totales(pending) : null;
   const parte = escogidos.length > 0 ? totales(escogidos) : null;
   const conMonto = (t: typeof todo) => (t ? ` ${formatCurrency(t.total)}` : '');
+  const alMarcar = (id: string) => (seEscoge && marcables.has(id) ? (si: boolean) => setMarcas((m) => {
+    const nuevas = new Set(m);
+    if (si) nuevas.add(id); else nuevas.delete(id);
+    return nuevas;
+  }) : undefined);
+  const conEquis = visibles.some(seQuita);
+  const abiertos = avisoDePedidosAbiertos(openOrders);
 
   return (
     <Card>
@@ -105,17 +117,28 @@ export function CuentaEstadia({ estadia, itbisIncluido, mas, puede, cobro, apaga
           <h2 className="text-lg font-semibold">Cuenta</h2>
           {mas && <p className="text-xs text-muted-foreground">Los precios de la lista van sin {sinQue(mas)}.</p>}
         </div>
-        {visibles.length === 0 ? <p className="p-4 text-sm text-muted-foreground">La cuenta está vacía.</p> : (
+        {abiertos && (
+          <div className="border-b px-4 py-3 text-sm">
+            <p>{abiertos}</p>
+            {verPedidos && (
+              <p className="flex flex-wrap gap-x-4">
+                {openOrders.map((o) => <EnlaceAlPedido key={o.id} id={o.id}>Ver pedido #{o.number}</EnlaceAlPedido>)}
+              </p>
+            )}
+          </div>
+        )}
+        {visibles.length + orders.length === 0 ? <p className="p-4 text-sm text-muted-foreground">La cuenta está vacía.</p> : (
           <ul className="divide-y">
             {visibles.map((c) => (
               <Cargo
                 key={c.id} cargo={c} estadia={estadia} marcado={marcas.has(c.id)} apagado={apagado}
-                onMarcar={seEscoge && sueltos.some((l) => l.chargeId === c.id) ? (si) => setMarcas((m) => {
-                  const nuevas = new Set(m);
-                  if (si) nuevas.add(c.id); else nuevas.delete(c.id);
-                  return nuevas;
-                }) : undefined}
-                conEquis={visibles.some(seQuita)} onQuitar={seQuita(c) ? () => onQuitar(c.id) : undefined}
+                onMarcar={alMarcar(c.id)} conEquis={conEquis} onQuitar={seQuita(c) ? () => onQuitar(c.id) : undefined}
+              />
+            ))}
+            {orders.map((o) => (
+              <PedidoEnLaCuenta
+                key={o.id} pedido={o} pendientes={pending} debe={debe} marcado={marcas.has(o.id)} apagado={apagado}
+                onMarcar={alMarcar(o.id)} conHueco={conEquis} verPedido={verPedidos}
               />
             ))}
           </ul>
@@ -146,14 +169,14 @@ export function CuentaEstadia({ estadia, itbisIncluido, mas, puede, cobro, apaga
               {cobrable && (
                 <div className="grid gap-2">
                   {escogidos.length > 0 && (
-                    <Button disabled={apagado} onClick={() => void cobro.cobrar(escogidos.map((l) => l.chargeId))}>
+                    <Button disabled={apagado} onClick={() => void cobro.cobrar([...new Set(escogidos.map(idDeCobro))])}>
                       {cobro.abriendo ? 'Abriendo el cobro…' : `Cobrar lo marcado${conMonto(parte)}`}
                     </Button>
                   )}
                   <Button variant={escogidos.length > 0 ? 'outline' : 'default'} disabled={apagado} onClick={() => void cobro.cobrar()}>
                     {cobro.abriendo && escogidos.length === 0 ? 'Abriendo el cobro…' : `Cobrar${seEscoge ? ' todo' : ''}${conMonto(todo)}`}
                   </Button>
-                  {seEscoge && escogidos.length === 0 && <p className="text-xs text-muted-foreground">Para cobrar solo una parte, marca los cargos.</p>}
+                  {seEscoge && escogidos.length === 0 && <p className="text-xs text-muted-foreground">Para cobrar solo una parte, marca los cargos{orders.length > 0 && ' o los pedidos'}.</p>}
                   {hayCarritoDeHotel(stay.id) && (
                     <p className="text-xs text-muted-foreground">{YA_HAY_COBRO}</p>
                   )}

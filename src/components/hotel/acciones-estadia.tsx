@@ -2,7 +2,9 @@
 
 import { ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import type { AccionDeEstadia } from '@/lib/hotel';
 import type { HotelRateKind } from '@/lib/types';
 
@@ -12,10 +14,11 @@ const MAS: [AccionDeEstadia, string][] = [
 ];
 
 /** Lo que este rol le puede hacer ahora a la estadía. Sin nada, no pinta nada. */
-export function AccionesEstadia({ acciones, kind, apagado, onAccion }: {
+export function AccionesEstadia({ acciones, kind, apagado, noAceptaCargos, onAccion }: {
   acciones: ReadonlySet<AccionDeEstadia>;
   kind: HotelRateKind;
   apagado: boolean;
+  noAceptaCargos: boolean;
   onAccion: (a: AccionDeEstadia) => void;
 }) {
   const botones = ([
@@ -23,7 +26,8 @@ export function AccionesEstadia({ acciones, kind, apagado, onAccion }: {
     ['tarifa', 'Cambiar tarifa'], ['habitacion', 'Cambiar habitación'], ['huesped', 'Editar huésped'],
   ] as [AccionDeEstadia, string][]).filter(([a]) => acciones.has(a));
   const mas = MAS.filter(([a]) => acciones.has(a));
-  if (botones.length + mas.length === 0 && !acciones.has('salida')) return null;
+  const hayMas = mas.length > 0 || acciones.has('cargos');
+  if (botones.length === 0 && !hayMas && !acciones.has('salida')) return null;
 
   return (
     <div role="group" aria-label="Acciones de la estadía" className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
@@ -33,13 +37,18 @@ export function AccionesEstadia({ acciones, kind, apagado, onAccion }: {
       {botones.map(([a, texto]) => (
         <Button key={a} variant="outline" className="h-auto min-h-10 whitespace-normal" disabled={apagado} onClick={() => onAccion(a)}>{texto}</Button>
       ))}
-      {mas.length > 0 && (
+      {hayMas && (
         // Sin `modal`: un menú modal que abre un diálogo deja la página congelada.
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" disabled={apagado}>Más <ChevronDown /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {acciones.has('cargos') && (
+              <DropdownMenuCheckboxItem className="min-h-10" checked={noAceptaCargos} onCheckedChange={() => onAccion('cargos')}>
+                No acepta cargos
+              </DropdownMenuCheckboxItem>
+            )}
             {mas.map(([a, texto]) => (
               <DropdownMenuItem key={a} className="min-h-10" onSelect={() => onAccion(a)}>{texto}</DropdownMenuItem>
             ))}

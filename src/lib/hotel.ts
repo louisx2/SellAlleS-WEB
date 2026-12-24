@@ -3,7 +3,7 @@
 // La base aplica las mismas reglas: no las cambies sueltas.
 import type {
   CargoDeEstadia, CartItem, CuentaDeEstadia, HotelGuest, HotelLogEntry, HotelRate, HotelRateKind, HotelRoom,
-  HotelSettings, HotelStay, LineaPendiente, Product, PropinaDeLinea,
+  HotelSettings, HotelStay, LineaPendiente, PedidoDeLaCuenta, Product, PropinaDeLinea,
 } from './types';
 import type { LineaDelCarrito } from './totales-venta';
 
@@ -278,6 +278,8 @@ const centavos = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 export type AccionDeEstadia =
   | 'cobrar' | 'producto' | 'tiempo' | 'tarifa' | 'habitacion' | 'huesped' | 'salida'
+  // El interruptor «No acepta cargos»: solo con el módulo Restaurante.
+  | 'cargos'
   // Bajan la cuenta o la cierran: piden `hotel-void`.
   | 'quitar-producto' | 'quitar-noches' | 'precio' | 'perdonar' | 'sin-pagar' | 'anular';
 
@@ -293,11 +295,12 @@ export const seCobra = (stay: Pick<HotelStay, 'status'>, cuenta: CuentaDeEstadia
   stay.status !== 'void' && cuenta.pendingTotal > 0;
 
 /** Lo que se le puede hacer ahora a la estadía, según cómo está y el rol: `editar` es `hotel`
- *  editar; `cobrar` le suma el POS; `bajar` es `hotel-void`. La que ya salió solo ofrece algo si
- *  quedó por cobrar, y cobrar también si se cerró sin pagar. Es lo que pide la base en cada RPC. */
+ *  editar; `cobrar` le suma el POS; `bajar` es `hotel-void`; `restaurante`, que el módulo está
+ *  encendido. La que ya salió solo ofrece algo si quedó por cobrar, y cobrar también si se cerró sin
+ *  pagar. Es lo que pide la base en cada RPC. */
 export function accionesDeEstadia(
   stay: Pick<HotelStay, 'status' | 'kind' | 'unpaidAmount'>, cuenta: CuentaDeEstadia,
-  puede: { editar: boolean; cobrar: boolean; bajar: boolean },
+  puede: { editar: boolean; cobrar: boolean; bajar: boolean; restaurante?: boolean },
 ): Set<AccionDeEstadia> {
   const enCasa = stay.status === 'in_house';
   const debe = quedaPorCobrar(stay, cuenta);
@@ -311,6 +314,7 @@ export function accionesDeEstadia(
     // Con la venta anulada se puede volver a cobrar a nombre de otro.
     huesped: puede.editar && (enCasa || debe),
     salida: puede.editar && enCasa,
+    cargos: puede.editar && enCasa && !!puede.restaurante,
     'quitar-producto': rebaja,
     'quitar-noches': rebaja && stay.kind === 'night' && nochesDeLaCuenta(cuenta) > 1,
     precio: rebaja,
@@ -704,17 +708,79 @@ export function estadiasPorRevisar(filas: (FilaDeAnulacion & { id: string })[], 
 
 // ── El cobro ─────────────────────────────────────────────────────────────────
 
+/** Lo que se marca para cobrar aparte y se le manda a la base: el cargo, o el pedido entero. */
+export const idDeCobro = (l: LineaPendiente): string => (l.orderId ?? l.chargeId)!;
+
 /** Las líneas del carrito para cobrar la cuenta o un depósito; `productos` trae los artículos por id.
  *  La habitación, el tiempo extra y el depósito van con su nombre y su precio, fijos: el `customPrice` va
  *  aunque sea igual, para que el descuento del cliente no los toque. Un producto va como en el
- *  POS, con `customPrice` solo si en la cuenta entró a otro precio. */
+ *  POS, con `customPrice` solo si en la cuenta entró a otro precio. Un plato va como en el cobro del
+ *  Restaurante (`restaurantItemId`), y sin tope de existencias: la falta no tranca la salida. */
 export function lineasDelCobro(pendientes: LineaPendiente[], productos: Map<string, Product>): CartItem[] {
-  return pendientes.map(({ chargeId, kind, productId, name, quantity, unitPrice, propina }) => {
+  return pendientes.map(({ chargeId, itemId, kind, productId, name, quantity, unitPrice, propina }) => {
     const articulo = productos.get(productId)!;
-    const linea = { cartItemId: `item-${chargeId}`, quantity, hotelChargeId: chargeId, ...(propina ? { propina } : {}) };
+    const conPropina = propina ? { propina } : {};
+    if (kind === 'dish') {
+      return {
+        cartItemId: `item-${itemId}`, quantity, restaurantItemId: itemId!, sinTope: true, ...conPropina,
+        // El nombre del plato lleva las opciones elegidas.
+        product: { ...articulo, name }, ...(unitPrice !== articulo.price ? { customPrice: unitPrice } : {}),
+      };
+    }
+    const linea = { cartItemId: `item-${chargeId}`, quantity, hotelChargeId: chargeId!, ...conPropina };
     if (kind !== 'product') {
       return { ...linea, product: { ...articulo, name, price: unitPrice }, customPrice: unitPrice, precioFijo: true };
     }
     return { ...linea, product: articulo, ...(unitPrice !== articulo.price ? { customPrice: unitPrice } : {}) };
   });
+}
+
+// ── Los pedidos del Restaurante ──────────────────────────────────────────────
+
+export type EstadoDePedido = 'por-cobrar' | 'pagado' | 'anulado' | 'devuelto' | 'sin-costo';
+
+/** Lo que vale un pedido de la cuenta (sus platos vigentes, antes de impuestos), lo que la base
+ *  dice que le falta y cómo está. Con todo anulado, en uno pagado es que se devolvió. */
+export function resumenDePedido(
+  pedido: PedidoDeLaCuenta, pendientes: LineaPendiente[],
+): { valor: number; falta: number; estado: EstadoDePedido } {
+  const suma = (lineas: { quantity: number; unitPrice: number }[]) =>
+    centavos(lineas.reduce((s, l) => s + centavos(l.quantity * l.unitPrice), 0));
+  const vigentes = pedido.items.filter((i) => !i.void);
+  const valor = suma(vigentes);
+  const falta = suma(pendientes.filter((l) => l.orderId === pedido.id));
+  const estado: EstadoDePedido = falta > 0 ? 'por-cobrar'
+    : pedido.items.length > 0 && vigentes.length === 0 ? (pedido.status === 'paid' ? 'devuelto' : 'anulado')
+      : pedido.status === 'paid' || valor > 0 ? 'pagado' : 'sin-costo';
+  return { valor, falta, estado };
+}
+
+const MESES_ENTEROS = [
+  'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+];
+
+/** «23 de diciembre, 8:15 p. m.», en la hora de RD; sin fecha, nada. */
+export function momentoDelPedido(at: string | null): string {
+  if (!at) return '';
+  const l = aLocal(new Date(at));
+  return `${l.getUTCDate()} de ${MESES_ENTEROS[l.getUTCMonth()]}, ${hora12(`${l.getUTCHours()}:${l.getUTCMinutes()}`)}`;
+}
+
+/** Los pedidos de servicio al cuarto que siguen abiertos: no suman ni frenan la salida. */
+export function avisoDePedidosAbiertos(pedidos: { number: number }[]): string | null {
+  if (pedidos.length === 0) return null;
+  const numeros = pedidos.map((p) => `#${p.number}`);
+  const cuales = numeros.length === 1 ? `abierto el pedido ${numeros[0]}`
+    : `abiertos los pedidos ${numeros.slice(0, -1).join(', ')} y ${numeros[numeros.length - 1]}`;
+  return `El Restaurante tiene ${cuales} para esta habitación.`;
+}
+
+/** Dónde se corrige un 10 % «incluido» con precios sin ITBIS: el de un plato, en el Restaurante; el
+ *  de la habitación, en Hotel. Sin ninguna línea que lo diga, es el del pedido que se cobra. */
+export function dondeSeCorrigeElDiez(lineas: { propina?: PropinaDeLinea; restaurantItemId?: string }[]): string {
+  const incluidas = lineas.filter((l) => l.propina === 'incluida');
+  const deHotel = incluidas.some((l) => !l.restaurantItemId);
+  if (!deHotel) return 'Configuración del restaurante';
+  return incluidas.some((l) => l.restaurantItemId)
+    ? 'Configuración de Hotel y en Configuración del restaurante' : 'Configuración de Hotel';
 }

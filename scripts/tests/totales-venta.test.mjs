@@ -172,7 +172,33 @@ test('10 % por línea: «incluida» con ITBIS aparte no se calcula; el carrito q
   assert.deepEqual(totalesDeCobro(lineas, { itbisIncluido: false, propina: { incluida: false } }, false), sinNada);
 });
 
-test('10 % por línea: 200 carritos al azar (un solo modo = lo de hoy; mezclados, las partes suman el total)', () => {
+test('10 % por línea: cada línea se redondea a centavos antes de sumar', () => {
+  // La misma cuenta que Q8 de supabase/tests/hotel.sql: 2,017.58 y 2,177.345, que son 2,177.35.
+  const cuenta = [{ bruto: 2 * 1008.79, itbis: false, propina: 'incluida' }, { bruto: 4.915 * 443, itbis: false, propina: 'aparte' }];
+  assert.deepEqual(totalesPorLinea(cuenta, { itbisIncluido: true }),
+    { subtotal: 4011.51, itbisAmount: 0, propinaLegal: 401.16, total: 4412.67 });
+
+  // 1.4 × 33.31 = 46.634, que son 46.63: cuatro suman 186.52. Sin redondear, 186.54.
+  const cuatro = (propina) => Array.from({ length: 4 }, () => ({ bruto: 1.4 * 33.31, itbis: false, propina }));
+  const incluido = { itbisIncluido: true };
+  assert.deepEqual(totalesDeCobro(cuatro('incluida'), incluido, false), { subtotal: 169.56, itbisAmount: 0, propinaLegal: 16.96, total: 186.52 });
+  assert.deepEqual(totalesDeCobro(cuatro('aparte'), incluido, false), { subtotal: 186.52, itbisAmount: 0, propinaLegal: 18.65, total: 205.17 });
+  assert.deepEqual(totalesDeCobro([...cuatro('aparte'), { bruto: 100, itbis: false, propina: 'no' }], incluido, false),
+    { subtotal: 286.52, itbisAmount: 0, propinaLegal: 18.65, total: 305.17 });
+  // Sin 10 % en ninguna línea, la suma de siempre: las ventas de hoy no se mueven un centavo.
+  for (const propina of ['no', null, undefined]) {
+    assert.deepEqual(totalesDeCobro(cuatro(propina), incluido, false), { subtotal: 186.54, itbisAmount: 0, propinaLegal: 0, total: 186.54 });
+  }
+  // El 10 % del pedido entero (Restaurante) tampoco: ahí las líneas no lo traen.
+  assert.equal(totalesDeCobro(cuatro(undefined), { ...incluido, propina: { incluida: true } }, false).total, 186.54);
+
+  // Medio centavo hacia arriba aunque el número de coma flotante quede un pelo por debajo.
+  for (const [cantidad, precio, centavos] of [[4.915, 443, 217735], [1.005, 1, 101], [1.5, 33.35, 5003], [0.145, 100, 1450], [2.675, 1, 268]]) {
+    assert.equal(c(totalesPorLinea([{ bruto: cantidad * precio, itbis: false, propina: 'incluida' }], incluido).total), centavos, `${cantidad} × ${precio}`);
+  }
+});
+
+test('10 % por línea: 200 carritos al azar (un solo modo = la cuenta de siempre; mezclados, las partes suman el total)', () => {
   let semilla = 20261226;
   const azar = () => {
     semilla = (semilla * 1664525 + 1013904223) % 4294967296;
@@ -181,10 +207,11 @@ test('10 % por línea: 200 carritos al azar (un solo modo = lo de hoy; mezclados
   const elegir = (xs) => xs[Math.floor(azar() * xs.length)];
   let mezclas = 0;
   for (let n = 0; n < 200; n++) {
-    const hoy = Array.from({ length: 1 + Math.floor(azar() * 5) }, () => ({
-      bruto: (Math.round(azar() * 300) / 100) * (Math.round(azar() * 100000) / 100),
-      itbis: azar() < 0.6,
-    }));
+    // Cantidad y precio en centésimas: `redondo` es el producto a centavos, con enteros.
+    const alAzar = Array.from({ length: 1 + Math.floor(azar() * 5) }, () => (
+      { cantidad: Math.round(azar() * 300), precio: Math.round(azar() * 100000), itbis: azar() < 0.6 }));
+    const hoy = alAzar.map((l) => ({ bruto: (l.cantidad / 100) * (l.precio / 100), itbis: l.itbis }));
+    const redondo = alAzar.map((l) => ({ bruto: Math.floor((l.cantidad * l.precio + 50) / 100) / 100, itbis: l.itbis }));
     const todas = (propina) => hoy.map((l) => ({ ...l, propina }));
     const caso = JSON.stringify(hoy);
     for (const itbisIncluido of [false, true]) {
@@ -193,10 +220,10 @@ test('10 % por línea: 200 carritos al azar (un solo modo = lo de hoy; mezclados
       for (const exenta of [false, true]) {
         assert.deepEqual(totalesDeCobro(todas('no'), a, exenta), totalesDeCobro(hoy, a, exenta), caso);
         assert.deepEqual(totalesDeCobro(todas('aparte'), a, exenta),
-          totalesDeCobro(hoy, { ...a, propina: { incluida: false } }, exenta), caso);
+          totalesDeCobro(redondo, { ...a, propina: { incluida: false } }, exenta), caso);
       }
       assert.deepEqual(totalesPorLinea(todas('aparte'), a),
-        totalesConPropina(hoy, { itbisIncluido, propinaIncluida: false }), caso);
+        totalesConPropina(redondo, { itbisIncluido, propinaIncluida: false }), caso);
 
       const modos = itbisIncluido ? ['no', 'aparte', 'incluida'] : ['no', 'aparte'];
       const mezcla = hoy.map((l) => ({ ...l, propina: elegir(modos) }));
@@ -208,10 +235,10 @@ test('10 % por línea: 200 carritos al azar (un solo modo = lo de hoy; mezclados
       }
     }
     assert.deepEqual(totalesPorLinea(todas('incluida'), { itbisIncluido: true }),
-      totalesConPropina(hoy, { itbisIncluido: true, propinaIncluida: true }), caso);
+      totalesConPropina(redondo, { itbisIncluido: true, propinaIncluida: true }), caso);
     for (const exenta of [false, true]) {
       assert.deepEqual(totalesDeCobro(todas('incluida'), { itbisIncluido: true }, exenta),
-        totalesDeCobro(hoy, { itbisIncluido: true, propina: { incluida: true } }, exenta), caso);
+        totalesDeCobro(redondo, { itbisIncluido: true, propina: { incluida: true } }, exenta), caso);
     }
   }
   assert.ok(mezclas > 150, String(mezclas));
@@ -298,6 +325,13 @@ test('en financiamiento: la propina que se suma es solo la de fuera del precio',
   const mezcla = ventaDelCaso('Los tres modos');
   assert.equal(propinaFueraDelPrecio(mezcla), 305.09);
   assert.equal(lineas(mezcla) + c(propinaFueraDelPrecio(mezcla)), c(mezcla.total));
+  // Con cantidades decimales, las líneas a centavos: 2,017.58 + 4 × 46.63 + 18.65.
+  const decimales = {
+    itbisIncluded: true, propinaLegal: 202.07, total: 2222.75,
+    items: [{ quantity: 2, product: { price: 1008.79 }, propina: 'incluida' },
+      ...Array.from({ length: 4 }, () => ({ quantity: 1.4, product: { price: 33.31 }, propina: 'aparte' }))],
+  };
+  assert.equal(propinaFueraDelPrecio(decimales), 18.65);
   // Sin ninguna «incluida», la propina entera.
   const aparte = ventaDelCaso('Diseño §5.7');
   assert.equal(propinaFueraDelPrecio(aparte), aparte.propinaLegal);

@@ -369,8 +369,9 @@ export type CartItem = {
   // Cuánto de esta línea ya se devolvió (devolución parcial). Lo que queda es
   // quantity − returnedQuantity. Ausente = nada devuelto.
   returnedQuantity?: number;
-  // El cajero ya contestó «Vender igual» para esta línea (le faltaba un ingrediente):
-  // no se vuelve a preguntar al subirle la cantidad ni la frena el stock del POS.
+  // El stock del POS no frena esta línea ni se vuelve a preguntar al subirle la cantidad: el cajero ya
+  // contestó «Vender igual» (le faltaba un ingrediente), o es un plato de la cuenta de una habitación
+  // (`lineasDelCobro`): la falta no tranca la salida.
   // Si es plato con receta o ingrediente lo dicen las recetas, no esta marca.
   sinTope?: boolean;
 };
@@ -1501,8 +1502,10 @@ export type EntregaRecibida = { settlementId: string; expected: number; received
 
 // ── Restaurante ──────────────────────────────────────────────────────────────
 export type RestaurantChargeMode = 'upfront' | 'at_end';
-export type RestaurantOrderType = 'table' | 'counter' | 'takeout' | 'delivery';
-export type RestaurantOrderStatus = 'open' | 'paid' | 'cancelled';
+/** `room` = «Habitación»: servicio al cuarto (solo con Hotel). */
+export type RestaurantOrderType = 'table' | 'counter' | 'takeout' | 'delivery' | 'room';
+/** `room_charged` = cargado a la habitación: se cobra en recepción con la cuenta del huésped. */
+export type RestaurantOrderStatus = 'open' | 'room_charged' | 'paid' | 'cancelled';
 export type RestaurantItemStatus = 'pending' | 'in_kitchen' | 'ready' | 'delivered' | 'void';
 
 export type ProductOption = {
@@ -1561,6 +1564,9 @@ export type RestaurantOrderSale = {
   devuelto?: { subtotal: number; itbisAmount: number; propinaLegal: number; total: number };
   /** Comprobante de la venta (null: sin comprobante). Solo viene con `PEDIDO_CON_VENTAS`. */
   ncf?: string | null;
+  /** La factura de una habitación: `totals` y `devuelto` son solo la parte de este pedido, y
+   *  `lineas`, solo sus platos. */
+  habitacion?: true;
   /** `saleItemId` es la línea de la venta; `returnedQuantity`, lo ya devuelto de ella. */
   lineas?: { itemId: string; quantity: number; saleItemId?: string; returnedQuantity?: number }[];
 };
@@ -1591,6 +1597,10 @@ export type RestaurantOrder = {
   joinedPlaceIds: string[];
   /** Si la cuenta se juntó con otra, la que quedó. */
   mergedInto: string | null;
+  /** La estadía a la que se cargó, o para la que se abrió (tipo `room`). */
+  hotelStayId: string | null;
+  /** Cuándo se cargó a la habitación. */
+  roomChargedAt?: Date;
   /** Por qué se canceló (la absorbida al unir: «Unida al pedido #N»). */
   cancelReason?: string;
 };
@@ -1828,13 +1838,16 @@ export interface HotelStay {
   notes?: string;
   unpaidAmount: number | null; // cerrada sin pagar: lo que sigue perdido hoy
   closedReason?: string;
+  acceptsCharges: boolean; // false: el Restaurante no puede cargarle pedidos
 }
 
 /** Lo que falta por cobrar de una estadía, en líneas de factura. El precio es el de la
  *  tarifa, antes de impuestos. */
 export interface LineaPendiente {
-  chargeId: string;
-  kind: 'lodging' | 'extra' | 'product' | 'deposit';
+  chargeId: string | null; // null en un plato
+  itemId?: string | null; // el plato del pedido (`kind` 'dish')
+  orderId?: string | null; // su pedido: se marca y se cobra entero
+  kind: 'lodging' | 'extra' | 'product' | 'deposit' | 'dish';
   productId: string;
   name: string;
   quantity: number;
@@ -1876,6 +1889,18 @@ export interface CuentaDeEstadia {
   pendingTotal: number;
   overpaid: number;
   overdueMinutes: number; // cuánto se pasó de la salida; 0 si no, o si ya salió
+  orders: PedidoDeLaCuenta[]; // los cargados a la habitación y los que ya se pagaron con ella
+  openOrders: { id: string; number: number }[]; // de servicio al cuarto sin cargar: no suman
+}
+
+/** Un pedido del Restaurante en la cuenta, con sus platos en vivo. */
+export interface PedidoDeLaCuenta {
+  id: string;
+  number: number;
+  at: string | null; // cuándo se cargó
+  status: 'room_charged' | 'paid' | 'cancelled';
+  /** `paid` es la cantidad ya pagada; `void`, anulado o devuelto. */
+  items: { name: string; quantity: number; unitPrice: number; paid: number; void: boolean }[];
 }
 
 export type HotelLogAction =

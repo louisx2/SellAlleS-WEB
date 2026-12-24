@@ -131,6 +131,7 @@ export const rowToHotelStay = (r: any): HotelStay => ({
   notes: opcional(r.notes),
   unpaidAmount: r.unpaid_amount != null ? Number(r.unpaid_amount) : null,
   closedReason: opcional(r.closed_reason),
+  acceptsCharges: r.accepts_charges !== false,
 });
 
 /** Una fila de `hotel_rate_prices`. */
