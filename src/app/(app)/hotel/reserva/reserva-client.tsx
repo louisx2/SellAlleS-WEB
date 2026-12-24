@@ -112,7 +112,7 @@ function Dato({ nombre, children, ancho }: { nombre: string; children: ReactNode
   return (
     <div className={cn('min-w-0', ancho && 'sm:col-span-2')}>
       <dt className="text-xs text-muted-foreground">{nombre}</dt>
-      <dd className="whitespace-pre-wrap break-words text-sm font-medium">{children}</dd>
+      <dd className="whitespace-pre-wrap text-pretty break-words text-sm font-medium">{children}</dd>
     </div>
   );
 }
