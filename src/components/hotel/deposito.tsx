@@ -19,7 +19,7 @@ import { useToast } from '@/hooks/use-toast';
 import { alCobrarSeSuma } from '@/lib/hotel';
 import { fijarDeposito, leerDeposito } from '@/lib/hotel-api';
 import {
-  avisoDeDepositoDeMas, campoDeDeposito, comprobanteDelDeposito, partesDelDeposito, preciosDeReserva,
+  avisoDeDepositoDeMas, campoDeDeposito, comprobanteDelDeposito, masDelDeposito, partesDelDeposito, preciosDeReserva,
 } from '@/lib/hotel-reservas';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { cn, formatCurrency } from '@/lib/utils';
@@ -83,7 +83,7 @@ export function Deposito({ r, deposito, mas, verVentas, puede, onCambio }: {
                   key={p.estado}
                   className={cn('break-words font-medium', p.estado === 'pagado' ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400')}
                 >
-                  Depósito {p.estado} <span className="tabular-nums">{formatCurrency(p.monto)}</span>{mas}
+                  Depósito {p.estado} <span className="tabular-nums">{formatCurrency(p.monto)}</span>{masDelDeposito(p.estado, venta ?? null, mas)}
                   {i === 0 && p.estado !== 'pendiente' && venta && (
                     <> ({verVentas
                       ? <Link href={`/sales/detail?id=${venta.id}`} prefetch={false} className="underline">{comprobanteDelDeposito(venta)}</Link>

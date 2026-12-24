@@ -14,7 +14,7 @@ import {
   masImpuestos, propinaDeHotel, type FaltaDelHuesped,
 } from '@/lib/hotel';
 import {
-  alDarEntrada, comprobanteDelDeposito, nochesQueQuedan, partesDelDeposito, precioUnico, preciosQueQuedan, sumaDePrecios,
+  alDarEntrada, comprobanteDelDeposito, masDelDeposito, nochesQueQuedan, partesDelDeposito, precioUnico, preciosQueQuedan, sumaDePrecios,
 } from '@/lib/hotel-reservas';
 import { formatCurrency } from '@/lib/utils';
 import type { Customer, HotelGuest, HotelRate, HotelReservation, HotelSettings } from '@/lib/types';
@@ -58,7 +58,7 @@ function Resumen({ r, tarifa, ajustes, mas, deposito }: {
         <p>
           {partesDelDeposito({ ...datos, due: 0 }).map((p, i) => (
             <span key={p.estado}>
-              Depósito {p.estado} <span className="font-semibold">{formatCurrency(p.monto)}</span>{mas}
+              Depósito {p.estado} <span className="font-semibold">{formatCurrency(p.monto)}</span>{masDelDeposito(p.estado, datos.sale, mas)}
               {i === 0 && datos.sale && ` (${comprobanteDelDeposito(datos.sale)})`}.{' '}
             </span>
           ))}

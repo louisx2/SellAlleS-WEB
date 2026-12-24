@@ -387,6 +387,13 @@ export const partesDelDeposito = (d: Pick<DepositoDeReserva, 'billed' | 'credit'
   return partes.filter((p) => p.monto > 0);
 };
 
+/** Lo que se le suma a una parte del depósito. A lo pendiente, lo de hoy (`mas`, de `masImpuestos`).
+ *  A lo ya cobrado, el ITBIS como hoy y el 10 % solo si su venta lo sumó al precio: el ajuste pudo
+ *  cambiar desde entonces, y manda lo que dice la factura. */
+export const masDelDeposito = (estado: ParteDelDeposito['estado'], venta: DepositoDeReserva['sale'], mas: string): string =>
+  (estado === 'pendiente' ? mas
+    : `${mas.includes('ITBIS') ? ' + ITBIS' : ''}${venta?.propina === 'aparte' ? ' + 10 %' : ''}`);
+
 /** Si dos ratos [desde, hasta) se pisan, contados al minuto como en la base. */
 export const seCruzan = (a: { desde: Date; hasta: Date }, b: { desde: Date; hasta: Date }): boolean =>
   alMinuto(a.desde) < alMinuto(b.hasta) && alMinuto(b.desde) < alMinuto(a.hasta);
@@ -631,6 +638,8 @@ export function mensajeDeConfirmacion(o: {
   dinero: (n: number) => string;
   /** Uno, o sus partes (`partesDelDeposito`). */
   deposito?: ParteDelDeposito | ParteDelDeposito[];
+  /** La venta que cobró el depósito (`sale`): de lo ya cobrado se dice lo que ella sumó. */
+  venta?: DepositoDeReserva['sale'];
 }): string {
   const { r } = o;
   const depositos = [o.deposito ?? []].flat();
@@ -647,7 +656,7 @@ export function mensajeDeConfirmacion(o: {
     `Habitación ${o.habitacion} (${o.tipo})`,
     ...cuando,
     `Total: ${o.dinero(o.total)}${o.mas ?? ''}`,
-    ...depositos.map((d) => `Depósito: ${o.dinero(d.monto)}${o.mas ?? ''} (${d.estado})`),
+    ...depositos.map((d) => `Depósito: ${o.dinero(d.monto)}${masDelDeposito(d.estado, o.venta ?? null, o.mas ?? '')} (${d.estado})`),
   ].join('\n');
 }
 
@@ -661,7 +670,8 @@ export function avisosDelDepositoCobrado(o: {
 }): string[] {
   const { billed, credit, sale } = o.deposito;
   if (billed <= 0) return [];
-  const cual = `El depósito de ${o.dinero(billed)}${o.mas}${sale ? ` (${comprobanteDelDeposito(sale)})` : ''}`;
+  const suma = masDelDeposito(credit >= billed ? 'a crédito' : 'pagado', sale, o.mas);
+  const cual = `El depósito de ${o.dinero(billed)}${suma}${sale ? ` (${comprobanteDelDeposito(sale)})` : ''}`;
   return [
     credit >= billed
       ? `${cual} quedó a crédito: el cliente lo sigue debiendo. Si no se le va a cobrar, un administrador anula esa venta en Movimientos.`

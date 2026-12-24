@@ -1724,7 +1724,9 @@ export interface DepositoDeReserva {
   billed: number; // cobrado, sin lo devuelto
   credit: number; // la parte de `billed` vendida a crédito o financiada que el cliente no ha terminado de pagar
   due: number; // lo que falta, solo con la reserva confirmada
-  sale: { id: string; ncf: string | null; fecha: Date } | null; // la primera venta viva que lo cobró; antes una pagada que una a crédito
+  /** La primera venta viva que lo cobró; antes una pagada que una a crédito. `propina`: el 10 % con que
+   *  se cobró su línea del depósito (null si no lo llevó o la venta es de antes). */
+  sale: { id: string; ncf: string | null; fecha: Date; propina?: PropinaDeLinea | null } | null;
 }
 
 /** Fechas en que una habitación no se reserva. `startsOn` y `endsOn` son 'YYYY-MM-DD', los dos incluidos. */

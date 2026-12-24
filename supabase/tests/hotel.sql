@@ -5133,7 +5133,7 @@ begin
     perform pg_temp.igual((select jsonb_build_array(product_name, quantity, custom_price, itbis) from sale_items where sale_id = v_venta and hotel_charge_id = pg_temp.su_cargo(v)),
                           '["Reserva R-1 · depósito, Sencilla", 1, 1800, true]'::jsonb, 'su línea');
     perform pg_temp.igual(hotel_deposito(v), jsonb_build_object('amount', 1800, 'billed', 1800, 'credit', 0, 'due', 0,
-                            'sale', (select jsonb_build_object('id', id, 'ncf', ncf, 'fecha', created_at) from sales where id = v_venta)), 'cobrado');
+                            'sale', (select jsonb_build_object('id', id, 'ncf', ncf, 'fecha', created_at, 'propina', null) from sales where id = v_venta)), 'cobrado');
     perform pg_temp.igual(pg_temp.apuntado(v), false, 'el cobro se cerró');
     perform pg_temp.debe_fallar(format('select hotel_preparar_deposito(%L)', v), 'Esta reserva no tiene depósito por cobrar.');
     perform pg_temp.debe_fallar(format('select pg_temp.vender(null, %L)', v_items), '%cambió%');
@@ -5802,7 +5802,7 @@ begin
     v := pg_temp.finde(jsonb_build_object('customer_id', pg_temp.u('e181')));
     v_venta := pg_temp.a_credito(v);
     perform pg_temp.igual(hotel_deposito(v) #- '{sale,fecha}' #- '{sale,ncf}', jsonb_build_object('amount', 1800, 'billed', 1800, 'credit', 1800, 'due', 0,
-                          'sale', jsonb_build_object('id', v_venta)), 'a crédito');
+                          'sale', jsonb_build_object('id', v_venta, 'propina', null)), 'a crédito');
     perform pg_temp.debe_fallar(format('select hotel_fijar_deposito(%L, 1000)', v), 'El depósito ya se cobró. Para cambiarlo, anula su venta.');
     perform pg_temp.debe_fallar(format('select hotel_preparar_deposito(%L)', v), 'Esta reserva no tiene depósito por cobrar.');
     perform pg_temp.a_hoy(v);
@@ -5841,7 +5841,7 @@ begin
     perform pg_temp.como(pg_temp.u('e1f2'));
     perform pg_temp.a_credito(v);
     perform pg_temp.igual(hotel_deposito(v) #- '{sale,fecha}' #- '{sale,ncf}', jsonb_build_object('amount', 1800, 'billed', 1800, 'credit', 900, 'due', 0,
-                          'sale', jsonb_build_object('id', v_contado)), 'la mitad a crédito');
+                          'sale', jsonb_build_object('id', v_contado, 'propina', null)), 'la mitad a crédito');
     reset role;
     perform set_config('request.jwt.claims', '', true);
     perform pg_temp.sin_deposito();

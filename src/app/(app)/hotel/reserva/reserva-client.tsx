@@ -271,7 +271,7 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   const cerrar = () => setDialogo((d) => d && { ...d, abierto: false });
   const confirmarPorWhatsApp = () => abrirWhatsAppConTexto(mensajeDeConfirmacion({
     negocio: ticket.name, r, tipo: tipo?.name ?? '', habitacion: roomName, total, mas, dinero: formatCurrency,
-    deposito: enQueVa ? partesDelDeposito(enQueVa) : undefined,
+    deposito: enQueVa ? partesDelDeposito(enQueVa) : undefined, venta: enQueVa?.sale,
   }), r.guestPhone);
 
   const elDialogo = () => {

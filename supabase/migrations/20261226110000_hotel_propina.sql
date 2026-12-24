@@ -12,6 +12,7 @@ set local lock_timeout = '5s';
 --   3. Al vincular la venta de Hotel, la base escribe `sale_items.propina` y comprueba los montos.
 --      El Restaurante ya no rechaza el 10 % de una venta de Hotel (lo mira Hotel).
 --   4. Devolver artículos de una venta con ese dato reparte el 10 % por línea.
+--   5. `hotel_deposito` dice en `sale` el 10 % con que se cobró el depósito, no el del ajuste de hoy.
 --
 -- Sin el ajuste (`none`) y en una venta normal, todo queda como antes: `propina` en null.
 -- Necesita 20261226100000 (`sale_items.propina` y `_totales_nota` por línea).
@@ -36,7 +37,8 @@ begin
       ('public.hotel_preparar_deposito(uuid)', 'a480941aa68f015264e2ec1520380fb8'),
       ('public.restaurante_vincular_venta(uuid)', '5e21f1532b1541aa95324f15d86ea873'),
       ('public._hotel_revisar_venta(uuid, jsonb, text)', 'b22cf8824a80ffce9a42a9911b5ed430'),
-      ('public._devolucion_calcular(public.sales, jsonb)', 'ffafede82a7a1698b2fad95e253e84bb')
+      ('public._devolucion_calcular(public.sales, jsonb)', 'ffafede82a7a1698b2fad95e253e84bb'),
+      ('public.hotel_deposito(uuid)', '565397c11de777e6d0cf18ba5c9f35d6')
     ) f(firma, huella)
   loop
     v_huella := md5(pg_get_functiondef(r.firma::regprocedure));
@@ -196,6 +198,42 @@ begin
   perform public._hotel_exigir_propina(v_res.branch_id, v_lineas);
   update public.hotel_reservations set charging = v_lineas where id = p_id;
   return v_lineas;
+end;
+$function$;
+
+-- `sale.propina`: el 10 % de la línea del depósito en la venta que lo cobró (null si no lo llevó o
+-- la venta es de antes). La pantalla y el WhatsApp describen lo pagado con él.
+CREATE OR REPLACE FUNCTION public.hotel_deposito(p_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare
+  v_res     public.hotel_reservations%rowtype;
+  v_cobrado numeric;
+  v_credito numeric;
+  v_venta   jsonb;
+begin
+  select * into v_res from public.hotel_reservations where id = p_id;
+  if not found or not public.hotel_ve_estadias(v_res.branch_id, v_res.company_id) then
+    raise exception 'Reserva no encontrada.';
+  end if;
+  v_cobrado := public._hotel_deposito_cobrado(p_id);
+  select coalesce(sum(round((i.quantity - i.returned_quantity) * coalesce(i.custom_price, i.price), 2)) filter (where s.payment_status <> 'paid'), 0),
+         (array_agg(jsonb_build_object('id', s.id, 'ncf', s.ncf, 'fecha', s.created_at, 'propina', i.propina)
+                    order by s.payment_status <> 'paid', s.created_at, s.id))[1]
+    into v_credito, v_venta
+    from public.hotel_charges c
+    join public.sale_items i on i.hotel_charge_id = c.id
+    join public.sales s on s.id = i.sale_id
+   where c.reservation_id = p_id and c.status = 'active' and s.cancelled_at is null and i.quantity > i.returned_quantity;
+  return jsonb_build_object(
+    'amount', v_res.deposit_amount,
+    'billed', v_cobrado,
+    'credit', v_credito,
+    'due', case when v_res.status = 'confirmed' then greatest(coalesce(v_res.deposit_amount, 0) - v_cobrado, 0) else 0 end,
+    'sale', v_venta);
 end;
 $function$;
 
