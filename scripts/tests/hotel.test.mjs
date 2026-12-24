@@ -13,8 +13,9 @@ import {
   cambiosDelFormulario, FALTA_MOTIVO, ESTADIA_NO_ENCONTRADA, resumenAnulaciones, notasDeCierres, estadiasPorRevisar, valorAnulado,
   quedaPorCobrar, seCobra, preciosDeLaCuenta, valorDeNochesQuitadas, habitacionConPrecio,
   masImpuestos, propinaDeHotel, loQueSeSuma, sinQue, alCobrarSeSuma, antesDe, lineaDePagadoDeMas, impuestosDeLasLineas,
+  idDeCobro, resumenDePedido, momentoDelPedido, avisoDePedidosAbiertos, dondeSeCorrigeElDiez,
 } from '../../src/lib/hotel.ts';
-import { preciosDeNoches } from '../../src/lib/hotel-reservas.ts';
+import { preciosDeNoches, rowToHotelStay } from '../../src/lib/hotel-reservas.ts';
 import { SIN_TURNOS, ESTADO_INICIAL, iniciarTurno, recibirAcierto, recibirFallo } from '../../src/lib/lectura-turnos.ts';
 import { totalesDeCobro } from '../../src/lib/totales-venta.ts';
 import { formatCedula } from '../../src/lib/format.ts';
@@ -469,6 +470,109 @@ test('el total del cobro cubre siempre la suma de sus líneas', () => {
   }
 });
 
+// ── Los pedidos del Restaurante en la cuenta ─────────────────────────────────
+
+const plato = (itemId, orderId, name, quantity, unitPrice, o = {}) =>
+  ({ chargeId: null, itemId, orderId, kind: 'dish', productId: `p-${itemId}`, name, quantity, unitPrice, itbis: true, propina: 'aparte', ...o });
+const delMenu = (id, price, o = {}) => [`p-${id}`, { id: `p-${id}`, name: `Del menú ${id}`, price, itbis: true, unit: 'und', tracksStock: true, stock: 0, ...o }];
+
+test('líneas del cobro: un plato va como en el Restaurante, con su propio id', () => {
+  const productos = new Map([delMenu('i1', 850), delMenu('i2', 350)]);
+  const [chivo, jugo] = lineasDelCobro([
+    plato('i1', 'o1', 'Plato del día (Moro, Chivo)', 1, 850),
+    plato('i2', 'o1', 'Jugo', 2, 400), // se pidió a otro precio que el de lista
+  ], productos);
+  assert.equal(chivo.restaurantItemId, 'i1');
+  assert.equal('hotelChargeId' in chivo, false);
+  assert.equal(chivo.product.id, 'p-i1');
+  assert.equal(chivo.product.name, 'Plato del día (Moro, Chivo)');
+  // Al precio de lista va sin `customPrice`: así le llega el descuento del cliente.
+  assert.equal('customPrice' in chivo, false);
+  assert.equal('precioFijo' in chivo, false);
+  assert.deepEqual([chivo.quantity, chivo.propina], [1, 'aparte']);
+  assert.deepEqual([jugo.customPrice, jugo.product.price, jugo.quantity], [400, 350, 2]);
+  // Sin existencias no tranca la salida, como lo de Hotel.
+  assert.equal(chivo.sinTope, true);
+  assert.deepEqual([chivo.cartItemId, jugo.cartItemId], ['item-i1', 'item-i2']);
+});
+
+test('líneas del cobro: platos y cargos juntos no repiten el id del renglón', () => {
+  const productos = new Map([delMenu('i1', 100), delMenu('i2', 100), ['p1', { id: 'p1', name: 'Noche', price: 800, itbis: true }]]);
+  const ids = lineasDelCobro([
+    linea({ chargeId: 'c1' }), linea({ chargeId: 'c2' }),
+    plato('i1', 'o1', 'A', 1, 100), plato('i2', 'o2', 'B', 1, 100),
+  ], productos).map((i) => i.cartItemId);
+  assert.equal(new Set(ids).size, 4);
+  assert.ok(ids.every((id) => !id.includes('null') && !id.includes('undefined')), ids.join());
+});
+
+test('lo que se marca para cobrar: el cargo, o el pedido entero', () => {
+  const pendientes = [linea({ chargeId: 'c1' }), plato('i1', 'o1', 'A', 1, 100), plato('i2', 'o1', 'B', 1, 100), plato('i3', 'o2', 'C', 1, 50)];
+  assert.deepEqual(pendientes.map(idDeCobro), ['c1', 'o1', 'o1', 'o2']);
+});
+
+test('la cuenta del diseño suma 5,848.00', () => {
+  const productos = new Map([
+    ['p1', { id: 'p1', name: 'Noche', price: 1800, itbis: true }], delMenu('cena', 850), delMenu('desayuno', 400),
+  ]);
+  const items = lineasDelCobro([
+    linea({ quantity: 2, unitPrice: 1800, propina: 'no' }),
+    plato('cena', 'o1', 'Cena del lunes', 1, 850), plato('desayuno', 'o2', 'Desayuno del martes', 1, 400),
+  ], productos);
+  // Como `lineaDeTotales` del carrito, con un cliente sin descuento.
+  const lineas = items.map((i) => ({ bruto: (i.customPrice ?? i.product.price) * i.quantity, itbis: i.product.itbis, propina: i.propina }));
+  const t = totalesDeCobro(lineas, { itbisIncluido: false }, false);
+  assert.deepEqual([t.subtotal, t.propinaLegal, t.itbisAmount, t.total], [4850, 125, 873, 5848]);
+});
+
+test('un pedido de la cuenta: lo que vale, lo que falta y cómo está', () => {
+  const item = (quantity, unitPrice, o = {}) => ({ name: 'x', quantity, unitPrice, paid: 0, void: false, ...o });
+  const de = (status, items, pendientes = []) => resumenDePedido({ id: 'o1', number: 12, at: null, status, items }, pendientes);
+  assert.deepEqual(de('room_charged', [item(1, 850), item(1, 90, { void: true })], [plato('i1', 'o1', 'A', 1, 850), plato('i9', 'o2', 'B', 1, 7)]),
+    { valor: 850, falta: 850, estado: 'por-cobrar' });
+  // `paid` es la cantidad ya pagada: falta lo que diga la base.
+  assert.deepEqual(de('room_charged', [item(3, 100, { paid: 1 })], [plato('i1', 'o1', 'A', 2, 100)]), { valor: 300, falta: 200, estado: 'por-cobrar' });
+  assert.deepEqual(de('paid', [item(1, 850, { paid: 1 })]), { valor: 850, falta: 0, estado: 'pagado' });
+  assert.equal(de('paid', [item(1, 850, { void: true })]).estado, 'devuelto');
+  assert.equal(de('room_charged', [item(1, 850, { void: true })]).estado, 'anulado');
+  assert.equal(de('room_charged', [item(1, 0)]).estado, 'sin-costo');
+  assert.deepEqual(de('room_charged', []), { valor: 0, falta: 0, estado: 'sin-costo' });
+});
+
+test('cuándo se cargó el pedido, en la hora de RD', () => {
+  assert.equal(momentoDelPedido('2026-12-24T00:15:00+00:00'), '23 de diciembre, 8:15 p. m.');
+  assert.equal(momentoDelPedido('2027-01-01T13:05:00+00:00'), '1 de enero, 9:05 a. m.');
+  assert.equal(momentoDelPedido(null), '');
+});
+
+test('el aviso de los pedidos abiertos para la habitación', () => {
+  assert.equal(avisoDePedidosAbiertos([]), null);
+  assert.equal(avisoDePedidosAbiertos([{ id: 'a', number: 12 }]), 'El Restaurante tiene abierto el pedido #12 para esta habitación.');
+  assert.equal(avisoDePedidosAbiertos([{ number: 12 }, { number: 13 }]), 'El Restaurante tiene abiertos los pedidos #12 y #13 para esta habitación.');
+  assert.equal(avisoDePedidosAbiertos([{ number: 1 }, { number: 2 }, { number: 3 }]), 'El Restaurante tiene abiertos los pedidos #1, #2 y #3 para esta habitación.');
+});
+
+test('el 10 % incluido sin ITBIS: se dice dónde se corrige', () => {
+  const hab = { propina: 'incluida', hotelChargeId: 'c1' };
+  const comida = { propina: 'incluida', restaurantItemId: 'i1' };
+  assert.equal(dondeSeCorrigeElDiez([hab, { propina: 'no' }]), 'Configuración de Hotel');
+  assert.equal(dondeSeCorrigeElDiez([comida, { propina: 'aparte', hotelChargeId: 'c1' }]), 'Configuración del restaurante');
+  assert.equal(dondeSeCorrigeElDiez([hab, comida]), 'Configuración de Hotel y en Configuración del restaurante');
+  // Un pedido del Restaurante cobrado allá: el 10 % es del carrito, no de sus líneas.
+  assert.equal(dondeSeCorrigeElDiez([{ restaurantItemId: 'i1' }]), 'Configuración del restaurante');
+});
+
+test('«No acepta cargos»: se lee de la estadía y solo se ofrece en casa, con Restaurante y permiso de editar', () => {
+  assert.equal(rowToHotelStay({ accepts_charges: false }).acceptsCharges, false);
+  assert.equal(rowToHotelStay({ accepts_charges: true }).acceptsCharges, true);
+  assert.equal(rowToHotelStay({}).acceptsCharges, true); // una base sin la columna todavía
+  const hay = (stay, puede) => accionesDeEstadia(stay, laCuenta([cargo()], [linea()]), puede).has('cargos');
+  assert.equal(hay(estadia({}), { ...TODO, restaurante: true }), true);
+  assert.equal(hay(estadia({}), TODO), false);
+  assert.equal(hay(estadia({}), { ...TODO, editar: false, restaurante: true }), false);
+  assert.equal(hay(estadia({ status: 'checked_out' }), { ...TODO, restaurante: true }), false);
+});
+
 // ── La estadía ───────────────────────────────────────────────────────────────
 const cargo = (o) => ({ id: 'c1', kind: 'lodging', name: 'Habitación', quantity: 1, unitPrice: 800, value: 800, billed: 0, status: 'active', ...o });
 const linea = (o) => ({ chargeId: 'c1', kind: 'lodging', productId: 'p1', name: 'Habitación', quantity: 1, unitPrice: 800, itbis: true, ...o });
@@ -783,7 +887,8 @@ test('el reporte de anulaciones sale en los roles solo con el módulo', () => {
 function sqlDelHotel() {
   const carpeta = new URL('../../supabase/migrations/', import.meta.url);
   return readdirSync(carpeta)
-    .filter((f) => /^202612\d+_hotel_.*\.sql$/.test(f))
+    // `hotel_acepta_cargos` nace con las cosas del Restaurante a la habitación.
+    .filter((f) => /^202612\d+_(hotel_.*|restaurante_a_habitacion)\.sql$/.test(f))
     .map((f) => readFileSync(new URL(f, carpeta), 'utf8'))
     .join('\n');
 }
@@ -806,7 +911,7 @@ test('los mensajes de la base que la pantalla reconoce están en las migraciones
 test('las RPC de hotel-api.ts llevan los mismos nombres y argumentos que las funciones de la base', () => {
   const sql = sqlDelHotel();
   const enLaBase = new Map();
-  for (const m of sql.matchAll(/create or replace function public\.(hotel_\w+)\(([^)]*)\)/g)) {
+  for (const m of sql.matchAll(/create (?:or replace )?function public\.(hotel_\w+)\(([^)]*)\)/g)) {
     const args = m[2].split(',').map((a) => a.trim().split(/\s+/)[0]).filter(Boolean);
     enLaBase.set(m[1], args.sort());
   }

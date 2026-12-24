@@ -181,7 +181,10 @@ export function useCuenta(stayId: string) {
     };
   });
 
-  useRealtimeReload(clave ? ['hotel_stays', 'hotel_charges', 'sales'] : [], reload);
+  // Los pedidos del Restaurante también mueven la cuenta. A quien no los puede ver no le llegan
+  // (RLS): le queda el minuto de siempre.
+  const pedidos = isModuleEnabled('restaurant') ? ['restaurant_orders', 'restaurant_order_items'] : [];
+  useRealtimeReload(clave ? ['hotel_stays', 'hotel_charges', 'sales', ...pedidos] : [], reload);
   useEffect(() => {
     if (!clave) return;
     const t = setInterval(() => void reload(), CADA_MINUTO);

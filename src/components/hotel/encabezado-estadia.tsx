@@ -29,7 +29,9 @@ function Dato({ nombre, ancho, children }: { nombre: string; ancho?: boolean; ch
 
 /** Quién está, con qué tarifa, hasta cuándo y cómo va de tiempo. Si se pasó y nadie lo está
  *  sumando, arriba va el aviso con lo que se puede hacer. */
-export function EncabezadoEstadia({ estadia, ajustes, tipo, piso, mas, apagado, onAgregar, onCambiarTarifa, onSalida }: {
+export function EncabezadoEstadia({
+  estadia, ajustes, tipo, piso, mas, apagado, noAceptaCargos, onAgregar, onCambiarTarifa, onSalida,
+}: {
   estadia: DatosDeLaCuenta;
   ajustes: HotelSettings;
   tipo: string | undefined;
@@ -37,6 +39,7 @@ export function EncabezadoEstadia({ estadia, ajustes, tipo, piso, mas, apagado, 
   /** Lo que se les suma a los precios (`masImpuestos`). */
   mas: string;
   apagado: boolean;
+  noAceptaCargos: boolean;
   /** Las tres van undefined si el rol no puede. */
   onAgregar?: (cuantas: number) => void;
   onCambiarTarifa?: () => void;
@@ -86,7 +89,12 @@ export function EncabezadoEstadia({ estadia, ajustes, tipo, piso, mas, apagado, 
         <CardContent className="space-y-4 p-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
-              <p className="break-words text-lg font-semibold">{guest.name ?? 'Huésped sin nombre'}</p>
+              <p className="break-words text-lg font-semibold">
+                {guest.name ?? 'Huésped sin nombre'}
+                {noAceptaCargos && (
+                  <span className="ml-2 inline-block rounded-full border border-amber-500 px-2 py-0.5 align-middle text-xs font-semibold">No acepta cargos</span>
+                )}
+              </p>
               <p className="break-words text-sm text-muted-foreground">{[`Estadía #${stay.number}`, tipo, piso].filter(Boolean).join(' · ')}</p>
             </div>
             <span className={cn('rounded-full border px-3 py-1 text-sm font-semibold', ESTILO[tiempo?.clave ?? 'fin'])}>{estado}</span>

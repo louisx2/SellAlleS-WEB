@@ -29,8 +29,8 @@ export function usePuedeCobrarEstadias(): boolean {
   return editar && pos && isModuleEnabled('pos');
 }
 
-/** Abre en el POS un carrito con lo que falta por cobrar de la estadía (o solo esos cargos).
- *  Las líneas las da la base en este momento, y la venta solo entra con esas mismas
+/** Abre en el POS un carrito con lo que falta por cobrar de la estadía (o solo esos cargos y
+ *  pedidos). Las líneas las da la base en este momento, y la venta solo entra con esas mismas
  *  (hotel_vincular_venta): si la cuenta cambia, hay que volver a abrir el cobro. */
 export const abrirCobroDeEstadia = (stayId: string, chargeIds?: string[], darSalida = false): Promise<CobroResult> =>
   abrir({

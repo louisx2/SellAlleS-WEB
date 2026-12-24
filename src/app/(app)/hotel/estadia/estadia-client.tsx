@@ -12,7 +12,9 @@ import { useBranches } from '@/context/branch-provider';
 import { useModules } from '@/context/modules-provider';
 import { useCuenta, useHotel } from '@/hooks/use-hotel';
 import { usePermission } from '@/hooks/use-permission';
+import { useToast } from '@/hooks/use-toast';
 import { ESTADIA_NO_ENCONTRADA, accionesDeEstadia, masImpuestos, nombreDePiso, propinaDeHotel, type AccionDeEstadia } from '@/lib/hotel';
+import { aceptaCargos } from '@/lib/hotel-api';
 import { formatCurrency, isUuid } from '@/lib/utils';
 import { AccionesEstadia } from '@/components/hotel/acciones-estadia';
 import { AgregarProductoDialog } from '@/components/hotel/agregar-producto-dialog';
@@ -61,6 +63,11 @@ function LaEstadia({ stayId, branchId, abrirSalida }: { stayId: string; branchId
   const bajar = usePermission('hotel-void', 'edit');
   const cobrar = usePuedeCobrarEstadias();
   const verVentas = usePermission('sales', 'view') && isModuleEnabled('sales');
+  const conRestaurante = isModuleEnabled('restaurant');
+  const verPedidos = usePermission('restaurant', 'view') && conRestaurante;
+  const { toast } = useToast();
+  // Mientras se guarda el interruptor «No acepta cargos».
+  const [guardando, setGuardando] = useState(false);
 
   // Se queda puesto al cerrar (`abierto: false`) para que el diálogo se despida con su contenido;
   // `vez` lo monta de nuevo en cada apertura.
@@ -126,15 +133,32 @@ function LaEstadia({ stayId, branchId, abrirSalida }: { stayId: string; branchId
   const total = itbisIncluido === undefined ? null : totalesDePendientes(cuenta.pending, estadia.productos, estadia.cliente, itbisIncluido);
   const falta = total && formatCurrency(total.total);
 
-  const acciones = accionesDeEstadia(stay, cuenta, { editar, cobrar, bajar });
+  // La comida de un pedido puede llevar el 10 % aparte aunque la habitación no lo lleve.
+  const propinaDeLaCuenta = cuenta.pending.some((l) => l.kind === 'dish' && l.propina === 'aparte') ? 'aparte' : propina;
+
+  const acciones = accionesDeEstadia(stay, cuenta, { editar, cobrar, bajar, restaurante: conRestaurante });
+  const noAceptaCargos = conRestaurante && stay.status === 'in_house' && !stay.acceptsCharges;
   const alDia = estadia.pedidaEn >= cambiadaEn;
-  const apagado = !alDia || cobro.abriendo;
+  const apagado = !alDia || cobro.abriendo || guardando;
   const abrir = (accion: AccionDeEstadia, con?: Pick<Dialogo, 'chargeId' | 'cuantas'>) => {
     setDialogo((d) => ({ vez: (d?.vez ?? 0) + 1, abierto: true, accion, ...con }));
     cobro.olvidar();
     void recargar(); // con la cuenta, los precios y las habitaciones de ahora
   };
   const si = (accion: AccionDeEstadia, hacer: () => void) => (acciones.has(accion) ? hacer : undefined);
+  // El interruptor no abre un diálogo: se guarda y se vuelve a leer.
+  const cambiarCargos = async () => {
+    const acepta = !stay.acceptsCharges;
+    cobro.olvidar();
+    setGuardando(true);
+    const r = await aceptaCargos(stay.id, acepta);
+    setGuardando(false);
+    // También si falló: sin respuesta pudo quedar hecho, y lo que se ve puede ser de antes.
+    void releer();
+    toast(r.ok
+      ? { title: acepta ? `La habitación ${roomName} acepta cargos` : `La habitación ${roomName} no acepta cargos` }
+      : { variant: 'destructive', title: 'No se pudo cambiar «No acepta cargos»', description: r.error });
+  };
 
   const elDialogo = () => {
     if (!dialogo) return null;
@@ -148,6 +172,7 @@ function LaEstadia({ stayId, branchId, abrirSalida }: { stayId: string; branchId
     };
     switch (accion) {
       case 'cobrar': return null; // abre el POS, no un diálogo
+      case 'cargos': return null; // es un interruptor
       case 'producto': return <AgregarProductoDialog key={dialogo.vez} {...props} itbisIncluido={itbisIncluido} />;
       case 'huesped': return <HuespedDialog key={dialogo.vez} {...props} ajustes={settings} />;
       case 'tiempo': return (
@@ -187,17 +212,21 @@ function LaEstadia({ stayId, branchId, abrirSalida }: { stayId: string; branchId
         <div className="min-w-0 space-y-4">
           <EncabezadoEstadia
             estadia={estadia} ajustes={settings} tipo={types.find((t) => t.id === room?.typeId)?.name}
-            piso={room?.floor && nombreDePiso(room.floor)} mas={mas} apagado={apagado}
+            piso={room?.floor && nombreDePiso(room.floor)} mas={mas} apagado={apagado} noAceptaCargos={noAceptaCargos}
             onAgregar={acciones.has('tiempo') ? (cuantas) => abrir('tiempo', { cuantas }) : undefined}
             onCambiarTarifa={si('tarifa', () => abrir('tarifa'))} onSalida={si('salida', () => abrir('salida'))}
           />
-          <AccionesEstadia acciones={acciones} kind={stay.kind} apagado={apagado} onAccion={(a) => abrir(a)} />
+          <AccionesEstadia
+            acciones={acciones} kind={stay.kind} apagado={apagado} noAceptaCargos={!stay.acceptsCharges}
+            onAccion={(a) => (a === 'cargos' ? void cambiarCargos() : abrir(a))}
+          />
           {!alDia && <p role="status" className="text-sm text-muted-foreground">{error ? 'No se pudo ver cómo quedó la estadía.' : 'Actualizando la cuenta…'}</p>}
         </div>
         <div className="min-w-0 lg:row-span-2">
           <CuentaEstadia
-            estadia={estadia} itbisIncluido={itbisIncluido} mas={sumados} puede={{ cobrar, quitar: acciones.has('quitar-producto') }}
-            cobro={cobro} apagado={apagado} onQuitar={(chargeId) => abrir('quitar-producto', { chargeId })} verVentas={verVentas}
+            estadia={estadia} itbisIncluido={itbisIncluido} mas={masImpuestos(itbisIncluido, true, propinaDeLaCuenta)}
+            puede={{ cobrar, quitar: acciones.has('quitar-producto') }} cobro={cobro} apagado={apagado}
+            onQuitar={(chargeId) => abrir('quitar-producto', { chargeId })} verVentas={verVentas} verPedidos={verPedidos}
           />
         </div>
         <HistorialEstadia bitacora={estadia.bitacora} conHuesped mas={sumados} />

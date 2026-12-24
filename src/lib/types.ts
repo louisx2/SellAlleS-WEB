@@ -1837,13 +1837,16 @@ export interface HotelStay {
   notes?: string;
   unpaidAmount: number | null; // cerrada sin pagar: lo que sigue perdido hoy
   closedReason?: string;
+  acceptsCharges: boolean; // false: el Restaurante no puede cargarle pedidos
 }
 
 /** Lo que falta por cobrar de una estadía, en líneas de factura. El precio es el de la
  *  tarifa, antes de impuestos. */
 export interface LineaPendiente {
-  chargeId: string;
-  kind: 'lodging' | 'extra' | 'product' | 'deposit';
+  chargeId: string | null; // null en un plato
+  itemId?: string | null; // el plato del pedido (`kind` 'dish')
+  orderId?: string | null; // su pedido: se marca y se cobra entero
+  kind: 'lodging' | 'extra' | 'product' | 'deposit' | 'dish';
   productId: string;
   name: string;
   quantity: number;
@@ -1885,6 +1888,18 @@ export interface CuentaDeEstadia {
   pendingTotal: number;
   overpaid: number;
   overdueMinutes: number; // cuánto se pasó de la salida; 0 si no, o si ya salió
+  orders: PedidoDeLaCuenta[]; // los cargados a la habitación y los que ya se pagaron con ella
+  openOrders: { id: string; number: number }[]; // de servicio al cuarto sin cargar: no suman
+}
+
+/** Un pedido del Restaurante en la cuenta, con sus platos en vivo. */
+export interface PedidoDeLaCuenta {
+  id: string;
+  number: number;
+  at: string | null; // cuándo se cargó
+  status: 'room_charged' | 'paid' | 'cancelled';
+  /** `paid` es la cantidad ya pagada; `void`, anulado o devuelto. */
+  items: { name: string; quantity: number; unitPrice: number; paid: number; void: boolean }[];
 }
 
 export type HotelLogAction =
