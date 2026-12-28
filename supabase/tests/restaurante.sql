@@ -1759,7 +1759,8 @@ insert into product_options (id, company_id, group_id, name, price_delta, positi
   ('00000000-0000-0000-0000-00000000f5f4', '00000000-0000-0000-0000-00000000f5a0', '00000000-0000-0000-0000-00000000f5e3', 'Ajo', 20, 1, null);
 
 -- Una empresa aparte con el QR prendido, para apagarle una cosa a la vez: devuelve
--- el código de su mesa. p_que: 'modulo' (Restaurante apagado) o 'suspendida'.
+-- el código de su mesa. p_que: 'modulo' (Restaurante apagado), 'suspendida' o
+-- 'sucursal' (desactivada, con la empresa y el módulo activos).
 create function pg_temp.qr_aparte(p_que text) returns text
 language plpgsql as $$
 declare
@@ -1776,12 +1777,15 @@ begin
     returning qr_code into v_codigo;
   if p_que = 'suspendida' then
     update companies set status = 'suspended' where id = v_c;
+  elsif p_que = 'sucursal' then
+    update branches set is_active = false where id = v_b;
   end if;
   return v_codigo;
 end $$;
 
--- Q2. QR apagado, mesa inactiva, módulo apagado, empresa suspendida o un código que
---     no existe: las tres RPC fallan con «Este QR no está activo.» y no se guarda nada.
+-- Q2. QR apagado, mesa inactiva, módulo apagado, empresa suspendida, sucursal
+--     desactivada (migración 20261228120000) o un código que no existe: las tres RPC
+--     fallan con «Este QR no está activo.» y no se guarda nada.
 do $$
 declare
   v_codigos text[];
@@ -1794,6 +1798,7 @@ begin
       (select qr_code from restaurant_places where id = '00000000-0000-0000-0000-00000000f5a2'),
       pg_temp.qr_aparte('modulo'),
       pg_temp.qr_aparte('suspendida'),
+      pg_temp.qr_aparte('sucursal'),
       'noExisteNada'];
     set local role anon;
     foreach v_c in array v_codigos loop
