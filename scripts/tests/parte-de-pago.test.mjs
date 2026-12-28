@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  totalRecibido, aCobrar, dineroDeLaVenta, errorDeRecibidos, pagadoDeLaVenta, errorDePlazo, filasDeRecibidos, armarRecibido,
+  totalRecibido, aCobrar, dineroDeLaVenta, errorDeRecibidos, pagadoDeLaVenta, errorDePlazo, filasDeRecibidos, armarRecibido, sigueDisponible, dineroPorMetodo, devolucionAlAnular,
 } from '../../src/lib/parte-de-pago.ts';
 
 test('suma en centavos', () => assert.equal(totalRecibido([{ value: 0.1 }, { value: 0.2 }]), 0.3));
@@ -70,4 +70,35 @@ test('armar el artículo: lo que falta o está mal', () => {
   assert.match(e({ value: 'abc' }), /mayor que cero/);
   assert.match(e({ value: '10.005' }), /dos decimales/);
   assert.match(e({ data: { gb: 'mucho' } }), /Capacidad/);
+});
+
+test('lo que está en venta sigue disponible solo en su sucursal y sin vender', () => {
+  const p = { status: 'for_sale', branchId: 'b1', product: { stock: 1, isActive: true, branchId: 'b1' } };
+  const v = { status: 'for_sale', branchId: 'b1', vehicle: { status: 'disponible', branchId: 'b1' } };
+  assert.equal(sigueDisponible(p), true);
+  assert.equal(sigueDisponible({ ...p, product: { ...p.product, stock: 0 } }), false);
+  assert.equal(sigueDisponible({ ...p, product: { ...p.product, isActive: false } }), false);
+  assert.equal(sigueDisponible({ ...p, product: { ...p.product, branchId: 'b2' } }), false);
+  assert.equal(sigueDisponible(v), true);
+  assert.equal(sigueDisponible({ ...v, vehicle: { status: 'vendido', branchId: 'b1' } }), false);
+  assert.equal(sigueDisponible({ status: 'for_sale', branchId: 'b1' }), false); // artículo borrado
+  assert.equal(sigueDisponible({ ...p, status: 'received' }), false);
+});
+
+test('desglose por método: el dinero en el suyo y el artículo aparte', () => {
+  assert.deepEqual(dineroPorMetodo({ paymentMethod: 'card', total: 25000, tradeInTotal: 8000 }), { metodo: 'card', dinero: 17000, articulo: 8000 });
+  assert.deepEqual(dineroPorMetodo({ paymentMethod: 'cash', total: 500 }), { metodo: 'cash', dinero: 500, articulo: 0 });
+});
+
+test('anular: qué se le devuelve al cliente', () => {
+  const rd = (n) => `RD$${n}`;
+  const tel = { name: 'iPhone 11', value: 8000, vuelveArticulo: true };
+  assert.deepEqual(devolucionAlAnular([tel], 17000, rd), { dinero: 17000, texto: 'Se devuelve «iPhone 11» y RD$17000.' });
+  assert.deepEqual(devolucionAlAnular([tel], 0, rd), { dinero: 0, texto: 'Se devuelve «iPhone 11».' });
+  assert.deepEqual(devolucionAlAnular([{ ...tel, vuelveArticulo: false }], 17000, rd), {
+    dinero: 25000, texto: '«iPhone 11» ya no está disponible: se devuelve su valor, RD$8000. En total se devuelve RD$25000.',
+  });
+  assert.deepEqual(devolucionAlAnular([tel, { name: 'TV', value: 100, vuelveArticulo: false }], 50, rd), {
+    dinero: 150, texto: '«TV» ya no está disponible: se devuelve su valor, RD$100. En total se devuelve «iPhone 11» y RD$150.',
+  });
 });

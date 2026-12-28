@@ -668,6 +668,8 @@ export type CreditNote = {
   itbisAmount: number;
   total: number;
   refundMethod?: RefundMethod;
+  // De ese total, lo que se devolvió entregando el artículo recibido.
+  tradeInReturned?: number;
   reason?: string;
   userName?: string;
   createdAt: Date;

@@ -65,22 +65,25 @@ const idFields = (rnc: string): [string, string] => {
 // Desglose de cómo se cobró la venta (casillas 17-23). La suma de las 7
 // casillas debe dar el total con ITBIS y propina: en ventas a crédito/financiadas el
 // inicial va a su método de cobro y el balance a "Venta a Crédito".
-const paymentBreakdown = (sale: Sale): { cash: number; transfer: number; card: number; credit: number } => {
-  const out = { cash: 0, transfer: 0, card: 0, credit: 0 };
+// Lo pagado con artículos recibidos va en Permuta: `amountPaid` lo incluye, así que se resta del dinero.
+const paymentBreakdown = (sale: Sale): { cash: number; transfer: number; card: number; credit: number; barter: number } => {
+  const barter = Math.min(Math.max(sale.tradeInTotal ?? 0, 0), sale.total);
+  const out = { cash: 0, transfer: 0, card: 0, credit: 0, barter };
   // Una venta recuperada (Motopréstamos 4A) queda en 'paid' sin haberse cobrado
   // entera: lo que no se cobró sigue siendo venta a crédito.
   const isCredit = sale.paymentStatus === 'credit' || sale.paymentStatus === 'in_financing' || !!sale.recoveredAt;
   if (!isCredit) {
-    if (sale.paymentMethod === 'transfer') out.transfer = sale.total;
-    else if (sale.paymentMethod === 'card') out.card = sale.total;
-    else out.cash = sale.total;
+    if (sale.paymentMethod === 'transfer') out.transfer = sale.total - barter;
+    else if (sale.paymentMethod === 'card') out.card = sale.total - barter;
+    else out.cash = sale.total - barter;
     return out;
   }
   const down = Math.min(Math.max(sale.amountPaid, 0), sale.total);
-  if (down > 0) {
-    if (sale.downPaymentMethod === 'transfer') out.transfer = down;
-    else if (sale.downPaymentMethod === 'card') out.card = down;
-    else out.cash = down;
+  const dinero = Math.max(0, down - barter);
+  if (dinero > 0) {
+    if (sale.downPaymentMethod === 'transfer') out.transfer = dinero;
+    else if (sale.downPaymentMethod === 'card') out.card = dinero;
+    else out.cash = dinero;
   }
   out.credit = sale.total - down;
   return out;
@@ -111,7 +114,7 @@ const buildSaleFields = (sale: Sale): string[] => {
     fmtAmount(pay.card),                            // 19 Tarjeta débito/crédito
     fmtAmount(pay.credit),                          // 20 Venta a crédito
     '0.00',                                         // 21 Bonos o certificados de regalo
-    '0.00',                                         // 22 Permuta
+    fmtAmount(pay.barter),                          // 22 Permuta (artículos recibidos)
     '0.00',                                         // 23 Otras formas de venta
   ];
 };
@@ -122,9 +125,12 @@ const buildCreditNoteFields = (note: CreditNote): string[] => {
   // de una venta recuperada (Motopréstamos 4B) no devuelve dinero: reversa lo que
   // quedó a crédito, así que va entera en la casilla 20.
   const recuperacion = note.kind === 'recuperacion';
-  const cash = !recuperacion && (note.refundMethod === 'cash' || !note.refundMethod) ? note.total : 0;
-  const transfer = !recuperacion && note.refundMethod === 'transfer' ? note.total : 0;
-  const card = !recuperacion && note.refundMethod === 'card' ? note.total : 0;
+  // El artículo que se le devolvió al cliente: Permuta, como entró.
+  const barter = recuperacion ? 0 : Math.min(note.tradeInReturned ?? 0, note.total);
+  const dinero = note.total - barter;
+  const cash = !recuperacion && (note.refundMethod === 'cash' || !note.refundMethod) ? dinero : 0;
+  const transfer = !recuperacion && note.refundMethod === 'transfer' ? dinero : 0;
+  const card = !recuperacion && note.refundMethod === 'card' ? dinero : 0;
   const credit = recuperacion ? note.total : 0;
   return [
     rnc,                                            // 1  RNC o Cédula del cliente
@@ -142,7 +148,9 @@ const buildCreditNoteFields = (note: CreditNote): string[] => {
     fmtAmount(transfer),                            // 18 Cheque / Transferencia / Depósito
     fmtAmount(card),                                // 19 Tarjeta débito/crédito
     fmtAmount(credit),                              // 20 Venta a crédito
-    '0.00', '0.00', '0.00',                         // 21-23
+    '0.00',                                         // 21 Bonos o certificados de regalo
+    fmtAmount(barter),                              // 22 Permuta
+    '0.00',                                         // 23 Otras formas de venta
   ];
 };
 

@@ -98,6 +98,9 @@ test('puedeDevolver', () => {
   assert.equal(puedeDevolver(venta({ items: [linea('Camisa', 3, { returnedQuantity: 3 })] })), false);
   assert.equal(puedeDevolver(venta({ items: [linea('Moto', 1, { vehicleId: 'v' }), linea('Aceite', 1, { serviceItemId: 's' })] })), false);
   assert.equal(puedeDevolver(venta({ id: 'offline-123' })), false);
+  // Con un artículo como parte de pago se anula completa.
+  assert.equal(puedeDevolver(venta({ tradeInTotal: 100 })), false);
+  assert.equal(puedeDevolver(venta({ tradeInTotal: 0 })), true);
 });
 
 test('separarNotas separa la anulación de las devoluciones', () => {

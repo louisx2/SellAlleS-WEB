@@ -15,6 +15,9 @@ import { useToast } from '@/hooks/use-toast';
 import { useSales } from '@/context/sales-provider';
 import { useProducts } from '@/context/product-provider';
 import { formatCurrency } from '@/lib/utils';
+import { exigir, useLectura } from '@/hooks/use-lectura';
+import { devolucionAlAnular, dineroDeLaVenta } from '@/lib/parte-de-pago';
+import { supabase } from '@/lib/supabase/client';
 import { avisoNotaAlAnular, notaEsperaFactura, tipoDeEncf } from '@/lib/ecf';
 import type { RefundMethod, Sale } from '@/lib/types';
 
@@ -62,6 +65,18 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
   // la venta se anula sin nota de crédito.
   const avisoNota = avisoNotaAlAnular(sale.ncf, sale.ecf?.estado);
 
+  // Con artículos recibidos la base dice cuáles vuelven al cliente y cuáles ya no están.
+  const conRecibidos = !!sale.tradeInTotal;
+  const vista = useLectura(open && conRecibidos ? sale.id : '', async () =>
+    (exigir(await supabase.rpc('trade_in_vista_anulacion', { p_sale_id: sale.id })) ?? [])
+      .map((r: any) => ({ name: r.name as string, value: Number(r.value), vuelveArticulo: !!r.vuelve_articulo })));
+  const dineroCobrado = conRecibidos ? dineroDeLaVenta(sale) : 0;
+  const devolucion = vista.datos ? devolucionAlAnular(vista.datos, dineroCobrado, formatCurrency) : null;
+  const sinDevolver = isCredit ? creditRefund === 'none' : refundMethod === 'none';
+  // Inicial pagado solo con artículos que ya no están: su valor sale en dinero, y hay que decir cómo.
+  const eligeMetodo = isCredit && creditRefund === 'return' && dineroCobrado === 0 && (devolucion?.dinero ?? 0) > 0;
+  const metodoElegido: RefundMethod = refundMethod === 'none' ? 'cash' : refundMethod;
+
   // Con devoluciones la venta ya no se anula entera: se devuelve lo que queda.
   const conDevoluciones = !!sale.devoluciones?.length;
 
@@ -71,7 +86,7 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
       const result = await annulSale(
         sale.id,
         reason,
-        isCredit ? (creditRefund === 'none' ? 'none' : undefined) : refundMethod,
+        isCredit ? (creditRefund === 'none' ? 'none' : eligeMetodo ? metodoElegido : undefined) : refundMethod,
       );
       // El stock de los productos vendidos volvió a subir en la base.
       await reloadProducts();
@@ -100,7 +115,13 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
             + (sinDevolucion ? ' No se devolvió dinero.' : '')
           : `Venta anulada por ${formatCurrency(result.total)}. El inventario fue repuesto`
             + (sinDevolucion ? ', sin devolución de dinero.' : '.'))
-          + abono,
+          + abono
+          + (conRecibidos && !sinDevolucion
+            ? ` Entrega al cliente ${[
+                result.tradeInReturned > 0 ? `el artículo recibido (${formatCurrency(result.tradeInReturned)})` : '',
+                result.moneyReturned > 0 ? formatCurrency(result.moneyReturned) : '',
+              ].filter(Boolean).join(' y ')}.`
+            : ''),
       });
       onOpenChange(false);
     } catch (error: any) {
@@ -144,6 +165,16 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
             {avisoNota}
             {' '}Esta acción no se puede deshacer.
           </div>
+          {conRecibidos && (
+            <div className="rounded-md border p-3 text-sm" role="status">
+              {vista.error
+                ? <span className="text-destructive">No se pudo leer qué se devuelve: {vista.error}</span>
+                : !devolucion ? 'Revisando el artículo recibido…'
+                : sinDevolver ? 'No se devuelve nada: el artículo recibido y el dinero se quedan en el negocio.'
+                : devolucion.texto}
+              {vista.error && <Button type="button" variant="link" size="sm" onClick={() => void vista.reload()}>Reintentar</Button>}
+            </div>
+          )}
 
           {isCredit ? (
             downPayment > 0 && (
@@ -156,8 +187,20 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
                     <SelectItem value="none">Sin devolución (el dinero nunca entró)</SelectItem>
                   </SelectContent>
                 </Select>
+                {eligeMetodo && (
+                  <Select value={metodoElegido} onValueChange={(v: RefundMethod) => setRefundMethod(v)}>
+                    <SelectTrigger aria-label="Cómo se devuelve el dinero"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {(['cash', 'card', 'transfer'] as RefundMethod[]).map((m) => (
+                        <SelectItem key={m} value={m}>{METHOD_LABEL[m]}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
                 <p className="text-xs text-muted-foreground">
-                  {creditRefund === 'return'
+                  {eligeMetodo
+                    ? 'El inicial se pagó con un artículo que ya no está: su valor se devuelve en dinero.'
+                    : creditRefund === 'return'
                     ? 'Se devuelve por la misma vía en que se cobró. Si fue en efectivo en una caja ya cerrada, sale de la caja abierta.'
                     : 'Para la venta que se facturó por error: el abono no se cuenta en la caja, pero no sale dinero.'}
                 </p>
@@ -204,7 +247,7 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="button" variant="destructive" onClick={handleAnnul} disabled={saving || conDevoluciones}>
+          <Button type="button" variant="destructive" onClick={handleAnnul} disabled={saving || conDevoluciones || (conRecibidos && !devolucion)}>
             {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Ban className="mr-2 h-4 w-4" />}
             Anular venta
           </Button>

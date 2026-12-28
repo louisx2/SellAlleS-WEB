@@ -123,7 +123,7 @@ export default function DashboardPage() {
         const filas = await fetchAllRows((desde, fin) =>
           supabase
             .from('credit_payments')
-            .select('amount, branches(name)')
+            .select('amount, method, branches(name)')
             .gte('date', today.toISOString())
             .lte('date', hasta.toISOString())
             .is('voided_at', null)
@@ -131,7 +131,8 @@ export default function DashboardPage() {
             .range(desde, fin));
         if (cancelado) return;
         setCollectedToday(
-          filas.map((r: any) => ({
+          // El artículo recibido como inicial no es dinero cobrado.
+          filas.filter((r: any) => r.method !== 'trade_in').map((r: any) => ({
             branchName: r.branches?.name ?? '',
             amount: Number(r.amount ?? 0),
           }))
@@ -179,7 +180,8 @@ export default function DashboardPage() {
   // el cliente (el POS lo usa para calcular la devuelta), asi que una venta de
   // 850 pagada con un billete de 2000 inflaba este KPI en los 1150 de vuelto.
   // La venta recuperada (4A) queda en 'paid' sin haberse cobrado: no es ingreso.
-  const totalRevenueToday = filteredSales.filter((s) => s.paymentStatus === 'paid' && !s.recoveredAt).reduce((a, s) => a + s.total, 0);
+  // Lo pagado con artículos recibidos tampoco es dinero.
+  const totalRevenueToday = filteredSales.filter((s) => s.paymentStatus === 'paid' && !s.recoveredAt).reduce((a, s) => a + s.total - (s.tradeInTotal ?? 0), 0);
   const totalCreditToday = filteredSales.filter((s) => s.paymentStatus === 'credit').reduce((a, s) => a + s.total, 0);
   const creditTxToday = filteredSales.filter((s) => s.paymentStatus === 'credit').length;
   const totalSalesToday = filteredSales.length;

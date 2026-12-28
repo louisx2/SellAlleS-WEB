@@ -576,6 +576,10 @@ export const rowToSale = (r: any): Sale => ({
   propinaLegal: Number(r.propina_legal ?? 0),
   paymentMethod: r.payment_method, paymentStatus: r.payment_status, amountPaid: Number(r.amount_paid),
   tradeInTotal: Number(r.trade_in_total ?? 0),
+  tradeIns: Array.isArray(r.trade_ins) && r.trade_ins.length > 0
+    ? [...r.trade_ins].sort((a: any, b: any) => a.position - b.position)
+        .map((t: any) => ({ name: t.name, identifier: t.identifier ?? undefined, value: Number(t.value) }))
+    : undefined,
   paymentReference: r.payment_reference ?? undefined,
   customer: r.customers ? rowToCustomer(r.customers) : undefined,
   customerId: r.customer_id ?? undefined,
@@ -663,6 +667,7 @@ export const rowToCreditNote = (r: any): CreditNote => ({
   itbisAmount: Number(r.itbis_amount ?? 0),
   total: Number(r.total ?? 0),
   refundMethod: r.refund_method ?? undefined,
+  tradeInReturned: Number(r.trade_in_returned ?? 0),
   reason: r.reason ?? undefined,
   userName: r.user_name ?? undefined,
   createdAt: new Date(r.created_at),

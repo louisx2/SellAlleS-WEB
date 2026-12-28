@@ -140,3 +140,40 @@ export function armarRecibido(
     },
   };
 }
+
+/** ¿La unidad que se puso en venta sigue ahí? Lo mismo que `trade_in_disponible` en la base. */
+export function sigueDisponible(t: {
+  status: TradeInStatus;
+  branchId: string;
+  product?: { stock: number; isActive: boolean; branchId?: string };
+  vehicle?: { status: string; branchId?: string };
+}): boolean {
+  if (t.status !== 'for_sale') return false;
+  if (t.vehicle) return t.vehicle.status === 'disponible' && t.vehicle.branchId === t.branchId;
+  return !!t.product && t.product.isActive && t.product.stock >= 1 && t.product.branchId === t.branchId;
+}
+
+/** Para los desgloses por método: lo que va en el método de la venta y lo que fue artículo. */
+export function dineroPorMetodo(s: { paymentMethod: string; total: number; tradeInTotal?: number }) {
+  const articulo = Math.min(s.tradeInTotal ?? 0, s.total);
+  return { metodo: s.paymentMethod, dinero: (centavos(s.total) - centavos(articulo)) / 100, articulo };
+}
+
+/** Lo que recibe el cliente si se anula la venta: los artículos que siguen aquí y el dinero,
+ *  con el valor de los que ya no están. */
+export function devolucionAlAnular(
+  items: { name: string; value: number; vuelveArticulo: boolean }[],
+  dineroCobrado: number,
+  formatear: (n: number) => string,
+): { dinero: number; texto: string } {
+  const vuelven = items.filter((i) => i.vuelveArticulo);
+  const faltan = items.filter((i) => !i.vuelveArticulo);
+  const dinero = pagadoDeLaVenta(dineroCobrado, faltan);
+  const partes = vuelven.map((i) => `«${i.name}»`);
+  if (dinero > 0) partes.push(formatear(dinero));
+  const ultima = partes[partes.length - 1] ?? '';
+  const lista = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${ultima}` : ultima;
+  if (faltan.length === 0) return { dinero, texto: lista ? `Se devuelve ${lista}.` : '' };
+  const avisos = faltan.map((i) => `«${i.name}» ya no está disponible: se devuelve su valor, ${formatear(i.value)}.`);
+  return { dinero, texto: `${avisos.join(' ')} En total se devuelve ${lista}.` };
+}

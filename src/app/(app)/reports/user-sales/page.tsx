@@ -20,6 +20,7 @@ import { useAuth } from '@/context/auth-provider';
 import { supabase } from '@/lib/supabase/client';
 import { ExportButton } from '@/components/reports/export-button';
 import { lineBaseQty } from '@/lib/presentations';
+import { dineroPorMetodo } from '@/lib/parte-de-pago';
 
 const METHOD_LABEL: Record<string, string> = {
   cash: 'Efectivo',
@@ -27,8 +28,10 @@ const METHOD_LABEL: Record<string, string> = {
   transfer: 'Transferencia',
   credit: 'Crédito',
   financing: 'Financiamiento',
+  // No es un método de la venta: es la parte pagada con artículos recibidos.
+  trade_in: 'Artículo recibido',
 };
-const METHODS = Object.keys(METHOD_LABEL);
+const TODOS_LOS_METODOS = Object.keys(METHOD_LABEL);
 
 // Lo que necesita el reporte de cada venta. No usamos el provider de ventas
 // porque solo carga la sucursal activa, y aquí el admin filtra por cualquiera.
@@ -39,6 +42,7 @@ type FilaVenta = {
   branch_id: string | null;
   total: number | null;
   returned_total: number | null;
+  trade_in_total: number | null;
   payment_method: string | null;
   cancelled_at: string | null;
   // `presentation_name` y `units_per` dicen si la línea se vendió por paquete o caja
@@ -112,7 +116,7 @@ export default function UserSalesReportPage() {
       setLoading(true);
       let q = supabase
         .from('sales')
-        .select('user_id,user_name,user_email,branch_id,total,returned_total,payment_method,cancelled_at,sale_items(quantity,returned_quantity,price,custom_price,presentation_name,units_per)')
+        .select('user_id,user_name,user_email,branch_id,total,returned_total,trade_in_total,payment_method,cancelled_at,sale_items(quantity,returned_quantity,price,custom_price,presentation_name,units_per)')
         .gte('created_at', desdeIso)
         .lte('created_at', hastaIso);
       if (selectedBranch !== 'all') q = q.eq('branch_id', selectedBranch);
@@ -133,6 +137,12 @@ export default function UserSalesReportPage() {
     return map;
   }, [users]);
 
+  // La columna de artículos solo sale si alguna venta llevó uno.
+  const METHODS = React.useMemo(
+    () => TODOS_LOS_METODOS.filter((m) => m !== 'trade_in' || ventas.some((v) => Number(v.trade_in_total ?? 0) > 0)),
+    [ventas],
+  );
+
   const resumen = React.useMemo(() => {
     const map = new Map<string, Resumen>();
 
@@ -149,7 +159,7 @@ export default function UserSalesReportPage() {
         email: perfil?.email || v.user_email || '—',
         ventas: 0, ingresos: 0, articulos: 0, descuentos: 0,
         anuladas: 0, montoAnulado: 0,
-        porMetodo: Object.fromEntries(METHODS.map((m) => [m, 0])),
+        porMetodo: Object.fromEntries(TODOS_LOS_METODOS.map((m) => [m, 0])),
       };
 
       if (v.cancelled_at) {
@@ -160,8 +170,9 @@ export default function UserSalesReportPage() {
         const neto = Number(v.total ?? 0) - Number(v.returned_total ?? 0);
         acc.ventas += 1;
         acc.ingresos += neto;
-        const metodo = v.payment_method ?? '';
-        if (metodo in acc.porMetodo) acc.porMetodo[metodo] += neto;
+        const p = dineroPorMetodo({ paymentMethod: v.payment_method ?? '', total: neto, tradeInTotal: Number(v.trade_in_total ?? 0) });
+        if (p.metodo in acc.porMetodo) acc.porMetodo[p.metodo] += p.dinero;
+        acc.porMetodo.trade_in += p.articulo;
         (v.sale_items ?? []).forEach((it) => {
           const qty = Math.round((Number(it.quantity ?? 0) - Number(it.returned_quantity ?? 0)) * 1000) / 1000;
           if (qty <= 0) return;

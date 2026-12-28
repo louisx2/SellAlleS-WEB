@@ -118,6 +118,9 @@ export type AnnulSaleResult = {
   refundMethod: RefundMethod;
   // Abono inicial anulado junto con una venta a crédito o financiada.
   paymentsVoided: number;
+  // Con artículos recibidos: lo devuelto entregándolos y lo devuelto en dinero.
+  tradeInReturned: number;
+  moneyReturned: number;
   // E34 de la nota de crédito, si la empresa emite e-CF y alcanzó a emitirse.
   ecf?: EcfDocumento;
 };
@@ -165,7 +168,7 @@ export const resolveBranchId = async (branchName?: string): Promise<string | nul
 // Movimientos, porque la venta ya está anulada.
 const ECF_EMBED = 'id, tipo_ecf, encf, estado, security_code, qr_url, signed_at, mensajes_dgii, reemplazado_por, created_at';
 export const SALE_SELECT =
-  '*, sale_items(*), customers(*), branches(name), financing_installments(*), ' +
+  '*, sale_items(*), customers(*), branches(name), financing_installments(*), trade_ins(name, identifier, value, position), ' +
   `ecf_documentos!ecf_documentos_sale_id_fkey(${ECF_EMBED}), ` +
   `credit_notes!credit_notes_sale_id_fkey(id, ncf, total, kind, created_at, reason, refund_method, items, ecf_documentos!ecf_documentos_credit_note_id_fkey(${ECF_EMBED}))`;
 
@@ -427,6 +430,8 @@ export function SalesProvider({ children }: { children: ReactNode }) {
       total: Number(data.total ?? 0),
       refundMethod: data.refund_method,
       paymentsVoided: Number(data.payments_voided ?? 0),
+      tradeInReturned: Number(data.trade_in_returned ?? 0),
+      moneyReturned: Number(data.money_returned ?? 0),
       ecf,
     };
   };

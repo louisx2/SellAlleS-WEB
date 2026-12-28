@@ -62,3 +62,19 @@ test('una nota de devolución lleva su propia propina en la casilla 16', () => {
   const fila = filas.find((f) => f[2] === 'B0400000003');
   assert.equal(fila[PROPINA], '10.00');
 });
+
+// Artículo como parte de pago: su valor va en Permuta (casilla 22) y las siete suman el total.
+test('permuta de contado', () => {
+  const [f] = campos([venta({ tradeInTotal: 100 })]);
+  assert.deepEqual(f.slice(16, 23), ['313.00', '0.00', '0.00', '0.00', '0.00', '100.00', '0.00']);
+  const [t] = campos([venta({ tradeInTotal: 100, paymentMethod: 'transfer' })]);
+  assert.deepEqual(t.slice(16, 23), ['0.00', '313.00', '0.00', '0.00', '0.00', '100.00', '0.00']);
+});
+test('permuta como inicial', () => {
+  const [f] = campos([venta({ tradeInTotal: 100, amountPaid: 150, paymentMethod: 'credit', paymentStatus: 'credit', downPaymentMethod: 'card' })]);
+  assert.deepEqual(f.slice(16, 23), ['0.00', '0.00', '50.00', '263.00', '0.00', '100.00', '0.00']);
+});
+test('nota que devolvió el artículo', () => {
+  const [f] = campos([], [nota({ tradeInReturned: 100 })]);
+  assert.deepEqual(f.slice(16, 23), ['313.00', '0.00', '0.00', '0.00', '0.00', '100.00', '0.00']);
+});
