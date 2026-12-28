@@ -11,7 +11,7 @@ set local lock_timeout = '5s';
 --   2. Con el código, quien no tiene sesión ve qué hay libre, pide una reserva y mira lo que pidió desde
 --      ese aparato: cuatro RPC, todas detrás de `_hotel_enlace`.
 --   3. La petición es una reserva `requested`: sin habitación, sin apartar nada y sin cargo de depósito.
---      Guarda los precios y el depósito que vio el cliente.
+--      Guarda los precios y el depósito del momento de enviarla.
 --   4. Recepción la confirma con una habitación (`_hotel_guardar_reserva`, la misma de reservar: precios,
 --      horas y depósito de hoy) o la rechaza con motivo.
 --
@@ -184,7 +184,8 @@ begin
   select * into v_set from public.hotel_settings where link_code = p_codigo and link_enabled;
   if not found
      or not public.is_module_enabled(v_set.company_id, 'hotel', false)
-     or public.empresa_suspendida(v_set.company_id) then
+     or public.empresa_suspendida(v_set.company_id)
+     or not exists (select 1 from public.branches b where b.id = v_set.branch_id and b.is_active) then
     raise exception 'Este enlace no está activo.';
   end if;
   return v_set;
@@ -398,7 +399,7 @@ begin
   v_noches := case when v_kind = 'night' then nullif(v->>'nights', '')::int end;
   -- Otra tarifa u otras fechas son otro trato: precios, nombre y horas de hoy. Otra habitación sola
   -- se vuelve a mirar, con su apartado, pero se queda con el trato que tenía. Confirmar una petición
-  -- es siempre un trato de hoy: lo que guardaba es lo que vio el cliente.
+  -- es siempre un trato de hoy: lo que guardaba es de cuando se envió.
   v_trato := p_id is null or p_confirmar
     or (nullif(v->>'rate_id', '')::uuid, v_dia, v_hora, v_noches)
        is distinct from (v_res.rate_id, (v_res.arrives_at at time zone 'America/Santo_Domingo')::date,
@@ -494,7 +495,7 @@ begin
            unit_price = v_precio, night_prices = v_precios,
            guest_name = v_nombre, guest_phone = nullif(btrim(v->>'guest_phone'), ''),
            people = v_people, customer_id = v_cliente, notes = nullif(btrim(v->>'notes'), ''), updated_at = now(),
-           -- Al confirmar: quién fue, y sin el depósito que vio el cliente; el de hoy se pone abajo.
+           -- Al confirmar: quién fue, y sin el depósito que traía la petición; el de hoy se pone abajo.
            status = 'confirmed',
            created_by = case when p_confirmar then auth.uid() else created_by end,
            deposit_amount = case when not p_confirmar then deposit_amount end
@@ -729,6 +730,7 @@ declare
   v_personas int := public._hotel_entero(p ->> 'personas', 99);
   v_nota     text := public._hotel_texto(p, 'nota');
   v_rate_id  text := lower(coalesce(public._hotel_texto(p, 'rate_id'), ''));
+  v_id       uuid;
   v_number   int;
   v_topes    record;
   v_opcion   record;
@@ -758,8 +760,10 @@ begin
   -- El candado del número de reserva: una petición a la vez por sucursal, y así los topes aguantan.
   perform pg_advisory_xact_lock(hashtextextended('hotel_reservations:' || v_set.branch_id::text, 0));
 
-  -- La misma otra vez (doble toque, o se cayó la señal): la que ya está, aunque la tarifa ya no salga.
-  select r.number into v_number
+  -- La misma otra vez (doble toque, o se cayó la señal): la que ya está, aunque la tarifa ya no salga. Se queda
+  -- con lo que acaba de escribir; sin cambios no se escribe, que cada escritura hace releer a recepción. Si la
+  -- confirman a la vez, el `update` no toca nada y vale el mismo número: por eso no sale de un `returning`.
+  select r.id, r.number into v_id, v_number
     from public.hotel_reservations r
    where r.branch_id = v_set.branch_id and r.link_device = p_dispositivo and r.status = 'requested'
      and r.rate_id::text = v_rate_id and r.kind = public._hotel_texto(p, 'forma')
@@ -769,6 +773,10 @@ begin
    order by r.number desc
    limit 1;
   if v_number is not null then
+    update public.hotel_reservations
+       set guest_name = v_nombre, guest_phone = v_telefono, people = v_personas, notes = v_nota, updated_at = now()
+     where id = v_id and status = 'requested'
+       and (guest_name, guest_phone, people, notes) is distinct from (v_nombre, v_telefono, v_personas, v_nota);
     return jsonb_build_object('numero', v_number);
   end if;
 
@@ -818,8 +826,8 @@ begin
 end;
 $$;
 
--- Lo que pidió ese aparato en esa sucursal (`PeticionDelEnlace[]`): las 20 últimas, de 90 días para acá. El
--- motivo, solo el del rechazo: el de una cancelación es de recepción.
+-- Lo que pidió ese aparato en esa sucursal (`PeticionDelEnlace[]`): las 20 últimas, de 90 días para acá o que
+-- todavía no han pasado. El motivo, solo el del rechazo: el de una cancelación es de recepción.
 create or replace function public.hotel_enlace_estado(p_codigo text, p_dispositivo text)
 returns jsonb
 language plpgsql
@@ -842,7 +850,15 @@ begin
              'gravado', pr.itbis,
              'motivo', case when x.estado = 'rechazada' then x.closed_reason end,
              'deposito', d.deposito,
-             'depositoRecibido', d.deposito is not null and public._hotel_deposito_cobrado(x.id) >= d.deposito)
+             -- Una venta sin pagar completa (a crédito o financiada) todavía no es dinero recibido.
+             'depositoRecibido', d.deposito is not null and public._hotel_deposito_cobrado(x.id) >= d.deposito
+               and not exists (
+                 select 1
+                   from public.hotel_charges c
+                   join public.sale_items i on i.hotel_charge_id = c.id
+                   join public.sales s on s.id = i.sale_id
+                  where c.reservation_id = x.id and c.status = 'active' and s.cancelled_at is null
+                    and i.quantity > i.returned_quantity and s.payment_status <> 'paid'))
              order by x.created_at desc, x.number desc), '[]'::jsonb)
       from (select r.*, case r.status
                           when 'requested' then
@@ -853,7 +869,7 @@ begin
                           else 'cancelada' end as estado
               from public.hotel_reservations r
              where r.branch_id = v_set.branch_id and r.link_device = p_dispositivo
-               and r.created_at > now() - interval '90 days'
+               and (r.created_at > now() - interval '90 days' or r.departs_at > now())
              order by r.created_at desc, r.number desc
              limit 20) x
       join public.hotel_rates ra on ra.id = x.rate_id
@@ -950,7 +966,7 @@ declare
 begin
   select string_agg(format('%s (md5 %s)', t.firma, md5(pg_get_functiondef(t.firma::regprocedure))), ', ') into v_malas
     from (values
-      ('public._hotel_guardar_reserva(uuid, jsonb, boolean)', '3d6691520d0762aad25e6aa4055222ea'),
+      ('public._hotel_guardar_reserva(uuid, jsonb, boolean)', '5bf860efbcc648f58b09e7b0e2f0c330'),
       ('public.hotel_guardar_tarifa(jsonb)', '125faa5b6378e41501b25d948547bb37'),
       ('public.create_sale_with_items(jsonb, jsonb)', '242383f31d051c38bc0fd5a17293c51e'),
       ('public.annul_sale(uuid, text, text)', '3dc379207595c59819d040dd9d83d3ac'),

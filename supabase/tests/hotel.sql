@@ -9227,8 +9227,8 @@ begin
     from generate_series(1, p_cuantas) n, (select coalesce(max(number), 0) as ultimo from hotel_reservations where branch_id = pg_temp.u('e1b1')) m;
 end $$;
 
--- N1. La puerta: con el interruptor o el módulo apagado, la empresa suspendida o un código que no es, las
---     cuatro dicen lo mismo. Con todo encendido, el hotel dice lo suyo y nada más. Quien no tiene sesión
+-- N1. La puerta: con el interruptor o el módulo apagado, la empresa suspendida, la sucursal desactivada o un
+--     código que no es, las cuatro dicen lo mismo. Con todo encendido, el hotel dice lo suyo y nada más. Quien no tiene sesión
 --     ejecuta esas cuatro, ninguna otra de Hotel, y no lee ninguna tabla.
 do $$
 declare
@@ -9244,7 +9244,8 @@ begin
       ('el código vacío', '', null),
       ('el interruptor', 'PruebaHt234567', 'update hotel_settings set link_enabled = false where branch_id = pg_temp.u(''e1b1'')'),
       ('el módulo', 'PruebaHt234567', 'select pg_temp.modulo(''hotel'', false)'),
-      ('la empresa', 'PruebaHt234567', 'update companies set status = ''suspended'' where id = pg_temp.u(''e1a0'')')
+      ('la empresa', 'PruebaHt234567', 'update companies set status = ''suspended'' where id = pg_temp.u(''e1a0'')'),
+      ('la sucursal', 'PruebaHt234567', 'update branches set is_active = false where id = pg_temp.u(''e1b1'')')
     ) t(que, codigo, hace) loop
       begin
         if v.hace is not null then
@@ -9436,7 +9437,8 @@ begin
 end $$;
 
 -- N5. El cliente ve los mismos números que deja recepción al reservar esas fechas: precios por fecha y
---     depósito, en cada forma de pedirlo. Y son los que guarda su petición.
+--     depósito, en cada forma de pedirlo. Y son los que guarda su petición. La noche de la «Villa» sale a las
+--     11:00, no a la hora de la sucursal.
 do $$
 declare
   v_dia date := pg_temp.hoy() + 40;
@@ -9453,6 +9455,7 @@ begin
     ) t(modo, porciento, noche, horas) loop
       begin
         perform pg_temp.enlazar(v.modo, v.porciento);
+        update hotel_rates set checkout_time = '11:00' where id = pg_temp.u('e16a');
         perform pg_temp.soy('e1f1');
         perform pg_temp.regla('e16a', 2500.50, null, v_dia + 1, v_dia + 1);
         perform pg_temp.regla('e16b', 650, null, v_dia, v_dia);
@@ -9465,7 +9468,7 @@ begin
           perform pg_temp.igual(v_o, jsonb_build_object(
             'rateId', v_r.rate_id, 'tarifa', v_r.rate_name, 'horas', v_r.hours, 'llega', v_r.arrives_at, 'sale', v_r.departs_at,
             'precios', coalesce(to_jsonb(v_r.night_prices), jsonb_build_array(v_r.unit_price)), 'gravado', v_r.kind = 'night',
-            'deposito', v_r.deposit_amount), v.modo || ', la petición guarda lo que vio');
+            'deposito', v_r.deposit_amount), v.modo || ', la petición guarda los del momento de enviarla');
           perform pg_temp.soy('e1f2');
           select * into v_r from hotel_reservar(jsonb_build_object(
             'branch_id', pg_temp.u('e1b1'), 'room_id', pg_temp.u('e146'), 'rate_id', v_r.rate_id, 'day', v_dia,
@@ -9473,9 +9476,9 @@ begin
           perform pg_temp.igual(jsonb_build_array(v_o->'precios', v_o->'deposito', v_o->'llega', v_o->'sale'),
                                 jsonb_build_array(coalesce(to_jsonb(v_r.night_prices), jsonb_build_array(v_r.unit_price)), v_r.deposit_amount,
                                                   v_r.arrives_at, v_r.departs_at), v.modo || ', los de recepción');
-          perform pg_temp.igual(jsonb_build_array(v_o->'precios', v_o->'deposito'),
-                                case v_r.kind when 'night' then jsonb_build_array('[2000, 2500.50]'::jsonb, v.noche)
-                                              else jsonb_build_array('[650]'::jsonb, v.horas) end, v.modo || ', los números');
+          perform pg_temp.igual(jsonb_build_array(v_o->'precios', v_o->'deposito', v_o->'sale'),
+                                case v_r.kind when 'night' then jsonb_build_array('[2000, 2500.50]'::jsonb, v.noche, pg_temp.rd(v_dia + 2, '11:00'))
+                                              else jsonb_build_array('[650]'::jsonb, v.horas, pg_temp.rd(v_dia, '15:00')) end, v.modo || ', los números');
           perform hotel_cancelar_reserva(v_r.id, 'Prueba');
         end loop;
         raise exception 'siguiente';
@@ -9554,8 +9557,8 @@ begin
   end;
 end $$;
 
--- N7. Pedir deja la petición por confirmar, con su número, sin habitación y sin apartar nada: guarda lo que
---     vio el cliente y nadie con sesión la hizo. Recepción todavía puede reservar esa última habitación.
+-- N7. Pedir deja la petición por confirmar, con su número, sin habitación y sin apartar nada: guarda los
+--     precios de ese momento y nadie con sesión la hizo. Recepción todavía puede reservar esa última habitación.
 do $$
 declare
   v   int;
@@ -9596,24 +9599,43 @@ begin
 end $$;
 
 -- N8. La misma petición dos veces (doble toque, o se cayó la señal) es una sola y devuelve su número, aunque
---     ya no quede habitación o la tarifa haya salido del enlace. Otro aparato, otra tarifa u otras fechas son
---     otra; y una ya respondida se puede volver a pedir.
+--     ya no quede habitación o la tarifa haya salido del enlace. Se queda con el nombre, el teléfono, las
+--     personas y la nota de la última vez; si son los mismos, la fila no se escribe. Otro aparato, otra tarifa
+--     u otras fechas son otra; y una ya respondida se puede volver a pedir.
 do $$
 declare
   v           int;
   v_horas     int;
   v_por_horas jsonb := '{"forma": "hours", "hora": "12:00", "rate_id": "00000000-0000-0000-0000-00000000e16b"}';
+  v_otros     jsonb := '{"nombre": "Carla C.", "telefono": "829-555-0177", "personas": "3", "noches": 2, "nota": "Otra vez"}';
+  v_suyos     text[] := '{guest_name,guest_phone,people,notes,updated_at}';
+  v_antes     jsonb;
+  v_despues   jsonb;
 begin
   begin
     perform pg_temp.enlazar();
     perform pg_temp.soy_cliente();
     v := pg_temp.peticion();
+    -- Escrita hace una hora: si la repetida la toca, se nota.
+    perform pg_temp.soy_dueno();
+    update hotel_reservations set updated_at = now() - interval '1 hour' where company_id = pg_temp.u('e1a0');
+    perform pg_temp.soy_cliente();
+    v_antes := to_jsonb(pg_temp.la_peticion(v));
     perform pg_temp.igual(pg_temp.peticion(), v, 'el mismo número');
-    perform pg_temp.igual(pg_temp.peticion('{"nombre": "Carla C.", "noches": 2, "nota": "Otra vez"}'), v, 'con otros datos, también');
+    perform pg_temp.igual(to_jsonb(pg_temp.la_peticion(v)), v_antes, 'con los mismos datos no se toca');
+    -- Con los precios de otro día puestos entre las dos: los de la petición no cambian, ni sus fechas ni su hora.
+    perform pg_temp.soy('e1f1');
+    perform pg_temp.regla('e16a', 2700, null, pg_temp.hoy() + 40, pg_temp.hoy() + 40);
+    perform pg_temp.soy_cliente();
+    perform pg_temp.igual(pg_temp.peticion(v_otros), v, 'con otros datos, también');
+    v_despues := to_jsonb(pg_temp.la_peticion(v));
+    perform pg_temp.igual(jsonb_build_array(v_despues->'guest_name', v_despues->'guest_phone', v_despues->'people', v_despues->'notes'),
+                          '["Carla C.", "829-555-0177", 3, "Otra vez"]'::jsonb, 'se queda con lo nuevo');
+    perform pg_temp.igual((pg_temp.la_peticion(v)).updated_at, now(), 'y queda escrita ahora');
+    perform pg_temp.igual(v_despues - v_suyos, v_antes - v_suyos, 'lo demás no cambia');
     v_horas := pg_temp.peticion(v_por_horas);
     perform pg_temp.igual(pg_temp.peticion(v_por_horas), v_horas, 'por horas');
     perform pg_temp.igual(pg_temp.cuantas(), 2, 'una sola fila de cada una');
-    perform pg_temp.igual((pg_temp.la_peticion(v)).guest_name, 'Carla Cliente', 'la primera no cambia');
 
     perform pg_temp.soy('e1f2');
     perform pg_temp.reservar(pg_temp.u('e146'), 'e16a', pg_temp.hoy() + 40, 2);
@@ -9647,7 +9669,7 @@ end $$;
 
 -- N9. Los topes. Por aparato y por teléfono, 3 sin responder, y las vencidas no cuentan; por aparato, 3 en
 --     10 minutos aunque ya le respondieran; por sucursal, 30 en una hora y 100 sin responder. Recepción
---     reserva a mano igual.
+--     reserva a mano igual, y lo suyo no cuenta.
 do $$
 declare
   v_dia   date := pg_temp.hoy() + 40;
@@ -9692,10 +9714,12 @@ begin
     perform pg_temp.soy_dueno();
     delete from hotel_reservations where company_id = pg_temp.u('e1a0');
     perform pg_temp.llenar(29, 'rejected', '59 minutes');
+    perform pg_temp.soy('e1f2');
+    perform hotel_cancelar_reserva(pg_temp.reservar(pg_temp.u('e146'), 'e16a', v_dia, 2), 'Prueba');
     perform pg_temp.soy_cliente();
-    perform pg_temp.peticion();
+    perform pg_temp.igual(pg_temp.peticion(), 31, 'la de recepción no cuenta');
     perform pg_temp.debe_fallar('select pg_temp.peticion(''{"telefono": "829-555-0144"}'', ''aparato-de-prueba-4'')', v_lleno);
-    perform pg_temp.igual(pg_temp.peticion(), 30, 'repetir la suya no choca con el tope');
+    perform pg_temp.igual(pg_temp.peticion(), 31, 'repetir la suya no choca con el tope');
     perform pg_temp.soy('e1f2');
     perform hotel_cancelar_reserva(pg_temp.reservar(pg_temp.u('e146'), 'e16a', v_dia, 2), 'Prueba');
     perform pg_temp.soy_dueno();
@@ -9895,7 +9919,7 @@ begin
     perform pg_temp.debe_fallar(format('select hotel_confirmar_peticion(%L, %L)', v_b, v_106),
       'La habitación 106 ya está apartada: reserva R-1 %');
     perform pg_temp.igual((pg_temp.la_peticion(2)).status, 'requested', 'la segunda sigue por confirmar');
-    -- Con otras fechas y otros datos, sí; sin depósito, no queda ni el que vio el cliente.
+    -- Con otras fechas y otros datos, sí; sin depósito, no queda ni el que traía la petición.
     select * into v_r from hotel_confirmar_peticion(v_b, v_106 || jsonb_build_object('day', v_dia + 4, 'nights', 1, 'guest_name', 'Carlos', 'deposit', null));
     perform pg_temp.igual(jsonb_build_array(v_r.status, v_r.guest_name, v_r.nights, v_r.night_prices, v_r.deposit_amount), '["confirmed", "Carlos", 1, [2200], null]'::jsonb, 'con otras fechas');
     perform pg_temp.igual(pg_temp.sus_cargos(v_b), '[]'::jsonb, 'sin cargo de depósito');
@@ -9994,7 +10018,8 @@ end $$;
 
 -- N14. «Tus peticiones»: solo las de ese aparato en esa sucursal, la más nueva primero, con los seis estados.
 --      Una para esta noche, pedida después de la hora de entrada, sigue por confirmar. El motivo sale solo si
---      se rechazó; el depósito, solo por confirmar o confirmada, y si ya lo recibieron. Nunca la habitación.
+--      se rechazó; el depósito, solo por confirmar o confirmada, y si ya lo recibieron: a crédito, todavía no.
+--      Las que no han pasado salen aunque se pidieran hace mucho. Nunca la habitación.
 do $$
 declare
   v_hoy  date := pg_temp.hoy();
@@ -10002,6 +10027,7 @@ declare
   v      record;
   v_ids  uuid[] := '{}';
   v_todo jsonb;
+  v_fia  uuid;
 begin
   begin
     perform pg_temp.enlazar('first_night');
@@ -10053,6 +10079,23 @@ begin
     perform pg_temp.soy_cliente();
     perform pg_temp.igual(hotel_enlace_estado('Segunda2345678', 'aparato-de-prueba-1'), '[]'::jsonb, 'la otra sucursal');
 
+    -- El depósito, vendido a crédito: es recibido cuando el cliente termina de pagar esa venta.
+    begin
+      perform pg_temp.soy('e1f2');
+      v_fia := pg_temp.a_credito(v_ids[2]);
+      perform pg_temp.igual(hotel_enlace_estado('PruebaHt234567', 'aparato-de-prueba-1')->5->'depositoRecibido', 'false'::jsonb, 'a crédito');
+      perform pg_temp.soy('e1f1');
+      perform register_sale_payment(v_fia, 800, 'transfer', pg_temp.u('e1b1'));
+      perform pg_temp.igual(hotel_enlace_estado('PruebaHt234567', 'aparato-de-prueba-1')->5->'depositoRecibido', 'false'::jsonb, 'con un abono');
+      perform register_sale_payment(v_fia, 1200, 'transfer', pg_temp.u('e1b1'));
+      perform pg_temp.igual(hotel_enlace_estado('PruebaHt234567', 'aparato-de-prueba-1')->5->'depositoRecibido', 'true'::jsonb, 'terminó de pagarla');
+      raise exception 'siguiente';
+    exception when others then
+      if sqlerrm <> 'siguiente' then
+        raise;
+      end if;
+    end;
+
     -- Cobrado el depósito.
     perform pg_temp.soy('e1f2');
     perform pg_temp.cobrar_deposito(v_ids[2]);
@@ -10072,14 +10115,18 @@ begin
     update hotel_reservations set night_prices = null where id = v_ids[2];
     perform pg_temp.igual(hotel_enlace_estado('PruebaHt234567', 'aparato-de-prueba-1')->6->'precios', '[2000, 2000]'::jsonb, 'sin precios por noche');
 
-    -- Las 20 últimas, de 90 días para acá.
+    -- Las 20 últimas. De las que ya pasaron, solo las pedidas de 90 días para acá.
     delete from hotel_reservations where company_id = pg_temp.u('e1a0');
     perform pg_temp.llenar(25, 'rejected', '89 days');
-    update hotel_reservations set link_device = 'aparato-de-prueba-1' where company_id = pg_temp.u('e1a0');
+    update hotel_reservations set link_device = 'aparato-de-prueba-1', arrives_at = pg_temp.rd(v_hoy - 2, '15:00'), departs_at = pg_temp.rd(v_hoy - 1, '13:00')
+     where company_id = pg_temp.u('e1a0');
     perform pg_temp.igual(jsonb_array_length(hotel_enlace_estado('PruebaHt234567', 'aparato-de-prueba-1')), 20, 'las 20 últimas');
     perform pg_temp.igual(hotel_enlace_estado('PruebaHt234567', 'aparato-de-prueba-1')->0->'numero', '25'::jsonb, 'la más nueva primero');
-    update hotel_reservations set created_at = now() - interval '91 days' where company_id = pg_temp.u('e1a0');
-    perform pg_temp.igual(hotel_enlace_estado('PruebaHt234567', 'aparato-de-prueba-1'), '[]'::jsonb, 'de hace más de 90 días');
+    update hotel_reservations set created_at = now() - interval '100 days' where company_id = pg_temp.u('e1a0');
+    perform pg_temp.igual(hotel_enlace_estado('PruebaHt234567', 'aparato-de-prueba-1'), '[]'::jsonb, 'pedidas hace 100 días y ya pasadas');
+    perform pg_temp.mover((pg_temp.la_peticion(7)).id, pg_temp.rd(v_hoy + 60, '15:00'), pg_temp.rd(v_hoy + 61, '13:00'));
+    perform pg_temp.igual((select jsonb_agg(x->'numero') from jsonb_array_elements(hotel_enlace_estado('PruebaHt234567', 'aparato-de-prueba-1')) x),
+                          '[7]'::jsonb, 'pedida hace 100 días para dentro de 60');
     raise exception 'deshacer';
   exception when others then
     insert into hot_resultado values ('N14 tus peticiones', nullif(sqlerrm, 'deshacer'));
@@ -10356,8 +10403,9 @@ begin
 end $$;
 
 -- O5. El ingreso va sin ITBIS ni 10 %: 2,560 con los dos incluidos son 2,000, y así con cada forma de cobrarlos.
---     Devuelta la mitad, 1,000; anulada, 0. El depósito cuenta el día que se cobró. El agua y un pedido del
---     Restaurante no entran. El período llega a ayer por si quien entra ahora, de madrugada, es de la noche anterior.
+--     Devuelta la mitad, 1,000; anulada, 0. El depósito cuenta el día que se cobró, y la hora extra, en su tarifa.
+--     El agua y un pedido del Restaurante no entran. El período llega a ayer por si quien entra ahora, de
+--     madrugada, es de la noche anterior.
 do $$
 declare
   v       uuid;
@@ -10413,6 +10461,15 @@ begin
     perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-1, 0)), '[["Sencilla", "Noche", 1, 1000]]'::jsonb, 'solo la habitación');
     perform pg_temp.anular(v_venta);
     perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-1, 0)), '[["Sencilla", "Noche", 1, 0]]'::jsonb, 'anulada');
+
+    -- 944 son 800, y la hora extra de 236, otros 200.
+    perform pg_temp.soy_dueno();
+    update hotel_rates set price = 944, extra_hour_price = 236 where id = pg_temp.u('e162');
+    perform pg_temp.soy('e1f2');
+    v := pg_temp.entrar('e142', 'e162');
+    perform hotel_agregar_horas(v, 1);
+    perform pg_temp.cobrar(v);
+    perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-1, 0)), '[["Sencilla", "4 horas", 1, 1000], ["Sencilla", "Noche", 1, 0]]'::jsonb, 'con su hora extra');
 
     -- Una habitación exenta en la misma factura que un agua gravada: 600 son 600.
     perform pg_temp.abrir('e146');
