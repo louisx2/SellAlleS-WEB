@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 import {
   MAX_NOCHES_ENLACE, MAX_FOTOS_DE_TIPO, TEXTO_DE_PETICION, faltaEnBusqueda, faltaDelCliente, telefonoLimpio,
-  lineasDelEnlace, enlaceDeReservas,
+  lineasDelEnlace, enlaceDeReservas, faltaParaElEnlace,
 } from '../../src/lib/hotel-enlace.ts';
 import { totalesPorLinea } from '../../src/lib/totales-venta.ts';
 
@@ -107,4 +107,47 @@ test('el total del enlace es el del POS', () => {
 test('el enlace corto de reservas', () => {
   assert.equal(enlaceDeReservas('abcdefghjkmnpq', 'mi-hotel'), 'https://sellalles.com/mi-hotel/c/abcdefghjkmnpq');
   assert.equal(enlaceDeReservas('abcdefghjkmnpq', ''), 'https://sellalles.com/hotel/c/abcdefghjkmnpq');
+});
+
+// Lo que falta para que el enlace ofrezca algo.
+const tipo = (id, isActive = true) => ({ id, isActive });
+const cuarto = (typeId, otro = {}) => ({ typeId, isActive: true, ...otro });
+const tarifa = (roomTypeId, otro = {}) => ({ roomTypeId, kind: 'night', isActive: true, onLink: true, ...otro });
+const enlaceCon = (tipos, habitaciones, tarifas, ajustes = {}) =>
+  faltaParaElEnlace({ tipos, habitaciones, tarifas, ajustes: { rentsNightly: true, rentsHourly: true, ...ajustes } });
+const SIN_TIPO = 'Agrega un tipo de habitación en «Tipos y tarifas».';
+const SIN_CUARTO = 'Agrega una habitación en «Habitaciones».';
+const SIN_TARIFA = 'Ninguna tarifa sale en el enlace. Enciende «Sale en el enlace» en una tarifa activa.';
+const SEPARADOS = 'Ningún tipo tiene a la vez una habitación y una tarifa que salga en el enlace.';
+
+test('enlace listo: un tipo con habitación y tarifa que sale', () => {
+  assert.equal(enlaceCon([tipo('a')], [cuarto('a')], [tarifa('a')]), null);
+  assert.equal(enlaceCon([tipo('b'), tipo('a')], [cuarto('a')], [tarifa('a', { kind: 'hours' })]), null);
+});
+
+test('enlace: sin un tipo activo, eso es lo que falta', () => {
+  assert.equal(enlaceCon([], [], []), SIN_TIPO);
+  assert.equal(enlaceCon([tipo('a', false)], [cuarto('a')], [tarifa('a')]), SIN_TIPO);
+});
+
+test('enlace: la habitación apagada, fuera de servicio o de un tipo apagado no cuenta', () => {
+  const falta = (habitaciones) => enlaceCon([tipo('a'), tipo('x', false)], habitaciones, [tarifa('a')]);
+  assert.equal(falta([]), SIN_CUARTO);
+  assert.equal(falta([cuarto('a', { isActive: false })]), SIN_CUARTO);
+  assert.equal(falta([cuarto('a', { outOfServiceReason: 'Pintando' })]), SIN_CUARTO);
+  assert.equal(falta([cuarto('x')]), SIN_CUARTO);
+});
+
+test('enlace: la tarifa apagada, escondida o de una forma apagada no cuenta', () => {
+  const falta = (tarifas, ajustes) => enlaceCon([tipo('a')], [cuarto('a')], tarifas, ajustes);
+  assert.equal(falta([]), SIN_TARIFA);
+  assert.equal(falta([tarifa('a', { isActive: false })]), SIN_TARIFA);
+  assert.equal(falta([tarifa('a', { onLink: false })]), SIN_TARIFA);
+  assert.equal(falta([tarifa('a')], { rentsNightly: false }), SIN_TARIFA);
+  assert.equal(falta([tarifa('a', { kind: 'hours' })], { rentsHourly: false }), SIN_TARIFA);
+});
+
+test('enlace: habitación y tarifa en tipos distintos; y el orden de los avisos', () => {
+  assert.equal(enlaceCon([tipo('a'), tipo('b')], [cuarto('a')], [tarifa('b')]), SEPARADOS);
+  assert.equal(enlaceCon([tipo('a')], [], []), SIN_CUARTO);
 });

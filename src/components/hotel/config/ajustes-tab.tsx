@@ -9,7 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { useBranches } from '@/context/branch-provider';
 import { guardarAjustes } from '@/lib/hotel-api';
-import { porcientoDe } from '@/lib/hotel-reservas';
+import { hotelSettingsToRow, porcientoDe } from '@/lib/hotel-reservas';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelSettings } from '@/lib/types';
 import { CLASE_SELECT } from '../campos';
@@ -67,7 +67,8 @@ export function AjustesTab({ branchId, hotel, canEdit }: { branchId: string; hot
 
   // Se reinicia solo cuando lo guardado cambia de verdad: una recarga en vivo con los mismos
   // datos no borra lo que se está escribiendo.
-  const huella = JSON.stringify(s);
+  // Solo lo que este formulario guarda: encender el enlace o cambiar su código no lo reinicia.
+  const huella = JSON.stringify(hotelSettingsToRow(s));
   useEffect(() => {
     setD(s); setGracia(String(s.graceMinutes)); setAviso(String(s.warnMinutes)); setPorciento(String(s.depositPercent ?? '')); setError('');
     // eslint-disable-next-line react-hooks/exhaustive-deps

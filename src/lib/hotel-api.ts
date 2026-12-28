@@ -2,7 +2,9 @@
 // que van por tabla. Devuelven `{ ok: true, data } | { ok: false, error }` con el mensaje que
 // escribió la base, que ya viene en español y listo para mostrar.
 // Las `_hotel_*` y `hotel_vincular_venta` no se llaman desde la app.
+import { SUFIJO_THUMB } from '@/components/products/product-image';
 import { sinRespuesta } from '@/lib/hotel';
+import { optimizarImagen } from '@/lib/image-optim';
 import { supabase } from '@/lib/supabase/client';
 import {
   hotelGuestToRow, hotelSettingsToRow, rowToHotelBlock, rowToHotelReservation, rowToHotelStay, rowToSaldoDeEstadia,
@@ -78,6 +80,7 @@ const CHECKS: [string, string][] = [
   ['hotel_settings_deposit_percent', 'Escribe el porciento del depósito, de 1 a 100.'],
   ['hotel_room_types_capacity', 'La capacidad tiene que ser mayor que cero.'],
   ['hotel_room_types_name', 'Escribe el nombre del tipo de habitación.'],
+  ['hotel_room_types_photos_max', 'Son hasta 6 fotos.'],
   ['hotel_rooms_name', 'Escribe el nombre de la habitación.'],
   ['hotel_rooms_out_of_service_reason', 'Escribe el motivo por el que está fuera de servicio.'],
   ['hotel_rooms_occupied_available', 'Una habitación ocupada no se apaga ni se saca de servicio.'],
@@ -108,11 +111,14 @@ export type DatosDeTipo = {
   capacity?: number | null;
   position?: number;
   isActive?: boolean;
+  /** Las URL, con la portada primero. */
+  photos: string[];
 };
 
 // Lo que viene `undefined` no viaja: al crear vale lo de fábrica, y al cambiar se queda como estaba.
 const tipoToRow = (t: Partial<DatosDeTipo>) => ({
   name: t.name, description: t.description, capacity: t.capacity, position: t.position, is_active: t.isActive,
+  photos: t.photos,
 });
 
 export const agregarTipo = (branchId: string, tipo: DatosDeTipo): Promise<RpcResult<void>> =>
@@ -120,6 +126,47 @@ export const agregarTipo = (branchId: string, tipo: DatosDeTipo): Promise<RpcRes
 
 export const guardarTipo = (id: string, cambios: Partial<DatosDeTipo>): Promise<RpcResult<void>> =>
   guardar(() => supabase.from('hotel_room_types').update(tipoToRow(cambios)).eq('id', id).select('id'));
+
+/** Sube una foto de un tipo y su miniatura, como las de productos, y devuelve la URL pública de la
+ *  grande. No toca el tipo: la lista de fotos se guarda con él. */
+export async function subirFotoDeTipo(companyId: string, file: File): Promise<RpcResult<string>> {
+  if (!file.type.startsWith('image/')) return { ok: false, error: 'Selecciona una imagen.' };
+  // El tope es sobre el archivo elegido: lo que se sube sale comprimido.
+  if (file.size > 20 * 1024 * 1024) return { ok: false, error: 'La imagen es muy grande: el máximo es 20 MB.' };
+  try {
+    const { full, thumb, ext, mime } = await optimizarImagen(file);
+    // La carpeta de la empresa va primero: la policy del bucket lo exige.
+    const id = crypto.randomUUID();
+    const path = `${companyId}/hotel/${id}.${ext}`;
+    const pathThumb = `${companyId}/hotel/${id}${SUFIJO_THUMB}.${ext}`;
+    // Un año de caché: el nombre es nuevo y no se sobrescribe.
+    const opciones = { cacheControl: '31536000', upsert: false, contentType: mime };
+    const bucket = supabase.storage.from('product-images');
+    const [grande, chica] = await conLimite(() => Promise.all([
+      bucket.upload(path, full, opciones),
+      bucket.upload(pathThumb, thumb, opciones),
+    ]));
+    if (grande.error) throw grande.error;
+    // Sin miniatura, `ProductImage` cae a la grande.
+    if (chica.error) console.warn('No se pudo subir la miniatura:', chica.error.message);
+    return { ok: true, data: bucket.getPublicUrl(path).data.publicUrl };
+  } catch (e: any) {
+    console.warn('No se pudo subir la foto:', e?.message);
+    // Los errores del almacén vienen en inglés.
+    const sinRed = /failed to fetch|networkerror|load failed|no llegó/i.test(e?.message ?? '');
+    return { ok: false, error: sinRed ? 'No hay conexión. Revisa el internet e inténtalo de nuevo.' : 'Prueba con otra imagen o inténtalo de nuevo.' };
+  }
+}
+
+// El enlace se enciende con su propia escritura y no con `guardarAjustes`: una «Forma de trabajo»
+// abierta desde antes lo apagaría al guardar.
+export const encenderEnlace = (branchId: string, encendido: boolean): Promise<RpcResult<void>> =>
+  guardar(() => supabase.from('hotel_settings')
+    .upsert({ branch_id: branchId, link_enabled: encendido }).select('branch_id'));
+
+/** Cambia el código del enlace: el que ya se compartió deja de funcionar. */
+export const nuevoCodigoDeEnlace = (branchId: string): Promise<RpcResult<string>> =>
+  llamar('hotel_nuevo_codigo_enlace', { p_branch_id: branchId }, (d) => d as string);
 
 export type DatosDeHabitacion = {
   typeId: string;
@@ -163,6 +210,8 @@ export type DatosDeTarifa = {
   itbis?: boolean;
   isActive?: boolean;
   position?: number;
+  /** «Sale en el enlace». */
+  onLink?: boolean;
 };
 
 /** Crea la tarifa con su artículo o, con `id`, la cambia: lo que no viene se queda como estaba.
@@ -175,7 +224,7 @@ export const guardarTarifa = (
       id: 'id' in t ? t.id : undefined,
       room_type_id: t.roomTypeId, name: t.name, kind: t.kind, price: t.price, hours: t.hours,
       extra_hour_price: t.extraHourPrice, checkout_time: t.checkoutTime,
-      itbis: t.itbis, is_active: t.isActive, position: t.position,
+      itbis: t.itbis, is_active: t.isActive, position: t.position, on_link: t.onLink,
     },
   }, (d) => d.id as string);
 

@@ -12,6 +12,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Pencil, Plus } from 'lucide-react';
+import { useAuth } from '@/context/auth-provider';
 import { useToast } from '@/hooks/use-toast';
 import { agregarTipo, guardarTarifa, guardarTipo, type DatosDeTipo } from '@/lib/hotel-api';
 import { aLas } from '@/lib/hotel';
@@ -20,6 +21,7 @@ import { formatCurrency } from '@/lib/utils';
 import type { useHotel } from '@/hooks/use-hotel';
 import type { HotelRate, HotelRoomType, HotelSettings } from '@/lib/types';
 import { siguienteOrden, textoDeFallo } from '../campos';
+import { FotosDeTipo } from './fotos-de-tipo';
 import { Pendiente } from './pendiente';
 import { PreciosPorFecha } from './precios-por-fecha';
 import { TarifaDialog } from './tarifa-dialog';
@@ -31,12 +33,16 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
   onClose: () => void; onSaved: () => Promise<void> | void;
 }) {
   const { toast } = useToast();
+  const { appUser } = useAuth();
   const [name, setName] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [capacidad, setCapacidad] = useState('');
   const [activo, setActivo] = useState(true);
+  const [fotos, setFotos] = useState<string[]>([]);
+  const [subiendo, setSubiendo] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const ocupado = saving || subiendo;
   // Cómo estaba el tipo al abrir: lo que se compara para mandar solo lo que la persona cambió.
   const alAbrir = useRef<HotelRoomType | null>(null);
 
@@ -45,19 +51,20 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
     alAbrir.current = tipo;
     setName(tipo?.name ?? ''); setDescripcion(tipo?.description ?? ''); setSaving(false); setCapacidad(tipo?.capacity != null ? String(tipo.capacity) : '');
     setActivo(tipo?.isActive ?? true); setError('');
+    setFotos(tipo?.photos ?? []); setSubiendo(false);
     // Solo al abrir: una recarga en vivo no borra lo que se está escribiendo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, tipo?.id]);
 
   const save = async () => {
-    if (saving) return;
+    if (ocupado) return;
     const cap = capacidad === '' ? null : Number(capacidad);
     const falla = !name.trim() ? 'Escribe el nombre del tipo de habitación.'
       : cap != null && !(Number.isInteger(cap) && cap > 0) ? 'La capacidad tiene que ser mayor que cero. Déjala vacía si no la quieres decir.'
       : '';
     setError(falla);
     if (falla) return;
-    const nuevos: DatosDeTipo = { name: name.trim(), description: descripcion.trim() || null, capacity: cap, isActive: activo };
+    const nuevos: DatosDeTipo = { name: name.trim(), description: descripcion.trim() || null, capacity: cap, isActive: activo, photos: fotos };
     // Al editar se manda solo lo que la persona cambió: así no se deshace lo que otro cambió mientras tanto.
     const antes = alAbrir.current;
     const cambios: Partial<DatosDeTipo> = {};
@@ -67,6 +74,7 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
       if (nuevos.description !== (antes.description ?? null)) cambios.description = nuevos.description;
       if (nuevos.capacity !== antes.capacity) cambios.capacity = nuevos.capacity;
       if (nuevos.isActive !== antes.isActive) cambios.isActive = nuevos.isActive;
+      if (JSON.stringify(nuevos.photos) !== JSON.stringify(antes.photos)) cambios.photos = nuevos.photos;
     }
     if (tipo && Object.keys(cambios).length === 0) { onClose(); return; }
     setSaving(true);
@@ -83,7 +91,7 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && !saving && onClose()}>
+    <Dialog open={open} onOpenChange={(o) => !o && !ocupado && onClose()}>
       <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{tipo ? 'Editar tipo de habitación' : 'Agregar tipo de habitación'}</DialogTitle>
@@ -102,6 +110,10 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
             <Label htmlFor="htp-cap">Cuántas personas caben (opcional)</Label>
             <Input id="htp-cap" inputMode="numeric" className="max-w-[140px]" value={capacidad} onChange={(e) => setCapacidad(e.target.value.replace(/\D/g, ''))} />
           </div>
+          <FotosDeTipo
+            companyId={appUser?.impersonatedCompanyId || appUser?.companyId}
+            fotos={fotos} onChange={setFotos} onSubiendo={setSubiendo} disabled={saving}
+          />
           {tipo && (
             <div className="flex items-center justify-between gap-3 rounded-md border p-3">
               <Label htmlFor="htp-activo">Activo</Label>
@@ -116,8 +128,8 @@ function TipoDialog({ open, tipo, tipos, branchId, onClose, onSaved }: {
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={saving}>Cancelar</Button>
-          <Button onClick={save} disabled={saving}>{saving ? 'Guardando…' : 'Guardar'}</Button>
+          <Button variant="outline" onClick={onClose} disabled={ocupado}>Cancelar</Button>
+          <Button onClick={save} disabled={ocupado}>{saving ? 'Guardando…' : subiendo ? 'Subiendo foto…' : 'Guardar'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

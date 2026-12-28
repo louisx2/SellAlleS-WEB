@@ -2,7 +2,9 @@
 // pública, el total que ve y el enlace corto. Sin React ni Supabase, y solo `import type` (Node la
 // carga en las pruebas). La base repite las reglas: no las cambies sueltas.
 import type { LineaDelCarrito } from './totales-venta';
-import type { HotelRateKind, PropinaDeLinea } from './types';
+import type {
+  HotelRate, HotelRateKind, HotelRoom, HotelRoomType, HotelSettings, PropinaDeLinea,
+} from './types';
 
 /** El hotel como lo ve quien abre el enlace. `hoy` es el día de RD, 'YYYY-MM-DD'. */
 export type HotelDelEnlace = {
@@ -100,6 +102,23 @@ export function lineasDelEnlace(precios: number[], gravado: boolean, propina: Pr
     else juntas.push({ precio, noches: 1 });
   }
   return juntas.map((j) => ({ bruto: j.precio * j.noches, itbis: gravado, propina }));
+}
+
+/** Lo que falta para que el enlace ofrezca algo; null si algún tipo activo tiene a la vez una
+ *  habitación que se pueda usar y una tarifa que salga. */
+export function faltaParaElEnlace({ tipos, habitaciones, tarifas, ajustes }: {
+  tipos: HotelRoomType[]; habitaciones: HotelRoom[]; tarifas: HotelRate[]; ajustes: HotelSettings;
+}): string | null {
+  const activos = tipos.filter((t) => t.isActive);
+  if (activos.length === 0) return 'Agrega un tipo de habitación en «Tipos y tarifas».';
+  const conCuarto = activos.filter((t) =>
+    habitaciones.some((h) => h.typeId === t.id && h.isActive && !h.outOfServiceReason));
+  const conTarifa = activos.filter((t) => tarifas.some((r) =>
+    r.roomTypeId === t.id && r.isActive && r.onLink && (r.kind === 'night' ? ajustes.rentsNightly : ajustes.rentsHourly)));
+  if (conCuarto.some((t) => conTarifa.includes(t))) return null;
+  if (conCuarto.length === 0) return 'Agrega una habitación en «Habitaciones».';
+  if (conTarifa.length === 0) return 'Ninguna tarifa sale en el enlace. Enciende «Sale en el enlace» en una tarifa activa.';
+  return 'Ningún tipo tiene a la vez una habitación y una tarifa que salga en el enlace.';
 }
 
 /** El enlace corto que el hotel comparte, como el del QR de la mesa. */
