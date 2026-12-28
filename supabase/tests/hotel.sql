@@ -9227,8 +9227,9 @@ begin
     from generate_series(1, p_cuantas) n, (select coalesce(max(number), 0) as ultimo from hotel_reservations where branch_id = pg_temp.u('e1b1')) m;
 end $$;
 
--- N1. La puerta: con el interruptor o el módulo apagado, la empresa suspendida, la sucursal desactivada o un
---     código que no es, las cuatro dicen lo mismo. Con todo encendido, el hotel dice lo suyo y nada más. Quien no tiene sesión
+-- N1. La puerta: con el interruptor o el módulo apagado, la empresa suspendida o en solo facturación (ahí
+--     recepción no puede responder), la sucursal desactivada o un código que no es, las cuatro dicen lo
+--     mismo. La prueba vigente y la vencida de quien ya pagó no la cierran. Con todo encendido, el hotel dice lo suyo y nada más. Quien no tiene sesión
 --     ejecuta esas cuatro, ninguna otra de Hotel, y no lee ninguna tabla.
 do $$
 declare
@@ -9245,6 +9246,8 @@ begin
       ('el interruptor', 'PruebaHt234567', 'update hotel_settings set link_enabled = false where branch_id = pg_temp.u(''e1b1'')'),
       ('el módulo', 'PruebaHt234567', 'select pg_temp.modulo(''hotel'', false)'),
       ('la empresa', 'PruebaHt234567', 'update companies set status = ''suspended'' where id = pg_temp.u(''e1a0'')'),
+      ('la prueba vencida', 'PruebaHt234567', 'update companies set status = ''trial'', trial_ends_at = now() - interval ''1 minute'' where id = pg_temp.u(''e1a0'')'),
+      ('solo ventas por atraso', 'PruebaHt234567', 'update companies set status = ''active'', solo_ventas = true where id = pg_temp.u(''e1a0'')'),
       ('la sucursal', 'PruebaHt234567', 'update branches set is_active = false where id = pg_temp.u(''e1b1'')')
     ) t(que, codigo, hace) loop
       begin
@@ -9263,6 +9266,16 @@ begin
           raise exception '%: %', v.que, sqlerrm;
         end if;
       end;
+    end loop;
+    for v in select * from (values
+      ('la prueba vigente', 'trial', now() + interval '1 day'),
+      ('la prueba sin fecha de fin', 'trial', null),
+      ('ya pagó', 'active', now() - interval '1 day')
+    ) t(que, estado, fin) loop
+      perform pg_temp.soy_dueno();
+      update companies set status = v.estado::company_status, trial_ends_at = v.fin, solo_ventas = false where id = pg_temp.u('e1a0');
+      perform pg_temp.soy_cliente();
+      perform pg_temp.igual(hotel_enlace_ver('PruebaHt234567')->>'sucursal', 'Principal', v.que);
     end loop;
 
     perform pg_temp.soy_cliente();

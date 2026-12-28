@@ -12,8 +12,9 @@
 // vender, cobrar, usar la caja o pagar la suscripción. El super admin nunca
 // queda en este modo.
 //
-// Es una barrera de interfaz, no de seguridad: la base no lo hace cumplir (ni
-// las RPC de Hotel ni ninguna otra miran `solo_ventas` ni la prueba vencida).
+// Es una barrera de interfaz, no de seguridad: la base no lo hace cumplir. Lo
+// único que lo mira allá es el enlace de reservas del Hotel, que se cierra
+// (`_hotel_enlace`): quien cambie `motivoDeBloqueo` la cambia también.
 //
 // Lógica pura y sin imports de valor: la prueban scripts/tests/bloqueo.test.mjs
 // con `node --test`, que importa este archivo quitándole los tipos.
