@@ -25,6 +25,8 @@
 -- N* = el enlace de reservas (entrega 4, Task 2, 20261229100000): lo que ve y pide el cliente sin sesión, y cómo
 --      recepción confirma o rechaza. Traen sus datos y ayudantes antes de N1; cada uno empieza con pg_temp.enlazar()
 --      y se deshace al terminar.
+-- O* = el reporte de Ocupación (entrega 4, Task 6, 20261229110000): días de habitación, duración e ingreso. Traen sus
+--      ayudantes antes de O1; cada uno empieza con pg_temp.abrir() y se deshace al terminar.
 -- Los casos nuevos van antes del bloque final, que lista los que fallaron y comprueba
 -- cuántos corrieron: al agregar casos, sube ese número.
 --
@@ -10167,13 +10169,336 @@ begin
   end;
 end $$;
 
+-- ---------------------------------------------------------------------------
+-- El reporte de Ocupación (O*, entrega 4, Task 6, 20261229110000)
+-- ---------------------------------------------------------------------------
+-- Las fechas se cuentan desde hoy en RD (-3 es hace tres días) y casi todo lo que se mira ya pasó, así que da
+-- igual a qué hora corra. Cada caso empieza con pg_temp.abrir() y se deshace al terminar.
+
+-- Todo libre, sin estadías ni cobros de otros casos, y con solo esas habitaciones encendidas en la empresa, que
+-- ya existían hace 400 días. Queda el dueño.
+create function pg_temp.abrir(variadic p_rooms text[]) returns void language plpgsql as $$
+begin
+  perform pg_temp.soy_dueno();
+  perform pg_temp.sin_deposito();
+  update hotel_rooms set is_active = id in (select pg_temp.u(x) from unnest(p_rooms) x), created_at = now() - interval '400 days'
+   where company_id = pg_temp.u('e1a0');
+end $$;
+
+-- Alguien que ya salió: entró y salió esos días a esas horas de RD.
+create function pg_temp.estuvo(p_room text, p_rate text, p_dia_entra int, p_entra time, p_dia_sale int, p_sale time) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_entra timestamptz := pg_temp.rd(pg_temp.hoy() + p_dia_entra, p_entra);
+  v_sale  timestamptz := pg_temp.rd(pg_temp.hoy() + p_dia_sale, p_sale);
+  v       uuid;
+begin
+  insert into hotel_stays (company_id, branch_id, number, room_id, rate_id, rate_name, kind, unit_price, checkout_time,
+                           status, checked_in_at, expected_out_at, checked_out_at)
+  select r.company_id, r.branch_id, coalesce((select max(number) from hotel_stays where branch_id = r.branch_id), 0) + 1,
+         pg_temp.u(p_room), r.id, r.name, r.kind, r.price, '13:00', 'checked_out', v_entra, v_sale, v_sale
+    from hotel_rates r where r.id = pg_temp.u(p_rate)
+  returning id into v;
+  return v;
+end $$;
+
+-- El reporte de esos días, como quien esté puesto.
+create function pg_temp.ocupacion(p_desde int, p_hasta int, variadic p_branches text[] default '{e1b1}') returns jsonb language plpgsql as $$
+begin
+  return hotel_ocupacion((select array_agg(pg_temp.u(x)) from unnest(p_branches) x), pg_temp.hoy() + p_desde, pg_temp.hoy() + p_hasta);
+end $$;
+
+-- La fila de un tipo: [habitaciones, disponibles, ocupadas, noches, alquileres, salidas por noche, sus noches,
+-- salidas por horas, sus horas]. Null si ese tipo no sale.
+create function pg_temp.fila(p jsonb, p_tipo text) returns jsonb language sql immutable as $$
+  select jsonb_build_array(t->'habitaciones', t->'disponibles', t->'ocupadas', t->'noches', t->'alquileres',
+                           t->'salidasPorNoche', t->'nochesDeSalidas', t->'salidasPorHoras', t->'horasDeSalidas')
+    from jsonb_array_elements(p->'tipos') t where t->>'tipoId' = pg_temp.u(p_tipo)::text
+$$;
+
+-- Las tarifas, en su orden: [[tipo, tarifa, estadías, ingreso], …].
+create function pg_temp.tarifas(p jsonb) returns jsonb language sql immutable as $$
+  select coalesce(jsonb_agg(jsonb_build_array(t->'tipo', t->'tarifa', t->'estadias', t->'ingreso') order by n), '[]'::jsonb)
+    from jsonb_array_elements(p->'tarifas') with ordinality x(t, n)
+$$;
+
+-- O1. Dos habitaciones y diez días son 20 días de habitación; una estadía de tres noches ocupa 3. La anulada no
+--     cuenta, la sucursal repetida cuenta una vez, y un tipo o una tarifa sin nada que decir no salen.
+do $$
+declare
+  v uuid;
+  r jsonb;
+begin
+  begin
+    perform pg_temp.abrir('e141', 'e142');
+    perform pg_temp.estuvo('e141', 'e161', -6, '15:00', -3, '13:00');
+    v := pg_temp.estuvo('e142', 'e162', -6, '15:00', -6, '19:00');
+    update hotel_stays set status = 'void' where id = v;
+    perform pg_temp.soy('e1f2');
+    r := pg_temp.ocupacion(-10, -1);
+    perform pg_temp.igual(r, jsonb_build_object(
+      'dias', 10,
+      'tipos', jsonb_build_array(jsonb_build_object(
+        'branchId', pg_temp.u('e1b1'), 'tipoId', pg_temp.u('e111'), 'tipo', 'Sencilla', 'habitaciones', 2, 'disponibles', 20,
+        'ocupadas', 3, 'noches', 3, 'alquileres', 0, 'salidasPorNoche', 1, 'nochesDeSalidas', 3, 'salidasPorHoras', 0, 'horasDeSalidas', 0)),
+      'tarifas', jsonb_build_array(jsonb_build_object(
+        'branchId', pg_temp.u('e1b1'), 'rateId', pg_temp.u('e161'), 'tarifa', 'Noche', 'tipoId', pg_temp.u('e111'), 'tipo', 'Sencilla',
+        'forma', 'night', 'estadias', 1, 'ingreso', 0))), 'el reporte');
+    perform pg_temp.igual(pg_temp.ocupacion(-10, -1, 'e1b1', 'e1b1'), r, 'la sucursal repetida');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('O1 días de habitación', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
+-- O2. La misma habitación, alquilada dos veces por horas en un día, está ocupada un día. Quien entró a las diez
+--     de la noche y salió a las dos es de ese día, y su salida, del siguiente. Las horas son las de verdad.
+do $$
+begin
+  begin
+    perform pg_temp.abrir('e141');
+    perform pg_temp.estuvo('e141', 'e162', -3, '08:00', -3, '12:00');
+    perform pg_temp.estuvo('e141', 'e164', -3, '14:00', -3, '17:20');
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-3, -3), 'e111'), '[1, 1, 1, 0, 2, 0, 0, 2, 7.33]'::jsonb, 'dos veces en un día');
+    perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-3, -3)), '[["Sencilla", "4 horas", 1, 0], ["Sencilla", "Promo", 1, 0]]'::jsonb, 'cada una en su tarifa');
+    perform pg_temp.igual(pg_temp.ocupacion(-3, -3)->'tarifas'->0->>'forma', 'hours', 'la forma');
+
+    perform pg_temp.soy_dueno();
+    perform pg_temp.estuvo('e141', 'e162', -3, '22:00', -2, '02:00');
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-3, -3), 'e111'), '[1, 1, 1, 0, 3, 0, 0, 2, 7.33]'::jsonb, 'la que cruza la medianoche');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-2, -2), 'e111'), '[1, 1, 0, 0, 0, 0, 0, 1, 4]'::jsonb, 'al otro día, solo su salida');
+    perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-2, -2)), '[]'::jsonb, 'que no es una estadía más');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('O2 por horas', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
+-- O3. De una estadía que entró antes y salió después, solo los días de adentro; la duración es la completa y va
+--     con la salida. A las 2:00 a. m. todavía es la noche anterior, y a las 6:00 en punto ya no, según el corte de
+--     la sucursal. A quien sigue en casa pasado de su salida se le cuenta hasta ahora.
+do $$
+declare
+  v uuid;
+begin
+  begin
+    perform pg_temp.abrir('e141');
+    perform pg_temp.estuvo('e141', 'e161', -10, '15:00', -2, '13:00');
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-7, -5), 'e111'), '[1, 3, 3, 3, 0, 0, 0, 0, 0]'::jsonb, 'en medio');
+    perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-7, -5)), '[]'::jsonb, 'no empezó ahí');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-12, -9), 'e111'), '[1, 4, 2, 2, 0, 0, 0, 0, 0]'::jsonb, 'donde entra');
+    perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-12, -9)), '[["Sencilla", "Noche", 1, 0]]'::jsonb, 'ahí empezó');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-4, -1), 'e111'), '[1, 4, 2, 2, 0, 1, 8, 0, 0]'::jsonb, 'donde sale');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-2, -2), 'e111'), '[1, 1, 0, 0, 0, 1, 8, 0, 0]'::jsonb, 'el día de la salida ya no la ocupa');
+
+    perform pg_temp.soy_dueno();
+    perform pg_temp.estuvo('e141', 'e161', -20, '02:00', -20, '13:00');
+    perform pg_temp.estuvo('e141', 'e161', -30, '06:00', -29, '13:00');
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-21, -21), 'e111'), '[1, 1, 1, 1, 0, 0, 0, 0, 0]'::jsonb, 'a las 2:00 a. m., la noche anterior');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-20, -20), 'e111'), '[1, 1, 0, 0, 0, 1, 1, 0, 0]'::jsonb, 'y ese día solo sale');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-31, -30), 'e111'), '[1, 2, 1, 1, 0, 0, 0, 0, 0]'::jsonb, 'a la hora del corte, la de ese día');
+    perform pg_temp.soy_dueno();
+    update hotel_settings set night_cutoff = '01:00' where branch_id = pg_temp.u('e1b1');
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-20, -20), 'e111'), '[1, 1, 1, 1, 0, 1, 1, 0, 0]'::jsonb, 'con el corte a la 1:00');
+
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform pg_temp.fechar(v, (pg_temp.hoy() - 2) + time '15:00', (pg_temp.hoy() - 1) + time '13:00');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-1, -1), 'e111'), '[1, 1, 1, 1, 0, 0, 0, 0, 0]'::jsonb, 'debió salir y sigue en casa');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('O3 solo los días de adentro', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
+-- O4. Un bloqueo de dos días resta dos; el que quitaron antes de tiempo, solo los días que ya habían pasado. Una
+--     habitación apagada cuenta los días que tuvo a alguien, igual que una bloqueada: nunca hay más ocupadas que
+--     disponibles. Antes de crearla, una habitación no estaba disponible.
+do $$
+begin
+  begin
+    perform pg_temp.abrir('e141', 'e142');
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-10, -1), 'e111'), '[2, 20, 0, 0, 0, 0, 0, 0, 0]'::jsonb, 'sin nada');
+    perform pg_temp.soy_dueno();
+    insert into hotel_room_blocks (company_id, branch_id, room_id, starts_on, ends_on, reason) values
+      (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e142'), pg_temp.hoy() - 5, pg_temp.hoy() - 4, 'Pintura');
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-10, -1), 'e111'), '[2, 18, 0, 0, 0, 0, 0, 0, 0]'::jsonb, 'dos días bloqueada');
+    perform pg_temp.soy_dueno();
+    insert into hotel_room_blocks (company_id, branch_id, room_id, starts_on, ends_on, reason, removed_at) values
+      (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e142'), pg_temp.hoy() - 9, pg_temp.hoy() - 7, 'Avería', pg_temp.rd(pg_temp.hoy() - 8, '22:00')),
+      (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e141'), pg_temp.hoy() - 3, pg_temp.hoy() - 2, 'Error', pg_temp.rd(pg_temp.hoy() - 6, '10:00'));
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-10, -1), 'e111'), '[2, 17, 0, 0, 0, 0, 0, 0, 0]'::jsonb, 'quitado al segundo día, resta uno; antes de empezar, ninguno');
+
+    perform pg_temp.soy_dueno();
+    perform pg_temp.estuvo('e143', 'e161', -6, '15:00', -4, '13:00'); -- apagada
+    perform pg_temp.estuvo('e145', 'e165', -2, '15:00', -1, '13:00'); -- apagada, y la única de su tipo
+    perform pg_temp.estuvo('e142', 'e162', -5, '10:00', -5, '14:00'); -- en medio del bloqueo
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-10, -1), 'e111'), '[3, 20, 3, 2, 1, 1, 2, 1, 4]'::jsonb, 'la apagada y la bloqueada que tuvieron a alguien');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-10, -1), 'e115'), '[1, 1, 1, 1, 0, 1, 1, 0, 0]'::jsonb, 'nunca más ocupadas que disponibles');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-10, -3), 'e115'), null::jsonb, 'sin nadie, la apagada no sale');
+
+    perform pg_temp.soy_dueno();
+    update hotel_rooms set created_at = pg_temp.rd(pg_temp.hoy() - 3, '23:30') where id = pg_temp.u('e141');
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.igual(pg_temp.fila(pg_temp.ocupacion(-10, -1), 'e111'), '[3, 13, 3, 2, 1, 1, 2, 1, 4]'::jsonb, 'la que nació hace tres días');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('O4 bloqueadas y apagadas', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
+-- O5. El ingreso va sin ITBIS ni 10 %: 2,560 con los dos incluidos son 2,000, y así con cada forma de cobrarlos.
+--     Devuelta la mitad, 1,000; anulada, 0. El depósito cuenta el día que se cobró. El agua y un pedido del
+--     Restaurante no entran. El período llega a ayer por si quien entra ahora, de madrugada, es de la noche anterior.
+do $$
+declare
+  v       uuid;
+  v_venta uuid;
+  c       record;
+begin
+  begin
+    perform pg_temp.abrir('e141', 'e142');
+    for c in select * from (values
+      ('ITBIS y 10 % incluidos', 'incluida', true, 1280, true, pg_temp.con_propina(2000, 360, 200, true, 2560)),
+      ('el ITBIS incluido', 'no', true, 1180, true, pg_temp.con_propina(2000, 360, 0, true, 2360)),
+      ('ITBIS y 10 % aparte', 'aparte', false, 1000, true, pg_temp.con_propina(2000, 360, 200)),
+      ('exenta, con el 10 % incluido', 'incluida', true, 1100, false, pg_temp.con_propina(2000, 0, 200, true, 2200) || '{"ncf_type": "regimen_especial"}'),
+      ('exenta, con la línea gravada', 'no', true, 1000, true, pg_temp.con_propina(2000, 0, 0, true, 2000) || '{"ncf_type": "regimen_especial"}')
+    ) x(que, diez, incluido, precio, gravada, venta) loop
+      begin
+        perform pg_temp.diez('no', c.diez, c.incluido);
+        update hotel_rates set price = c.precio where id = pg_temp.u('e161');
+        perform pg_temp.soy('e1f2');
+        v := pg_temp.entrar('e141', 'e161', 2);
+        v_venta := pg_temp.vender(v, jsonb_set(pg_temp.lineas(hotel_preparar_cobro(v, null)), '{0,itbis}', to_jsonb(c.gravada)), null, c.venta);
+        perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-1, 0)), '[["Sencilla", "Noche", 1, 2000]]'::jsonb, 'cobrada');
+        perform pg_temp.devolver(v_venta, pg_temp.cargo(v, 'lodging'), 1);
+        perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-1, 0)), '[["Sencilla", "Noche", 1, 1000]]'::jsonb, 'devuelta la mitad');
+        raise exception 'siguiente';
+      exception when others then
+        if sqlerrm <> 'siguiente' then
+          raise exception '%: %', c.que, sqlerrm;
+        end if;
+      end;
+    end loop;
+
+    -- Con el ITBIS incluido: 1,180 son 1,000.
+    perform pg_temp.diez('no', 'no', true);
+    update hotel_rates set price = 1180 where id = pg_temp.u('e161');
+    perform pg_temp.pide('first_night');
+    perform pg_temp.soy('e1f2');
+    v := pg_temp.reservar(pg_temp.u('e142'), 'e161', pg_temp.hoy() + 40, 2);
+    v_venta := pg_temp.cobrar_deposito(v);
+    perform pg_temp.soy_dueno();
+    update sales set created_at = pg_temp.rd(pg_temp.hoy() - 4, '23:30') where id = v_venta;
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-4, -4)), '[["Sencilla", "Noche", 0, 1000]]'::jsonb, 'el depósito, el día que se cobró');
+    perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-3, 0)), '[]'::jsonb, 'y ningún otro');
+
+    v := pg_temp.entrar('e141', 'e161', 1);
+    perform hotel_agregar_producto(v, pg_temp.u('e171'), 1);
+    perform pg_temp.cargar(v, 'e121');
+    perform pg_temp.soy('e1f2');
+    v_venta := pg_temp.cobrar(v);
+    perform pg_temp.igual((select jsonb_build_array(total, (select count(*) from sale_items where sale_id = v_venta)) from sales where id = v_venta),
+                          '[2080, 3]'::jsonb, 'la habitación, el agua y la cena');
+    perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-1, 0)), '[["Sencilla", "Noche", 1, 1000]]'::jsonb, 'solo la habitación');
+    perform pg_temp.anular(v_venta);
+    perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-1, 0)), '[["Sencilla", "Noche", 1, 0]]'::jsonb, 'anulada');
+
+    -- Una habitación exenta en la misma factura que un agua gravada: 600 son 600.
+    perform pg_temp.abrir('e146');
+    perform pg_temp.diez('no', 'no', true);
+    update products set itbis = true where id = pg_temp.u('e171');
+    perform pg_temp.soy('e1f2');
+    v := pg_temp.entrar('e146', 'e16b');
+    perform hotel_agregar_producto(v, pg_temp.u('e171'), 1);
+    perform pg_temp.cobrar(v);
+    perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-1, 0)), '[["Villa", "3 horas", 1, 600]]'::jsonb, 'exenta junto a algo gravado');
+
+    -- A centavos cada línea: 10 / 1.18 son 8.47, y dos veces 16.94, no 16.95.
+    perform pg_temp.abrir('e141', 'e142');
+    perform pg_temp.diez('no', 'no', true);
+    update hotel_rates set price = 10 where id = pg_temp.u('e161');
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.cobrar(pg_temp.entrar('e141', 'e161', 1));
+    perform pg_temp.cobrar(pg_temp.entrar('e142', 'e161', 1));
+    perform pg_temp.igual(pg_temp.tarifas(pg_temp.ocupacion(-1, 0)), '[["Sencilla", "Noche", 2, 16.94]]'::jsonb, 'cada línea a centavos');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('O5 el ingreso', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
+-- O6. La ve quien ve las estadías de cada sucursal que pide: ni limpieza, ni la recepción de otra sucursal, ni otra
+--     empresa. El período tiene su tope, y los días que no han llegado no cuentan.
+do $$
+declare
+  v       uuid;
+  v_quien text;
+  v_sql   text;
+  r       jsonb;
+begin
+  begin
+    perform pg_temp.abrir('e141', 'e151');
+    foreach v_quien in array array['e1f4', 'e1f5', 'e2f1'] loop
+      perform pg_temp.soy(v_quien);
+      perform pg_temp.debe_fallar('select pg_temp.ocupacion(-10, -1)', 'Tu rol no permite ver la ocupación.');
+    end loop;
+    perform pg_temp.soy('e1f2');
+    perform pg_temp.debe_fallar('select pg_temp.ocupacion(-10, -1, ''e1b1'', ''e1b2'')', 'Tu rol no permite ver la ocupación.');
+    perform pg_temp.soy('e1f1');
+    perform pg_temp.debe_fallar('select pg_temp.ocupacion(-10, -1, ''e1b1'', ''e2b1'')', 'Tu rol no permite ver la ocupación.');
+    perform pg_temp.debe_fallar('select pg_temp.ocupacion(-10, -1, ''e1bf'')', 'Tu rol no permite ver la ocupación.');
+    perform pg_temp.debe_fallar('select hotel_ocupacion(array[null]::uuid[], pg_temp.hoy(), pg_temp.hoy())', 'Tu rol no permite ver la ocupación.');
+    perform pg_temp.soy_cliente();
+    perform pg_temp.debe_fallar('select pg_temp.ocupacion(-10, -1)', '%permission denied%');
+
+    perform pg_temp.soy_dueno();
+    perform pg_temp.estuvo('e151', 'e167', -5, '15:00', -3, '13:00');
+    perform pg_temp.soy('e1f1');
+    r := pg_temp.ocupacion(-10, -1, 'e1b2', 'e1b1');
+    perform pg_temp.igual((select jsonb_agg(jsonb_build_array(t->'branchId', t->'tipo', t->'disponibles', t->'ocupadas') order by n)
+                             from jsonb_array_elements(r->'tipos') with ordinality x(t, n)),
+                          jsonb_build_array(jsonb_build_array(pg_temp.u('e1b1'), 'Sencilla', 10, 0), jsonb_build_array(pg_temp.u('e1b2'), 'Doble', 10, 2)),
+                          'el administrador, las dos sucursales');
+    perform pg_temp.igual(pg_temp.tarifas(r), '[["Doble", "Noche", 1, 0]]'::jsonb, 'y sus tarifas');
+
+    perform pg_temp.soy('e1f2');
+    foreach v_sql in array array['null, pg_temp.hoy(), pg_temp.hoy()', '''{}'', pg_temp.hoy(), pg_temp.hoy()'] loop
+      perform pg_temp.debe_fallar(format('select hotel_ocupacion(%s)', v_sql), 'Escoge una sucursal.');
+    end loop;
+    foreach v_sql in array array['null, pg_temp.hoy()', 'pg_temp.hoy(), null', 'pg_temp.hoy(), pg_temp.hoy() - 1', 'pg_temp.hoy() - 366, pg_temp.hoy()'] loop
+      perform pg_temp.debe_fallar(format('select hotel_ocupacion(array[pg_temp.u(''e1b1'')], %s)', v_sql), 'Escoge un período de hasta un año.');
+    end loop;
+    perform pg_temp.igual(pg_temp.ocupacion(-365, 0)->'dias', '366'::jsonb, 'un año bisiesto entero');
+
+    v := pg_temp.entrar('e141', 'e161', 5);
+    perform pg_temp.fechar(v, (pg_temp.hoy() - 2) + time '15:00', (pg_temp.hoy() + 3) + time '13:00');
+    r := pg_temp.ocupacion(-3, 10);
+    perform pg_temp.igual(jsonb_build_array(r->'dias', pg_temp.fila(r, 'e111')), '[4, [1, 4, 3, 3, 0, 0, 0, 0, 0]]'::jsonb, 'hasta hoy');
+    perform pg_temp.igual(pg_temp.ocupacion(2, 10), '{"dias": 0, "tipos": [], "tarifas": []}'::jsonb, 'todo por venir');
+    raise exception 'deshacer';
+  exception when others then
+    insert into hot_resultado values ('O6 quién la ve y qué días', nullif(sqlerrm, 'deshacer'));
+  end;
+end $$;
+
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from hot_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from hot_resultado) <> 164 then
-    raise exception 'corrieron % casos de 164', (select count(*) from hot_resultado);
+  if (select count(*) from hot_resultado) <> 170 then
+    raise exception 'corrieron % casos de 170', (select count(*) from hot_resultado);
   end if;
 end $$;
 
