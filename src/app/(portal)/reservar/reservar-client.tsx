@@ -16,9 +16,8 @@ import {
 import { diaDe, fechas, sumarDias } from '@/lib/hotel-reservas';
 import { ERROR_DEL_NEGOCIO, mensajeParaCliente } from '@/lib/restaurante-qr';
 import { supabase } from '@/lib/supabase/client';
-import { formatCurrency } from '@/lib/utils';
 import { MisPeticiones } from './mis-peticiones';
-import { Detalle, TipoLibre } from './tipo-libre';
+import { Detalle, textoDelDeposito, TipoLibre } from './tipo-libre';
 
 const CLAVE_DISPOSITIVO = 'sellalles-reservar-dispositivo';
 const LIMITE_MS = 20_000;
@@ -27,11 +26,13 @@ const INACTIVO = 'Este enlace no está activo.';
 const SIN_SABER = 'No sabemos si llegó. Míralo abajo en «Tus peticiones» antes de repetir.';
 const SIN_REVISAR = 'Todavía no hay conexión para revisar si llegó, así que no la enviamos otra vez. Inténtalo de nuevo en un momento.';
 const SOLTADA = 'Ya buscamos otra vez: la tarifa que habías escogido no está libre, así que la quitamos.';
+const FORMAS = [['night', 'Por noche'], ['hours', 'Por horas']] as const;
 const TARJETA = 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
 
 type Fallo = { code?: string; message?: string };
 type Falta = NonNullable<ReturnType<typeof faltaEnBusqueda> | ReturnType<typeof faltaDelCliente>>;
-type Aviso = { tipo: 'ok' | 'error'; texto: string };
+/** `foco`: es la respuesta de un envío, y se lleva el foco (el botón que lo tenía se apagó al enviar). */
+type Aviso = { tipo: 'ok' | 'error'; texto: string; foco?: boolean };
 /** Se envió una petición y no se sabe si llegó. `antes`: las peticiones que se conocían al enviarla;
  *  null si no estaban al día. */
 type Duda = { enviada: PeticionEnviada; antes: PeticionDelEnlace[] | null };
@@ -46,10 +47,7 @@ async function llamar<T>(fn: string, args: Record<string, unknown>): Promise<{ d
     reloj = setTimeout(() => { resolver({ data: null, error: {} }); control.abort(); }, LIMITE_MS);
   });
   try {
-    const peticion = supabase.rpc(fn, args);
-    // Con la empresa en «solo facturación», el cliente la devuelve ya rechazada y sin `abortSignal`.
-    peticion.abortSignal?.(control.signal);
-    return await Promise.race([peticion, limite]);
+    return await Promise.race([supabase.rpc(fn, args).abortSignal(control.signal), limite]);
   } catch {
     return { data: null, error: {} };
   } finally {
@@ -57,9 +55,12 @@ async function llamar<T>(fn: string, args: Record<string, unknown>): Promise<{ d
   }
 }
 
-/** Lleva la vista a un sitio de la página, cuando ya se pintó. */
-const irA = (id: string, block: 'start' | 'nearest' = 'start') =>
-  requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block }));
+/** Lleva la vista a un sitio de la página, cuando ya se pintó, y el foco a `foco` si se dice. */
+const irA = (id: string, block: 'start' | 'nearest' = 'start', foco?: string) =>
+  requestAnimationFrame(() => {
+    if (foco) document.getElementById(foco)?.focus({ preventScroll: true });
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block });
+  });
 
 type AtributosDeCampo = { id: string; className: string; 'aria-invalid'?: true; 'aria-describedby'?: string };
 
@@ -137,7 +138,10 @@ export default function ReservarClient() {
     const { data, error } = await llamar<PeticionDelEnlace[]>('hotel_enlace_estado', { p_codigo: code, p_dispositivo: dispositivo });
     if (turno !== turnoDeLectura.current) return data;
     if (error?.message === INACTIVO) { apagar(); return null; }
-    if (data) setPeticiones(data); // si falló, se queda lo que estaba
+    if (data) { // si falló, se queda lo que estaba
+      setPeticiones(data);
+      setAviso((a) => (a?.texto === SIN_REVISAR ? null : a));
+    }
     setAlDia(!!data);
     return data;
   }, [code, dispositivo, apagar]);
@@ -155,24 +159,44 @@ export default function ReservarClient() {
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', siSeVe); };
   }, [abierto, releer, leerPeticiones]);
 
+  // Al volver a la página, el hotel también puede haber cambiado: los impuestos, el nombre, el logo o las formas.
+  // Solo eso: lo buscado y lo escogido se quedan, y si no se pudo leer sigue lo que estaba.
+  useEffect(() => {
+    if (!abierto) return;
+    let turno = 0;
+    const alVolver = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const este = ++turno;
+      const { data, error } = await llamar<HotelDelEnlace>('hotel_enlace_ver', { p_codigo: code });
+      if (este !== turno) return;
+      if (data) setHotel(data);
+      else if (error?.message === INACTIVO) apagar();
+    };
+    document.addEventListener('visibilitychange', alVolver);
+    return () => { turno = -1; document.removeEventListener('visibilitychange', alVolver); };
+  }, [abierto, code, apagar]);
+
   // Un aviso nuevo se trae a la vista; el de una petición que llegó, con la lista debajo.
   useEffect(() => {
-    if (aviso?.tipo === 'ok') irA('r-peticiones');
-    else if (aviso) irA('r-aviso', 'nearest');
+    if (!aviso) return;
+    const foco = aviso.foco ? 'r-aviso' : undefined;
+    if (aviso.tipo === 'ok') irA('r-peticiones', 'start', foco);
+    else irA('r-aviso', 'nearest', foco);
   }, [aviso]);
-  useEffect(() => { if (duda) irA('r-duda', 'nearest'); }, [duda]);
+  useEffect(() => { if (duda) irA('r-duda', 'nearest', 'r-duda'); }, [duda]);
 
   const opcion = resultado && quedaLaOpcion(resultado.tipos, rateId);
   const escogidaEnDuda = !!duda && !!opcion && esLaEnviada(opcion, duda.enviada);
 
-  // La respuesta se perdió, pero la petición ya sale en la lista: se acabó la duda.
-  const llego = duda && alDia ? laQueLlego({ peticiones, ...duda }) : null;
-  useEffect(() => {
-    if (llego === null) return;
+  /** La respuesta se perdió, pero la petición ya sale en la lista. */
+  const cerrarDuda = useCallback((numero: number, foco = false) => {
     setDuda(null);
     if (escogidaEnDuda) setRateId('');
-    setAviso({ tipo: 'ok', texto: `Sí llegó: es tu reserva n.º ${llego}.` });
-  }, [llego, escogidaEnDuda]);
+    setAviso({ tipo: 'ok', texto: `Sí llegó: es tu reserva n.º ${numero}.`, foco });
+  }, [escogidaEnDuda]);
+  // Mientras se envía, la cierra `pedir` con lo que lea.
+  const llego = duda && alDia && !enviando ? laQueLlego({ peticiones, ...duda }) : null;
+  useEffect(() => { if (llego !== null) cerrarDuda(llego); }, [llego, cerrarDuda]);
 
   const quitarError = () => setAviso((a) => (a?.tipo === 'error' ? null : a));
   const senalar = (f: Falta) => { setFalta(f); enfocar(`r-${f.campo}`); };
@@ -235,8 +259,16 @@ export default function ReservarClient() {
       // La misma otra vez: primero se mira si la de antes llegó. La base solo reconoce la repetida
       // mientras sigue por confirmar; si ya la confirmaron, saldría una segunda.
       antes = await leerPeticiones();
-      if (!antes) { soltar(); setAviso({ tipo: 'error', texto: SIN_REVISAR }); return; }
-      if (laQueLlego({ peticiones: antes, ...duda }) !== null) { soltar(); return; } // la cierra el efecto de arriba
+      if (!antes) { soltar(); setAviso({ tipo: 'error', texto: SIN_REVISAR, foco: true }); return; }
+      const numero = laQueLlego({ peticiones: antes, ...duda });
+      if (numero !== null) {
+        soltar();
+        // Aquí mismo y con lo leído: si otra lectura se adelantó y falló, esta lista no se había puesto.
+        setPeticiones(antes);
+        setAlDia(true);
+        cerrarDuda(numero, true);
+        return;
+      }
     }
     const { data, error } = await llamar<{ numero: number }>('hotel_enlace_pedir', {
       p_codigo: code, p_dispositivo: dispositivo, p: { ...resultado.busqueda, ...datos, rate_id: opcion.rateId },
@@ -245,16 +277,16 @@ export default function ReservarClient() {
     if (data) {
       setDuda(null);
       setRateId('');
-      setAviso({ tipo: 'ok', texto: `Pedimos tu reserva n.º ${data.numero}. El hotel la confirma o te escribe.` });
-      void leerPeticiones().then(() => irA('r-peticiones'));
+      setAviso({ tipo: 'ok', texto: `Pedimos tu reserva n.º ${data.numero}. El hotel la confirma o te escribe.`, foco: true });
+      void leerPeticiones();
     } else if (error?.message === INACTIVO) {
       apagar();
     } else if (error?.code === ERROR_DEL_NEGOCIO) {
       const texto = mensajeParaCliente(error);
       setDuda(null);
-      setAviso({ tipo: 'error', texto });
+      setAviso({ tipo: 'error', texto, foco: true });
       const r = await buscar(resultado.busqueda);
-      if (r?.soltada) setAviso({ tipo: 'error', texto: `${texto} ${SOLTADA}` });
+      if (r?.soltada) setAviso({ tipo: 'error', texto: `${texto} ${SOLTADA}`, foco: true });
     } else {
       const { rateId, tarifa, llega, sale } = opcion;
       setDuda({ enviada: { rateId, tarifa, llega, sale, tipo: tipoEscogido }, antes });
@@ -278,10 +310,12 @@ export default function ReservarClient() {
   }
 
   const porNoche = busqueda.forma === 'night';
+  const formas = FORMAS.filter(([forma]) => (forma === 'night' ? hotel.porNoche : hotel.porHoras));
   const primera = resultado?.tipos[0]?.opciones[0];
+  const deposito = opcion ? textoDelDeposito(opcion, hotel) : '';
   const textoDelAviso = aviso && (
-    <p id="r-aviso" role={aviso.tipo === 'ok' ? 'status' : 'alert'}
-      className={`rounded-md px-3 py-2 text-sm ${aviso.tipo === 'ok' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>
+    <p id="r-aviso" tabIndex={-1} role={aviso.tipo === 'ok' ? 'status' : 'alert'}
+      className={`rounded-md px-3 py-2 text-sm outline-none ${aviso.tipo === 'ok' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>
       {aviso.texto}
     </p>
   );
@@ -300,9 +334,10 @@ export default function ReservarClient() {
         ) : (
           <form noValidate onSubmit={alBuscar} className={TARJETA}>
             <fieldset disabled={enviando} className="min-w-0 space-y-4">
-              {hotel.porNoche && hotel.porHoras && (
+              {/* Con una sola no hay que escoger, salvo que el hotel haya quitado la que estaba puesta. */}
+              {(formas.length > 1 || formas[0][0] !== busqueda.forma) && (
                 <div role="group" aria-label="Cómo quieres reservar" className="grid grid-cols-2 gap-2">
-                  {([['night', 'Por noche'], ['hours', 'Por horas']] as const).map(([forma, texto]) => (
+                  {formas.map(([forma, texto]) => (
                     <Button key={forma} type="button" variant={busqueda.forma === forma ? 'default' : 'outline'} className={`h-12 ${busqueda.forma === forma ? '' : 'bg-white'}`}
                       aria-pressed={busqueda.forma === forma} onClick={() => { if (busqueda.forma !== forma) cambiar({ forma }); }}>
                       {texto}
@@ -334,7 +369,7 @@ export default function ReservarClient() {
 
         {resultado && !primera && (
           <p role="status" className={TARJETA}>
-            No hay habitaciones libres {resultado.busqueda.forma === 'night' ? 'en esas fechas' : 'a esa hora'}. Prueba con otras.
+            No hay habitaciones libres {resultado.busqueda.forma === 'night' ? 'en esas fechas. Prueba con otras.' : 'a esa hora. Prueba con otra.'}
           </p>
         )}
         {resultado && primera && (
@@ -362,9 +397,7 @@ export default function ReservarClient() {
                   {tipoEscogido} · {opcion.tarifa}
                 </p>
                 <Detalle de={opcion} hotel={hotel} />
-                {!!opcion.deposito && (
-                  <p className="text-sm text-slate-600">Depósito: {formatCurrency(opcion.deposito)}. El hotel te contactará para coordinarlo.</p>
-                )}
+                {deposito && <p className="text-sm text-slate-600">Depósito: {deposito}. El hotel te contactará para coordinarlo.</p>}
               </div>
               <Campo campo="nombre" etiqueta="Nombre" falta={falta}>{(a) => (
                 <Input {...a} autoComplete="name" maxLength={80} value={datos.nombre} onChange={(e) => escribir({ nombre: e.target.value })} />
@@ -378,7 +411,7 @@ export default function ReservarClient() {
               <Campo campo="nota" etiqueta="Nota para el hotel (opcional)" falta={falta}>{(a) => (
                 <Textarea {...a} rows={3} className="bg-white text-base" maxLength={300} value={datos.nota} onChange={(e) => escribir({ nota: e.target.value })} />
               )}</Campo>
-              {escogidaEnDuda && <p id="r-duda" role="alert" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">{SIN_SABER}</p>}
+              {escogidaEnDuda && <p id="r-duda" tabIndex={-1} role="alert" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 outline-none">{SIN_SABER}</p>}
               {aviso?.tipo === 'error' && textoDelAviso}
               {dispositivo === '' && (
                 <p role="alert" className={CLASE_ERROR}>Este teléfono no deja pedir por aquí. Comunícate con el hotel.</p>

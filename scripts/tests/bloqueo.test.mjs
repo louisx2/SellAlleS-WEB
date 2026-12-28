@@ -94,6 +94,17 @@ test('cada motivo tiene su mensaje', () => {
   assert.match(MENSAJE_BLOQUEO.cuotas, /pagos pendientes/);
 });
 
+test('la página pública de reservas del Hotel pasa aunque el aparato tenga abierta la sesión de una empresa en bloqueo', () => {
+  for (const fn of ['hotel_enlace_ver', 'hotel_enlace_disponibles', 'hotel_enlace_pedir', 'hotel_enlace_estado']) {
+    assert.equal(rpcBloqueada('prueba_vencida', fn), null, fn);
+    assert.equal(rpcBloqueada('cuotas', fn), null, fn);
+  }
+  // Lo de recepción con esas peticiones, no.
+  for (const fn of ['hotel_confirmar_peticion', 'hotel_rechazar_peticion', 'hotel_nuevo_codigo_enlace']) {
+    assert.equal(rpcBloqueada('cuotas', fn), MENSAJE_BLOQUEO.cuotas, fn);
+  }
+});
+
 test('en un hotel quedan abiertos el mapa y la estadía, no la configuración', () => {
   for (const ruta of ['/hotel', '/hotel/estadia']) assert.equal(rutaPermitidaEnBloqueo(ruta), true, ruta);
   for (const ruta of ['/hotel/config', '/hotel/estadia/otra', '/hotelx', '/reports/hotel-anulaciones']) {

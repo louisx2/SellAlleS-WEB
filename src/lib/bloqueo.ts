@@ -78,6 +78,12 @@ const RPC_DE_LECTURA = new Set([
   'hotel_cuenta', 'hotel_saldos',
 ]);
 
+/** La página pública de reservas del Hotel (/reservar). El bloqueo es de la empresa de quien tenga la sesión
+ *  abierta en ese aparato, que no tiene que ver con el hotel del enlace: esas cuatro pasan siempre. */
+const RPC_PUBLICAS = new Set([
+  'hotel_enlace_ver', 'hotel_enlace_disponibles', 'hotel_enlace_pedir', 'hotel_enlace_estado',
+]);
+
 /** Pagar la suscripción siempre se puede: es justo lo que saca del bloqueo. */
 const RPC_DE_SUSCRIPCION = new Set(['reportar_pago_de_suscripcion', 'anular_reporte_de_pago']);
 
@@ -111,6 +117,6 @@ export function escrituraBloqueada(motivo: MotivoBloqueo | null, tabla: string, 
 /** null si la RPC pasa; si no, el mensaje con el que se rechaza. */
 export function rpcBloqueada(motivo: MotivoBloqueo | null, fn: string): string | null {
   if (!motivo) return null;
-  if (RPC_DE_LECTURA.has(fn) || RPC_DE_SUSCRIPCION.has(fn) || RPC_DE_FACTURACION.has(fn)) return null;
+  if (RPC_PUBLICAS.has(fn) || RPC_DE_LECTURA.has(fn) || RPC_DE_SUSCRIPCION.has(fn) || RPC_DE_FACTURACION.has(fn)) return null;
   return MENSAJE_BLOQUEO[motivo];
 }

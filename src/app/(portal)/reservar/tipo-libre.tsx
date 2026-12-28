@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cuando } from '@/lib/hotel';
 import {
-  lineasDelEnlace, loQueIncluye, type HotelDelEnlace, type OpcionDelEnlace, type TipoDelEnlace,
+  depositoConImpuestos, lineasDelEnlace, loQueIncluye, type HotelDelEnlace, type OpcionDelEnlace, type TipoDelEnlace,
 } from '@/lib/hotel-enlace';
 import { totalesPorLinea } from '@/lib/totales-venta';
 import { formatCurrency } from '@/lib/utils';
@@ -27,6 +27,14 @@ export function Detalle({ de, hotel }: {
       <p>Salida: {cuando(new Date(de.sale), ahora)}</p>
     </div>
   );
+}
+
+/** El depósito como lo cobra la caja, con impuestos, para ponerlo junto al total; '' si no lleva. */
+export function textoDelDeposito({ deposito, gravado }: Pick<OpcionDelEnlace, 'deposito' | 'gravado'>, hotel: HotelDelEnlace): string {
+  const monto = deposito
+    ? depositoConImpuestos({ deposito, gravado, itbisIncluido: hotel.itbisIncluido, propina: hotel.propina, totales: totalesPorLinea })
+    : null;
+  return monto === null ? '' : formatCurrency(monto);
 }
 
 function FotoGrande({ url, alt }: { url: string; alt: string }) {
@@ -96,13 +104,12 @@ export function TipoLibre({ tipo, hotel, escogida, quieto, onEscoger }: {
       <ul className="space-y-3">
         {tipo.opciones.map((o) => {
           const esta = o.rateId === escogida;
+          const deposito = textoDelDeposito(o, hotel);
           return (
             <li key={o.rateId} className={`space-y-2 rounded-lg border p-3 ${esta ? 'border-primary' : 'border-slate-200'}`}>
               <p className="break-words font-medium">{o.tarifa}</p>
               <Detalle de={o} hotel={hotel} />
-              {!!o.deposito && (
-                <p className="text-sm text-slate-600">El hotel pide un depósito de {formatCurrency(o.deposito)} para confirmarla.</p>
-              )}
+              {deposito && <p className="text-sm text-slate-600">El hotel pide un depósito de {deposito} para confirmarla.</p>}
               <Button type="button" variant={esta ? 'default' : 'outline'} className={`h-12 w-full ${esta ? '' : 'bg-white'}`} disabled={quieto} aria-pressed={esta}
                 onClick={() => onEscoger(o.rateId)}>
                 {esta ? 'Escogida' : 'Escoger'}<span className="sr-only">: {tipo.nombre}, {o.tarifa}</span>

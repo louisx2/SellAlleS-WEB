@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   MAX_NOCHES_ENLACE, MAX_FOTOS_DE_TIPO, TEXTO_DE_PETICION, faltaEnBusqueda, faltaDelCliente, telefonoLimpio,
   lineasDelEnlace, enlaceDeReservas, faltaParaElEnlace, quedaLaOpcion, loQueIncluye, hayQueReleer, avisoEnDuda,
-  laQueLlego, esLaEnviada, totalConImpuestos,
+  laQueLlego, esLaEnviada, totalConImpuestos, depositoConImpuestos,
 } from '../../src/lib/hotel-enlace.ts';
 import { totalesPorLinea } from '../../src/lib/totales-venta.ts';
 
@@ -128,6 +128,18 @@ test('el total que vio el cliente: ninguno a medias mientras falte la tarifa o l
   assert.equal(totalConImpuestos({ ...o, gravado: undefined }), null);
   assert.equal(totalConImpuestos({ ...o, itbisIncluido: undefined }), null);
   assert.equal(totalConImpuestos(o).total, 1000);
+});
+
+test('el depósito que ve el cliente es el que cobra la caja, con sus impuestos', () => {
+  const deposito = (o) => depositoConImpuestos({
+    deposito: 1800, gravado: true, itbisIncluido: false, propina: 'aparte', totales: totalesPorLinea, ...o,
+  });
+  assert.equal(deposito({}), 2304, 'ITBIS y 10 % aparte');
+  assert.equal(deposito({ itbisIncluido: true }), 1952.54, 'ITBIS incluido y 10 % aparte');
+  assert.equal(deposito({ itbisIncluido: true, propina: 'incluida' }), 1800, 'todo incluido');
+  assert.equal(deposito({ gravado: false, propina: 'no' }), 1800, 'exento');
+  assert.equal(deposito({ itbisIncluido: undefined }), null, 'sin saber cómo son los precios');
+  assert.equal(deposito({ gravado: undefined }), null, 'sin haber leído la tarifa');
 });
 
 test('el enlace corto de reservas', () => {

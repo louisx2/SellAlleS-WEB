@@ -130,6 +130,12 @@ export function totalConImpuestos(o: {
   };
 }
 
+/** El depósito como lo cobra la caja: el monto es un precio más de la tarifa, y lleva sus mismos impuestos.
+ *  null como en `totalConImpuestos`. */
+export const depositoConImpuestos = (
+  { deposito, ...o }: Omit<Parameters<typeof totalConImpuestos>[0], 'precios'> & { deposito: number },
+): number | null => totalConImpuestos({ ...o, precios: [deposito] })?.total ?? null;
+
 /** La tarifa escogida en lo que se acaba de buscar, con su precio de ahora; null si ya no está. */
 export function quedaLaOpcion(tipos: TipoDelEnlace[], rateId: string): OpcionDelEnlace | null {
   for (const t of tipos) {
