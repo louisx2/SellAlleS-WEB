@@ -20,7 +20,7 @@ import {
 import { isReportVisible, unionPermissions } from '@/lib/permissions';
 import { supabase } from '@/lib/supabase/client';
 import { defaultHotelSettings, rowToHotelSettings } from '@/lib/supabase/mappers';
-import { formatCurrency } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 
 type Lectura = { datos: DatosDeOcupacion; formas: FormasVisibles };
 
@@ -34,8 +34,10 @@ export default function HotelOcupacionReportPage() {
     unionPermissions([{ permissions: appUser.baseRolePermissions }, ...(appUser.customRoles ?? [])]),
     'hotel-ocupacion',
   ));
-  const conHotel = useModules().isModuleEnabled('hotel');
-  const { branches } = useBranches();
+  const { isModuleEnabled, loading: cargandoModulos } = useModules();
+  const conHotel = isModuleEnabled('hotel');
+  const { branches, loading: cargandoSucursales } = useBranches();
+  const cargando = cargandoModulos || cargandoSucursales;
   const [rango, setRango] = React.useState<DateRange | undefined>(rangoMesActual);
   const { branchId, setBranchId, esAdmin } = useFiltroSucursal();
   const [lectura, setLectura] = React.useState<Lectura | null>(null);
@@ -55,6 +57,8 @@ export default function HotelOcupacionReportPage() {
   React.useEffect(() => {
     // Al cambiar el período o la sucursal no se queda nada de lo anterior a la vista.
     setLectura(null);
+    // Todavía no se sabe qué leer: sigue el indicador.
+    if (cargando) { setLoading(true); return; }
     const ids = branchId === 'all' ? branches.map((b) => b.id) : [branchId];
     if (!puedeVer || !conHotel || !primerDia || !ultimoDia || !branchId || ids.length === 0) {
       setError(null); setLoading(false); return;
@@ -70,9 +74,7 @@ export default function HotelOcupacionReportPage() {
       if (ocupacion.error) throw ocupacion.error;
       if (ajustes.error) throw ajustes.error;
       const datos = ocupacion.data as DatosDeOcupacion;
-      // La sucursal sin ajustes guardados alquila como viene de fábrica.
-      const porSucursal = new Map((ajustes.data ?? []).map((r) => [r.branch_id as string, rowToHotelSettings(r)]));
-      return { datos, formas: formasVisibles(datos, ids.map((id) => porSucursal.get(id) ?? defaultHotelSettings(id))) };
+      return { datos, formas: formasVisibles(datos, (ajustes.data ?? []).map(rowToHotelSettings), defaultHotelSettings('')) };
     })()
       .then((l) => { if (!cancelado) setLectura(l); })
       .catch((e) => {
@@ -83,7 +85,7 @@ export default function HotelOcupacionReportPage() {
       })
       .finally(() => { if (!cancelado) setLoading(false); });
     return () => { cancelado = true; };
-  }, [puedeVer, conHotel, primerDia, ultimoDia, branchId, branches]);
+  }, [puedeVer, cargando, conHotel, primerDia, ultimoDia, branchId, branches]);
 
   const resumen = React.useMemo(() => (lectura ? resumenDeOcupacion(lectura.datos) : null), [lectura]);
   // Mientras no hay datos se enseñan las dos formas, con «—».
@@ -118,7 +120,7 @@ export default function HotelOcupacionReportPage() {
       <div className="flex items-center justify-center py-10"><Loader2 className="h-6 w-6 animate-spin" /></div>
     ) : (
       <p className="py-10 text-center text-sm text-muted-foreground">
-        {!lectura ? 'Escoge un período.' : lectura.datos.dias === 0 ? 'Ese período todavía no ha llegado.' : vacio}
+        {!primerDia || !ultimoDia ? 'Escoge un período.' : lectura?.datos.dias === 0 ? 'Ese período todavía no ha llegado.' : vacio}
       </p>
     )
   );
@@ -137,7 +139,7 @@ export default function HotelOcupacionReportPage() {
 
       {!error && (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <div className={cn('grid gap-4 sm:grid-cols-2 lg:grid-cols-3', formas.noche && formas.horas ? 'xl:grid-cols-5' : 'xl:grid-cols-4')}>
             {cifra('Ocupación', resumen ? textoDePorcentaje(resumen.ocupacion) : undefined, resumen ? textoDeDias(resumen.tipos) : undefined)}
             {formas.noche && cifra('Noches vendidas', resumen?.noches)}
             {formas.horas && cifra('Alquileres por horas', resumen?.alquileres)}
@@ -162,8 +164,8 @@ export default function HotelOcupacionReportPage() {
                     { header: 'Tipo', value: (f) => f.tipo },
                     { header: 'Habitaciones', value: (f) => f.habitaciones },
                     { header: 'Ocupación (%)', value: (f) => f.ocupacion ?? '' },
-                    { header: 'Noches', value: (f) => f.noches },
-                    { header: 'Alquileres', value: (f) => f.alquileres },
+                    ...(formas.noche ? [{ header: 'Noches', value: (f: (typeof tipos)[number]) => f.noches }] : []),
+                    ...(formas.horas ? [{ header: 'Alquileres', value: (f: (typeof tipos)[number]) => f.alquileres }] : []),
                     { header: 'Ingreso', value: (f) => f.ingreso },
                   ]}
                 />
@@ -180,8 +182,8 @@ export default function HotelOcupacionReportPage() {
                         {conSucursal && <p className="break-words text-xs text-muted-foreground">{deSucursal(f.branchId)}</p>}
                         <p><span className="text-muted-foreground">Habitaciones:</span> {f.habitaciones}</p>
                         <p><span className="text-muted-foreground">Ocupación:</span> {textoDePorcentaje(f.ocupacion)}</p>
-                        <p><span className="text-muted-foreground">Noches:</span> {f.noches}</p>
-                        <p><span className="text-muted-foreground">Alquileres:</span> {f.alquileres}</p>
+                        {formas.noche && <p><span className="text-muted-foreground">Noches:</span> {f.noches}</p>}
+                        {formas.horas && <p><span className="text-muted-foreground">Alquileres:</span> {f.alquileres}</p>}
                         <p><span className="text-muted-foreground">Ingreso:</span> {formatCurrency(f.ingreso)}</p>
                       </li>
                     ))}
@@ -193,8 +195,8 @@ export default function HotelOcupacionReportPage() {
                           <TableHead>Tipo</TableHead>
                           <TableHead className="text-right">Habitaciones</TableHead>
                           <TableHead className="text-right">Ocupación</TableHead>
-                          <TableHead className="text-right">Noches</TableHead>
-                          <TableHead className="text-right">Alquileres</TableHead>
+                          {formas.noche && <TableHead className="text-right">Noches</TableHead>}
+                          {formas.horas && <TableHead className="text-right">Alquileres</TableHead>}
                           <TableHead className="text-right">Ingreso</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -207,8 +209,8 @@ export default function HotelOcupacionReportPage() {
                             </TableCell>
                             <TableCell className="text-right">{f.habitaciones}</TableCell>
                             <TableCell className="whitespace-nowrap text-right">{textoDePorcentaje(f.ocupacion)}</TableCell>
-                            <TableCell className="text-right">{f.noches}</TableCell>
-                            <TableCell className="text-right">{f.alquileres}</TableCell>
+                            {formas.noche && <TableCell className="text-right">{f.noches}</TableCell>}
+                            {formas.horas && <TableCell className="text-right">{f.alquileres}</TableCell>}
                             <TableCell className="whitespace-nowrap text-right">{formatCurrency(f.ingreso)}</TableCell>
                           </TableRow>
                         ))}

@@ -77,18 +77,32 @@ test('el ingreso de un tipo que no viene en los conteos no se pierde', () => {
   assert.equal(r.ocupacion, 15);
 });
 
+const ajustes = (branchId, rentsNightly, rentsHourly) => ({ branchId, rentsNightly, rentsHourly });
+const FABRICA = ajustes('', true, true);
+const formas = (d, ...guardados) => formasVisibles(d, guardados, FABRICA);
+
 test('una forma apagada y en cero no sale', () => {
-  const soloNoche = [{ rentsNightly: true, rentsHourly: false }];
-  assert.deepEqual(formasVisibles(datos([tipo()]), soloNoche), { noche: true, horas: false });
+  const soloNoche = ajustes('b1', true, false);
+  assert.deepEqual(formas(datos([tipo()]), soloNoche), { noche: true, horas: false });
   // Apagada pero con algo que contar en el período: sale.
-  assert.equal(formasVisibles(datos([tipo({ alquileres: 1 })]), soloNoche).horas, true);
-  assert.equal(formasVisibles(datos([tipo({ salidasPorHoras: 1 })]), soloNoche).horas, true);
-  const soloHoras = [{ rentsNightly: false, rentsHourly: true }];
-  assert.deepEqual(formasVisibles(datos([tipo()]), soloHoras), { noche: false, horas: true });
-  assert.equal(formasVisibles(datos([tipo({ noches: 1 })]), soloHoras).noche, true);
-  assert.equal(formasVisibles(datos([tipo({ salidasPorNoche: 1 })]), soloHoras).noche, true);
+  assert.equal(formas(datos([tipo({ alquileres: 1 })]), soloNoche).horas, true);
+  assert.equal(formas(datos([tipo({ salidasPorHoras: 1 })]), soloNoche).horas, true);
+  const soloHoras = ajustes('b1', false, true);
+  assert.deepEqual(formas(datos([tipo()]), soloHoras), { noche: false, horas: true });
+  assert.equal(formas(datos([tipo({ noches: 1 })]), soloHoras).noche, true);
+  assert.equal(formas(datos([tipo({ salidasPorNoche: 1 })]), soloHoras).noche, true);
   // Con varias sucursales basta que una alquile así.
-  assert.deepEqual(formasVisibles(datos(), [...soloNoche, ...soloHoras]), { noche: true, horas: true });
+  assert.deepEqual(formas(datos(), soloNoche, ajustes('b2', false, true)), { noche: true, horas: true });
+});
+
+test('la sucursal sin ajustes guardados cuenta, con lo de fábrica, solo si sale en los datos', () => {
+  const soloNoche = ajustes('b1', true, false);
+  // Una tienda sin hotel no está en los datos ni en los ajustes: no enciende las horas.
+  assert.deepEqual(formas(datos([tipo()], [tarifa()]), soloNoche), { noche: true, horas: false });
+  assert.equal(formas(datos([tipo(), tipo({ branchId: 'b2', tipoId: 't2' })]), soloNoche).horas, true, 'por sus habitaciones');
+  assert.equal(formas(datos([tipo()], [tarifa({ branchId: 'b2', tipoId: 't2' })]), soloNoche).horas, true, 'por su ingreso');
+  assert.deepEqual(formas(datos([tipo()])), { noche: true, horas: true }, 'ella sola');
+  assert.deepEqual(formas(datos()), { noche: true, horas: true }, 'si no cuenta ninguna, las dos');
 });
 
 test('el porciento y los días de habitación en palabras', () => {

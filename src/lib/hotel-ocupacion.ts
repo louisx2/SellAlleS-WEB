@@ -76,13 +76,19 @@ export function resumenDeOcupacion(d: DatosDeOcupacion) {
   };
 }
 
-/** Las cifras de una forma de alquilar salen si alguna sucursal la tiene encendida o si hubo algo que contar. */
-export const formasVisibles = (
-  d: DatosDeOcupacion, ajustes: Pick<HotelSettings, 'rentsNightly' | 'rentsHourly'>[],
-): FormasVisibles => ({
-  noche: ajustes.some((a) => a.rentsNightly) || d.tipos.some((t) => t.noches > 0 || t.salidasPorNoche > 0),
-  horas: ajustes.some((a) => a.rentsHourly) || d.tipos.some((t) => t.alquileres > 0 || t.salidasPorHoras > 0),
-});
+type Formas = Pick<HotelSettings, 'branchId' | 'rentsNightly' | 'rentsHourly'>;
+/** Lo de una forma de alquilar (cifras y columnas) sale si alguna sucursal la tiene encendida o si hubo algo que
+ *  contar. Cuentan las que guardaron sus ajustes; de las demás, solo las que salen en los datos, con los
+ *  `deFabrica`: una tienda sin hotel no enciende nada. Si no cuenta ninguna, salen las dos. */
+export function formasVisibles(d: DatosDeOcupacion, guardados: Formas[], deFabrica: Formas): FormasVisibles {
+  const conFila = new Set(guardados.map((a) => a.branchId));
+  const ajustes = [...d.tipos, ...d.tarifas].some((f) => !conFila.has(f.branchId)) ? [...guardados, deFabrica] : guardados;
+  if (ajustes.length === 0) return { noche: true, horas: true };
+  return {
+    noche: ajustes.some((a) => a.rentsNightly) || d.tipos.some((t) => t.noches > 0 || t.salidasPorNoche > 0),
+    horas: ajustes.some((a) => a.rentsHourly) || d.tipos.some((t) => t.alquileres > 0 || t.salidasPorHoras > 0),
+  };
+}
 
 export const textoDePorcentaje = (n: number | null) => (n == null ? '—' : `${n} %`);
 
