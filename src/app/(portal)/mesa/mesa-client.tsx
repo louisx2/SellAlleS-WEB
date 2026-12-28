@@ -12,36 +12,17 @@ import { ElegirOpciones } from '@/components/restaurante/elegir-opciones';
 import { nombreDelPlato, precioDelPlato } from '@/lib/restaurante';
 import {
   agregarAlCarrito, errorDelCarrito, excedeElMaximo, MAX_CANTIDAD_QR, MAX_NOTA_PLATO_QR, ESTADO_PLATO_CLIENTE, estadoDeSolicitud,
-  gruposDelPlato, paraEnviar, subtotalDelCarrito, DISPOSITIVO_VALIDO, nuevoIdDeDispositivo, mensajeParaCliente,
+  gruposDelPlato, paraEnviar, subtotalDelCarrito, mensajeParaCliente,
   quitarLosQueYaNoHay, ERROR_DEL_NEGOCIO,
   type EstadoQr, type LineaCarritoQr, type MenuQr,
 } from '@/lib/restaurante-qr';
+import { dispositivoDeEsteTelefono } from '@/lib/dispositivo';
 
 const CLAVE_DISPOSITIVO = 'sellalles-mesa-dispositivo';
 const CADA_MS = 15_000;
 const INACTIVO = 'Este QR no está activo.';
 
 const TIPO_SOLICITUD = { order: 'Pedido', waiter: 'Llamada al camarero', bill: 'Cuenta' } as const;
-
-/** El id de este teléfono: el guardado o uno nuevo. Nunca lanza error; '' si no se pudo
- *  generar (los botones de enviar quedan desactivados). */
-function dispositivoDeEsteTelefono(): string {
-  try {
-    const guardado = localStorage.getItem(CLAVE_DISPOSITIVO);
-    if (guardado && DISPOSITIVO_VALIDO.test(guardado)) return guardado;
-  } catch {
-    // Sin almacenamiento (modo privado): el id nuevo vale para esta visita.
-  }
-  const nuevo = nuevoIdDeDispositivo(typeof crypto === 'undefined' ? undefined : crypto);
-  if (nuevo) {
-    try {
-      localStorage.setItem(CLAVE_DISPOSITIVO, nuevo);
-    } catch {
-      // Vale para esta visita.
-    }
-  }
-  return nuevo;
-}
 
 export default function MesaClient() {
   const params = useSearchParams();
@@ -62,7 +43,7 @@ export default function MesaClient() {
   /** Sube con «Reintentar»: vuelve a pedir el menú sin recargar la página. */
   const [intento, setIntento] = useState(0);
 
-  useEffect(() => { setDispositivo(dispositivoDeEsteTelefono()); }, []);
+  useEffect(() => { setDispositivo(dispositivoDeEsteTelefono(CLAVE_DISPOSITIVO)); }, []);
 
   useEffect(() => {
     if (!code) { setFallo(INACTIVO); setCargando(false); return; }

@@ -9,6 +9,7 @@ import { usePermission } from '@/hooks/use-permission';
 import { useHotel } from '@/hooks/use-hotel';
 import { AvisoDeCarga } from '@/components/hotel/aviso-de-carga';
 import { AjustesTab } from '@/components/hotel/config/ajustes-tab';
+import { EnlaceTab } from '@/components/hotel/config/enlace-tab';
 import { TiposTab } from '@/components/hotel/config/tipos-tab';
 import { HabitacionesTab } from '@/components/hotel/config/habitaciones-tab';
 
@@ -52,11 +53,13 @@ export default function HotelConfigPage() {
                 <TabsTrigger value="forma">Forma de trabajo</TabsTrigger>
                 <TabsTrigger value="tipos">Tipos y tarifas</TabsTrigger>
                 <TabsTrigger value="habitaciones">Habitaciones</TabsTrigger>
+                <TabsTrigger value="enlace">Enlace de reservas</TabsTrigger>
               </TabsList>
             </div>
             <TabsContent value="forma"><AjustesTab branchId={branchId} hotel={hotel} canEdit={canEdit} /></TabsContent>
             <TabsContent value="tipos"><TiposTab branchId={branchId} hotel={hotel} canEdit={canEdit} /></TabsContent>
             <TabsContent value="habitaciones"><HabitacionesTab branchId={branchId} hotel={hotel} canEdit={canEdit} /></TabsContent>
+            <TabsContent value="enlace"><EnlaceTab branchId={branchId} hotel={hotel} canEdit={canEdit} /></TabsContent>
           </Tabs>
         </>
       )}

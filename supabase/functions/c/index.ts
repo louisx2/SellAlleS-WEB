@@ -1,9 +1,10 @@
 // Resuelve el enlace corto de un comprobante y redirige a la descarga. También
 // resuelve el enlace de seguimiento de un caso del taller (código de 10
-// caracteres) y el QR de una mesa del Restaurante (código de 12 caracteres), y
-// redirige a su página pública en la app. Un código de mesa que ya no existe (el
-// QR impreso viejo después de «Cambiar código») va igual a la página de la mesa,
-// que dice «Este QR no está activo.», y no a la de comprobantes.
+// caracteres), el QR de una mesa del Restaurante (12) y el enlace de reservas del
+// Hotel (14), y redirige a su página pública en la app. Un código de mesa o de
+// hotel que ya no existe (el viejo después de «Cambiar código») va igual a su
+// página, que dice «Este QR no está activo.» o «Este enlace no está activo.», y no
+// a la de comprobantes.
 //
 // Es la unica funcion del proyecto SIN verificacion de JWT, y tiene que serlo:
 // la abre el cliente final desde WhatsApp, sin sesion ni cuenta. Lo que la
@@ -30,6 +31,9 @@ const CODIGO_TALLER = /^[23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXY
 
 /** Los códigos del QR de una mesa del Restaurante tienen 12 caracteres, mismo alfabeto. */
 const CODIGO_MESA = /^[23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ]{12}$/;
+
+/** Los códigos del enlace de reservas del Hotel tienen 14 caracteres, mismo alfabeto. */
+const CODIGO_HOTEL = /^[23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ]{14}$/;
 
 /** Respuesta legible para el cliente final, que no es tecnico y no espera un
  *  JSON. Se ve en el navegador del telefono. */
@@ -99,6 +103,13 @@ Deno.serve(async (req) => {
         return new Response(null, {
           status: 302,
           headers: { Location: `${APP_BASE}/mesa?c=${encodeURIComponent(code)}` },
+        });
+      }
+      // ¿Es el enlace de reservas de un hotel? Va siempre, exista o no, como la mesa.
+      if (CODIGO_HOTEL.test(code)) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: `${APP_BASE}/reservar?c=${encodeURIComponent(code)}` },
         });
       }
       return pagina(404, 'Enlace no encontrado', 'Verifica que copiaste el enlace completo, o pídele el comprobante de nuevo al negocio.');

@@ -11,11 +11,12 @@ const incluye = (t: HotelRate) =>
     : t.name.trim().toLowerCase() === enHoras(t.hours ?? 0) ? 'por horas' : enHoras(t.hours ?? 0);
 
 /** Las tarifas para escoger una. Va dentro de un grupo con su nombre. */
-export function TarifaOpciones({ tarifas, escogidaId, actualId, itbisIncluido, propina, noCabe, precioDe, onEscoger }: {
+export function TarifaOpciones({ tarifas, escogidaId, actualId, actual = 'la que tiene', itbisIncluido, propina, noCabe, precioDe, onEscoger }: {
   tarifas: HotelRate[];
   escogidaId: string | undefined;
-  /** La que tiene la estadía. */
+  /** La que tiene la estadía o la reserva, y cómo se dice. */
   actualId?: string;
+  actual?: string;
   itbisIncluido: boolean | undefined;
   /** El 10 % de la habitación (`propinaDeHotel`). */
   propina: PropinaDeLinea;
@@ -46,7 +47,7 @@ export function TarifaOpciones({ tarifas, escogidaId, actualId, itbisIncluido, p
             {suya && <Check aria-hidden className="h-4 w-4 shrink-0 text-primary" />}
             <span className="min-w-0 flex-1">
               <span className="block break-words font-medium">{t.name}</span>
-              <span className="block text-xs opacity-80">{incluye(t)}{t.id === actualId && ' · la que tiene'}{apagada && ' · no cabe'}</span>
+              <span className="block text-xs opacity-80">{incluye(t)}{t.id === actualId && ` · ${actual}`}{apagada && ' · no cabe'}</span>
             </span>
             <span className="shrink-0 text-right">
               <span className="block font-semibold">{formatCurrency(precioDe(t))}</span>

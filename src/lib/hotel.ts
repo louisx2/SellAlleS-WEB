@@ -223,6 +223,17 @@ export const nochesDe = (texto: string) => enteroHasta(texto, MAX_NOCHES);
 export const sinRespuesta = (error: { code?: string | null }, estado: number): boolean =>
   estado === 0 || (!error.code && !(estado >= 400 && estado < 500));
 
+/** La base canceló el cambio entero porque chocó con otro en el mismo instante («deadlock detected»). */
+export const chocoConOtro = (error: { code?: string | null } | null): boolean =>
+  error?.code === '40P01' || error?.code === '40001';
+
+/** Pide, y si chocó con otro lo repite una vez: de ese no se guardó nada. En la segunda el otro ya
+ *  terminó, y la base contesta con su mensaje («La habitación 101 ya está apartada…») o lo guarda. */
+export async function repetirSiChoca<T extends { error: { code?: string | null } | null }>(pedir: () => Promise<T>): Promise<T> {
+  const r = await pedir();
+  return chocoConOtro(r.error) ? pedir() : r;
+}
+
 /** Por qué no se puede entrar a la habitación, con las palabras de `_hotel_exigir_lista`. */
 export function noSePuedeEntrar(h: HotelRoom): string | null {
   if (!h.isActive) return `La habitación ${h.name} está apagada.`;

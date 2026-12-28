@@ -89,6 +89,8 @@ export const rowToHotelSettings = (r: any): HotelSettings => ({
   depositMode: r.deposit_mode ?? 'none',
   depositPercent: r.deposit_percent != null ? Number(r.deposit_percent) : null,
   tipMode: r.tip_mode ?? 'none',
+  linkEnabled: !!r.link_enabled,
+  linkCode: r.link_code ?? null,
 });
 export const hotelSettingsToRow = (s: HotelSettings) => ({
   branch_id: s.branchId,
@@ -110,6 +112,8 @@ export const hotelSettingsToRow = (s: HotelSettings) => ({
   deposit_percent: s.depositMode === 'percent' ? s.depositPercent : null,
   tip_mode: s.tipMode,
 });
+/** Encender o apagar el enlace. Solo eso: los demás ajustes los guarda `hotelSettingsToRow`, que no lleva el enlace. */
+export const enlaceToRow = (branchId: string, encendido: boolean) => ({ branch_id: branchId, link_enabled: encendido });
 
 export const rowToHotelStay = (r: any): HotelStay => ({
   id: r.id, branchId: r.branch_id, number: Number(r.number), roomId: r.room_id,
@@ -162,6 +166,8 @@ export const rowToHotelReservation = (r: any): HotelReservation => ({
   depositAmount: r.deposit_amount != null ? Number(r.deposit_amount) : null,
   closedReason: r.closed_reason ?? undefined,
   closedAt: r.closed_at ? new Date(r.closed_at) : undefined,
+  fromLink: r.link_device != null,
+  createdAt: new Date(r.created_at),
 });
 
 // ── Precios por fecha y depósito ─────────────────────────────────────────────
@@ -412,7 +418,8 @@ export function hastaCuandoSePuede(apartados: Apartado[], roomId: string, ahora:
 export const nochesQueQuedan = (o: { ahora: Date; sale: Date; corte: string }): number =>
   Math.max(1, (Date.parse(diaDe(o.sale)) - Date.parse(diaBase(o.ahora, o.corte))) / DIA);
 
-type ClaveDeReserva = 'confirmada' | 'llega-hoy' | 'no-ha-llegado' | 'en-conflicto' | 'en-casa' | 'ya-entro' | 'cancelada' | 'no-llego';
+type ClaveDeReserva = 'confirmada' | 'llega-hoy' | 'no-ha-llegado' | 'en-conflicto' | 'en-casa' | 'ya-entro' | 'cancelada' | 'no-llego'
+  | 'por-confirmar' | 'vencida' | 'rechazada';
 
 const TEXTO_DE_RESERVA: Record<ClaveDeReserva, string> = {
   confirmada: 'Confirmada',
@@ -423,6 +430,9 @@ const TEXTO_DE_RESERVA: Record<ClaveDeReserva, string> = {
   'ya-entro': 'Ya entró',
   cancelada: 'Cancelada',
   'no-llego': 'No llegó',
+  'por-confirmar': 'Por confirmar',
+  vencida: 'Venció sin confirmar',
+  rechazada: 'Rechazada',
 };
 
 function claveDeReserva(o: {
@@ -433,14 +443,21 @@ function claveDeReserva(o: {
 }): ClaveDeReserva {
   const { r, ahora, ocupadaHasta, ajustes } = o;
   if (r.status === 'checked_in') return o.enCasa === false ? 'ya-entro' : 'en-casa';
-  if (r.status === 'cancelled' || r.status === 'rejected') return 'cancelada';
+  if (r.status === 'cancelled') return 'cancelada';
+  if (r.status === 'rejected') return 'rechazada';
   if (r.status === 'no_show') return 'no-llego';
-  if (ocupadaHasta && alMinuto(ocupadaHasta) > alMinuto(r.arrivesAt)) return 'en-conflicto';
 
   const llega = diaDe(r.arrivesAt);
+  const pasoLaGracia = alMinuto(ahora) - alMinuto(r.arrivesAt) > ajustes.graceMinutes * MIN;
+  // Una petición no tiene habitación: vence cuando ya no se puede confirmar sin cambiarle las fechas.
+  if (r.status === 'requested') {
+    return (r.kind === 'night' ? diaDe(ahora) > llega : pasoLaGracia) ? 'vencida' : 'por-confirmar';
+  }
+  if (ocupadaHasta && alMinuto(ocupadaHasta) > alMinuto(r.arrivesAt)) return 'en-conflicto';
+
   const tarde = r.kind === 'night'
     ? alMinuto(ahora) >= instante(sumarDias(llega, 1), ajustes.nightCutoff).getTime()
-    : alMinuto(ahora) - alMinuto(r.arrivesAt) > ajustes.graceMinutes * MIN;
+    : pasoLaGracia;
   if (tarde) return 'no-ha-llegado';
   return diaDe(ahora) >= llega ? 'llega-hoy' : 'confirmada';
 }
@@ -660,6 +677,48 @@ export function mensajeDeConfirmacion(o: {
     ...depositos.map((d) => `Depósito: ${o.dinero(d.monto)}${masDelDeposito(d.estado, o.venta ?? null, o.mas ?? '')} (${d.estado})`),
   ].join('\n');
 }
+
+/** El texto con que recepción le escribe a quien pidió por el enlace, para seguir desde ahí: no dice que
+ *  está confirmada, porque todavía no lo está. */
+export function mensajeDePeticion(o: {
+  negocio: string; r: Pick<HotelReservation, 'number' | 'kind' | 'arrivesAt' | 'departsAt' | 'guestName'>;
+}): string {
+  const { r } = o;
+  const nombre = r.guestName.trim().split(' ')[0];
+  // Las dos formas terminan en punto: «ene.», «p. m.».
+  const cuando = r.kind === 'night' ? fechas(diaDe(r.arrivesAt), diaDe(r.departsAt))
+    : `el ${fecha(r.arrivesAt)}, de ${hora12(r.arrivesAt)} a ${hora12(r.departsAt)}`;
+  return `${nombre ? `Hola, ${nombre}` : 'Hola'}. Recibimos tu petición de reserva n.º ${r.number} en ${o.negocio}, ${cuando} `;
+}
+
+/** Al confirmar una petición con lo mismo que pidió el cliente: si hoy sale en otro precio, los dos
+ *  totales con impuestos (el primero es el que él vio); null si es el mismo. */
+export function avisoDePrecioNuevo(o: { pedido: number; hoy: number; dinero: (n: number) => string }): string | null {
+  if (Math.round(o.pedido * 100) === Math.round(o.hoy * 100)) return null;
+  return `Cuando la pidió salía en ${o.dinero(o.pedido)}. Hoy sale en ${o.dinero(o.hoy)}: avísale al cliente.`;
+}
+
+/** «La hizo» en la ficha. En una del enlace, `por` es quien la confirmó; antes de eso no hay nadie. */
+export const quienLaHizo = (o: { fromLink: boolean; por?: string; cuando: string }): string =>
+  (o.fromLink
+    ? `Pedida por el enlace, ${o.cuando}${o.por ? ` · Confirmada por ${o.por}` : ''}`
+    : [o.por, o.cuando].filter(Boolean).join(', '));
+
+/** La tarjeta «Por confirmar»: las que todavía se pueden confirmar, que son las que se cuentan, y aparte las
+ *  vencidas. Cada grupo queda en el orden en que venía. */
+export function separarPeticiones(o: {
+  peticiones: HotelReservation[]; ahora: Date; ajustes: Pick<HotelSettings, 'graceMinutes' | 'nightCutoff'>;
+}): { porConfirmar: HotelReservation[]; vencidas: HotelReservation[] } {
+  const vencida = (r: HotelReservation) =>
+    claveDeReserva({ r, ahora: o.ahora, ajustes: o.ajustes, ocupadaHasta: null }) === 'vencida';
+  return { porConfirmar: o.peticiones.filter((r) => !vencida(r)), vencidas: o.peticiones.filter(vencida) };
+}
+
+/** Si alguna habitación del tipo sirve: activa, en servicio y sin nada en esas fechas (`ocupadas`, por id). */
+export const hayLibreDelTipo = (o: {
+  rooms: Pick<HotelRoom, 'id' | 'typeId' | 'isActive' | 'outOfServiceReason'>[]; typeId: string; ocupadas: ReadonlyMap<string, unknown>;
+}): boolean =>
+  o.rooms.some((h) => h.typeId === o.typeId && h.isActive && !h.outOfServiceReason && !o.ocupadas.has(h.id));
 
 /** Con qué se cobró el depósito: el comprobante o, sin él, el día de la venta. */
 export const comprobanteDelDeposito = (venta: { ncf: string | null; fecha: Date }): string =>
