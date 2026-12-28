@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 import {
   MAX_NOCHES_ENLACE, MAX_FOTOS_DE_TIPO, TEXTO_DE_PETICION, faltaEnBusqueda, faltaDelCliente, telefonoLimpio,
-  lineasDelEnlace, enlaceDeReservas, faltaParaElEnlace,
+  lineasDelEnlace, enlaceDeReservas, faltaParaElEnlace, quedaLaOpcion, loQueIncluye, hayQueReleer, avisoEnDuda,
 } from '../../src/lib/hotel-enlace.ts';
 import { totalesPorLinea } from '../../src/lib/totales-venta.ts';
 
@@ -150,4 +150,52 @@ test('enlace: la tarifa apagada, escondida o de una forma apagada no cuenta', ()
 test('enlace: habitación y tarifa en tipos distintos; y el orden de los avisos', () => {
   assert.equal(enlaceCon([tipo('a'), tipo('b')], [cuarto('a')], [tarifa('b')]), SEPARADOS);
   assert.equal(enlaceCon([tipo('a')], [], []), SIN_CUARTO);
+});
+
+// La página del cliente.
+const opcion = (rateId, precio) => ({ rateId, tarifa: rateId, precios: [precio] });
+const tipoLibre = (tipoId, ...opciones) => ({ tipoId, opciones });
+
+test('la tarifa escogida sigue: vuelve la opción nueva, con su precio de ahora', () => {
+  const ahora = [tipoLibre('a', opcion('a1', 1800)), tipoLibre('b', opcion('b1', 2500), opcion('b2', 3000))];
+  assert.equal(quedaLaOpcion(ahora, 'b2'), ahora[1].opciones[1]);
+  assert.deepEqual(quedaLaOpcion(ahora, 'b2').precios, [3000]);
+});
+
+test('la tarifa escogida ya no está, o no hay ninguna escogida: null', () => {
+  assert.equal(quedaLaOpcion([tipoLibre('a', opcion('a1', 1800))], 'b2'), null);
+  assert.equal(quedaLaOpcion([], 'a1'), null);
+  assert.equal(quedaLaOpcion([tipoLibre('a', opcion('a1', 1800))], ''), null);
+});
+
+test('lo que el total ya trae adentro', () => {
+  assert.equal(loQueIncluye(true, 'aparte'), 'ITBIS y 10 % de ley incluidos');
+  assert.equal(loQueIncluye(true, 'incluida'), 'ITBIS y 10 % de ley incluidos');
+  assert.equal(loQueIncluye(true, 'no'), 'ITBIS incluido');
+  assert.equal(loQueIncluye(false, 'aparte'), '10 % de ley incluido');
+  assert.equal(loQueIncluye(false, 'incluida'), '10 % de ley incluido');
+  assert.equal(loQueIncluye(false, 'no'), '');
+});
+
+const pedidas = (...estados) => estados.map((estado, i) => ({ numero: i + 1, estado }));
+
+test('«Tus peticiones» se vuelve a leer mientras haya algo que esperar', () => {
+  const releer = (peticiones, otro = {}) => hayQueReleer({ peticiones, alDia: true, enDuda: false, ...otro });
+  assert.equal(releer([]), false);
+  assert.equal(releer(pedidas('confirmada', 'rechazada', 'cancelada', 'vencida', 'en-el-hotel')), false);
+  assert.equal(releer(pedidas('confirmada', 'por-confirmar')), true);
+  // Sin señal al abrir la página puede haber una por confirmar que todavía no se ve.
+  assert.equal(releer([], { alDia: false }), true);
+  // Se envió una y no se sabe si llegó.
+  assert.equal(releer([], { enDuda: true }), true);
+});
+
+test('sin saber si llegó: qué se dice en «Tus peticiones»', () => {
+  assert.equal(avisoEnDuda({ peticiones: [], alDia: false }),
+    'Todavía no hemos podido revisar si llegó. Lo intentamos otra vez en unos segundos.');
+  // La lista de antes no dice nada de la que se acaba de enviar.
+  assert.equal(avisoEnDuda({ peticiones: pedidas('por-confirmar'), alDia: false }),
+    'Todavía no hemos podido revisar si llegó. Lo intentamos otra vez en unos segundos.');
+  assert.equal(avisoEnDuda({ peticiones: [], alDia: true }), 'No ha llegado ninguna. Puedes pedirla otra vez.');
+  assert.equal(avisoEnDuda({ peticiones: pedidas('por-confirmar'), alDia: true }), 'Si no la ves aquí, puedes pedirla otra vez.');
 });

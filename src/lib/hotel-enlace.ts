@@ -104,6 +104,33 @@ export function lineasDelEnlace(precios: number[], gravado: boolean, propina: Pr
   return juntas.map((j) => ({ bruto: j.precio * j.noches, itbis: gravado, propina }));
 }
 
+/** Lo que el total de una tarifa ya trae adentro, para decirlo debajo; '' si nada. */
+export function loQueIncluye(gravado: boolean, propina: PropinaDeLinea): string {
+  if (propina === 'no') return gravado ? 'ITBIS incluido' : '';
+  return gravado ? 'ITBIS y 10 % de ley incluidos' : '10 % de ley incluido';
+}
+
+/** La tarifa escogida en lo que se acaba de buscar, con su precio de ahora; null si ya no está. */
+export function quedaLaOpcion(tipos: TipoDelEnlace[], rateId: string): OpcionDelEnlace | null {
+  for (const t of tipos) {
+    const opcion = t.opciones.find((o) => o.rateId === rateId);
+    if (opcion) return opcion;
+  }
+  return null;
+}
+
+/** Si «Tus peticiones» se vuelve a leer cada rato: hay una por confirmar, la última lectura falló
+ *  (`alDia` en false) o se envió una y no se sabe si llegó (`enDuda`). */
+export const hayQueReleer = (o: { peticiones: PeticionDelEnlace[]; alDia: boolean; enDuda: boolean }): boolean =>
+  !o.alDia || o.enDuda || o.peticiones.some((p) => p.estado === 'por-confirmar');
+
+/** Lo que se dice en «Tus peticiones» mientras no se sabe si la última llegó. Repetirla no la
+ *  duplica: la base devuelve la que ya está. */
+export function avisoEnDuda({ peticiones, alDia }: { peticiones: PeticionDelEnlace[]; alDia: boolean }): string {
+  if (!alDia) return 'Todavía no hemos podido revisar si llegó. Lo intentamos otra vez en unos segundos.';
+  return peticiones.length ? 'Si no la ves aquí, puedes pedirla otra vez.' : 'No ha llegado ninguna. Puedes pedirla otra vez.';
+}
+
 /** Lo que falta para que el enlace ofrezca algo; null si algún tipo activo tiene a la vez una
  *  habitación que se pueda usar y una tarifa que salga. */
 export function faltaParaElEnlace({ tipos, habitaciones, tarifas, ajustes }: {
