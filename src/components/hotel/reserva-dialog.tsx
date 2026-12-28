@@ -91,12 +91,15 @@ export function ReservaDialog({
   const confirmando = modo === 'confirmar';
 
   const [roomId, setRoomId] = useState(r?.roomId ?? roomInicial ?? '');
-  const [tipoId, setTipoId] = useState(() => {
-    if (confirmando) return rates.find((t) => t.id === r?.rateId)?.roomTypeId ?? '';
+  // Al confirmar, null mientras nadie lo toque: sigue a la tarifa de la petición, que puede llegar en la próxima lectura.
+  const [tipoPuesto, setTipoId] = useState<string | null>(() => {
+    if (confirmando) return null;
     const suya = rooms.find((h) => h.id === (r?.roomId ?? roomInicial));
     const conCuartos = types.filter((t) => t.isActive && rooms.some((h) => h.isActive && h.typeId === t.id));
     return suya?.typeId ?? (conCuartos.length === 1 ? conCuartos[0].id : '');
   });
+  const suTarifa = confirmando ? rates.find((t) => t.id === r?.rateId) : undefined;
+  const tipoId = tipoPuesto ?? suTarifa?.roomTypeId ?? '';
   const tarifasDelTipo = (typeId: string) => {
     const usables = tarifasParaEntrar(rates, typeId, ajustes)
       // Al cambiar de habitación la forma no cambia: las noches o la hora siguen siendo las suyas.
@@ -122,7 +125,7 @@ export function ReservaDialog({
   const [escogido, setEscogido] = useState<Customer | null>();
   // null: no lo ha tocado, y sigue al que se propone (o al que tiene la reserva).
   const [depositoEscrito, setDepositoEscrito] = useState<string | null>(null);
-  // Una petición no tiene nada cobrado: el depósito que trae es el que vio el cliente.
+  // Una petición no tiene nada cobrado: el depósito que trae es el del momento de enviarla.
   const deposito = useDeposito(confirmando ? undefined : r);
   const [falta, setFalta] = useState<{ campo: Campo; texto: string } | null>(null);
   const [error, setError] = useState('');
@@ -181,10 +184,14 @@ export function ReservaDialog({
   const conImpuestos = (precios: number[]) => totalConImpuestos({
     precios, gravado: tarifa?.itbis, itbisIncluido, propina: propinaDeHotel(ajustes), totales: totalesPorLinea,
   });
+  // Lo que va a pagar, al lado del total de siempre, si a ese le falta sumar algo.
+  const conTodo = confirmando && mas && aPagar ? conImpuestos(aPagar.precios) : null;
   const pedido = confirmando && !otroTrato && suyos ? conImpuestos(suyos.precios) : null;
   const deAhora = pedido && aPagar && conImpuestos(aPagar.precios);
   const precioNuevo = pedido && deAhora
     && avisoDePrecioNuevo({ pedido: pedido.total, hoy: deAhora.total, dinero: formatCurrency });
+  // La que pidió la apagaron, o su forma, y nadie ha escogido otra.
+  const yaNoSeOfrece = !tarifa && !!suTarifa && !tarifasDelTipo(suTarifa.roomTypeId).some((t) => t.id === suTarifa.id);
   const choque = room && choques.get(room.id);
   // Hasta saber si ya se cobró no se deja escribir: la base no cambia uno cobrado.
   const sabido = confirmando || r?.depositAmount == null || !!deposito.datos;
@@ -208,6 +215,8 @@ export function ReservaDialog({
     if (!roomId) return { campo: 'habitacion', texto: 'Escoge la habitación.' };
     if (!tarifa) return { campo: 'tarifa', texto: 'Escoge una tarifa.' };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return { campo: 'dia', texto: 'Escoge el día de llegada.' };
+    // Por horas decide la base, que cuenta la gracia.
+    if (confirmando && porNoche && dia < hoy) return { campo: 'dia', texto: 'La llegada no puede ser antes de hoy.' };
     if (!porNoche && !horaValida) return { campo: 'hora', texto: 'Escoge la hora de llegada.' };
     if (!soloHabitacion && !nombre.trim()) return { campo: 'nombre', texto: 'Escribe el nombre de quien reserva.' };
     if (!soloHabitacion && personas.trim() && enteroHasta(personas, MAX_PERSONAS) == null) {
@@ -338,12 +347,18 @@ export function ReservaDialog({
           {tipoId && (
             <div className="space-y-2">
               <p id="hr-tarifas" className="text-sm font-medium leading-none">Tarifa</p>
+              {yaNoSeOfrece && (
+                <p role="status" className="text-sm font-medium text-amber-700 dark:text-amber-400">
+                  La tarifa que pidió ({r?.rateName}) ya no se ofrece: escoge otra.
+                </p>
+              )}
               {tarifas.length === 0 ? (
                 <p className="text-sm">Este tipo de habitación no tiene tarifas que se puedan usar{soloHabitacion ? ' con esta reserva' : ''}.</p>
               ) : (
                 <div id="hr-tarifa" tabIndex={-1} role="group" aria-labelledby="hr-tarifas" className="grid gap-2 sm:grid-cols-2">
                   <TarifaOpciones
-                    tarifas={tarifas} escogidaId={tarifa?.id} actualId={r?.rateId} itbisIncluido={itbisIncluido} propina={propinaDeHotel(ajustes)}
+                    tarifas={tarifas} escogidaId={tarifa?.id} actualId={r?.rateId} actual={confirmando ? 'la que pidió' : undefined}
+                    itbisIncluido={itbisIncluido} propina={propinaDeHotel(ajustes)}
                     precioDe={precioDe}
                     onEscoger={(t) => { setTarifaId(t.id); limpiar(); }}
                   />
@@ -384,6 +399,7 @@ export function ReservaDialog({
               <p>Sale <span className="font-semibold">{cuando(horario.sale, new Date())}</span></p>
               <p>
                 Total <span className="font-semibold">{formatCurrency(total)}</span>{mas}
+                {conTodo && ` (${formatCurrency(conTodo.total)} con impuestos)`}
                 {porNoche && aPagar.precios.length > 1 && (
                   <span className="text-muted-foreground"> · <DetalleDeNoches precios={aPagar.precios} desde={aPagar.desde} /></span>
                 )}

@@ -13,8 +13,8 @@ import { CLASE_ERROR, enfocar } from './campos';
 
 const MOTIVO = 'hr-motivo';
 
-/** Cancelar o marcar «No llegó»: dice qué pasa y pide el motivo (o lo admite). No va al reporte de
- *  anulaciones: no baja ninguna cuenta. */
+/** Cancelar una reserva, marcar «No llegó» o rechazar una petición: dice qué pasa y pide el motivo (o lo
+ *  admite). No va al reporte de anulaciones: no baja ninguna cuenta. */
 export function MotivoDeReserva({ open, onClose, titulo, descripcion, boton, obligatorio, hacer, hecho, onCambio }: {
   open: boolean;
   onClose: () => void;

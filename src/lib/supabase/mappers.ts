@@ -1537,7 +1537,7 @@ export const rowToHotelRate = (r: any): HotelRate => ({
 });
 
 export {
-  rowToHotelSettings, hotelSettingsToRow, rowToHotelStay, rowToHotelReservation, rowToHotelRatePrice,
+  rowToHotelSettings, hotelSettingsToRow, enlaceToRow, rowToHotelStay, rowToHotelReservation, rowToHotelRatePrice,
 } from '@/lib/hotel-reservas';
 
 export const rowToHotelBlock = (r: any): HotelBlock => ({

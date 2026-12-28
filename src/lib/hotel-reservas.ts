@@ -112,6 +112,8 @@ export const hotelSettingsToRow = (s: HotelSettings) => ({
   deposit_percent: s.depositMode === 'percent' ? s.depositPercent : null,
   tip_mode: s.tipMode,
 });
+/** Encender o apagar el enlace. Solo eso: los demás ajustes los guarda `hotelSettingsToRow`, que no lleva el enlace. */
+export const enlaceToRow = (branchId: string, encendido: boolean) => ({ branch_id: branchId, link_enabled: encendido });
 
 export const rowToHotelStay = (r: any): HotelStay => ({
   id: r.id, branchId: r.branch_id, number: Number(r.number), roomId: r.room_id,
@@ -701,6 +703,16 @@ export const quienLaHizo = (o: { fromLink: boolean; por?: string; cuando: string
   (o.fromLink
     ? `Pedida por el enlace, ${o.cuando}${o.por ? ` · Confirmada por ${o.por}` : ''}`
     : [o.por, o.cuando].filter(Boolean).join(', '));
+
+/** La tarjeta «Por confirmar»: las que todavía se pueden confirmar, que son las que se cuentan, y aparte las
+ *  vencidas. Cada grupo queda en el orden en que venía. */
+export function separarPeticiones(o: {
+  peticiones: HotelReservation[]; ahora: Date; ajustes: Pick<HotelSettings, 'graceMinutes' | 'nightCutoff'>;
+}): { porConfirmar: HotelReservation[]; vencidas: HotelReservation[] } {
+  const vencida = (r: HotelReservation) =>
+    claveDeReserva({ r, ahora: o.ahora, ajustes: o.ajustes, ocupadaHasta: null }) === 'vencida';
+  return { porConfirmar: o.peticiones.filter((r) => !vencida(r)), vencidas: o.peticiones.filter(vencida) };
+}
 
 /** Si alguna habitación del tipo sirve: activa, en servicio y sin nada en esas fechas (`ocupadas`, por id). */
 export const hayLibreDelTipo = (o: {

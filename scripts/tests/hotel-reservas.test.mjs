@@ -14,7 +14,7 @@ import { estadoDelPrecioNuevo,
   partesDeNoches, textoDeRegla, reglasEnOrden, reglaPasada,
   porcientoDe, campoDeDeposito, avisoDeDepositoDeMas, alDarEntrada, cambiaAlgunPrecio, partesDelDeposito,
   comprobanteDelDeposito, avisosDelDepositoCobrado, cambioDeReserva, masDelDeposito,
-  avisoDePrecioNuevo, mensajeDePeticion, quienLaHizo, hayLibreDelTipo,
+  avisoDePrecioNuevo, mensajeDePeticion, quienLaHizo, hayLibreDelTipo, separarPeticiones, enlaceToRow,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -847,4 +847,28 @@ test('ajustes del hotel: el enlace se lee, apagado si la fila no lo trae, y no s
   assert.equal(b.linkCode, 'abcdefghjkmnpq');
   assert.ok(!('link_enabled' in hotelSettingsToRow(b)));
   assert.ok(!('link_code' in hotelSettingsToRow(b)));
+});
+
+test('encender o apagar el enlace escribe eso y nada más', () => {
+  assert.deepEqual(enlaceToRow('b1', true), { branch_id: 'b1', link_enabled: true });
+  assert.deepEqual(enlaceToRow('b1', false), { branch_id: 'b1', link_enabled: false });
+});
+
+test('«Por confirmar» cuenta las que todavía se pueden confirmar; las vencidas van aparte', () => {
+  // Llegaron en este orden: ninguna se mueve dentro de su grupo.
+  const peticiones = [
+    { ...pedida, id: 'a', arrivesAt: rd('2026-12-17T15:00') },
+    { ...pedida, id: 'b' },
+    { ...pedidaPorHoras, id: 'c', arrivesAt: rd('2026-12-18T10:00') },
+    { ...pedidaPorHoras, id: 'd', arrivesAt: rd('2026-12-18T14:50') },
+    { ...pedida, id: 'e', arrivesAt: rd('2026-12-20T15:00') },
+  ];
+  const ids = (hora) => {
+    const { porConfirmar, vencidas } = separarPeticiones({ peticiones, ahora: rd(hora), ajustes });
+    return [porConfirmar.map((r) => r.id).join(''), vencidas.map((r) => r.id).join('')];
+  };
+  assert.deepEqual(ids('2026-12-18T15:05'), ['bde', 'ac'], 'la de las 2:50 está en su gracia');
+  assert.deepEqual(ids('2026-12-18T15:06'), ['be', 'acd'], 'y al minuto siguiente ya no');
+  assert.deepEqual(ids('2026-12-21T00:00'), ['', 'abcde'], 'solo vencidas');
+  assert.deepEqual(separarPeticiones({ peticiones: [], ahora: rd('2026-12-18T15:00'), ajustes }), { porConfirmar: [], vencidas: [] });
 });

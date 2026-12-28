@@ -17,7 +17,7 @@ import { usePermission } from '@/hooks/use-permission';
 import { useTicketProfile } from '@/hooks/use-ticket-profile';
 import { cuando, enHoras, enNoches, nombreDePiso, rutaDeEstadia, masImpuestos, propinaDeHotel } from '@/lib/hotel';
 import { cancelarReserva, conLimite, noLlego, rechazarPeticion, textoDeError } from '@/lib/hotel-api';
-import { totalConImpuestos } from '@/lib/hotel-enlace';
+import { depositoConImpuestos, totalConImpuestos } from '@/lib/hotel-enlace';
 import {
   avisosDelDepositoCobrado, diaDe, enSuVentana, estadoDeReserva, fechas, mensajeDeConfirmacion, mensajeDePeticion, ocupadaHasta,
   partesDelDeposito, precioUnico, preciosDeReserva, quienLaHizo, rowToHotelReservation, sumaDePrecios,
@@ -178,9 +178,10 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   const { desde, precios } = preciosDeReserva(r);
   const total = sumaDePrecios(precios);
   const unico = precioUnico(precios);
-  // El que vio el cliente en el enlace.
-  const visto = sinHabitacion
-    ? totalConImpuestos({ precios, gravado: tarifa?.itbis, itbisIncluido, propina: propinaDeHotel(settings), totales: totalesPorLinea }) : null;
+  // El total y el depósito como los ve el cliente en el enlace: con sus impuestos.
+  const impuestos = { gravado: tarifa?.itbis, itbisIncluido, propina: propinaDeHotel(settings), totales: totalesPorLinea };
+  const visto = sinHabitacion ? totalConImpuestos({ precios, ...impuestos }) : null;
+  const depositoVisto = r.depositAmount != null ? depositoConImpuestos({ deposito: r.depositAmount, ...impuestos }) : null;
   const confirmada = r.status === 'confirmed';
   const porConfirmar = r.status === 'requested';
   const ventana = confirmada && enSuVentana({ r, ahora, ajustes: settings });
@@ -287,7 +288,9 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
                 {!sinHabitacion ? <>{formatCurrency(total)}{mas}</>
                   : visto ? `${formatCurrency(visto.total)}${visto.incluye && ` (${visto.incluye})`}` : '—'}
               </Dato>
-              {porConfirmar && r.depositAmount != null && <Dato nombre="Depósito que vio el cliente">{formatCurrency(r.depositAmount)}</Dato>}
+              {porConfirmar && r.depositAmount != null && (
+                <Dato nombre="Depósito que vio el cliente">{depositoVisto != null ? formatCurrency(depositoVisto) : '—'}</Dato>
+              )}
               <Dato nombre="Quien reserva">{r.guestName}</Dato>
               <Dato nombre="Teléfono">{r.guestPhone ?? '—'}</Dato>
               <Dato nombre="Personas">{r.people ?? '—'}</Dato>

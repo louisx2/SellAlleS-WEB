@@ -23,6 +23,8 @@ export function EnlaceTab({ branchId, hotel, canEdit }: { branchId: string; hote
   const { settings, types, rooms, rates } = hotel;
   const [trabajando, setTrabajando] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
+  /** El código que devolvió la base al cambiarlo, en vez del `viejo`: vale mientras la recarga no traiga otro. */
+  const [cambiado, setCambiado] = useState<{ viejo: string | null; nuevo: string } | null>(null);
 
   // Sin haber leído los ajustes no se sabe si está encendido.
   if (settings.branchId !== branchId) {
@@ -30,11 +32,12 @@ export function EnlaceTab({ branchId, hotel, canEdit }: { branchId: string; hote
   }
 
   const empresa = slugParaEnlace(profile.linkSlug) || slugParaEnlace(profile.name);
-  const enlace = settings.linkCode ? enlaceDeReservas(settings.linkCode, empresa) : '';
+  const codigo = cambiado && cambiado.viejo === settings.linkCode ? cambiado.nuevo : settings.linkCode;
+  const enlace = codigo ? enlaceDeReservas(codigo, empresa) : '';
   const falta = faltaParaElEnlace({ tipos: types, habitaciones: rooms, tarifas: rates, ajustes: settings });
 
-  // El interruptor y el código salen de lo leído: se mueven cuando la base ya respondió bien y se
-  // recargó. Hasta entonces los botones siguen apagados.
+  // El interruptor sale de lo leído: se mueve cuando la base ya respondió bien y se recargó. Hasta
+  // entonces los botones siguen apagados. El código nuevo se enseña aunque la recarga falle: el viejo ya no sirve.
   const encender = async (v: boolean) => {
     if (trabajando) return;
     setTrabajando(true); setConfirmando(false);
@@ -53,6 +56,7 @@ export function EnlaceTab({ branchId, hotel, canEdit }: { branchId: string; hote
     if (!r.ok) {
       toast({ title: r.sinRespuesta ? 'Mira si cambió el código' : 'No se pudo cambiar el código', description: r.error, variant: 'destructive' });
     } else {
+      setCambiado({ viejo: settings.linkCode, nuevo: r.data });
       toast({ title: 'Código cambiado', description: 'Comparte el enlace nuevo.' });
     }
     await hotel.reload();
@@ -104,7 +108,10 @@ export function EnlaceTab({ branchId, hotel, canEdit }: { branchId: string; hote
             </div>
             {canEdit && confirmando && (
               <div role="alert" className="space-y-2 rounded-md border border-destructive p-3 text-sm">
-                <p>¿Seguro? El enlace que ya compartiste dejará de funcionar.</p>
+                <p>
+                  ¿Seguro? El enlace que ya compartiste dejará de funcionar. Quien ya pidió no verá tu respuesta hasta
+                  que le mandes el nuevo.
+                </p>
                 <div className="flex gap-2">
                   <Button variant="destructive" size="sm" disabled={trabajando} onClick={cambiar}>
                     {trabajando && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Sí, cambiar

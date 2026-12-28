@@ -11,7 +11,9 @@ import { useTicketProfile } from '@/hooks/use-ticket-profile';
 import { cuando, enHoras, enNoches, propinaDeHotel } from '@/lib/hotel';
 import { rechazarPeticion } from '@/lib/hotel-api';
 import { totalConImpuestos } from '@/lib/hotel-enlace';
-import { diaDe, estadoDeReserva, fechas, mensajeDePeticion, preciosDeReserva, rutaDeReserva } from '@/lib/hotel-reservas';
+import {
+  diaDe, estadoDeReserva, fechas, mensajeDePeticion, preciosDeReserva, rutaDeReserva, separarPeticiones,
+} from '@/lib/hotel-reservas';
 import { abrirWhatsAppConTexto } from '@/lib/receipt-sharing';
 import { tiempoDeSolicitud } from '@/lib/restaurante-qr';
 import { totalesPorLinea } from '@/lib/totales-venta';
@@ -24,9 +26,9 @@ import { useAhora } from './use-ahora';
 
 type Dialogo = { vez: number; abierto: boolean; que: 'confirmar' | 'rechazar'; peticion: HotelReservation };
 
-/** La tarjeta «Por confirmar»: lo que los clientes piden por el enlace, con «Confirmar» y «Rechazar».
- *  Suena al llegar una nueva. Sin ninguna no se ve nada; el diálogo abierto sigue aunque su petición
- *  salga de la lista. */
+/** La tarjeta «Por confirmar»: lo que los clientes piden por el enlace, con «Confirmar» y «Rechazar», y al
+ *  final las que vencieron. Suena al llegar una nueva. Sin ninguna no se ve nada; el diálogo abierto
+ *  sigue aunque su petición salga de la lista. */
 export function Peticiones({ datos, branchId, rooms, types, rates, reglas, ajustes, itbisIncluido, puedeEditar, onCambio }: {
   datos: ReturnType<typeof usePeticiones>;
   branchId: string;
@@ -56,6 +58,16 @@ export function Peticiones({ datos, branchId, rooms, types, rates, reglas, ajust
     if (antes?.branch === branchId && peticiones.some((r) => !antes.ids.has(r.id))) pitar();
     vistas.current = { branch: branchId, ids: new Set(peticiones.map((r) => r.id)) };
   }, [peticiones, cargadaPara, branchId, pitar]);
+
+  // Una tarifa creada después de leer el hotel: sin ella no salen ni el tipo ni el total. Se relee una vez por
+  // cada una, aunque siga sin aparecer.
+  const buscadas = useRef(new Set<string>());
+  useEffect(() => {
+    const faltan = peticiones.map((r) => r.rateId).filter((id) => !buscadas.current.has(id) && !rates.some((t) => t.id === id));
+    if (faltan.length === 0) return;
+    faltan.forEach((id) => buscadas.current.add(id));
+    void onCambio();
+  }, [peticiones, rates, onCambio]);
 
   const abrir = (que: Dialogo['que'], peticion: HotelReservation) => {
     setDialogo((d) => ({ vez: (d?.vez ?? 0) + 1, abierto: true, que, peticion }));
@@ -145,6 +157,9 @@ export function Peticiones({ datos, branchId, rooms, types, rates, reglas, ajust
     );
   };
 
+  const { porConfirmar, vencidas } = separarPeticiones({ peticiones, ahora, ajustes });
+  const lasVencidas = `Vencieron sin confirmar (${vencidas.length})`;
+
   return (
     <>
       <AvisoDeCarga error={error} onReintentar={reload} />
@@ -153,14 +168,16 @@ export function Peticiones({ datos, branchId, rooms, types, rates, reglas, ajust
           <CardContent className="space-y-2 p-3 sm:p-4">
             <div className="flex flex-wrap items-center gap-2">
               <Link2 aria-hidden className="h-4 w-4" />
-              <h2 className="font-semibold">Por confirmar ({peticiones.length})</h2>
+              <h2 className="font-semibold">{porConfirmar.length > 0 ? `Por confirmar (${porConfirmar.length})` : lasVencidas}</h2>
               {!activo && (
                 <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-900">
                   <Volume2 aria-hidden className="h-3.5 w-3.5" /> Toca la pantalla para activar el sonido
                 </span>
               )}
             </div>
-            <ul className="divide-y">{peticiones.map(fila)}</ul>
+            {porConfirmar.length > 0 && <ul className="divide-y">{porConfirmar.map(fila)}</ul>}
+            {porConfirmar.length > 0 && vencidas.length > 0 && <h3 className="border-t pt-3 text-sm font-semibold">{lasVencidas}</h3>}
+            {vencidas.length > 0 && <ul className="divide-y">{vencidas.map(fila)}</ul>}
           </CardContent>
         </Card>
       )}

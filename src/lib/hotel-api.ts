@@ -7,7 +7,7 @@ import { sinRespuesta } from '@/lib/hotel';
 import { optimizarImagen } from '@/lib/image-optim';
 import { supabase } from '@/lib/supabase/client';
 import {
-  hotelGuestToRow, hotelSettingsToRow, rowToHotelBlock, rowToHotelReservation, rowToHotelStay, rowToSaldoDeEstadia,
+  enlaceToRow, hotelGuestToRow, hotelSettingsToRow, rowToHotelBlock, rowToHotelReservation, rowToHotelStay, rowToSaldoDeEstadia,
 } from '@/lib/supabase/mappers';
 import type {
   CuentaDeEstadia, DepositoDeReserva, HotelBlock, HotelGuest, HotelRateKind, HotelReservation, HotelSettings, HotelStay, LineaPendiente,
@@ -128,13 +128,20 @@ export const guardarTipo = (id: string, cambios: Partial<DatosDeTipo>): Promise<
   guardar(() => supabase.from('hotel_room_types').update(tipoToRow(cambios)).eq('id', id).select('id'));
 
 /** Sube una foto de un tipo y su miniatura, como las de productos, y devuelve la URL pública de la
- *  grande. No toca el tipo: la lista de fotos se guarda con él. */
+ *  grande. No toca el tipo: la lista de fotos se guarda con él. `sinRespuesta` si no hubo conexión. */
 export async function subirFotoDeTipo(companyId: string, file: File): Promise<RpcResult<string>> {
   if (!file.type.startsWith('image/')) return { ok: false, error: 'Selecciona una imagen.' };
   // El tope es sobre el archivo elegido: lo que se sube sale comprimido.
   if (file.size > 20 * 1024 * 1024) return { ok: false, error: 'La imagen es muy grande: el máximo es 20 MB.' };
+  let imagen: Awaited<ReturnType<typeof optimizarImagen>>;
   try {
-    const { full, thumb, ext, mime } = await optimizarImagen(file);
+    imagen = await optimizarImagen(file);
+  } catch (e: any) {
+    console.warn('No se pudo preparar la foto:', e?.message);
+    return { ok: false, error: 'Prueba con otra imagen.' };
+  }
+  try {
+    const { full, thumb, ext, mime } = imagen;
     // La carpeta de la empresa va primero: la policy del bucket lo exige.
     const id = crypto.randomUUID();
     const path = `${companyId}/hotel/${id}.${ext}`;
@@ -154,15 +161,15 @@ export async function subirFotoDeTipo(companyId: string, file: File): Promise<Rp
     console.warn('No se pudo subir la foto:', e?.message);
     // Los errores del almacén vienen en inglés.
     const sinRed = /failed to fetch|networkerror|load failed|no llegó/i.test(e?.message ?? '');
-    return { ok: false, error: sinRed ? 'No hay conexión. Revisa el internet e inténtalo de nuevo.' : 'Prueba con otra imagen o inténtalo de nuevo.' };
+    return sinRed ? { ok: false, error: 'No hay conexión.', sinRespuesta: true }
+      : { ok: false, error: 'No se pudo guardar: inténtalo de nuevo en un momento.' };
   }
 }
 
 // El enlace se enciende con su propia escritura y no con `guardarAjustes`: una «Forma de trabajo»
 // abierta desde antes lo apagaría al guardar.
 export const encenderEnlace = (branchId: string, encendido: boolean): Promise<RpcResult<void>> =>
-  guardar(() => supabase.from('hotel_settings')
-    .upsert({ branch_id: branchId, link_enabled: encendido }).select('branch_id'));
+  guardar(() => supabase.from('hotel_settings').upsert(enlaceToRow(branchId, encendido)).select('branch_id'));
 
 /** Cambia el código del enlace: el que ya se compartió deja de funcionar. */
 export const nuevoCodigoDeEnlace = (branchId: string): Promise<RpcResult<string>> =>
@@ -404,7 +411,7 @@ export const noLlego = (id: string, reason?: string | null): Promise<RpcResult<v
   llamar('hotel_no_llego', { p_id: id, p_reason: reason ?? null }, nada);
 
 /** Confirma una petición del enlace con una habitación (`roomId`, obligatoria). Es siempre un trato de
- *  hoy: los precios, las horas y el depósito son los de ahora, no los que vio el cliente. */
+ *  hoy: los precios, las horas y el depósito son los de ahora, no los que traía la petición. */
 export const confirmarPeticion = (id: string, r: Partial<DatosDeReserva>): Promise<RpcResult<HotelReservation>> =>
   llamar('hotel_confirmar_peticion', { p_id: id, p: reservaToRow(r) }, rowToHotelReservation);
 
