@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  totalRecibido, aCobrar, dineroDeLaVenta, errorDeRecibidos, pagadoDeLaVenta, errorDePlazo, filasDeRecibidos, armarRecibido, sigueDisponible, dineroPorMetodo, devolucionAlAnular,
+  totalRecibido, aCobrar, dineroDeLaVenta, errorDeRecibidos, pagadoDeLaVenta, errorDePlazo, filasDeRecibidos, armarRecibido, sigueDisponible, dineroPorMetodo, devolucionAlAnular, datoParecido,
 } from '../../src/lib/parte-de-pago.ts';
 
 test('suma en centavos', () => assert.equal(totalRecibido([{ value: 0.1 }, { value: 0.2 }]), 0.3));
@@ -101,4 +101,12 @@ test('anular: qué se le devuelve al cliente', () => {
   assert.deepEqual(devolucionAlAnular([tel, { name: 'TV', value: 100, vuelveArticulo: false }], 50, rd), {
     dinero: 150, texto: '«TV» ya no está disponible: se devuelve su valor, RD$100. En total se devuelve «iPhone 11» y RD$150.',
   });
+});
+
+test('al poner en venta se aprovecha lo escrito al recibir', () => {
+  const data = { marca: 'Honda', ano: 2020, no_matricula: 'M1' };
+  assert.equal(datoParecido(data, ['marca']), 'Honda');
+  assert.equal(datoParecido(data, ['año', 'ano']), '2020');
+  assert.equal(datoParecido(data, ['matricula']), 'M1');
+  assert.equal(datoParecido(data, ['placa']), '');
 });

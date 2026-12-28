@@ -177,3 +177,10 @@ export function devolucionAlAnular(
   const avisos = faltan.map((i) => `«${i.name}» ya no está disponible: se devuelve su valor, ${formatear(i.value)}.`);
   return { dinero, texto: `${avisos.join(' ')} En total se devuelve ${lista}.` };
 }
+
+/** El dato que ya se escribió con alguno de esos nombres (exacto, o como palabra de la clave). */
+export function datoParecido(data: Record<string, string | number>, nombres: string[]): string {
+  const claves = Object.keys(data);
+  const clave = claves.find((k) => nombres.includes(k)) ?? claves.find((k) => k.split('_').some((p) => nombres.includes(p)));
+  return clave === undefined ? '' : String(data[clave]);
+}
