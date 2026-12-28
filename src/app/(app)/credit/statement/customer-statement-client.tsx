@@ -11,7 +11,7 @@ import { useCompanyProfile } from '@/context/company-profile-provider';
 import { supabase } from '@/lib/supabase/client';
 import { rowToCreditPayment } from '@/lib/supabase/mappers';
 import { cn, formatCurrency, calculateFinancingStatus } from '@/lib/utils';
-import type { CreditPayment, PaymentMethod } from '@/lib/types';
+import type { CreditPayment, CreditPaymentMethod } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -23,10 +23,11 @@ import { AddPaymentDialog } from '@/components/credit/add-payment-dialog';
 import { VoidPaymentDialog } from '@/components/credit/void-payment-dialog';
 import { ArrowLeft, DollarSign, Printer, Undo2 } from 'lucide-react';
 
-const METHOD_LABEL: Record<PaymentMethod, string> = {
+const METHOD_LABEL: Record<CreditPaymentMethod, string> = {
   cash: 'Efectivo',
   card: 'Tarjeta',
   transfer: 'Transferencia',
+  trade_in: 'Artículo recibido',
 };
 
 export default function CustomerStatementClient() {

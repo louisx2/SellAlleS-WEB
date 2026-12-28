@@ -574,6 +574,7 @@ export const rowToSale = (r: any): Sale => ({
   itbisIncluded: !!r.itbis_included,
   propinaLegal: Number(r.propina_legal ?? 0),
   paymentMethod: r.payment_method, paymentStatus: r.payment_status, amountPaid: Number(r.amount_paid),
+  tradeInTotal: Number(r.trade_in_total ?? 0),
   paymentReference: r.payment_reference ?? undefined,
   customer: r.customers ? rowToCustomer(r.customers) : undefined,
   customerId: r.customer_id ?? undefined,
