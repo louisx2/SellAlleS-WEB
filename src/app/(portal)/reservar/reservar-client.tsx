@@ -10,8 +10,8 @@ import { CLASE_ERROR, enfocar } from '@/components/hotel/campos';
 import { dispositivoDeEsteTelefono } from '@/lib/dispositivo';
 import { cuando } from '@/lib/hotel';
 import {
-  avisoEnDuda, faltaDelCliente, faltaEnBusqueda, hayQueReleer, quedaLaOpcion,
-  type Busqueda, type DatosDelCliente, type HotelDelEnlace, type PeticionDelEnlace, type TipoDelEnlace,
+  avisoEnDuda, esLaEnviada, faltaDelCliente, faltaEnBusqueda, hayQueReleer, laQueLlego, quedaLaOpcion,
+  type Busqueda, type DatosDelCliente, type HotelDelEnlace, type PeticionDelEnlace, type PeticionEnviada, type TipoDelEnlace,
 } from '@/lib/hotel-enlace';
 import { diaDe, fechas, sumarDias } from '@/lib/hotel-reservas';
 import { ERROR_DEL_NEGOCIO, mensajeParaCliente } from '@/lib/restaurante-qr';
@@ -25,13 +25,16 @@ const LIMITE_MS = 20_000;
 const CADA_MS = 30_000;
 const INACTIVO = 'Este enlace no está activo.';
 const SIN_SABER = 'No sabemos si llegó. Míralo abajo en «Tus peticiones» antes de repetir.';
+const SIN_REVISAR = 'Todavía no hay conexión para revisar si llegó, así que no la enviamos otra vez. Inténtalo de nuevo en un momento.';
 const SOLTADA = 'Ya buscamos otra vez: la tarifa que habías escogido no está libre, así que la quitamos.';
 const TARJETA = 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
 
 type Fallo = { code?: string; message?: string };
 type Falta = NonNullable<ReturnType<typeof faltaEnBusqueda> | ReturnType<typeof faltaDelCliente>>;
-/** `duda`: se envió una petición y no se sabe si llegó. */
-type Aviso = { tipo: 'ok' | 'error' | 'duda'; texto: string };
+type Aviso = { tipo: 'ok' | 'error'; texto: string };
+/** Se envió una petición y no se sabe si llegó. `antes`: las peticiones que se conocían al enviarla;
+ *  null si no estaban al día. */
+type Duda = { enviada: PeticionEnviada; antes: PeticionDelEnlace[] | null };
 
 /** Llama a una de las RPC públicas con un tope de 20 segundos. Nunca lanza: lo que no llegó a la
  *  base, o no contestó, es un error sin código. */
@@ -97,10 +100,12 @@ export default function ReservarClient() {
   const [falta, setFalta] = useState<Falta | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [aviso, setAviso] = useState<Aviso | null>(null);
+  /** La cierran encontrar la petición en la lista, o enviar otra vez con respuesta. */
+  const [duda, setDuda] = useState<Duda | null>(null);
 
   const [peticiones, setPeticiones] = useState<PeticionDelEnlace[]>([]);
   /** Si la última lectura de las peticiones llegó. */
-  const [alDia, setAlDia] = useState(true);
+  const [alDia, setAlDia] = useState(false);
 
   // Cada búsqueda y cada lectura toman un número: la respuesta de una vieja se ignora.
   const turnoDeBusqueda = useRef(0);
@@ -125,21 +130,22 @@ export default function ReservarClient() {
   /** El hotel apagó el enlace o cambió el código con la página abierta. */
   const apagar = useCallback(() => { setHotel(null); setFallo(INACTIVO); }, []);
 
+  /** Lee «Tus peticiones» y devuelve la lista; null si no se pudo. */
   const leerPeticiones = useCallback(async () => {
-    if (!dispositivo) return;
+    if (!dispositivo) return null;
     const turno = ++turnoDeLectura.current;
     const { data, error } = await llamar<PeticionDelEnlace[]>('hotel_enlace_estado', { p_codigo: code, p_dispositivo: dispositivo });
-    if (turno !== turnoDeLectura.current) return;
-    if (error?.message === INACTIVO) { apagar(); return; }
+    if (turno !== turnoDeLectura.current) return data;
+    if (error?.message === INACTIVO) { apagar(); return null; }
     if (data) setPeticiones(data); // si falló, se queda lo que estaba
     setAlDia(!!data);
+    return data;
   }, [code, dispositivo, apagar]);
 
   // Sin tiempo real para anon: se pregunta al abrir, al volver a la página y, mientras haya algo que
   // esperar, cada 30 s con la página a la vista.
   const abierto = !!hotel;
-  const enDuda = aviso?.tipo === 'duda';
-  const releer = hayQueReleer({ peticiones, alDia, enDuda });
+  const releer = hayQueReleer({ peticiones, alDia, enDuda: !!duda });
   useEffect(() => { if (abierto) void leerPeticiones(); }, [abierto, leerPeticiones]);
   useEffect(() => {
     if (!abierto) return;
@@ -149,7 +155,24 @@ export default function ReservarClient() {
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', siSeVe); };
   }, [abierto, releer, leerPeticiones]);
 
-  useEffect(() => { if (aviso) irA('r-aviso', 'nearest'); }, [aviso]);
+  // Un aviso nuevo se trae a la vista; el de una petición que llegó, con la lista debajo.
+  useEffect(() => {
+    if (aviso?.tipo === 'ok') irA('r-peticiones');
+    else if (aviso) irA('r-aviso', 'nearest');
+  }, [aviso]);
+  useEffect(() => { if (duda) irA('r-duda', 'nearest'); }, [duda]);
+
+  const opcion = resultado && quedaLaOpcion(resultado.tipos, rateId);
+  const escogidaEnDuda = !!duda && !!opcion && esLaEnviada(opcion, duda.enviada);
+
+  // La respuesta se perdió, pero la petición ya sale en la lista: se acabó la duda.
+  const llego = duda && alDia ? laQueLlego({ peticiones, ...duda }) : null;
+  useEffect(() => {
+    if (llego === null) return;
+    setDuda(null);
+    if (escogidaEnDuda) setRateId('');
+    setAviso({ tipo: 'ok', texto: `Sí llegó: es tu reserva n.º ${llego}.` });
+  }, [llego, escogidaEnDuda]);
 
   const quitarError = () => setAviso((a) => (a?.tipo === 'error' ? null : a));
   const senalar = (f: Falta) => { setFalta(f); enfocar(`r-${f.campo}`); };
@@ -196,7 +219,7 @@ export default function ReservarClient() {
     if (r?.soltada) setAviso({ tipo: 'error', texto: SOLTADA });
   };
 
-  const opcion = resultado && quedaLaOpcion(resultado.tipos, rateId);
+  const tipoEscogido = resultado?.tipos.find((t) => t.opciones.some((o) => o === opcion))?.nombre ?? '';
 
   const pedir = async (e: FormEvent) => {
     e.preventDefault();
@@ -206,12 +229,21 @@ export default function ReservarClient() {
     enCurso.current = true;
     setEnviando(true);
     setAviso(null);
+    const soltar = () => { enCurso.current = false; setEnviando(false); };
+    let antes = alDia ? peticiones : null;
+    if (duda && escogidaEnDuda) {
+      // La misma otra vez: primero se mira si la de antes llegó. La base solo reconoce la repetida
+      // mientras sigue por confirmar; si ya la confirmaron, saldría una segunda.
+      antes = await leerPeticiones();
+      if (!antes) { soltar(); setAviso({ tipo: 'error', texto: SIN_REVISAR }); return; }
+      if (laQueLlego({ peticiones: antes, ...duda }) !== null) { soltar(); return; } // la cierra el efecto de arriba
+    }
     const { data, error } = await llamar<{ numero: number }>('hotel_enlace_pedir', {
       p_codigo: code, p_dispositivo: dispositivo, p: { ...resultado.busqueda, ...datos, rate_id: opcion.rateId },
     });
-    enCurso.current = false;
-    setEnviando(false);
+    soltar();
     if (data) {
+      setDuda(null);
       setRateId('');
       setAviso({ tipo: 'ok', texto: `Pedimos tu reserva n.º ${data.numero}. El hotel la confirma o te escribe.` });
       void leerPeticiones().then(() => irA('r-peticiones'));
@@ -219,11 +251,13 @@ export default function ReservarClient() {
       apagar();
     } else if (error?.code === ERROR_DEL_NEGOCIO) {
       const texto = mensajeParaCliente(error);
+      setDuda(null);
       setAviso({ tipo: 'error', texto });
       const r = await buscar(resultado.busqueda);
       if (r?.soltada) setAviso({ tipo: 'error', texto: `${texto} ${SOLTADA}` });
     } else {
-      setAviso({ tipo: 'duda', texto: SIN_SABER });
+      const { rateId, tarifa, llega, sale } = opcion;
+      setDuda({ enviada: { rateId, tarifa, llega, sale, tipo: tipoEscogido }, antes });
       setAlDia(false); // lo leído antes de enviar no dice si llegó
       void leerPeticiones();
     }
@@ -247,8 +281,7 @@ export default function ReservarClient() {
   const primera = resultado?.tipos[0]?.opciones[0];
   const textoDelAviso = aviso && (
     <p id="r-aviso" role={aviso.tipo === 'ok' ? 'status' : 'alert'}
-      className={`rounded-md px-3 py-2 text-sm ${
-        aviso.tipo === 'ok' ? 'bg-emerald-50 text-emerald-800' : aviso.tipo === 'duda' ? 'bg-amber-50 text-amber-900' : 'bg-red-50 text-red-800'}`}>
+      className={`rounded-md px-3 py-2 text-sm ${aviso.tipo === 'ok' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>
       {aviso.texto}
     </p>
   );
@@ -326,7 +359,7 @@ export default function ReservarClient() {
               <div className="break-words">
                 <h2 className="text-lg font-semibold">Tus datos</h2>
                 <p className="mt-1 font-medium">
-                  {resultado.tipos.find((t) => t.opciones.includes(opcion))?.nombre} · {opcion.tarifa}
+                  {tipoEscogido} · {opcion.tarifa}
                 </p>
                 <Detalle de={opcion} hotel={hotel} />
                 {!!opcion.deposito && (
@@ -345,7 +378,8 @@ export default function ReservarClient() {
               <Campo campo="nota" etiqueta="Nota para el hotel (opcional)" falta={falta}>{(a) => (
                 <Textarea {...a} rows={3} className="bg-white text-base" maxLength={300} value={datos.nota} onChange={(e) => escribir({ nota: e.target.value })} />
               )}</Campo>
-              {aviso?.tipo !== 'ok' && textoDelAviso}
+              {escogidaEnDuda && <p id="r-duda" role="alert" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">{SIN_SABER}</p>}
+              {aviso?.tipo === 'error' && textoDelAviso}
               {dispositivo === '' && (
                 <p role="alert" className={CLASE_ERROR}>Este teléfono no deja pedir por aquí. Comunícate con el hotel.</p>
               )}
@@ -357,11 +391,11 @@ export default function ReservarClient() {
               </p>
             </fieldset>
           </form>
-        ) : aviso?.tipo !== 'ok' && textoDelAviso}
+        ) : aviso?.tipo === 'error' && textoDelAviso}
 
         <div id="r-peticiones" className="scroll-mt-4 space-y-3">
           {aviso?.tipo === 'ok' && textoDelAviso}
-          <MisPeticiones peticiones={peticiones} hotel={hotel} aviso={enDuda ? avisoEnDuda({ peticiones, alDia }) : ''} />
+          <MisPeticiones peticiones={peticiones} hotel={hotel} aviso={duda ? avisoEnDuda({ peticiones, alDia }) : ''} />
         </div>
       </div>
     </main>

@@ -28,6 +28,8 @@ export type PeticionDelEnlace = {
   personas: number | null; precios: number[]; gravado: boolean; motivo: string | null;
   deposito: number | null; depositoRecibido: boolean;
 };
+/** Lo que se envió sin recibir respuesta, para buscarlo en «Tus peticiones». */
+export type PeticionEnviada = Pick<OpcionDelEnlace, 'rateId' | 'tarifa' | 'llega' | 'sale'> & { tipo: string };
 export type Busqueda = { forma: HotelRateKind; dia: string; noches: string; hora: string };
 export type DatosDelCliente = { nombre: string; telefono: string; personas: string; nota: string };
 
@@ -117,6 +119,33 @@ export function quedaLaOpcion(tipos: TipoDelEnlace[], rateId: string): OpcionDel
     if (opcion) return opcion;
   }
   return null;
+}
+
+type Rato = Pick<OpcionDelEnlace, 'llega' | 'sale'>;
+/** El mismo rato, aunque la base escriba la hora de otra manera. */
+const mismoRato = (a: Rato, b: Rato) =>
+  Date.parse(a.llega) === Date.parse(b.llega) && Date.parse(a.sale) === Date.parse(b.sale);
+
+/** Si la tarifa escogida es la que se envió: la misma, para el mismo rato. */
+export const esLaEnviada = (o: Rato & Pick<OpcionDelEnlace, 'rateId'>, enviada: PeticionEnviada): boolean =>
+  o.rateId === enviada.rateId && mismoRato(o, enviada);
+
+/** El número de la petición que se envió sin recibir respuesta; null si no está en la lista. `antes`
+ *  es la lista que se conocía al enviar (null, ninguna al día): una que ya estaba respondida no es
+ *  esta, y una por confirmar sí, porque la base devuelve esa misma. Sin `antes`, solo las que siguen
+ *  en pie. */
+export function laQueLlego({ peticiones, enviada, antes }: {
+  peticiones: PeticionDelEnlace[]; enviada: PeticionEnviada; antes: PeticionDelEnlace[] | null;
+}): number | null {
+  const cuenta = (p: PeticionDelEnlace) => {
+    if (!antes) return p.estado === 'por-confirmar' || p.estado === 'confirmada';
+    const conocida = antes.find((a) => a.numero === p.numero);
+    return !conocida || conocida.estado === 'por-confirmar';
+  };
+  const numeros = peticiones
+    .filter((p) => p.tipo === enviada.tipo && p.tarifa === enviada.tarifa && mismoRato(p, enviada) && cuenta(p))
+    .map((p) => p.numero);
+  return numeros.length ? Math.max(...numeros) : null;
 }
 
 /** Si «Tus peticiones» se vuelve a leer cada rato: hay una por confirmar, la última lectura falló

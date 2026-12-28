@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   MAX_NOCHES_ENLACE, MAX_FOTOS_DE_TIPO, TEXTO_DE_PETICION, faltaEnBusqueda, faltaDelCliente, telefonoLimpio,
   lineasDelEnlace, enlaceDeReservas, faltaParaElEnlace, quedaLaOpcion, loQueIncluye, hayQueReleer, avisoEnDuda,
+  laQueLlego, esLaEnviada,
 } from '../../src/lib/hotel-enlace.ts';
 import { totalesPorLinea } from '../../src/lib/totales-venta.ts';
 
@@ -198,4 +199,62 @@ test('sin saber si llegó: qué se dice en «Tus peticiones»', () => {
     'Todavía no hemos podido revisar si llegó. Lo intentamos otra vez en unos segundos.');
   assert.equal(avisoEnDuda({ peticiones: [], alDia: true }), 'No ha llegado ninguna. Puedes pedirla otra vez.');
   assert.equal(avisoEnDuda({ peticiones: pedidas('por-confirmar'), alDia: true }), 'Si no la ves aquí, puedes pedirla otra vez.');
+});
+
+// Se perdió la respuesta: ¿está en la lista? Lo enviado viene de la búsqueda y la lista, de la base:
+// el mismo instante puede venir escrito de otra manera.
+const enviada = { rateId: 'r1', tipo: 'Suite', tarifa: 'Noche', llega: '2027-01-18T15:00:00-04:00', sale: '2027-01-20T11:00:00-04:00' };
+const pedida = (numero, estado = 'por-confirmar', otro = {}) => ({
+  numero, estado, tipo: 'Suite', tarifa: 'Noche', llega: '2027-01-18T19:00:00+00:00', sale: '2027-01-20T15:00:00+00:00', ...otro,
+});
+const llego = (peticiones, antes) => laQueLlego({ peticiones, enviada, antes });
+const RESPONDIDAS = ['confirmada', 'rechazada', 'cancelada', 'vencida', 'en-el-hotel'];
+
+test('la que se envió sí llegó: el mismo tipo, tarifa, llegada y salida', () => {
+  assert.equal(llego([pedida(12)], []), 12);
+  // Ya le respondieron antes de que la página la viera.
+  for (const estado of RESPONDIDAS) assert.equal(llego([pedida(12, estado)], []), 12, estado);
+  // La más nueva, vengan en el orden que vengan.
+  assert.equal(llego([pedida(12), pedida(14), pedida(13)], []), 14);
+});
+
+test('la que se envió no llegó: nada en la lista es lo mismo', () => {
+  assert.equal(llego([], []), null);
+  assert.equal(llego([
+    pedida(1, 'por-confirmar', { tipo: 'Doble' }),
+    pedida(2, 'por-confirmar', { tarifa: 'Noche con desayuno' }),
+    pedida(3, 'por-confirmar', { llega: '2027-01-17T19:00:00+00:00' }),
+    pedida(4, 'por-confirmar', { sale: '2027-01-21T15:00:00+00:00' }),
+  ], []), null);
+});
+
+test('una que ya estaba respondida al enviar no es la que se envió', () => {
+  for (const estado of RESPONDIDAS) {
+    const vieja = pedida(12, estado);
+    assert.equal(llego([vieja], [vieja]), null, estado);
+    assert.equal(llego([pedida(13), vieja], [vieja]), 13, estado);
+  }
+});
+
+test('una que estaba por confirmar al enviar sí cuenta, esté ahora como esté', () => {
+  for (const estado of ['por-confirmar', ...RESPONDIDAS]) {
+    assert.equal(llego([pedida(12, estado)], [pedida(12)]), 12, estado);
+  }
+});
+
+test('sin saber qué había al enviar, solo cuentan las que siguen en pie', () => {
+  assert.equal(llego([pedida(12)], null), 12);
+  assert.equal(llego([pedida(12, 'confirmada')], null), 12);
+  for (const estado of ['rechazada', 'cancelada', 'vencida', 'en-el-hotel']) {
+    assert.equal(llego([pedida(12, estado)], null), null, estado);
+    assert.equal(llego([pedida(12, estado), pedida(11)], null), 11, estado);
+  }
+});
+
+test('la escogida es la enviada: la misma tarifa para el mismo rato', () => {
+  const escogida = { rateId: 'r1', llega: '2027-01-18T19:00:00+00:00', sale: '2027-01-20T15:00:00+00:00' };
+  assert.equal(esLaEnviada(escogida, enviada), true);
+  assert.equal(esLaEnviada({ ...escogida, rateId: 'r2' }, enviada), false);
+  assert.equal(esLaEnviada({ ...escogida, llega: '2027-01-19T19:00:00+00:00' }, enviada), false);
+  assert.equal(esLaEnviada({ ...escogida, sale: '2027-01-21T15:00:00+00:00' }, enviada), false);
 });
