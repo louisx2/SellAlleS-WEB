@@ -118,7 +118,7 @@ begin
     perform pg_temp.caja(true);
     n := (select count(*) from products where company_id = '00000000-0000-0000-0000-0000000000aa');
     s := pg_temp.vende(pg_temp.con(pg_temp.usado()));
-    perform pg_temp.igual((select row(trade_in_total, amount_paid, total)::text from sales where id = s), '(8000,25000,25000)', 'montos');
+    perform pg_temp.igual((select row(trade_in_total, amount_paid, total)::text from sales where id = s), '(8000,25000.00,25000.00)', 'montos');
     perform pg_temp.igual((select row(status, value, type_name, name, identifier, condition, data->>'color', customer_id, branch_id)::text from trade_ins where sale_id = s),
       row('received', 8000.00, 'Teléfono', 'iPhone 11', 'IMEI-B7', 'Bueno', 'Negro', '00000000-0000-0000-0000-00000000b701', '00000000-0000-0000-0000-0000000000b1')::text, 'artículo');
     perform pg_temp.igual((select count(*)::int from products where company_id = '00000000-0000-0000-0000-0000000000aa'), n, 'sin producto nuevo');
@@ -142,7 +142,7 @@ begin
     perform pg_temp.debe_fallar('select pg_temp.vende()', '%caja abierta%');
     -- B5. Crédito solo con artículo.
     s := pg_temp.vende(pg_temp.con(pg_temp.usado(), pg_temp.a_plazo('credit', 8000, 'cash')));
-    perform pg_temp.igual((select string_agg(method || amount, ',') from credit_payments where sale_id = s), 'trade_in8000', 'solo el artículo');
+    perform pg_temp.igual((select string_agg(method || amount, ',') from credit_payments where sale_id = s), 'trade_in8000.00', 'solo el artículo');
     perform pg_temp.debe_fallar($q$select pg_temp.vende(pg_temp.con(pg_temp.usado(), pg_temp.a_plazo('credit', 10000, 'cash')))$q$, '%caja abierta%');
     insert into ti_resultado values ('B3-B5 sin caja', null);
   exception when others then insert into ti_resultado values ('B3-B5 sin caja', sqlerrm);
@@ -157,7 +157,7 @@ begin
     d := (select credit_balance from customers where id = '00000000-0000-0000-0000-00000000b701');
     s := pg_temp.vende(pg_temp.con(pg_temp.usado(), pg_temp.a_plazo('credit', 10000)));
     perform pg_temp.igual((select string_agg(method || ' ' || amount || ' ' || kind, ', ' order by amount) from credit_payments where sale_id = s),
-      'transfer 2000 down_payment, trade_in 8000 down_payment', 'inicial');
+      'transfer 2000.00 down_payment, trade_in 8000.00 down_payment', 'inicial');
     perform pg_temp.igual((select credit_balance - d from customers where id = '00000000-0000-0000-0000-00000000b701'), 15000::numeric, 'deuda');
     s := pg_temp.vende(pg_temp.con(pg_temp.usado(), pg_temp.a_plazo('financing', 8000)));
     perform pg_temp.igual((select sum(amount) from financing_installments where sale_id = s), 17000::numeric, 'cuotas');
@@ -225,7 +225,10 @@ begin
     perform pg_temp.debe_fallar('insert into trade_in_types (name) values (''x'')', '%row-level security%');
     reset role;
     perform pg_temp.permisos('["view","create"]');
+    -- Como súper admin: la otra empresa puede estar suspendida.
+    perform pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
     update trade_ins set company_id = (select id from companies where id <> '00000000-0000-0000-0000-0000000000aa' limit 1) where sale_id = s;
+    perform pg_temp.como('cc56c633-4b6c-4a8e-a7e8-6ee3a1934566');
     set local role authenticated;
     perform pg_temp.igual((select count(*)::int from trade_ins where sale_id = s), 0, 'de otra empresa no la ve');
     reset role;
@@ -241,12 +244,14 @@ declare s uuid;
 begin
   begin
     perform pg_temp.caja(true);
+    -- Las ventas de otros casos no entran en este cierre.
+    update sales set created_at = now() - interval '1 hour' where customer_id = '00000000-0000-0000-0000-00000000b701';
     s := pg_temp.vende('{"trade_ins":[]}');
     perform pg_temp.igual((select trade_in_total from sales where id = s), 0::numeric, 'cero');
     update sales set created_at = now() - interval '1 minute' where id = s;
     perform pg_temp.igual((close_caja_session(pg_temp.sesion(), 0)->>'expected')::numeric, 25000::numeric, 'esperado');
     s := pg_temp.vende(pg_temp.a_plazo('credit', 10000));
-    perform pg_temp.igual((select string_agg(method || amount, ',') from credit_payments where sale_id = s), 'transfer10000', 'un solo abono');
+    perform pg_temp.igual((select string_agg(method || amount, ',') from credit_payments where sale_id = s), 'transfer10000.00', 'un solo abono');
     insert into ti_resultado values ('B9 sin artículos', null);
   exception when others then insert into ti_resultado values ('B9 sin artículos', sqlerrm);
   end;
@@ -277,7 +282,7 @@ begin
     perform pg_temp.debe_fallar(format('select trade_in_poner_en_venta(%L, ''{"name":"x","price":""}'')', t), '%precio%');
     p := pg_temp.en_venta(s, 'IMEI-B7X');
     perform pg_temp.igual((select row(branch_id, stock, cost, price, code, is_active, tracks_stock)::text from products where id = p),
-      row('00000000-0000-0000-0000-0000000000b1'::uuid, 1::numeric, 8000.00, 11000::numeric, 'IMEI-B7X', true, true)::text, 'producto');
+      row('00000000-0000-0000-0000-0000000000b1'::uuid, 1.000, 8000.00, 11000.00, 'IMEI-B7X', true, true)::text, 'producto');
     perform pg_temp.igual((select status from trade_ins where id = t), 'for_sale', 'estado');
     perform pg_temp.igual(trade_in_disponible(t), true, 'disponible');
     perform pg_temp.debe_fallar(format('select pg_temp.en_venta(%L)', s), '%ya no está por revisar%');
@@ -321,7 +326,7 @@ begin
     perform pg_temp.debe_fallar(format('select pg_temp.motor_en_venta(%L, '' '')', s), '%chasis%');
     v := pg_temp.motor_en_venta(s, 'CH-B7-1');
     perform pg_temp.igual((select row(condition, status, cost, price, origin, brand, year)::text from vehicles where id = v),
-      row('usado', 'disponible', 8000.00, 12000::numeric, 'inventario', 'Honda', 2020)::text, 'unidad');
+      row('usado', 'disponible', 8000.00, 12000.00, 'inventario', 'Honda', 2020)::text, 'unidad');
     perform pg_temp.igual((select notes like '%Matrícula recibida: sí%' from vehicles where id = v), true, 'matrícula');
     perform pg_temp.igual((select stock from products where id = '00000000-0000-0000-0000-00000000b707'), 1::numeric, 'existencia');
     perform pg_temp.igual(trade_in_disponible(pg_temp.ti(s)), true, 'disponible');
@@ -332,7 +337,8 @@ begin
     perform pg_temp.igual((select status from vehicles where id = v), 'baja', 'baja');
     perform pg_temp.igual((select stock from products where id = '00000000-0000-0000-0000-00000000b707'), 0::numeric, 'sin existencia');
     update company_modules set enabled = false where company_id = '00000000-0000-0000-0000-0000000000aa' and module_key = 'motoprestamos';
-    perform pg_temp.igual((select is_vehicle from products where id = pg_temp.en_venta(s2)), false, 'apagado: artículo normal');
+    v := pg_temp.en_venta(s2); -- fuera del where: ahí se llamaría una vez por producto
+    perform pg_temp.igual((select is_vehicle from products where id = v), false, 'apagado: artículo normal');
     insert into ti_resultado values ('R5 vehículo', null);
   exception when others then insert into ti_resultado values ('R5 vehículo', sqlerrm);
   end;
@@ -373,13 +379,13 @@ begin
     r := annul_sale(s, 'prueba');
     perform pg_temp.igual(pg_temp.salidas(), 17000::numeric, 'A1 salida');
     perform pg_temp.igual((select status from trade_ins where sale_id = s), 'returned', 'A1 estado');
-    perform pg_temp.igual((select row(total, trade_in_returned)::text from credit_notes where sale_id = s), '(25000,8000)', 'A1 nota');
+    perform pg_temp.igual((select row(total, trade_in_returned)::text from credit_notes where sale_id = s), '(25000.00,8000.00)', 'A1 nota');
     perform pg_temp.igual((r->>'money_returned')::numeric, 17000::numeric, 'A1 respuesta');
     -- A2 en venta y disponible: sale del inventario.
     s := pg_temp.vende(pg_temp.con(pg_temp.usado())); p := pg_temp.en_venta(s); antes := pg_temp.salidas();
     perform annul_sale(s, 'prueba');
     perform pg_temp.igual(pg_temp.salidas() - antes, 17000::numeric, 'A2 salida');
-    perform pg_temp.igual((select row(stock, is_active)::text from products where id = p), '(0,f)', 'A2 archivado');
+    perform pg_temp.igual((select row(stock, is_active)::text from products where id = p), '(0.000,f)', 'A2 archivado');
     -- A3 vendido: su valor en dinero.
     s := pg_temp.vende(pg_temp.con(pg_temp.usado())); p := pg_temp.en_venta(s);
     perform pg_temp.revende(p); antes := pg_temp.salidas();
