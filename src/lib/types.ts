@@ -1729,6 +1729,7 @@ export interface HotelReservation {
   closedReason?: string;
   closedAt?: Date;
   fromLink: boolean; // la pidió el cliente por el enlace
+  createdAt: Date; // cuándo se hizo o se pidió
 }
 
 /** En qué va el depósito de una reserva, en el precio de la tarifa, antes de impuestos. */

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   MAX_NOCHES_ENLACE, MAX_FOTOS_DE_TIPO, TEXTO_DE_PETICION, faltaEnBusqueda, faltaDelCliente, telefonoLimpio,
   lineasDelEnlace, enlaceDeReservas, faltaParaElEnlace, quedaLaOpcion, loQueIncluye, hayQueReleer, avisoEnDuda,
-  laQueLlego, esLaEnviada,
+  laQueLlego, esLaEnviada, totalConImpuestos,
 } from '../../src/lib/hotel-enlace.ts';
 import { totalesPorLinea } from '../../src/lib/totales-venta.ts';
 
@@ -103,6 +103,31 @@ test('el total del enlace es el del POS', () => {
   // Con ITBIS incluido el precio no cambia; con el 10 % aparte se le suma sobre la base.
   assert.equal(totalesPorLinea(lineasDelEnlace([2360], true, 'no'), { itbisIncluido: true }).total, 2360);
   assert.equal(totalesPorLinea(lineasDelEnlace([2360], true, 'aparte'), { itbisIncluido: true }).total, 2560);
+});
+
+test('el total que vio el cliente, con los impuestos dichos como en su página', () => {
+  const total = (o) => totalConImpuestos({
+    precios: [1800, 1800], gravado: true, itbisIncluido: false, propina: 'aparte', totales: totalesPorLinea, ...o,
+  });
+  assert.deepEqual(total({}), { total: 4608, incluye: 'ITBIS y 10 % de ley incluidos' });
+  assert.deepEqual(total({ precios: [2000, 2560], itbisIncluido: true, propina: 'incluida' }),
+    { total: 4560, incluye: 'ITBIS y 10 % de ley incluidos' });
+  assert.deepEqual(total({ gravado: false, propina: 'no' }), { total: 3600, incluye: '' });
+});
+
+test('el total que vio el cliente: «incluida» sin ITBIS incluido va sin el 10 %, como en el enlace', () => {
+  // `totalesPorLinea` no lo admite: sin esto se caería la pantalla.
+  assert.deepEqual(
+    totalConImpuestos({ precios: [1000], gravado: true, itbisIncluido: false, propina: 'incluida', totales: totalesPorLinea }),
+    { total: 1180, incluye: 'ITBIS incluido' },
+  );
+});
+
+test('el total que vio el cliente: ninguno a medias mientras falte la tarifa o la sucursal', () => {
+  const o = { precios: [1000], gravado: true, itbisIncluido: true, propina: 'no', totales: totalesPorLinea };
+  assert.equal(totalConImpuestos({ ...o, gravado: undefined }), null);
+  assert.equal(totalConImpuestos({ ...o, itbisIncluido: undefined }), null);
+  assert.equal(totalConImpuestos(o).total, 1000);
 });
 
 test('el enlace corto de reservas', () => {

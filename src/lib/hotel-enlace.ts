@@ -112,6 +112,24 @@ export function loQueIncluye(gravado: boolean, propina: PropinaDeLinea): string 
   return gravado ? 'ITBIS y 10 % de ley incluidos' : '10 % de ley incluido';
 }
 
+/** El total de una petición como lo vio el cliente en su página, con los impuestos de hoy, y lo que trae
+ *  adentro. null mientras no se haya leído la tarifa (`gravado`) o la sucursal (`itbisIncluido`): nunca
+ *  uno a medias. El 10 % «incluida» solo se puede sacar de un precio que ya trae el ITBIS: sin eso va
+ *  como «no», igual que en `hotel_enlace_ver`. `totales` es `totalesPorLinea`: llega por aquí porque
+ *  este archivo no importa otros. */
+export function totalConImpuestos(o: {
+  precios: number[]; gravado: boolean | undefined; itbisIncluido: boolean | undefined; propina: PropinaDeLinea;
+  totales: (lineas: LineaDelCarrito[], o: { itbisIncluido: boolean }) => { total: number };
+}): { total: number; incluye: string } | null {
+  const { gravado, itbisIncluido } = o;
+  if (gravado === undefined || itbisIncluido === undefined) return null;
+  const propina = o.propina === 'incluida' && !itbisIncluido ? 'no' : o.propina;
+  return {
+    total: o.totales(lineasDelEnlace(o.precios, gravado, propina), { itbisIncluido }).total,
+    incluye: loQueIncluye(gravado, propina),
+  };
+}
+
 /** La tarifa escogida en lo que se acaba de buscar, con su precio de ahora; null si ya no está. */
 export function quedaLaOpcion(tipos: TipoDelEnlace[], rateId: string): OpcionDelEnlace | null {
   for (const t of tipos) {

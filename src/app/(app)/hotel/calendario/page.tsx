@@ -11,11 +11,13 @@ import { useBranches } from '@/context/branch-provider';
 import { useHotel } from '@/hooks/use-hotel';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { usePermission } from '@/hooks/use-permission';
+import { usePeticiones } from '@/hooks/use-peticiones';
 import { useReservas } from '@/hooks/use-reservas';
 import { diaDe, diasDelCalendario, fechas, sumarDias } from '@/lib/hotel-reservas';
 import { AvisoDeCarga } from '@/components/hotel/aviso-de-carga';
 import { BloqueoDialog } from '@/components/hotel/bloqueo-dialog';
 import { Calendario } from '@/components/hotel/calendario';
+import { Peticiones } from '@/components/hotel/peticiones';
 import { ReservaDialog } from '@/components/hotel/reserva-dialog';
 import { useAhora } from '@/components/hotel/use-ahora';
 
@@ -39,6 +41,7 @@ function CalendarioDeLaSucursal({ branchId }: { branchId: string }) {
   const leidos = diasDelCalendario(desde, DIAS_QUE_SE_LEEN);
   const dias = movil ? leidos.slice(0, 7) : leidos;
   const datos = useReservas(branchId, desde, leidos[leidos.length - 1]);
+  const peticiones = usePeticiones(branchId);
 
   // Se queda puesto al cerrar (`abierto: false`) para que el diálogo se despida con su contenido;
   // `vez` lo monta de nuevo en cada apertura.
@@ -48,7 +51,7 @@ function CalendarioDeLaSucursal({ branchId }: { branchId: string }) {
     void hotel.reload(); // con los precios de ahora
   };
   const cerrar = () => setDialogo((d) => d && { ...d, abierto: false });
-  const recargar = async () => { await Promise.all([datos.reload(), hotel.reload()]); };
+  const recargar = async () => { await Promise.all([datos.reload(), hotel.reload(), peticiones.reload()]); };
 
   const error = hotel.error ?? datos.error;
   // Los ajustes llevan la sucursal solo cuando ya se leyó todo.
@@ -72,10 +75,15 @@ function CalendarioDeLaSucursal({ branchId }: { branchId: string }) {
   }
 
   const sucursal = branches.find((b) => b.id === branchId);
+  const itbisIncluido = sucursal && !!sucursal.itbisIncluded;
   const rango = fechas(dias[0], dias[dias.length - 1]);
   return (
     <div className="space-y-4">
       <AvisoDeCarga error={error} onReintentar={recargar} />
+      <Peticiones
+        datos={peticiones} branchId={branchId} rooms={rooms} types={types} rates={rates} reglas={reglas} ajustes={settings}
+        itbisIncluido={itbisIncluido} puedeEditar={editar} onCambio={recargar}
+      />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" disabled={desde === hoy} onClick={() => setDesde(hoy)}>Hoy</Button>
@@ -105,7 +113,7 @@ function CalendarioDeLaSucursal({ branchId }: { branchId: string }) {
       {dialogo && (dialogo.que === 'reserva' ? (
         <ReservaDialog
           key={dialogo.vez} open={dialogo.abierto} onClose={cerrar} modo="nueva" branchId={branchId}
-          rooms={rooms} types={types} rates={rates} reglas={reglas} ajustes={settings} itbisIncluido={sucursal && !!sucursal.itbisIncluded}
+          rooms={rooms} types={types} rates={rates} reglas={reglas} ajustes={settings} itbisIncluido={itbisIncluido}
           roomId={dialogo.roomId} dia={dialogo.dia} onGuardada={() => void recargar()}
         />
       ) : (

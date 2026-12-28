@@ -403,6 +403,15 @@ export const cancelarReserva = (id: string, reason: string): Promise<RpcResult<v
 export const noLlego = (id: string, reason?: string | null): Promise<RpcResult<void>> =>
   llamar('hotel_no_llego', { p_id: id, p_reason: reason ?? null }, nada);
 
+/** Confirma una petición del enlace con una habitación (`roomId`, obligatoria). Es siempre un trato de
+ *  hoy: los precios, las horas y el depósito son los de ahora, no los que vio el cliente. */
+export const confirmarPeticion = (id: string, r: Partial<DatosDeReserva>): Promise<RpcResult<HotelReservation>> =>
+  llamar('hotel_confirmar_peticion', { p_id: id, p: reservaToRow(r) }, rowToHotelReservation);
+
+/** El cliente lee el motivo en su página. */
+export const rechazarPeticion = (id: string, reason: string): Promise<RpcResult<void>> =>
+  llamar('hotel_rechazar_peticion', { p_id: id, p_reason: reason }, nada);
+
 /** Da entrada con la habitación, la tarifa y el precio de la reserva. Sin `customerId`, el
  *  cliente de la reserva. */
 export const entradaDeReserva = (id: string, d: DatosDeEstadia): Promise<RpcResult<HotelStay>> =>

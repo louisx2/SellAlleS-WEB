@@ -1,18 +1,13 @@
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, MessageSquare } from 'lucide-react';
 import { PageHeader } from '@/components/page-header';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
 import { useModules } from '@/context/modules-provider';
@@ -20,34 +15,35 @@ import { useHotel } from '@/hooks/use-hotel';
 import { exigir, useLectura } from '@/hooks/use-lectura';
 import { usePermission } from '@/hooks/use-permission';
 import { useTicketProfile } from '@/hooks/use-ticket-profile';
-import { useToast } from '@/hooks/use-toast';
 import { cuando, enHoras, enNoches, nombreDePiso, rutaDeEstadia, masImpuestos, propinaDeHotel } from '@/lib/hotel';
-import { cancelarReserva, conLimite, noLlego, textoDeError, type RpcResult } from '@/lib/hotel-api';
+import { cancelarReserva, conLimite, noLlego, rechazarPeticion, textoDeError } from '@/lib/hotel-api';
+import { totalConImpuestos } from '@/lib/hotel-enlace';
 import {
-  avisosDelDepositoCobrado, diaDe, enSuVentana, estadoDeReserva, fechas, mensajeDeConfirmacion, ocupadaHasta,
-  partesDelDeposito, precioUnico, preciosDeReserva, rowToHotelReservation, sumaDePrecios,
+  avisosDelDepositoCobrado, diaDe, enSuVentana, estadoDeReserva, fechas, mensajeDeConfirmacion, mensajeDePeticion, ocupadaHasta,
+  partesDelDeposito, precioUnico, preciosDeReserva, quienLaHizo, rowToHotelReservation, sumaDePrecios,
 } from '@/lib/hotel-reservas';
 import { abrirWhatsAppConTexto } from '@/lib/receipt-sharing';
 import { supabase } from '@/lib/supabase/client';
 import { rowToCustomer } from '@/lib/supabase/mappers';
+import { totalesPorLinea } from '@/lib/totales-venta';
 import { useRealtimeReload } from '@/lib/use-realtime-reload';
 import { cn, formatCurrency, isUuid } from '@/lib/utils';
 import type { Customer, HotelReservation } from '@/lib/types';
 import { AvisoDeCarga } from '@/components/hotel/aviso-de-carga';
-import { CLASE_ERROR, enfocar } from '@/components/hotel/campos';
+import { CLASE_ERROR } from '@/components/hotel/campos';
 import { DetalleDeNoches } from '@/components/hotel/detalle-de-noches';
 import { usePuedeCobrarEstadias } from '@/components/hotel/cobrar';
 import { Deposito, useDeposito } from '@/components/hotel/deposito';
 import { EntradaDeReservaDialog } from '@/components/hotel/entrada-de-reserva-dialog';
+import { MotivoDeReserva } from '@/components/hotel/motivo-de-reserva';
 import { ReservaDialog, type ModoDeReserva } from '@/components/hotel/reserva-dialog';
 import { useAhora } from '@/components/hotel/use-ahora';
 
 type DatosDeLaReserva = {
   reserva: HotelReservation;
   branchId: string;
-  /** Quién la hizo y cuándo. */
+  /** Quién la hizo; una del enlace, quién la confirmó. */
   hechaPor?: string;
-  hechaEn: Date;
   /** A nombre de quién se factura, si este rol lo puede leer. */
   cliente: Customer | null;
 };
@@ -65,7 +61,6 @@ function useReserva(id: string) {
       reserva: rowToHotelReservation(fila),
       branchId: fila.branch_id,
       hechaPor: fila.profiles?.name ?? undefined,
-      hechaEn: new Date(fila.created_at),
       cliente: fila.customers ? rowToCustomer(fila.customers) : null,
     };
   });
@@ -120,83 +115,14 @@ function Dato({ nombre, children, ancho }: { nombre: string; children: ReactNode
   );
 }
 
-const MOTIVO = 'hr-motivo';
-
-/** Cancelar o marcar «No llegó»: dice qué pasa y pide el motivo (o lo admite). No va al reporte de
- *  anulaciones: no baja ninguna cuenta. */
-function MotivoDeReserva({ open, onClose, titulo, descripcion, boton, obligatorio, hacer, hecho, onCambio }: {
-  open: boolean;
-  onClose: () => void;
-  titulo: string;
-  descripcion: ReactNode;
-  boton: string;
-  obligatorio: boolean;
-  hacer: (motivo: string | null) => Promise<RpcResult<void>>;
-  /** El aviso al terminar. */
-  hecho: string;
-  onCambio: () => Promise<void>;
-}) {
-  const { toast } = useToast();
-  const [motivo, setMotivo] = useState('');
-  const [falta, setFalta] = useState(false);
-  const [error, setError] = useState('');
-  const [guardando, setGuardando] = useState(false);
-  const enCurso = useRef(false);
-
-  const guardar = async () => {
-    if (enCurso.current) return;
-    setError('');
-    const sin = obligatorio && !motivo.trim();
-    setFalta(sin);
-    if (sin) { enfocar(MOTIVO); return; }
-    enCurso.current = true;
-    setGuardando(true);
-    const r = await hacer(motivo.trim() || null);
-    if (!r.ok) {
-      enCurso.current = false;
-      setGuardando(false);
-      setError(r.sinRespuesta ? 'No llegó la respuesta: el cambio pudo quedar hecho. Cierra y mira la reserva antes de repetirlo.' : r.error);
-      void onCambio();
-      return;
-    }
-    onClose();
-    void onCambio();
-    toast({ title: hecho });
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && !guardando && onClose()}>
-      <DialogContent className="max-h-[90vh] gap-3 overflow-y-auto p-4 sm:max-w-md sm:gap-4 sm:p-6" onInteractOutside={(e) => e.preventDefault()}>
-        <DialogHeader>
-          <DialogTitle className="break-words pr-4 leading-tight">{titulo}</DialogTitle>
-          <DialogDescription className="break-words">{descripcion}</DialogDescription>
-        </DialogHeader>
-        <fieldset disabled={guardando} className="min-w-0 space-y-1.5">
-          <Label htmlFor={MOTIVO}>{obligatorio ? 'Motivo' : 'Motivo (opcional)'}</Label>
-          <Textarea
-            id={MOTIVO} rows={2} required={obligatorio} value={motivo}
-            onChange={(e) => { setMotivo(e.target.value); setFalta(false); }}
-            {...(falta && { 'aria-invalid': true, 'aria-describedby': `${MOTIVO}-falta` })}
-          />
-          {falta && <p id={`${MOTIVO}-falta`} role="alert" className={CLASE_ERROR}>Escribe el motivo.</p>}
-        </fieldset>
-        {error && <p role="alert" className={CLASE_ERROR}>{error}</p>}
-        <DialogFooter className="gap-2 sm:space-x-0">
-          <Button variant="outline" onClick={onClose} disabled={guardando}>Volver</Button>
-          <Button variant="destructive" disabled={guardando} onClick={() => void guardar()}>{guardando ? 'Guardando…' : boton}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-type Que = 'entrada' | Exclude<ModoDeReserva, 'nueva'> | 'cancelar' | 'no-llego';
+type Que = 'entrada' | Exclude<ModoDeReserva, 'nueva'> | 'cancelar' | 'no-llego' | 'rechazar';
 type Dialogo = { vez: number; abierto: boolean; que: Que };
 
 function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   const hotel = useHotel(branchId);
   const lectura = useReserva(id);
-  const deposito = useDeposito(lectura.datos?.reserva);
+  // Una petición todavía no tiene cargo de depósito, ni una rechazada lo tuvo: no hay nada que consultar.
+  const deposito = useDeposito(lectura.datos?.reserva.roomId ? lectura.datos.reserva : undefined);
   const { isModuleEnabled } = useModules();
   const verVentas = usePermission('sales', 'view') && isModuleEnabled('sales');
   const { branches } = useBranches();
@@ -234,10 +160,12 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
     );
   }
 
-  const { reserva: r, hechaPor, hechaEn, cliente } = datos;
+  const { reserva: r, hechaPor, cliente } = datos;
   const room = rooms.find((h) => h.id === r.roomId);
-  const tipo = types.find((t) => t.id === room?.typeId);
   const tarifa = rates.find((t) => t.id === r.rateId);
+  // Por confirmar o rechazada: sin habitación, el tipo es el de su tarifa.
+  const sinHabitacion = !r.roomId;
+  const tipo = types.find((t) => t.id === (sinHabitacion ? tarifa?.roomTypeId : room?.typeId));
   const sucursal = branches.find((b) => b.id === branchId);
   const itbisIncluido = sucursal && !!sucursal.itbisIncluded;
   const mas = masImpuestos(itbisIncluido, tarifa?.itbis, propinaDeHotel(settings));
@@ -250,7 +178,11 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
   const { desde, precios } = preciosDeReserva(r);
   const total = sumaDePrecios(precios);
   const unico = precioUnico(precios);
+  // El que vio el cliente en el enlace.
+  const visto = sinHabitacion
+    ? totalConImpuestos({ precios, gravado: tarifa?.itbis, itbisIncluido, propina: propinaDeHotel(settings), totales: totalesPorLinea }) : null;
   const confirmada = r.status === 'confirmed';
+  const porConfirmar = r.status === 'requested';
   const ventana = confirmada && enSuVentana({ r, ahora, ajustes: settings });
   // R4: «Dar entrada» en su ventana; si quien está no ha salido, «Mover». La base tiene la última palabra.
   const puedeEntrar = crear && ventana && (estado.clave === 'llega-hoy' || estado.clave === 'no-ha-llegado');
@@ -276,6 +208,7 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
     negocio: ticket.name, r, tipo: tipo?.name ?? '', habitacion: roomName, total, mas, dinero: formatCurrency,
     deposito: enQueVa ? partesDelDeposito(enQueVa) : undefined, venta: enQueVa?.sale,
   }), r.guestPhone);
+  const escribirPorWhatsApp = () => abrirWhatsAppConTexto(mensajeDePeticion({ negocio: ticket.name, r }), r.guestPhone);
 
   const elDialogo = () => {
     if (!dialogo) return null;
@@ -299,6 +232,13 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
           key={vez} open={abierto} onClose={cerrar} titulo={`No llegó: reserva R-${r.number}`}
           descripcion={conDeposito(`La habitación ${roomName} queda libre.`)} boton="Marcar «No llegó»" obligatorio={false}
           hacer={(motivo) => noLlego(r.id, motivo)} hecho={`Reserva R-${r.number}: no llegó`} onCambio={recargar}
+        />
+      );
+      case 'rechazar': return (
+        <MotivoDeReserva
+          key={vez} open={abierto} onClose={cerrar} titulo={`Rechazar petición R-${r.number}`}
+          descripcion="El cliente lo va a leer en su página." boton="Rechazar" obligatorio
+          hacer={(motivo) => rechazarPeticion(r.id, motivo ?? '')} hecho={`Petición R-${r.number} rechazada`} onCambio={recargar}
         />
       );
       default: return (
@@ -331,7 +271,9 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
               </p>
             )}
             <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-              <Dato nombre="Habitación">{[roomName, tipo?.name, room?.floor && nombreDePiso(room.floor)].filter(Boolean).join(' · ') || '—'}</Dato>
+              {sinHabitacion
+                ? <Dato nombre="Tipo">{tipo?.name ?? '—'}</Dato>
+                : <Dato nombre="Habitación">{[roomName, tipo?.name, room?.floor && nombreDePiso(room.floor)].filter(Boolean).join(' · ') || '—'}</Dato>}
               <Dato nombre="Tarifa">{r.rateName}</Dato>
               <Dato nombre="Llegada">{cuando(r.arrivesAt, ahora)}</Dato>
               <Dato nombre="Salida">{cuando(r.departsAt, ahora)}</Dato>
@@ -341,24 +283,48 @@ function LaReserva({ id, branchId }: { id: string; branchId: string }) {
                   ? <>{formatCurrency(unico)}{mas} {porNoche ? 'por noche' : `por ${enHoras(r.hours ?? 0)}`}</>
                   : <><DetalleDeNoches precios={precios} desde={desde} />{mas}</>}
               </Dato>
-              <Dato nombre="Total">{formatCurrency(total)}{mas}</Dato>
+              <Dato nombre="Total">
+                {!sinHabitacion ? <>{formatCurrency(total)}{mas}</>
+                  : visto ? `${formatCurrency(visto.total)}${visto.incluye && ` (${visto.incluye})`}` : '—'}
+              </Dato>
+              {porConfirmar && r.depositAmount != null && <Dato nombre="Depósito que vio el cliente">{formatCurrency(r.depositAmount)}</Dato>}
               <Dato nombre="Quien reserva">{r.guestName}</Dato>
               <Dato nombre="Teléfono">{r.guestPhone ?? '—'}</Dato>
               <Dato nombre="Personas">{r.people ?? '—'}</Dato>
               <Dato nombre="Facturar a nombre de">{cliente?.name ?? 'Consumidor final'}</Dato>
               <Dato nombre="Notas" ancho>{r.notes ?? '—'}</Dato>
-              <Dato nombre="La hizo">{[hechaPor, cuando(hechaEn, ahora)].filter(Boolean).join(', ')}</Dato>
-              {(r.status === 'cancelled' || r.status === 'no_show') && r.closedAt && (
-                <Dato nombre={r.status === 'cancelled' ? 'Cancelada' : 'Se marcó «No llegó»'}>{cuando(r.closedAt, ahora)}</Dato>
+              <Dato nombre="La hizo">{quienLaHizo({ fromLink: r.fromLink, por: hechaPor, cuando: cuando(r.createdAt, ahora) })}</Dato>
+              {(r.status === 'cancelled' || r.status === 'no_show' || r.status === 'rejected') && r.closedAt && (
+                <Dato nombre={r.status === 'cancelled' ? 'Cancelada' : r.status === 'rejected' ? 'Rechazada' : 'Se marcó «No llegó»'}>
+                  {cuando(r.closedAt, ahora)}
+                </Dato>
               )}
               {r.closedReason && <Dato nombre="Motivo" ancho>{r.closedReason}</Dato>}
             </dl>
           </CardContent>
         </Card>
 
-        <Deposito
-          r={r} deposito={deposito} mas={mas} verVentas={verVentas} puede={{ cobrar, cambiar: editar }} onCambio={recargar}
-        />
+        {!sinHabitacion && (
+          <Deposito
+            r={r} deposito={deposito} mas={mas} verVentas={verVentas} puede={{ cobrar, cambiar: editar }} onCambio={recargar}
+          />
+        )}
+
+        {porConfirmar && (
+          <div role="group" aria-label="Acciones de la petición" className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+            {editar && (
+              <>
+                <Button className="font-semibold" onClick={() => abrir('confirmar')}>Confirmar</Button>
+                <Button variant="outline" onClick={() => abrir('rechazar')}>Rechazar</Button>
+              </>
+            )}
+            <Button
+              variant="outline" className="col-span-2 h-auto min-h-10 whitespace-normal sm:col-auto" onClick={escribirPorWhatsApp}
+            >
+              <MessageSquare /> Escribir por WhatsApp
+            </Button>
+          </div>
+        )}
 
         {confirmada && (
           <div role="group" aria-label="Acciones de la reserva" className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">

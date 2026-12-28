@@ -12,11 +12,14 @@ import { Textarea } from '@/components/ui/textarea';
 import { useReservas } from '@/hooks/use-reservas';
 import { useToast } from '@/hooks/use-toast';
 import { MAX_NOCHES, cuando, enteroHasta, nochesDe, nombreDePiso, tarifasParaEntrar, alCobrarSeSuma, masImpuestos, propinaDeHotel } from '@/lib/hotel';
-import { editarReserva, reservar, type DatosDeReserva } from '@/lib/hotel-api';
+import { confirmarPeticion, editarReserva, reservar, type DatosDeReserva } from '@/lib/hotel-api';
+import { totalConImpuestos } from '@/lib/hotel-enlace';
 import {
-  avisoDeDepositoDeMas, cambiaAlgunPrecio, cambioDeReserva, campoDeDeposito, conQueChoca, diaDe, fechas, hhmmDe, llegadaYSalida,
-  mismosPrecios, precioDeTarifa, precioUnico, preciosDeEstadia, preciosDeReserva, rutaDeReserva, seCruzan, sumaDePrecios,
+  avisoDeDepositoDeMas, avisoDePrecioNuevo, cambiaAlgunPrecio, cambioDeReserva, campoDeDeposito, conQueChoca, diaDe, fechas,
+  hayLibreDelTipo, hhmmDe, llegadaYSalida, mismosPrecios, precioDeTarifa, precioUnico, preciosDeEstadia, preciosDeReserva,
+  rutaDeReserva, seCruzan, sumaDePrecios,
 } from '@/lib/hotel-reservas';
+import { totalesPorLinea } from '@/lib/totales-venta';
 import { formatCurrency } from '@/lib/utils';
 import type { Customer, HotelRate, HotelRatePrice, HotelReservation, HotelRoom, HotelRoomType, HotelSettings } from '@/lib/types';
 import { CampoCuantas } from './campo-cuantas';
@@ -27,8 +30,9 @@ import { FacturarA } from './facturar-a';
 import { TarifaOpciones } from './tarifa-opciones';
 
 /** «nueva»: crea. «editar» y «mover» cambian todo; «habitacion», solo la habitación (y la tarifa,
- *  si es de otro tipo). */
-export type ModoDeReserva = 'nueva' | 'editar' | 'mover' | 'habitacion';
+ *  si es de otro tipo). «confirmar» parte de una petición del enlace, sin habitación, y es siempre un
+ *  trato de hoy. */
+export type ModoDeReserva = 'nueva' | 'editar' | 'mover' | 'habitacion' | 'confirmar';
 
 const MAX_PERSONAS = 99;
 
@@ -39,6 +43,7 @@ const TITULO: Record<ModoDeReserva, (n: number) => string> = {
   editar: (n) => `Editar reserva R-${n}`,
   mover: (n) => `Mover reserva R-${n}`,
   habitacion: (n) => `Cambiar habitación: R-${n}`,
+  confirmar: (n) => `Confirmar reserva R-${n}`,
 };
 
 const DESCRIPCION: Record<ModoDeReserva, string> = {
@@ -46,6 +51,7 @@ const DESCRIPCION: Record<ModoDeReserva, string> = {
   editar: 'Si cambias las fechas o la tarifa, toma los precios de hoy.',
   mover: 'Quien está en la habitación no ha salido: escoge otra habitación o cambia las fechas.',
   habitacion: 'Las fechas no cambian. Si escoges otra tarifa, toma los precios de hoy.',
+  confirmar: 'Escoge la habitación: queda apartada para esas fechas.',
 };
 
 /** Crear o cambiar una reserva. Se monta de nuevo en cada apertura (`key`): lo que llega en vivo no
@@ -82,9 +88,11 @@ export function ReservaDialog({
   const hoy = diaDe(new Date());
   const r = modo === 'nueva' ? undefined : reserva;
   const soloHabitacion = modo === 'habitacion';
+  const confirmando = modo === 'confirmar';
 
   const [roomId, setRoomId] = useState(r?.roomId ?? roomInicial ?? '');
   const [tipoId, setTipoId] = useState(() => {
+    if (confirmando) return rates.find((t) => t.id === r?.rateId)?.roomTypeId ?? '';
     const suya = rooms.find((h) => h.id === (r?.roomId ?? roomInicial));
     const conCuartos = types.filter((t) => t.isActive && rooms.some((h) => h.isActive && h.typeId === t.id));
     return suya?.typeId ?? (conCuartos.length === 1 ? conCuartos[0].id : '');
@@ -94,7 +102,8 @@ export function ReservaDialog({
       // Al cambiar de habitación la forma no cambia: las noches o la hora siguen siendo las suyas.
       .filter((t) => !soloHabitacion || !r || t.kind === r.kind);
     // La suya se queda en la lista aunque ya no se pueda usar: si nada cambia, la base no la mira.
-    const suya = r && rates.find((t) => t.id === r.rateId && t.roomTypeId === typeId);
+    // Al confirmar una petición sí la mira.
+    const suya = r && !confirmando && rates.find((t) => t.id === r.rateId && t.roomTypeId === typeId);
     return suya && !usables.some((t) => t.id === suya.id) ? [suya, ...usables] : usables;
   };
   const [tarifaId, setTarifaId] = useState(() => {
@@ -113,7 +122,8 @@ export function ReservaDialog({
   const [escogido, setEscogido] = useState<Customer | null>();
   // null: no lo ha tocado, y sigue al que se propone (o al que tiene la reserva).
   const [depositoEscrito, setDepositoEscrito] = useState<string | null>(null);
-  const deposito = useDeposito(r);
+  // Una petición no tiene nada cobrado: el depósito que trae es el que vio el cliente.
+  const deposito = useDeposito(confirmando ? undefined : r);
   const [falta, setFalta] = useState<{ campo: Campo; texto: string } | null>(null);
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
@@ -129,9 +139,10 @@ export function ReservaDialog({
   const n = porNoche ? nochesDe(noches) : null;
   const horaValida = /^\d{2}:\d{2}$/.test(hora);
   // Otra tarifa o fechas toman los precios de hoy; otra habitación, el huésped o las notas, no.
-  const { mismasFechas, cambia } = cambioDeReserva(r, {
+  const { mismasFechas, cambia: otroTrato } = cambioDeReserva(r, {
     tarifaId, kind: tarifa?.kind, dia, hora, noches: nochesDe(noches),
   });
+  const cambia = confirmando || otroTrato;
   // Sin cambiarlas, la base deja las horas que ya tiene, aunque los ajustes sean otros ahora.
   const horario = r && !cambia ? { llega: r.arrivesAt, sale: r.departsAt }
     : tarifa && /^\d{4}-\d{2}-\d{2}$/.test(dia) && (porNoche ? n != null : horaValida)
@@ -153,6 +164,9 @@ export function ReservaDialog({
     }
   }
 
+  const sinLibres = confirmando && !!tipoId && !!horario && !apartado.loading
+    && !hayLibreDelTipo({ rooms, typeId: tipoId, ocupadas: choques });
+
   // Lo que cuesta cada noche: con otra tarifa u otras fechas, lo de hoy; si no, lo que ya tiene.
   const suyos = r && preciosDeReserva(r);
   const deHoy = tarifa && horario
@@ -160,15 +174,23 @@ export function ReservaDialog({
   const aPagar = cambia ? deHoy : suyos;
   const total = aPagar ? sumaDePrecios(aPagar.precios) : null;
   // En cada tarjeta, el del día de llegada; la de la reserva, con sus mismas fechas, el que tiene.
-  const precioDe = (t: HotelRate) => (mismasFechas && t.id === r!.rateId ? r!.unitPrice
+  const precioDe = (t: HotelRate) => (mismasFechas && !confirmando && t.id === r!.rateId ? r!.unitPrice
     : /^\d{4}-\d{2}-\d{2}$/.test(dia) ? precioDeTarifa(t, reglas, dia) : t.price);
   const mas = masImpuestos(itbisIncluido, tarifa?.itbis, propinaDeHotel(ajustes));
+  // Con las fechas y la tarifa que pidió, el cliente espera el total que vio; con otras ya sabe que es otra cosa.
+  const conImpuestos = (precios: number[]) => totalConImpuestos({
+    precios, gravado: tarifa?.itbis, itbisIncluido, propina: propinaDeHotel(ajustes), totales: totalesPorLinea,
+  });
+  const pedido = confirmando && !otroTrato && suyos ? conImpuestos(suyos.precios) : null;
+  const deAhora = pedido && aPagar && conImpuestos(aPagar.precios);
+  const precioNuevo = pedido && deAhora
+    && avisoDePrecioNuevo({ pedido: pedido.total, hoy: deAhora.total, dinero: formatCurrency });
   const choque = room && choques.get(room.id);
   // Hasta saber si ya se cobró no se deja escribir: la base no cambia uno cobrado.
-  const sabido = r?.depositAmount == null || !!deposito.datos;
+  const sabido = confirmando || r?.depositAmount == null || !!deposito.datos;
   const cobrado = (deposito.datos?.billed ?? 0) > 0;
   const campo = campoDeDeposito({
-    escrito: depositoEscrito, reserva: r, modo: ajustes.depositMode, porciento: ajustes.depositPercent,
+    escrito: depositoEscrito, reserva: confirmando ? undefined : r, modo: ajustes.depositMode, porciento: ajustes.depositPercent,
     precios: aPagar?.precios ?? null, cobrado: cobrado || !sabido,
   });
 
@@ -219,7 +241,7 @@ export function ReservaDialog({
     setGuardando(true);
     const res = !r
       ? await reservar({ branchId, ...datos, customerId: escogido?.id ?? null })
-      : await editarReserva(r.id, soloHabitacion ? { roomId, rateId: tarifa.id, deposit: campo.monto }
+      : await (confirmando ? confirmarPeticion : editarReserva)(r.id, soloHabitacion ? { roomId, rateId: tarifa.id, deposit: campo.monto }
         : { ...datos, ...(escogido !== undefined && { customerId: escogido?.id ?? null }) });
     if (!res.ok) {
       enCurso.current = false;
@@ -247,8 +269,9 @@ export function ReservaDialog({
     }
     onGuardada?.();
     toast({
-      title: hecha.roomId !== r.roomId ? `Ahora es la habitación ${room?.name ?? ''}` : 'Reserva guardada',
-      description: otroPrecio || undefined,
+      title: confirmando ? `Reserva R-${hecha.number} confirmada`
+        : hecha.roomId !== r.roomId ? `Ahora es la habitación ${room?.name ?? ''}` : 'Reserva guardada',
+      description: [confirmando && `Habitación ${room?.name ?? ''}.`, otroPrecio].filter(Boolean).join(' ') || undefined,
     });
   };
 
@@ -256,7 +279,8 @@ export function ReservaDialog({
     (falta?.campo === campo ? { 'aria-invalid': true, 'aria-describedby': `hr-falta-${campo}` } : {});
   const aviso = (campo: Campo) =>
     falta?.campo === campo && <p id={`hr-falta-${campo}`} role="alert" className={CLASE_ERROR}>{falta.texto}</p>;
-  const minimo = r && diaDe(r.arrivesAt) < hoy ? diaDe(r.arrivesAt) : hoy;
+  // Al confirmar, la base vuelve a mirar la llegada: una que ya pasó no vale.
+  const minimo = r && !confirmando && diaDe(r.arrivesAt) < hoy ? diaDe(r.arrivesAt) : hoy;
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !guardando && onClose()}>
@@ -303,6 +327,11 @@ export function ReservaDialog({
             </p>
           )}
           {choque && <p role="alert" className={CLASE_ERROR}>La habitación {room.name} {choque} Escoge otra{soloHabitacion ? '' : ' u otras fechas'}.</p>}
+          {sinLibres && (
+            <p role="status" className="text-sm font-medium text-amber-700 dark:text-amber-400">
+              No queda ninguna libre de este tipo en esas fechas. Cambia el tipo o las fechas, o recházala.
+            </p>
+          )}
           {horario && apartado.loading && <p role="status" className="text-sm text-muted-foreground">Revisando qué habitaciones están libres…</p>}
           {horario && apartado.error && <p role="status" className="text-sm text-muted-foreground">{apartado.error}</p>}
 
@@ -359,7 +388,8 @@ export function ReservaDialog({
                   <span className="text-muted-foreground"> · <DetalleDeNoches precios={aPagar.precios} desde={aPagar.desde} /></span>
                 )}
               </p>
-              {cambia && suyos && cambiaAlgunPrecio(suyos, aPagar) && (
+              {precioNuevo && <p className="font-medium text-amber-700 dark:text-amber-400">{precioNuevo}</p>}
+              {cambia && !confirmando && suyos && cambiaAlgunPrecio(suyos, aPagar) && (
                 <p className="font-medium text-amber-700 dark:text-amber-400">
                   Toma los precios de hoy: {total !== sumaDePrecios(suyos.precios)
                     ? <>el total pasa de {formatCurrency(sumaDePrecios(suyos.precios))} a {formatCurrency(total)}{mas}.</>
@@ -426,7 +456,7 @@ export function ReservaDialog({
         <DialogFooter className="gap-2 sm:space-x-0">
           <Button variant="outline" onClick={onClose} disabled={guardando}>Cancelar</Button>
           <Button disabled={guardando} onClick={() => void guardar()}>
-            {guardando ? 'Guardando…' : r ? 'Guardar' : 'Reservar'}
+            {guardando ? 'Guardando…' : confirmando ? 'Confirmar' : r ? 'Guardar' : 'Reservar'}
           </Button>
         </DialogFooter>
       </DialogContent>

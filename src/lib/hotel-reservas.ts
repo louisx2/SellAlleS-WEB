@@ -165,6 +165,7 @@ export const rowToHotelReservation = (r: any): HotelReservation => ({
   closedReason: r.closed_reason ?? undefined,
   closedAt: r.closed_at ? new Date(r.closed_at) : undefined,
   fromLink: r.link_device != null,
+  createdAt: new Date(r.created_at),
 });
 
 // ── Precios por fecha y depósito ─────────────────────────────────────────────
@@ -674,6 +675,38 @@ export function mensajeDeConfirmacion(o: {
     ...depositos.map((d) => `Depósito: ${o.dinero(d.monto)}${masDelDeposito(d.estado, o.venta ?? null, o.mas ?? '')} (${d.estado})`),
   ].join('\n');
 }
+
+/** El texto con que recepción le escribe a quien pidió por el enlace, para seguir desde ahí: no dice que
+ *  está confirmada, porque todavía no lo está. */
+export function mensajeDePeticion(o: {
+  negocio: string; r: Pick<HotelReservation, 'number' | 'kind' | 'arrivesAt' | 'departsAt' | 'guestName'>;
+}): string {
+  const { r } = o;
+  const nombre = r.guestName.trim().split(' ')[0];
+  // Las dos formas terminan en punto: «ene.», «p. m.».
+  const cuando = r.kind === 'night' ? fechas(diaDe(r.arrivesAt), diaDe(r.departsAt))
+    : `el ${fecha(r.arrivesAt)}, de ${hora12(r.arrivesAt)} a ${hora12(r.departsAt)}`;
+  return `${nombre ? `Hola, ${nombre}` : 'Hola'}. Recibimos tu petición de reserva n.º ${r.number} en ${o.negocio}, ${cuando} `;
+}
+
+/** Al confirmar una petición con lo mismo que pidió el cliente: si hoy sale en otro precio, los dos
+ *  totales con impuestos (el primero es el que él vio); null si es el mismo. */
+export function avisoDePrecioNuevo(o: { pedido: number; hoy: number; dinero: (n: number) => string }): string | null {
+  if (Math.round(o.pedido * 100) === Math.round(o.hoy * 100)) return null;
+  return `Cuando la pidió salía en ${o.dinero(o.pedido)}. Hoy sale en ${o.dinero(o.hoy)}: avísale al cliente.`;
+}
+
+/** «La hizo» en la ficha. En una del enlace, `por` es quien la confirmó; antes de eso no hay nadie. */
+export const quienLaHizo = (o: { fromLink: boolean; por?: string; cuando: string }): string =>
+  (o.fromLink
+    ? `Pedida por el enlace, ${o.cuando}${o.por ? ` · Confirmada por ${o.por}` : ''}`
+    : [o.por, o.cuando].filter(Boolean).join(', '));
+
+/** Si alguna habitación del tipo sirve: activa, en servicio y sin nada en esas fechas (`ocupadas`, por id). */
+export const hayLibreDelTipo = (o: {
+  rooms: Pick<HotelRoom, 'id' | 'typeId' | 'isActive' | 'outOfServiceReason'>[]; typeId: string; ocupadas: ReadonlyMap<string, unknown>;
+}): boolean =>
+  o.rooms.some((h) => h.typeId === o.typeId && h.isActive && !h.outOfServiceReason && !o.ocupadas.has(h.id));
 
 /** Con qué se cobró el depósito: el comprobante o, sin él, el día de la venta. */
 export const comprobanteDelDeposito = (venta: { ncf: string | null; fecha: Date }): string =>
