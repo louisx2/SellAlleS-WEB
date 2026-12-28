@@ -1501,12 +1501,15 @@ export const defaultHotelSettings = (branchId: string): HotelSettings => ({
   depositMode: 'none',
   depositPercent: null,
   tipMode: 'none',
+  linkEnabled: false,
+  linkCode: null,
 });
 
 export const rowToHotelRoomType = (r: any): HotelRoomType => ({
   id: r.id, name: r.name, description: opcional(r.description),
   capacity: r.capacity != null ? Number(r.capacity) : null,
   position: num(r.position), isActive: r.is_active !== false,
+  photos: r.photos ?? [],
 });
 
 /** Una habitación con el nombre de quien la marcó lista, o un renglón de la bitácora con el
@@ -1530,10 +1533,11 @@ export const rowToHotelRate = (r: any): HotelRate => ({
   checkoutTime: r.checkout_time ? hora(r.checkout_time) : null,
   itbis: !!r.products?.itbis,
   isActive: r.is_active !== false, position: num(r.position),
+  onLink: r.on_link !== false,
 });
 
 export {
-  rowToHotelSettings, hotelSettingsToRow, rowToHotelStay, rowToHotelReservation, rowToHotelRatePrice,
+  rowToHotelSettings, hotelSettingsToRow, enlaceToRow, rowToHotelStay, rowToHotelReservation, rowToHotelRatePrice,
 } from '@/lib/hotel-reservas';
 
 export const rowToHotelBlock = (r: any): HotelBlock => ({

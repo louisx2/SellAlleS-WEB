@@ -14,6 +14,7 @@ import { estadoDelPrecioNuevo,
   partesDeNoches, textoDeRegla, reglasEnOrden, reglaPasada,
   porcientoDe, campoDeDeposito, avisoDeDepositoDeMas, alDarEntrada, cambiaAlgunPrecio, partesDelDeposito,
   comprobanteDelDeposito, avisosDelDepositoCobrado, cambioDeReserva, masDelDeposito,
+  avisoDePrecioNuevo, mensajeDePeticion, quienLaHizo, hayLibreDelTipo, separarPeticiones, enlaceToRow,
 } from '../../src/lib/hotel-reservas.ts';
 import { moduleForRoute } from '../../src/lib/modules.ts';
 
@@ -104,7 +105,7 @@ test('estado de la reserva: texto, conflicto y las cerradas', () => {
     { clave: 'ya-entro', texto: 'Ya entró' },
   );
   assert.deepEqual(cerrada('cancelled'), { clave: 'cancelada', texto: 'Cancelada' });
-  assert.deepEqual(cerrada('rejected'), { clave: 'cancelada', texto: 'Cancelada' });
+  assert.deepEqual(cerrada('rejected'), { clave: 'rechazada', texto: 'Rechazada' });
   assert.deepEqual(cerrada('no_show'), { clave: 'no-llego', texto: 'No llegó' });
 });
 
@@ -177,6 +178,7 @@ const fila = {
   nights: 2, hours: null, arrives_at: '2026-12-18T19:00:00+00:00', departs_at: '2026-12-20T17:00:00+00:00',
   unit_price: '1800.00', guest_name: 'Ana Pérez', guest_phone: '809-555-0101', people: 2, customer_id: null,
   notes: 'Cuna', status: 'confirmed', stay_id: null, closed_reason: null, closed_at: null,
+  created_at: '2026-12-10T19:10:00+00:00',
 };
 
 test('una fila de hotel_reservations, con las fechas como Date', () => {
@@ -184,8 +186,14 @@ test('una fila de hotel_reservations, con las fechas como Date', () => {
     id: 'r1', number: 7, roomId: 'h1', rateId: 't1', rateName: 'Noche', kind: 'night', nights: 2, hours: null,
     arrivesAt: rd('2026-12-18T15:00'), departsAt: rd('2026-12-20T13:00'), unitPrice: 1800, guestName: 'Ana Pérez',
     guestPhone: '809-555-0101', people: 2, customerId: null, notes: 'Cuna', status: 'confirmed', stayId: null,
-    closedReason: undefined, closedAt: undefined, nightPrices: null, depositAmount: null,
+    closedReason: undefined, closedAt: undefined, nightPrices: null, depositAmount: null, fromLink: false,
+    createdAt: rd('2026-12-10T15:10'),
   });
+});
+
+test('una reserva pedida por el enlace: la que trae el aparato', () => {
+  assert.equal(rowToHotelReservation({ ...fila, link_device: 'abcdefgh-12345678' }).fromLink, true);
+  assert.equal(rowToHotelReservation({ ...fila, link_device: null }).fromLink, false);
 });
 
 test('una reserva con el precio de cada noche y depósito', () => {
@@ -760,4 +768,107 @@ test('depósito: el aviso de cancelar dice lo que se cobró', () => {
   assert.equal(a('aparte', ' + ITBIS', 1800), 'El depósito de RD$1,800.00 + ITBIS + 10 %');
   assert.equal(a(null, ' + ITBIS + 10 %', 1800), 'El depósito de RD$1,800.00 + ITBIS');
   assert.equal(a(null, ' + ITBIS'), 'El depósito de RD$1,800.00 + ITBIS');
+});
+
+// ── Peticiones del enlace ────────────────────────────────────────────────────
+
+// Pedida por el enlace: sin habitación y sin apartar nada.
+const pedida = { ...reserva, status: 'requested', roomId: null };
+const pedidaPorHoras = { ...reservaPorHoras, status: 'requested', roomId: null };
+
+test('una petición por noche está por confirmar hasta que pasa el día de llegada', () => {
+  const porConfirmar = { clave: 'por-confirmar', texto: 'Por confirmar' };
+  assert.deepEqual(estado(pedida, '2026-12-17T20:00'), porConfirmar);
+  assert.deepEqual(estado(pedida, '2026-12-18T20:00'), porConfirmar); // la entrada era a las 3:00
+  assert.deepEqual(estado(pedida, '2026-12-18T23:59'), porConfirmar);
+  assert.deepEqual(estado(pedida, '2026-12-19T00:00'), { clave: 'vencida', texto: 'Venció sin confirmar' });
+  // Aunque haya alguien en una habitación, no dice «Habitación ocupada».
+  assert.equal(estado(pedida, '2026-12-18T16:00', rd('2026-12-19T13:00')).clave, 'por-confirmar');
+});
+
+test('una petición por horas vence pasada su hora más la gracia', () => {
+  assert.equal(estado(pedidaPorHoras, '2026-12-18T09:00').clave, 'por-confirmar');
+  assert.equal(estado(pedidaPorHoras, '2026-12-18T15:15').clave, 'por-confirmar');
+  assert.equal(estado(pedidaPorHoras, '2026-12-18T15:16').clave, 'vencida');
+});
+
+test('una petición no cuenta entre las llegadas del día', () => {
+  const reservas = [pedida, pedidaPorHoras, { ...pedida, status: 'rejected' }];
+  for (const ahora of ['2026-12-18T16:00', '2026-12-19T07:00']) {
+    assert.deepEqual(llegadasDeHoy({ reservas, ahora: rd(ahora), ajustes, ocupada: () => null }), []);
+  }
+  assert.equal(conteosDelDia({ reservas, stays: [], ahora: rd('2026-12-18T16:00') }).lleganHoy, 0);
+});
+
+test('aviso de precio nuevo: solo si el total que vio el cliente cambió', () => {
+  assert.equal(avisoDePrecioNuevo({ pedido: 4608, hoy: 4608, dinero: rd$ }), null);
+  assert.equal(avisoDePrecioNuevo({ pedido: 4608, hoy: 5120, dinero: rd$ }),
+    'Cuando la pidió salía en RD$4,608.00. Hoy sale en RD$5,120.00: avísale al cliente.');
+  // También si bajó.
+  assert.match(avisoDePrecioNuevo({ pedido: 5120, hoy: 4608, dinero: rd$ }), /salía en RD\$5,120\.00\. Hoy sale en RD\$4,608\.00/);
+  // Los mismos centavos sumados en otro orden no son otro precio.
+  assert.equal(avisoDePrecioNuevo({ pedido: 0.1 + 0.2, hoy: 0.3, dinero: rd$ }), null);
+});
+
+test('mensaje de una petición: qué pidió, sin prometer que está confirmada', () => {
+  const deEnero = { ...pedida, number: 12, arrivesAt: rd('2027-01-05T15:00'), departsAt: rd('2027-01-07T13:00') };
+  const m = (r) => mensajeDePeticion({ negocio: 'Hotel X', r });
+  // Termina en un espacio: recepción sigue escribiendo.
+  assert.equal(m(deEnero), 'Hola, Ana. Recibimos tu petición de reserva n.º 12 en Hotel X, del 5 al 7 de ene. ');
+  assert.equal(m({ ...pedidaPorHoras, number: 13 }),
+    'Hola, Ana. Recibimos tu petición de reserva n.º 13 en Hotel X, el 18 de dic., de 3:00 p. m. a 7:00 p. m. ');
+  assert.doesNotMatch(m(deEnero), /confirmada/);
+});
+
+test('quién la hizo: recepción, o el cliente por el enlace y quién la confirmó', () => {
+  const q = (fromLink, por) => quienLaHizo({ fromLink, por, cuando: 'hoy a las 3:10 p. m.' });
+  assert.equal(q(false, 'Ana'), 'Ana, hoy a las 3:10 p. m.');
+  assert.equal(q(false), 'hoy a las 3:10 p. m.');
+  // Por confirmar o rechazada: nadie de recepción la hizo.
+  assert.equal(q(true), 'Pedida por el enlace, hoy a las 3:10 p. m.');
+  assert.equal(q(true, 'Ana'), 'Pedida por el enlace, hoy a las 3:10 p. m. · Confirmada por Ana');
+});
+
+test('si queda alguna libre del tipo: activa, en servicio y sin nada en esas fechas', () => {
+  const h = (id, otro = {}) => ({ id, typeId: 'doble', isActive: true, ...otro });
+  const queda = (rooms, ...ocupadas) => hayLibreDelTipo({ rooms, typeId: 'doble', ocupadas: new Map(ocupadas.map((id) => [id, 'está ocupada'])) });
+  assert.equal(queda([h('101'), h('102')], '101'), true);
+  assert.equal(queda([h('101'), h('102')], '101', '102'), false);
+  assert.equal(queda([h('101', { isActive: false }), h('102', { outOfServiceReason: 'Pintura' })]), false);
+  assert.equal(queda([h('201', { typeId: 'suite' })]), false);
+});
+
+test('ajustes del hotel: el enlace se lee, apagado si la fila no lo trae, y no se escribe con los ajustes', () => {
+  const a = rowToHotelSettings(filaDeAjustes);
+  assert.equal(a.linkEnabled, false);
+  assert.equal(a.linkCode, null);
+  const b = rowToHotelSettings({ ...filaDeAjustes, link_enabled: true, link_code: 'abcdefghjkmnpq' });
+  assert.equal(b.linkEnabled, true);
+  assert.equal(b.linkCode, 'abcdefghjkmnpq');
+  assert.ok(!('link_enabled' in hotelSettingsToRow(b)));
+  assert.ok(!('link_code' in hotelSettingsToRow(b)));
+});
+
+test('encender o apagar el enlace escribe eso y nada más', () => {
+  assert.deepEqual(enlaceToRow('b1', true), { branch_id: 'b1', link_enabled: true });
+  assert.deepEqual(enlaceToRow('b1', false), { branch_id: 'b1', link_enabled: false });
+});
+
+test('«Por confirmar» cuenta las que todavía se pueden confirmar; las vencidas van aparte', () => {
+  // Llegaron en este orden: ninguna se mueve dentro de su grupo.
+  const peticiones = [
+    { ...pedida, id: 'a', arrivesAt: rd('2026-12-17T15:00') },
+    { ...pedida, id: 'b' },
+    { ...pedidaPorHoras, id: 'c', arrivesAt: rd('2026-12-18T10:00') },
+    { ...pedidaPorHoras, id: 'd', arrivesAt: rd('2026-12-18T14:50') },
+    { ...pedida, id: 'e', arrivesAt: rd('2026-12-20T15:00') },
+  ];
+  const ids = (hora) => {
+    const { porConfirmar, vencidas } = separarPeticiones({ peticiones, ahora: rd(hora), ajustes });
+    return [porConfirmar.map((r) => r.id).join(''), vencidas.map((r) => r.id).join('')];
+  };
+  assert.deepEqual(ids('2026-12-18T15:05'), ['bde', 'ac'], 'la de las 2:50 está en su gracia');
+  assert.deepEqual(ids('2026-12-18T15:06'), ['be', 'acd'], 'y al minuto siguiente ya no');
+  assert.deepEqual(ids('2026-12-21T00:00'), ['', 'abcde'], 'solo vencidas');
+  assert.deepEqual(separarPeticiones({ peticiones: [], ahora: rd('2026-12-18T15:00'), ajustes }), { porConfirmar: [], vencidas: [] });
 });

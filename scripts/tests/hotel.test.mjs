@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import {
   salidaPrevista, tiempoExtra, estadoDeHabitacion, conteos, lineasDelCobro, hora12, aLas, cuando,
   nombreDePiso, pisosDelMapa, seccionesDelMapa, accionDeHabitacion, noSePuedeEntrar,
-  tarifasParaEntrar, huespedObligatorio, cobraAlEntrar, faltaDelHuesped, nochesDe, sinRespuesta,
+  tarifasParaEntrar, huespedObligatorio, cobraAlEntrar, faltaDelHuesped, nochesDe, sinRespuesta, repetirSiChoca,
   accionesDeEstadia, restoDeCargo, nochesDeLaCuenta, avisoDePasada, horaDeLaEstadia, cuentaConTarifa,
   salidaAlAgregar, cantidadDe, enteroHasta, huellaDeEstadia, renglonDeBitacora, tiempoPasado,
   cambiosDelFormulario, FALTA_MOTIVO, ESTADIA_NO_ENCONTRADA, resumenAnulaciones, notasDeCierres, estadiasPorRevisar, valorAnulado,
@@ -273,6 +273,33 @@ test('un fallo sin respuesta de la base se distingue de un rechazo', () => {
   assert.equal(sinRespuesta({ code: '57014' }, 500), false); // la base la canceló: no quedó nada
   assert.equal(sinRespuesta({ code: 'PGRST003' }, 504), false);
   assert.equal(sinRespuesta({}, 401), false); // no llegó a la base
+});
+
+// Dos que apartan la misma habitación en el mismo instante: la base cancela uno entero («deadlock
+// detected»), sin guardarle nada. Al repetirlo sale el mensaje de siempre, o entra si ya quedó libre.
+test('lo que la base canceló por chocar con otro se repite una sola vez', async () => {
+  const con = (...respuestas) => {
+    let veces = 0;
+    return { pedir: async () => respuestas[veces++], veces: () => veces };
+  };
+  const choque = { data: null, error: { code: '40P01', message: 'deadlock detected' } };
+  const apartada = { data: null, error: { code: 'P0001', message: 'La habitación 101 ya está apartada en esas horas.' } };
+  const bien = { data: 'R-20', error: null };
+
+  const chocada = con(choque, apartada);
+  assert.equal(await repetirSiChoca(chocada.pedir), apartada);
+  assert.equal(chocada.veces(), 2);
+
+  const terca = con(choque, choque, bien); // no se queda dando vueltas
+  assert.equal(await repetirSiChoca(terca.pedir), choque);
+  assert.equal(terca.veces(), 2);
+
+  // Lo demás no se repite: una entrada sin respuesta pudo quedar hecha.
+  for (const r of [bien, apartada, { data: null, error: { code: '', message: 'Failed to fetch' } }, { data: null, error: { code: '57014', message: 'x' } }]) {
+    const una = con(r, bien);
+    assert.equal(await repetirSiChoca(una.pedir), r);
+    assert.equal(una.veces(), 1);
+  }
 });
 
 test('la cédula del huésped se agrupa como cédula desde el primer dígito', () => {

@@ -19,7 +19,7 @@ import { PreciosPorFecha } from './precios-por-fecha';
 
 type Borrador = {
   kind: HotelRateKind; name: string; price: string; itbis: boolean; hours: string; extra: string;
-  checkout: string; isActive: boolean;
+  checkout: string; isActive: boolean; onLink: boolean;
 };
 
 // Con centavos, siempre dos decimales: 1500.50 y no 1500.5.
@@ -28,7 +28,7 @@ const dinero = (n: number | null) => (n == null ? '' : Number.isInteger(n) ? Str
 const deTarifa = (t: HotelRate | null, formaInicial: HotelRateKind): Borrador => ({
   kind: t?.kind ?? formaInicial, name: t?.name ?? '', price: dinero(t?.price ?? null), itbis: t?.itbis ?? true,
   hours: t?.hours != null ? String(t.hours) : '', extra: dinero(t?.extraHourPrice ?? null),
-  checkout: t?.checkoutTime ?? '', isActive: t?.isActive ?? true,
+  checkout: t?.checkoutTime ?? '', isActive: t?.isActive ?? true, onLink: t?.onLink ?? true,
 });
 
 /** El ejemplo del tiempo extra, calculado con la misma regla que usa el cobro. Vacío si los
@@ -117,7 +117,7 @@ export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, reglas, aju
     // Si cambió de forma, lo que tenía en la otra no pasa.
     const extraAGuardar = pideExtra ? (b.extra.trim() === '' ? null : extra) : (tarifa?.kind === b.kind ? tarifa.extraHourPrice : null);
     const datos = {
-      roomTypeId: tipo.id, name: b.name.trim(), kind: b.kind, price: precio, itbis: b.itbis, isActive: b.isActive,
+      roomTypeId: tipo.id, name: b.name.trim(), kind: b.kind, price: precio, itbis: b.itbis, isActive: b.isActive, onLink: b.onLink,
       hours: porHoras ? horas : null, extraHourPrice: extraAGuardar, checkoutTime: porHoras ? null : (b.checkout || null),
     };
     setSaving(true);
@@ -239,6 +239,13 @@ export function TarifaDialog({ open, onClose, tipo, tarifa, tarifas, reglas, aju
               <Switch id="ht-activa" checked={b.isActive} onCheckedChange={(v) => poner({ isActive: v })} />
             </div>
           )}
+          <div className="space-y-1 rounded-md border p-3">
+            <div className="flex items-center justify-between gap-3">
+              <Label htmlFor="ht-enlace">Sale en el enlace</Label>
+              <Switch id="ht-enlace" aria-describedby="ht-enlace-nota" checked={b.onLink} onCheckedChange={(v) => poner({ onLink: v })} />
+            </div>
+            <p id="ht-enlace-nota" className="text-xs text-muted-foreground">Apagado: solo la ve recepción.</p>
+          </div>
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter>
