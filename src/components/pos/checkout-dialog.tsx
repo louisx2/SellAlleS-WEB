@@ -46,6 +46,11 @@ import { useVendedores } from '@/hooks/use-vendedores';
 import { vaPorRecetas } from '@/lib/recetas';
 import { useRecetasDelPos } from './vender-igual-carrito';
 import { SelectorVendedor } from './selector-vendedor';
+import { usePermission } from '@/hooks/use-permission';
+import { idsDeRecibidos, useTiposDeRecibido } from '@/hooks/use-recibidos';
+import { aCobrar, errorDePlazo, errorDeRecibidos, totalRecibido, type TradeInDraft } from '@/lib/parte-de-pago';
+import { RecibirArticuloDialog } from '@/components/recibidos/recibir-articulo-dialog';
+import { subirFotoDeRecibido } from '@/components/recibidos/fotos-recibido';
 
 interface CheckoutDialogProps {
   isOpen: boolean;
@@ -97,6 +102,11 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   // Método y referencia del abono inicial en ventas a crédito.
   const [downPaymentMethod, setDownPaymentMethod] = useState<'cash' | 'card' | 'transfer'>('cash');
   const [downPaymentReference, setDownPaymentReference] = useState('');
+  // Artículos recibidos como parte de pago (módulo `trade-in`). `amountPaid` sigue siendo solo dinero.
+  const puedeRecibir = usePermission('trade-in', 'create') && isModuleEnabled('trade-in');
+  const { tipos: tiposDeRecibido } = useTiposDeRecibido(puedeRecibir && isOpen);
+  const [recibidos, setRecibidos] = useState<TradeInDraft[]>([]);
+  const [recibirAbierto, setRecibirAbierto] = useState(false);
   const [saleNotes, setSaleNotes] = useState('');
   const [incluirDatosCliente, setIncluirDatosCliente] = useState(false);
   const [change, setChange] = useState(0);
@@ -169,6 +179,11 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   // ya incluye la propina legal si el carrito (el pedido o alguna de sus líneas) la lleva.
   const ventaExenta = ventaExentaDeItbis(conComprobante, ncfType);
   const { total, subtotal, itbisAmount, propinaLegal } = calcularCobro(ventaExenta);
+  // Lo que se cobra en dinero (o a plazos) después de los artículos recibidos; sin ellos es `total`.
+  const recibido = totalRecibido(recibidos);
+  const porCobrar = aCobrar(total, recibidos);
+  // El artículo cubre el total: no se pide método, ni referencia, ni caja abierta.
+  const cubreTodo = recibidos.length > 0 && porCobrar === 0;
   // El total que reinicia el diálogo al cambiar. En un pedido con propina es el de la
   // venta sin exención: elegir régimen especial a mano cambia lo que se cobra, pero no
   // puede borrar lo que el cajero ya eligió (el tipo, el pago). Sin propina es `total`.
@@ -205,18 +220,24 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   };
 
 
+  // Los artículos son de quien los entrega: con otro cliente, o al cerrar, se vacían.
+  useEffect(() => {
+    setRecibidos([]);
+    setRecibirAbierto(false);
+  }, [isOpen, activeCart?.selectedCustomer?.id]);
+
   useEffect(() => {
     const reinicio = reinicioAlCambiarCliente(isOpen, marcaComprador.current, activeCart?.selectedCustomer?.id);
     if (reinicio !== 'completo') marcaComprador.current = null;
     if (reinicio === 'solo_monto') {
       // Se conserva lo que el cajero ya eligió (pago, comprobante y tipo); el
       // monto sigue al total, que cambia si el cliente tiene descuento.
-      setAmountPaid(total);
+      setAmountPaid(porCobrar);
       return;
     }
     if (reinicio === 'completo') {
       setPaymentMethod(cashBlocked ? 'card' : 'cash');
-      setAmountPaid(total);
+      setAmountPaid(porCobrar);
       setPaymentReference('');
       setDownPaymentMethod(cashBlocked ? 'card' : 'cash');
       setDownPaymentReference('');
@@ -246,8 +267,8 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   useEffect(() => {
     if (paymentMethod === 'cash') {
       const paid = Number(amountPaid);
-      if (paid >= total) {
-        setChange(paid - total);
+      if (paid >= porCobrar) {
+        setChange(paid - porCobrar);
       } else {
         setChange(0);
       }
@@ -256,7 +277,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
         setAmountPaid(0); // Default advance is 0 for credit
         setChange(0);
     } else { // card or transfer
-      setAmountPaid(total);
+      setAmountPaid(porCobrar);
       setChange(0);
     }
   }, [totalDelReinicio, paymentMethod]);
@@ -264,23 +285,26 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   // Pedido con propina: el monto sigue al total cuando solo cambió la exención. Va
   // después de los dos efectos de arriba y parte del valor que ellos dejaron (por eso
   // la función), así que un reinicio completo en el mismo cambio manda.
-  const totalAnterior = useRef(total);
+  // Lo mismo al recibir o quitar un artículo: cambia lo que falta por cobrar, no el total.
+  const cobroAnterior = useRef({ porCobrar, recibido });
   useEffect(() => {
-    const anterior = totalAnterior.current;
-    totalAnterior.current = total;
-    if (conPropina) setAmountPaid((monto) => montoAlCambiarTotal(paymentMethod, monto, anterior, total));
-  }, [total]);
+    const anterior = cobroAnterior.current;
+    cobroAnterior.current = { porCobrar, recibido };
+    if (conPropina || anterior.recibido !== recibido) {
+      setAmountPaid((monto) => montoAlCambiarTotal(paymentMethod, monto, anterior.porCobrar, porCobrar));
+    }
+  }, [porCobrar, recibido]);
 
   useEffect(() => {
     if (paymentMethod === 'cash') {
        const paid = Number(amountPaid);
-        if (paid >= total) {
-            setChange(paid - total);
+        if (paid >= porCobrar) {
+            setChange(paid - porCobrar);
         } else {
             setChange(0);
         }
     }
-  }, [amountPaid, total, paymentMethod])
+  }, [amountPaid, porCobrar, paymentMethod])
   
   const handleAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
@@ -316,7 +340,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
     ventaEnCurso.current = true;
     setGuardandoVenta(true);
 
-    const finalPaymentMethod = financingDetails ? 'financing' : paymentMethod;
+    const finalPaymentMethod = financingDetails ? 'financing' : cubreTodo ? 'cash' : paymentMethod;
     const effectiveDownPaymentMethod = downPaymentMethodOverride ?? downPaymentMethod;
     
     // Construct final references with bank prefix if transfer method is selected
@@ -332,11 +356,14 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
     try {
       // Dentro del try: createSale rechaza un cobro bloqueado (bloqueoDelCobro) y el
       // candado de arriba tiene que soltarse.
+      const errorRecibidos = errorDeRecibidos(recibidos, total, activeCart.selectedCustomer?.id);
+      if (errorRecibidos) throw new Error(errorRecibidos);
       const sale = createSale({
         paymentMethod: finalPaymentMethod,
         branchId: appUser.branch,
-        amountPaid: downPaymentOverride !== undefined ? downPaymentOverride : Number(amountPaid),
-        paymentReference: finalPaymentReference || undefined,
+        amountPaid: cubreTodo ? 0 : downPaymentOverride !== undefined ? downPaymentOverride : Number(amountPaid),
+        tradeIns: recibidos,
+        paymentReference: cubreTodo ? undefined : finalPaymentReference || undefined,
         downPaymentMethod: effectiveDownPaymentMethod,
         downPaymentReference: finalDownPaymentReference || undefined,
         financingDetails,
@@ -354,6 +381,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
       // Los triggers de la base validan el límite de crédito, generan las
       // cuotas y actualizan el balance del cliente en la misma transacción.
       const savedSale = await addSaleToContext(sale);
+      void subirFotosDeRecibidos(savedSale.id, recibidos);
 
       // «Cobrar y entregar»: con la venta grabada la orden ya está pagada y se
       // entrega (o se termina). Si falla, la venta queda igual y se avisa.
@@ -419,6 +447,24 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
     }
   };
 
+  // Las fotos van después de la venta, sin hacer esperar al cajero. Si una falla, la venta no se toca.
+  const subirFotosDeRecibidos = async (saleId: string, items: TradeInDraft[]) => {
+    if (!companyId || !items.some((i) => i.photos.length)) return;
+    let fallo = false;
+    try {
+      const ids = await idsDeRecibidos(saleId);
+      for (const [n, item] of items.entries()) {
+        for (const foto of item.photos) {
+          try {
+            if (!ids[n]) throw new Error('El artículo no aparece en Recibidos.');
+            await subirFotoDeRecibido(companyId, ids[n], foto);
+          } catch (e) { fallo = true; console.error('No se subió una foto del artículo recibido:', e); }
+        }
+      }
+    } catch (e) { fallo = true; console.error('No se subieron las fotos del artículo recibido:', e); }
+    if (fallo) toast({ title: 'Una foto no se subió', description: 'La venta quedó. Agrega la foto desde Recibidos.', variant: 'destructive' });
+  };
+
   const handleOpenFinancing = () => {
     if (paymentMethod === 'financing') {
       setFinancingOpen(true);
@@ -444,23 +490,27 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
     ? Math.max(freshCustomer.creditLimit - freshCustomer.creditBalance, 0)
     : null;
 
-  const isCashPaymentInvalid = paymentMethod === 'cash' && (Number(amountPaid) < total || amountPaid === '');
-  const isCashBlocked = paymentMethod === 'cash' && cashBlocked;
-  const isRefPaymentInvalid = (paymentMethod === 'card' || paymentMethod === 'transfer') && !paymentReference.trim();
-  const isCreditPaymentInvalid = (paymentMethod === 'credit' || paymentMethod === 'financing') && (!activeCart?.selectedCustomer || activeCart?.selectedCustomer.id === '0');
-  const isCreditAmountInvalid = paymentMethod === 'credit' && (Number(amountPaid) > total || Number(amountPaid) < 0);
+  const isCashPaymentInvalid = !cubreTodo && paymentMethod === 'cash' && (Number(amountPaid) < porCobrar || amountPaid === '');
+  const isCashBlocked = !cubreTodo && paymentMethod === 'cash' && cashBlocked;
+  const isRefPaymentInvalid = !cubreTodo && (paymentMethod === 'card' || paymentMethod === 'transfer') && !paymentReference.trim();
+  const isCreditPaymentInvalid = !cubreTodo && (paymentMethod === 'credit' || paymentMethod === 'financing') && (!activeCart?.selectedCustomer || activeCart?.selectedCustomer.id === '0');
+  const isCreditAmountInvalid = !cubreTodo && paymentMethod === 'credit' && (Number(amountPaid) > porCobrar || Number(amountPaid) < 0);
   // Abono inicial de una venta a crédito: si es en efectivo requiere caja abierta,
   // y si es transferencia requiere identificar la transferencia.
-  const hasDownPayment = paymentMethod === 'credit' && Number(amountPaid) > 0;
+  const hasDownPayment = !cubreTodo && paymentMethod === 'credit' && Number(amountPaid) > 0;
   const isDownPaymentCashBlocked = hasDownPayment && downPaymentMethod === 'cash' && cashBlocked;
   const isDownPaymentRefInvalid = hasDownPayment && downPaymentMethod === 'transfer' && !downPaymentReference.trim();
   // Aviso temprano de límite (el rechazo definitivo lo hace el trigger en la base).
-  const isOverCreditLimit = paymentMethod === 'credit' && availableCredit !== null
-    && (total - Number(amountPaid || 0)) > availableCredit;
+  const isOverCreditLimit = !cubreTodo && paymentMethod === 'credit' && availableCredit !== null
+    && (porCobrar - Number(amountPaid || 0)) > availableCredit;
+
+  const errorDeLosRecibidos = errorDeRecibidos(recibidos, total, activeCart?.selectedCustomer?.id)
+    ?? (!cubreTodo && paymentMethod === 'credit' ? errorDePlazo(recibidos, total, Number(amountPaid) || 0) : null);
 
   const confirmButtonAction = () => {
+    if (errorDeLosRecibidos) return;
     if (ecfSinRncCliente || lineasConDecimalesDeMas.length > 0) return;
-    if (paymentMethod === 'financing') {
+    if (paymentMethod === 'financing' && !cubreTodo) {
       handleOpenFinancing();
     } else {
       handleConfirmSale();
@@ -474,18 +524,48 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
     <>
     {/* Mientras se guarda no se cierra ni con Escape ni tocando fuera: la venta
         ya va camino de la base y cerrar aquí deja al cajero sin la factura. */}
-    <Dialog open={isOpen && !isFinancingOpen} onOpenChange={(abierto) => { if (!guardandoVenta) onOpenChange(abierto); }}>
+    <Dialog open={isOpen && !isFinancingOpen && !recibirAbierto} onOpenChange={(abierto) => { if (!guardandoVenta) onOpenChange(abierto); }}>
       <DialogContent className="sm:max-w-4xl grid grid-rows-[auto_1fr_auto] h-full max-h-[95vh]">
         <DialogHeader>
           <DialogTitle>Confirmar Venta</DialogTitle>
           <DialogDescription>
-            Total a Pagar: <span className="font-bold text-lg">{formatCurrency(total)}</span>
+            {recibidos.length > 0 ? 'A cobrar: ' : 'Total a Pagar: '}<span className="font-bold text-lg">{formatCurrency(porCobrar)}</span>
           </DialogDescription>
         </DialogHeader>
 
         <div className="grid md:grid-cols-2 gap-8 md:overflow-hidden overflow-y-auto py-4">
             <ScrollArea className='pr-4 -mr-4'>
             <div className="flex flex-col gap-6">
+                {puedeRecibir && (
+                  <div className="space-y-2 rounded-lg border p-3">
+                    <p className="text-sm font-medium">Artículo como parte de pago</p>
+                    {recibidos.map((item, i) => (
+                      <div key={i} className="flex items-center justify-between gap-2 text-sm">
+                        <span className="min-w-0 break-words">
+                          {item.name}
+                          {item.identifier && <span className="text-muted-foreground"> · {item.identifier}</span>}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1">
+                          −{formatCurrency(item.value)}
+                          <Button type="button" variant="ghost" size="sm" className="h-7 px-2" disabled={guardandoVenta}
+                            onClick={() => setRecibidos((x) => x.filter((_, j) => j !== i))}>Quitar</Button>
+                        </span>
+                      </div>
+                    ))}
+                    <Button type="button" variant="outline" size="sm" onClick={() => setRecibirAbierto(true)}
+                      disabled={guardandoVenta || !isUuid(activeCart.selectedCustomer?.id)}>
+                      Recibir artículo
+                    </Button>
+                    {!isUuid(activeCart.selectedCustomer?.id) && (
+                      <p className="text-xs text-muted-foreground">Elige el cliente para recibir un artículo.</p>
+                    )}
+                    {errorDeLosRecibidos && <p className="text-xs text-destructive" role="alert">{errorDeLosRecibidos}</p>}
+                    {cubreTodo && !errorDeLosRecibidos && (
+                      <p className="text-xs text-muted-foreground">El artículo cubre el total: no hay nada más que cobrar.</p>
+                    )}
+                  </div>
+                )}
+                {!cubreTodo && (<>
                 <div>
                   <h3 className="mb-4 text-lg font-semibold">Método de Pago</h3>
                   <RadioGroup
@@ -638,7 +718,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
                         </div>
                         <div className="text-lg font-bold flex justify-between items-center text-destructive bg-destructive/10 p-3 rounded-md">
                             <span>Balance Pendiente:</span>
-                            <span>{formatCurrency(total - Number(amountPaid))}</span>
+                            <span>{formatCurrency(porCobrar - Number(amountPaid))}</span>
                         </div>
                         {isCreditAmountInvalid && (
                             <p className="text-xs text-destructive">El abono no puede ser mayor que el total o negativo.</p>
@@ -693,13 +773,14 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
                         )}
                         {isOverCreditLimit && (
                             <p className="text-xs text-destructive">
-                                La deuda nueva ({formatCurrency(total - Number(amountPaid || 0))}) excede el crédito
+                                La deuda nueva ({formatCurrency(porCobrar - Number(amountPaid || 0))}) excede el crédito
                                 disponible del cliente ({formatCurrency(availableCredit ?? 0)}).
                             </p>
                         )}
                     </div>
                 )}
 
+                </>)}
                 {ncfEmitible && (
                     <div className="rounded-lg border p-3 space-y-3">
                         {ecfActiva ? (
@@ -882,6 +963,18 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
                         <span>Total</span>
                         <span>{formatCurrency(total)}</span>
                     </div>
+                    {recibidos.length > 0 && (
+                      <>
+                        <div className="flex justify-between">
+                            <span className="text-muted-foreground">Artículos recibidos</span>
+                            <span>−{formatCurrency(recibido)}</span>
+                        </div>
+                        <div className="flex justify-between font-bold text-lg">
+                            <span>A cobrar</span>
+                            <span>{formatCurrency(porCobrar)}</span>
+                        </div>
+                      </>
+                    )}
                     {bloqueoDelCobro && (
                         <p className="text-xs text-destructive">{bloqueoDelCobro}</p>
                     )}
@@ -893,13 +986,13 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
           <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={guardandoVenta}>
             Cancelar
           </Button>
-          <Button type="button" onClick={confirmButtonAction} disabled={guardandoVenta || !!bloqueoDelCobro || isCashPaymentInvalid || isCashBlocked || isRefPaymentInvalid || isCreditPaymentInvalid || isCreditAmountInvalid || isOverCreditLimit || isDownPaymentCashBlocked || isDownPaymentRefInvalid || ecfSinRncCliente || lineasConDecimalesDeMas.length > 0}>
+          <Button type="button" onClick={confirmButtonAction} disabled={guardandoVenta || !!bloqueoDelCobro || !!errorDeLosRecibidos || isCashPaymentInvalid || isCashBlocked || isRefPaymentInvalid || isCreditPaymentInvalid || isCreditAmountInvalid || isOverCreditLimit || isDownPaymentCashBlocked || isDownPaymentRefInvalid || ecfSinRncCliente || lineasConDecimalesDeMas.length > 0}>
             {guardandoVenta ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 Registrando venta...
               </>
-            ) : paymentMethod === 'financing' ? 'Configurar Plan' : 'Confirmar'}
+            ) : paymentMethod === 'financing' && !cubreTodo ? 'Configurar Plan' : 'Confirmar'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -909,9 +1002,18 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
         isOpen={isFinancingOpen}
         onOpenChange={setFinancingOpen}
         totalAmount={total}
+        recibido={recibido}
         availableCredit={availableCredit}
         onFinancingComplete={handleFinancingComplete}
     />
+    {puedeRecibir && (
+      <RecibirArticuloDialog
+        open={recibirAbierto}
+        onOpenChange={setRecibirAbierto}
+        tipos={tiposDeRecibido}
+        onRecibir={(item) => setRecibidos((x) => [...x, item])}
+      />
+    )}
     </>
   );
 }

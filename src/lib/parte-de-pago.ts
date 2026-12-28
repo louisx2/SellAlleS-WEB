@@ -60,3 +60,83 @@ export function errorDeRecibidos(items: TradeInDraft[], total: number, clienteId
   }
   return null;
 }
+
+/** `amountPaid` de la venta: el dinero más los artículos. Es el único lugar donde se suman. */
+export function pagadoDeLaVenta(dinero: number, items: { value: number }[]): number {
+  return (centavos(dinero) + centavos(totalRecibido(items))) / 100;
+}
+
+/** A crédito o financiado tiene que quedar saldo. Sin artículos no opina: vale lo de siempre. */
+export function errorDePlazo(items: { value: number }[], total: number, dinero: number): string | null {
+  if (items.length === 0 || centavos(pagadoDeLaVenta(dinero, items)) < centavos(total)) return null;
+  return 'El inicial cubre el total: cobra de contado.';
+}
+
+const limpio = (s?: string) => s?.trim() || null;
+
+/** Los artículos como los recibe `create_sale_with_items` en `p_sale.trade_ins`. Las fotos van aparte. */
+export function filasDeRecibidos(items: TradeInDraft[]) {
+  return items.map((i) => ({
+    type_id: i.typeId ?? null,
+    name: i.name.trim(),
+    identifier: limpio(i.identifier),
+    condition: limpio(i.condition),
+    data: i.data,
+    value: i.value,
+    notes: limpio(i.notes),
+  }));
+}
+
+/** Lo escrito en el formulario de recibir (o de editar) un artículo. */
+export type TextosDeRecibido = {
+  name: string;
+  identifier: string;
+  condition: string;
+  value: string;
+  notes: string;
+  data: Record<string, string>;
+};
+
+/** Los datos extra del tipo, con los números como números. */
+export function datosDelTipo(
+  campos: VehicleExtraField[],
+  textos: Record<string, string>,
+  parsear: (s: string) => number | undefined,
+): { data: Record<string, string | number> } | { error: string } {
+  const data: Record<string, string | number> = {};
+  for (const c of campos) {
+    const texto = (textos[c.key] ?? '').trim();
+    if (!texto) continue;
+    if (c.type === 'text') { data[c.key] = texto; continue; }
+    const n = parsear(texto);
+    if (n === undefined || Number.isNaN(n)) return { error: `${c.label}: escribe solo el número.` };
+    data[c.key] = n;
+  }
+  return { data };
+}
+
+export function armarRecibido(
+  f: TextosDeRecibido,
+  tipo: TradeInType | undefined,
+  photos: File[],
+  parsear: (s: string) => number | undefined,
+): { item: TradeInDraft; error?: undefined } | { error: string; item?: undefined } {
+  if (!f.name.trim()) return { error: 'Escribe la descripción del artículo recibido.' };
+  const value = parsear(f.value);
+  if (value === undefined || !(value > 0)) return { error: 'El valor del artículo debe ser un número mayor que cero.' };
+  if (Math.abs(value * 100 - centavos(value)) > 1e-6) return { error: 'El valor lleva hasta dos decimales.' };
+  const extra = datosDelTipo(tipo?.extraFields ?? [], f.data, parsear);
+  if ('error' in extra) return { error: extra.error };
+  return {
+    item: {
+      typeId: tipo?.id,
+      name: f.name.trim(),
+      identifier: limpio(f.identifier) ?? undefined,
+      condition: limpio(f.condition) ?? undefined,
+      data: extra.data,
+      value,
+      notes: limpio(f.notes) ?? undefined,
+      photos,
+    },
+  };
+}

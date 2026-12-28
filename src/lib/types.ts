@@ -1,7 +1,7 @@
 import type { RegistrationStatus, VehicleCondition, VehicleOrigin, VehicleStatus } from '@/lib/motos';
 import type { ResultadoVisita } from '@/lib/cobranza';
 import type { EstadoDeRecuperacion } from '@/lib/motos-recuperacion';
-import type { TradeInLine } from '@/lib/parte-de-pago';
+import type { TradeInDraft, TradeInLine } from '@/lib/parte-de-pago';
 import type { UnitCode } from './units';
 import type { InterestMode, PaymentFrequency } from './frequency';
 import type { LateFeeMode } from './late-fee';
@@ -624,6 +624,8 @@ export type Sale = {
   // real sale de dineroDeLaVenta() (src/lib/parte-de-pago.ts).
   tradeInTotal?: number;
   tradeIns?: TradeInLine[];
+  // Solo al crear la venta: los artículos con todo lo escrito en el cobro.
+  tradeInDrafts?: TradeInDraft[];
 };
 
 export type NotaCreditoDeVenta = {

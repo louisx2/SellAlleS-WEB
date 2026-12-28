@@ -1,5 +1,6 @@
 import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelBlock, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
+import { filasDeRecibidos, type TradeInType } from '@/lib/parte-de-pago';
 import { ventasDelPedido, PEDIDO_CON_VENTAS, LINEAS_DE_LA_HABITACION } from '@/lib/restaurante-dividir';
 import { separarNotas, propinaDeLaNota } from '@/lib/devolucion';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
@@ -697,6 +698,8 @@ export const saleToRow = (s: Omit<Sale, 'id'>, branchUuid: string | null) => ({
   ...(isUuid(s.hotelStayId) ? { hotel_stay_id: s.hotelStayId } : {}),
   // Propina legal (10 %): la llevan los pedidos del restaurante y las cuentas de hotel.
   ...(s.propinaLegal ? { propina_legal: s.propinaLegal } : {}),
+  // Artículos recibidos como parte de pago: la base suma sus valores y los guarda con la venta.
+  ...(s.tradeInDrafts?.length ? { trade_ins: filasDeRecibidos(s.tradeInDrafts) } : {}),
 });
 
 // ---------- Coupon (fidelidad) ----------
@@ -1148,6 +1151,16 @@ export const rowToVehicleType = (r: any): VehicleType => ({
   id: r.id,
   name: r.name,
   extraFields: Array.isArray(r.extra_fields) ? r.extra_fields : [],
+  position: Number(r.position ?? 0),
+  isActive: r.is_active ?? true,
+});
+
+export const rowToTradeInType = (r: any): TradeInType => ({
+  id: r.id,
+  name: r.name,
+  identifierLabel: r.identifier_label || 'Serie',
+  extraFields: Array.isArray(r.extra_fields) ? r.extra_fields : [],
+  isVehicle: !!r.is_vehicle,
   position: Number(r.position ?? 0),
   isActive: r.is_active ?? true,
 });
