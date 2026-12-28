@@ -3,7 +3,7 @@
 // escribió la base, que ya viene en español y listo para mostrar.
 // Las `_hotel_*` y `hotel_vincular_venta` no se llaman desde la app.
 import { SUFIJO_THUMB } from '@/components/products/product-image';
-import { sinRespuesta } from '@/lib/hotel';
+import { chocoConOtro, repetirSiChoca, sinRespuesta } from '@/lib/hotel';
 import { optimizarImagen } from '@/lib/image-optim';
 import { supabase } from '@/lib/supabase/client';
 import {
@@ -40,14 +40,14 @@ type Peticion = PromiseLike<Respuesta> & { abortSignal?: (corte: AbortSignal) =>
 async function enviar<T>(armar: () => Peticion, leer: (r: Respuesta) => RpcResult<T>): Promise<RpcResult<T>> {
   let enviada = false;
   try {
-    const r = await conLimite((corte) => {
+    const r = await repetirSiChoca(() => conLimite((corte) => {
       // Con la empresa en «solo facturación», el cliente no la envía (client.ts): por tabla lanza
       // al armarla, y la RPC vuelve ya rechazada, sin `abortSignal`.
       const peticion = armar();
       if (!peticion.abortSignal) return peticion;
       enviada = true;
       return peticion.abortSignal(corte);
-    });
+    }));
     if (r.error && sinRespuesta(r.error, r.status)) return { ok: false, error: NO_LLEGO, sinRespuesta: true };
     return leer(r);
   } catch (e) {
@@ -62,9 +62,10 @@ const llamar = <T>(fn: string, args: Record<string, unknown>, leer: (data: any) 
 
 const nada = () => undefined;
 
-/** Lo que dice la base. Un número que no cabe (22003) y la falta de conexión vienen en inglés. */
+/** Lo que dice la base. Un número que no cabe (22003), dos cambios que chocaron y la falta de conexión vienen en inglés. */
 export function textoDeError(error: { code?: string; message: string }) {
   if (error.code === '22003') return 'Ese número es demasiado grande. Escribe uno más pequeño.';
+  if (chocoConOtro(error)) return 'Otra persona guardó algo en el mismo momento. Inténtalo de nuevo.';
   // Chrome, Firefox y Safari, en ese orden.
   if (/failed to fetch|networkerror|load failed/i.test(error.message)) return 'No hay conexión. Revisa el internet e inténtalo de nuevo.';
   return error.message;

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 import {
   MAX_NOCHES_ENLACE, MAX_FOTOS_DE_TIPO, TEXTO_DE_PETICION, faltaEnBusqueda, faltaDelCliente, telefonoLimpio,
-  lineasDelEnlace, enlaceDeReservas, faltaParaElEnlace, quedaLaOpcion, loQueIncluye, hayQueReleer, avisoEnDuda,
+  lineasDelEnlace, enlaceDeReservas, faltaParaElEnlace, quedaLaOpcion, loQueIncluye, hayQueReleer, yaRespondida, avisoEnDuda,
   laQueLlego, esLaEnviada, totalConImpuestos, depositoConImpuestos,
 } from '../../src/lib/hotel-enlace.ts';
 import { totalesPorLinea } from '../../src/lib/totales-venta.ts';
@@ -226,6 +226,15 @@ test('«Tus peticiones» se vuelve a leer mientras haya algo que esperar', () =>
   assert.equal(releer([], { alDia: false }), true);
   // Se envió una y no se sabe si llegó.
   assert.equal(releer([], { enDuda: true }), true);
+});
+
+// «Pedimos tu reserva n.º 2. El hotel la confirma o te escribe.» deja de ser verdad cuando contestó.
+test('la petición que ya tuvo respuesta', () => {
+  const lista = pedidas('por-confirmar', 'rechazada', 'confirmada', 'vencida');
+  assert.equal(yaRespondida(lista, 1), false);
+  assert.deepEqual([2, 3, 4].map((n) => yaRespondida(lista, n)), [true, true, true]);
+  assert.equal(yaRespondida(lista, 9), false); // recién pedida: todavía no sale en la lista
+  assert.equal(yaRespondida([], undefined), false);
 });
 
 test('sin saber si llegó: qué se dice en «Tus peticiones»', () => {

@@ -177,6 +177,10 @@ export function laQueLlego({ peticiones, enviada, antes }: {
 export const hayQueReleer = (o: { peticiones: PeticionDelEnlace[]; alDia: boolean; enDuda: boolean }): boolean =>
   !o.alDia || o.enDuda || o.peticiones.some((p) => p.estado === 'por-confirmar');
 
+/** Si el hotel ya contestó la petición `numero`, o se venció. */
+export const yaRespondida = (peticiones: PeticionDelEnlace[], numero: number | undefined): boolean =>
+  peticiones.some((p) => p.numero === numero && p.estado !== 'por-confirmar');
+
 /** Lo que se dice en «Tus peticiones» mientras no se sabe si la última llegó. Repetirla no la
  *  duplica: la base devuelve la que ya está. */
 export function avisoEnDuda({ peticiones, alDia }: { peticiones: PeticionDelEnlace[]; alDia: boolean }): string {

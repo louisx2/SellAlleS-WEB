@@ -10,7 +10,7 @@ import { CLASE_ERROR, enfocar } from '@/components/hotel/campos';
 import { dispositivoDeEsteTelefono } from '@/lib/dispositivo';
 import { cuando } from '@/lib/hotel';
 import {
-  avisoEnDuda, esLaEnviada, faltaDelCliente, faltaEnBusqueda, hayQueReleer, laQueLlego, quedaLaOpcion,
+  avisoEnDuda, esLaEnviada, faltaDelCliente, faltaEnBusqueda, hayQueReleer, laQueLlego, quedaLaOpcion, yaRespondida,
   type Busqueda, type DatosDelCliente, type HotelDelEnlace, type PeticionDelEnlace, type PeticionEnviada, type TipoDelEnlace,
 } from '@/lib/hotel-enlace';
 import { diaDe, fechas, sumarDias } from '@/lib/hotel-reservas';
@@ -31,8 +31,9 @@ const TARJETA = 'rounded-xl border border-slate-200 bg-white p-4 shadow-sm';
 
 type Fallo = { code?: string; message?: string };
 type Falta = NonNullable<ReturnType<typeof faltaEnBusqueda> | ReturnType<typeof faltaDelCliente>>;
-/** `foco`: es la respuesta de un envío, y se lleva el foco (el botón que lo tenía se apagó al enviar). */
-type Aviso = { tipo: 'ok' | 'error'; texto: string; foco?: boolean };
+/** `foco`: es la respuesta de un envío, y se lleva el foco (el botón que lo tenía se apagó al enviar).
+ *  `espera`: el número de la recién pedida; el aviso dice que falta la respuesta, y con ella se quita. */
+type Aviso = { tipo: 'ok' | 'error'; texto: string; foco?: boolean; espera?: number };
 /** Se envió una petición y no se sabe si llegó. `antes`: las peticiones que se conocían al enviarla;
  *  null si no estaban al día. */
 type Duda = { enviada: PeticionEnviada; antes: PeticionDelEnlace[] | null };
@@ -277,7 +278,7 @@ export default function ReservarClient() {
     if (data) {
       setDuda(null);
       setRateId('');
-      setAviso({ tipo: 'ok', texto: `Pedimos tu reserva n.º ${data.numero}. El hotel la confirma o te escribe.`, foco: true });
+      setAviso({ tipo: 'ok', texto: `Pedimos tu reserva n.º ${data.numero}. El hotel la confirma o te escribe.`, foco: true, espera: data.numero });
       void leerPeticiones();
     } else if (error?.message === INACTIVO) {
       apagar();
@@ -427,7 +428,7 @@ export default function ReservarClient() {
         ) : aviso?.tipo === 'error' && textoDelAviso}
 
         <div id="r-peticiones" className="scroll-mt-4 space-y-3">
-          {aviso?.tipo === 'ok' && textoDelAviso}
+          {aviso?.tipo === 'ok' && !yaRespondida(peticiones, aviso.espera) && textoDelAviso}
           <MisPeticiones peticiones={peticiones} hotel={hotel} aviso={duda ? avisoEnDuda({ peticiones, alDia }) : ''} />
         </div>
       </div>

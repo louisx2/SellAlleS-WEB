@@ -63,7 +63,7 @@ export function FotosDeTipo({ companyId, fotos, onChange, onSubiendo, disabled }
             <li key={url} className="min-w-0 space-y-1 rounded-md border p-1">
               <ProductImage image={url} alt={`Foto ${i + 1}`} variant="thumb" className="aspect-square w-full rounded" />
               {i === 0 ? (
-                <p className="py-1 text-center text-xs font-medium">Portada</p>
+                <p className="flex h-8 items-center justify-center text-xs font-medium">Portada</p>
               ) : (
                 <Button type="button" variant="ghost" size="sm" className="h-8 w-full px-1 text-xs" disabled={quieta}
                   onClick={() => primera(url)} aria-label={`Poner primera la foto ${i + 1}`}>
