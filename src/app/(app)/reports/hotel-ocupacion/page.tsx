@@ -114,6 +114,8 @@ export default function HotelOcupacionReportPage() {
     </Card>
   );
 
+  const duracion = resumen ? textoDeDuracion(resumen, formas) : undefined;
+
   /** Lo que va en una tabla cuando no hay renglones que enseñar. */
   const sinRenglones = (vacio: string) => (
     loading ? (
@@ -143,7 +145,7 @@ export default function HotelOcupacionReportPage() {
             {cifra('Ocupación', resumen ? textoDePorcentaje(resumen.ocupacion) : undefined, resumen ? textoDeDias(resumen.tipos) : undefined)}
             {formas.noche && cifra('Noches vendidas', resumen?.noches)}
             {formas.horas && cifra('Alquileres por horas', resumen?.alquileres)}
-            {cifra('Duración media', resumen ? textoDeDuracion(resumen, formas) : undefined)}
+            {cifra('Duración media', duracion?.cifra, duracion?.detalle)}
             {cifra('Ingreso', resumen ? formatCurrency(resumen.ingreso) : undefined)}
           </div>
 

@@ -97,13 +97,13 @@ export function textoDeDias(tipos: Pick<FilaDeTipo, 'ocupadas' | 'disponibles'>[
   return `${suma(tipos, (t) => t.ocupadas)} de ${disponibles} ${disponibles === 1 ? 'día' : 'días'} de habitación`;
 }
 
-/** «2.5 noches y 3.2 horas»: lo que duraron, en promedio, las estadías que salieron. */
+/** Lo que duraron, en promedio, las estadías que salieron. Por noche y por horas van aparte: juntas parecen una sola duración. */
 export function textoDeDuracion(
   r: { nochesPorEstadia: number | null; horasPorAlquiler: number | null }, formas: FormasVisibles,
-) {
-  const partes: string[] = [];
+): { cifra: string; detalle?: string } {
   const { nochesPorEstadia: noches, horasPorAlquiler: horas } = r;
-  if (formas.noche && noches != null) partes.push(`${noches} ${noches === 1 ? 'noche' : 'noches'}`);
-  if (formas.horas && horas != null) partes.push(`${horas} ${horas === 1 ? 'hora' : 'horas'}`);
-  return partes.join(' y ') || '—';
+  const deNoche = formas.noche && noches != null ? `${noches} ${noches === 1 ? 'noche' : 'noches'}` : null;
+  const deHoras = formas.horas && horas != null ? `${horas} ${horas === 1 ? 'hora' : 'horas'}` : null;
+  if (deNoche && deHoras) return { cifra: deNoche, detalle: `Por horas: ${deHoras}` };
+  return { cifra: deNoche ?? deHoras ?? '—' };
 }

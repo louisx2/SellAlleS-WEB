@@ -117,11 +117,12 @@ test('el porciento y los días de habitación en palabras', () => {
 test('la duración media en palabras', () => {
   const d = (noches, horas, formas = { noche: true, horas: true }) =>
     textoDeDuracion({ nochesPorEstadia: noches, horasPorAlquiler: horas }, formas);
-  assert.equal(d(2.5, 3.2), '2.5 noches y 3.2 horas');
-  assert.equal(d(1, 1), '1 noche y 1 hora');
-  assert.equal(d(2.5, null), '2.5 noches');
-  assert.equal(d(null, 3), '3 horas');
-  assert.equal(d(null, null), '—');
-  assert.equal(d(2, 3, { noche: true, horas: false }), '2 noches');
-  assert.equal(d(2, 3, { noche: false, horas: true }), '3 horas');
+  // Son dos promedios: juntos en una frase parecen una sola duración.
+  assert.deepEqual(d(2.5, 3.2), { cifra: '2.5 noches', detalle: 'Por horas: 3.2 horas' });
+  assert.deepEqual(d(1, 1), { cifra: '1 noche', detalle: 'Por horas: 1 hora' });
+  assert.deepEqual(d(2.5, null), { cifra: '2.5 noches' });
+  assert.deepEqual(d(null, 3), { cifra: '3 horas' });
+  assert.deepEqual(d(null, null), { cifra: '—' });
+  assert.deepEqual(d(2, 3, { noche: true, horas: false }), { cifra: '2 noches' });
+  assert.deepEqual(d(2, 3, { noche: false, horas: true }), { cifra: '3 horas' });
 });
