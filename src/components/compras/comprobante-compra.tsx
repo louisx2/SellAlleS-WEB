@@ -246,7 +246,7 @@ function DocumentoCompra({ compra }: { compra: ComprobanteCompra }) {
         <p className="font-semibold uppercase">Entregado por: {compra.nombre}</p>
         <p>{quienEs(compra)}</p>
       </div>
-      <div className="space-y-2 border-y border-dashed border-foreground/50 py-3 font-mono">
+      <div className="space-y-2 border-y border-dashed border-black/50 py-3 font-mono">
         {compra.lineas.map((l) => (
           <div key={l.tradeInId}>
             <p className="break-words">{l.nombre}</p>

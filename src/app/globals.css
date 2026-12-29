@@ -78,11 +78,15 @@
   }
 }
 
-/* Default styles for the receipt container (for screen view) */
-.receipt-container {
-  color: hsl(var(--foreground));
-  box-sizing: border-box;
-  width: 100%;
+/* Default styles for the receipt container (for screen view). En `components` para que las clases
+   de Tailwind manden: la copia de la que sale el PDF pide texto negro y su propio ancho, y sin esto
+   salía con el color del tema (casi blanco en modo oscuro). */
+@layer components {
+  .receipt-container {
+    color: hsl(var(--foreground));
+    box-sizing: border-box;
+    width: 100%;
+  }
 }
 
 
