@@ -9,6 +9,7 @@
 -- Principal (…0b1). Las cédulas son inventadas (solo cumplen el dígito verificador).
 --
 -- D: tablas, regla del ITBIS y permisos. V: recibir, emitir y resolver los pendientes.
+-- N: anular la venta, las notas de crédito y reemitir lo que rechazó la DGII.
 
 -- Un comprobante de otra empresa, para probar que no se ve. Va antes de entrar como usuario.
 insert into purchase_receipts (id, company_id, branch_id, kind, sale_id, document, customer_name, rule, lines, base, itbis, itbis_retenido, total, status, operated_on)
@@ -491,13 +492,228 @@ begin
   end;
 end $$;
 
+-- Ayudantes de las anulaciones.
+create function pg_temp.nota(p_sale uuid) returns purchase_receipts language sql as $$
+  select * from purchase_receipts where sale_id = p_sale and kind = 'nota'
+$$;
+create function pg_temp.docs(p_recibo uuid) returns text language sql as $$
+  select string_agg(tipo_ecf || ':' || estado, ',' order by created_at, reemplazado_por nulls last) from ecf_documentos where purchase_receipt_id = p_recibo
+$$;
+create function pg_temp.dgii_dice(p_recibo uuid, p_estado text) returns void language sql as $$
+  update ecf_documentos set estado = p_estado, estado_at = now() where purchase_receipt_id = p_recibo and reemplazado_por is null
+$$;
+-- 8,000 y 500; con `p_uno`, el segundo se descarta y no vuelve al anular.
+create function pg_temp.vende_dos(p_uno boolean default false) returns uuid language plpgsql as $$
+declare s uuid := pg_temp.vende(pg_temp.usado(8000), pg_temp.usado(500, 500, '{"name":"Funda"}'));
+begin
+  if p_uno then
+    perform trade_in_descartar((select id from trade_ins where sale_id = s and name = 'Funda'), 'prueba');
+  end if;
+  return s;
+end $$;
+
+-- N1. Pendiente: si vuelve todo se cancela; si vuelve una parte, sale por lo que se queda.
+do $$
+declare s uuid; c purchase_receipts;
+begin
+  begin
+    perform pg_temp.empezar(); perform pg_temp.dgii('nada');
+    s := pg_temp.vende_dos(); perform annul_sale(s, 'prueba');
+    c := pg_temp.cc(s);
+    perform pg_temp.igual(pg_temp.dice(c), 'cancelado/empresa 8500.00+1530.00=10030.00', 'todo');
+    perform pg_temp.igual((pg_temp.nota(s)).id, null::uuid, 'sin nota');
+    perform pg_temp.debe_fallar(format('select compra_resolver(%L)', c.id), 'Este comprobante ya no está pendiente.');
+    s := pg_temp.vende_dos(true); perform annul_sale(s, 'prueba');
+    c := pg_temp.cc(s);
+    perform pg_temp.igual(pg_temp.dice(c), 'pendiente/dgii/empresa 500.00+90.00=590.00', 'una parte');
+    perform pg_temp.igual(c.itbis_retenido, 90.00, 'retenido');
+    perform pg_temp.igual((select string_agg(l->>'nombre', ',') from jsonb_array_elements(c.lines) l), 'Funda - IMEI-C4', 'la línea que queda');
+    perform pg_temp.dgii('no');
+    perform pg_temp.igual(compra_resolver(c.id), 'emitido', 'se puede emitir');
+    insert into cc_resultado values ('N1 pendiente', null);
+  exception when others then insert into cc_resultado values ('N1 pendiente', sqlerrm);
+  end;
+end $$;
+
+-- N2. Aceptado: la nota toma su E34 enseguida, por el total o por lo que vuelve.
+do $$
+declare s uuid; c purchase_receipts; n purchase_receipts;
+begin
+  begin
+    perform pg_temp.empezar();
+    s := pg_temp.vende_dos(); c := pg_temp.cc(s); perform pg_temp.dgii_dice(c.id, 'aceptado');
+    perform annul_sale(s, 'prueba');
+    n := pg_temp.nota(s);
+    perform pg_temp.igual(pg_temp.dice(n), 'emitido/empresa 8500.00+1530.00=10030.00', 'todo');
+    perform pg_temp.igual(row(n.modifies_id, n.ncf ~ '^E34\d{10}$', n.itbis_retenido, n.document, n.issued_on)::text,
+      row(c.id, true, 1530.00, '00100000017', company_today(c.company_id))::text, 'datos');
+    perform pg_temp.igual(pg_temp.docs(n.id), '34:por_enviar', 'a la cola');
+    perform pg_temp.igual(pg_temp.dice(pg_temp.cc(s)), pg_temp.dice(c), 'el comprobante no cambia');
+    s := pg_temp.vende_dos(true); c := pg_temp.cc(s); perform pg_temp.dgii_dice(c.id, 'aceptado_condicional');
+    perform annul_sale(s, 'prueba');
+    perform pg_temp.igual(pg_temp.dice(pg_temp.nota(s)), 'emitido/empresa 8000.00+1440.00=9440.00', 'una parte');
+    insert into cc_resultado values ('N2 aceptado', null);
+  exception when others then insert into cc_resultado values ('N2 aceptado', sqlerrm);
+  end;
+end $$;
+
+-- N3. Sin respuesta todavía: la nota espera sin número y sale con la aceptación.
+do $$
+declare s uuid; c purchase_receipts; n purchase_receipts; hoy date := company_today('00000000-0000-0000-0000-0000000000aa');
+begin
+  begin
+    perform pg_temp.empezar();
+    s := pg_temp.vende_dos(true); c := pg_temp.cc(s); perform annul_sale(s, 'prueba');
+    n := pg_temp.nota(s);
+    perform pg_temp.igual(row(pg_temp.dice(n), n.ncf, pg_temp.docs(n.id))::text,
+      row('pendiente/espera_original/empresa 8000.00+1440.00=9440.00', null, null)::text, 'espera');
+    perform pg_temp.debe_fallar(format('select compra_resolver(%L)', n.id), 'La nota de crédito sale sola%');
+    perform pg_temp.debe_fallar(format('select compra_anotar(%L, ''E340000009999'', %L)', n.id, hoy), 'La nota de crédito sale sola%');
+    perform pg_temp.dgii_dice(c.id, 'recibido');
+    perform pg_temp.igual((pg_temp.nota(s)).status, 'pendiente', 'recibido no es aceptado');
+    perform pg_temp.dgii_dice(c.id, 'aceptado');
+    n := pg_temp.nota(s);
+    perform pg_temp.igual(row(n.status, n.ncf ~ '^E34', pg_temp.docs(n.id))::text, row('emitido', true, '34:por_enviar')::text, 'sale');
+    -- La cola la toma como a cualquiera.
+    update ecf_documentos set created_at = now() - interval '5 minutes' where purchase_receipt_id = n.id;
+    perform pg_temp.igual((select count(*)::int from ecf_reservar_documento((select id from ecf_documentos where purchase_receipt_id = n.id))), 1, 'se puede enviar');
+    insert into cc_resultado values ('N3 sin respuesta', null);
+  exception when others then insert into cc_resultado values ('N3 sin respuesta', sqlerrm);
+  end;
+end $$;
+
+-- N4. Se anuló y después la DGII rechazó el E41: ninguna nota se queda esperando.
+do $$
+declare s uuid; c purchase_receipts;
+begin
+  begin
+    perform pg_temp.empezar();
+    s := pg_temp.vende_dos(); c := pg_temp.cc(s); perform annul_sale(s, 'prueba');
+    perform pg_temp.dgii_dice(c.id, 'rechazado');
+    perform pg_temp.igual(row((pg_temp.nota(s)).status, (pg_temp.nota(s)).ncf, pg_temp.docs((pg_temp.nota(s)).id))::text, row('cancelado', null, null)::text, 'nota');
+    perform pg_temp.igual((pg_temp.cc(s)).status, 'cancelado', 'comprobante');
+    perform pg_temp.debe_fallar(format('select compra_reemitir(%L)', c.id), '%cancelado%');
+    s := pg_temp.vende_dos(true); c := pg_temp.cc(s); perform annul_sale(s, 'prueba');
+    perform pg_temp.dgii_dice(c.id, 'rechazado');
+    perform pg_temp.igual((pg_temp.nota(s)).status, 'cancelado', 'nota de una parte');
+    perform pg_temp.igual(pg_temp.dice(pg_temp.cc(s)), 'emitido/empresa 500.00+90.00=590.00', 'queda lo que no volvió');
+    perform compra_reemitir(c.id);
+    perform pg_temp.igual(pg_temp.docs(c.id), '41:rechazado,41:por_enviar', 'reemitido por lo que queda');
+    insert into cc_resultado values ('N4 rechazado después', null);
+  exception when others then insert into cc_resultado values ('N4 rechazado después', sqlerrm);
+  end;
+end $$;
+
+-- N5. Ya estaba rechazado al anular: igual que un pendiente, y sin nota.
+do $$
+declare s uuid;
+begin
+  begin
+    perform pg_temp.empezar();
+    s := pg_temp.vende_dos(); perform pg_temp.dgii_dice((pg_temp.cc(s)).id, 'rechazado'); perform annul_sale(s, 'prueba');
+    perform pg_temp.igual((pg_temp.cc(s)).status, 'cancelado', 'todo');
+    perform pg_temp.igual((pg_temp.nota(s)).id, null::uuid, 'sin nota');
+    s := pg_temp.vende_dos(true); perform pg_temp.dgii_dice((pg_temp.cc(s)).id, 'rechazado'); perform annul_sale(s, 'prueba');
+    perform pg_temp.igual(pg_temp.dice(pg_temp.cc(s)), 'emitido/empresa 500.00+90.00=590.00', 'una parte');
+    perform pg_temp.igual((pg_temp.nota(s)).id, null::uuid, 'sin nota por una parte');
+    insert into cc_resultado values ('N5 ya rechazado', null);
+  exception when others then insert into cc_resultado values ('N5 ya rechazado', sqlerrm);
+  end;
+end $$;
+
+-- N6. Emitido fuera: la nota también se hace fuera y se anota.
+do $$
+declare s uuid; c purchase_receipts; n purchase_receipts; hoy date := company_today('00000000-0000-0000-0000-0000000000aa');
+begin
+  begin
+    perform pg_temp.empezar(); perform pg_temp.dgii('nada');
+    s := pg_temp.vende_dos(true); c := pg_temp.cc(s);
+    perform compra_anotar(c.id, 'E410000990001', hoy);
+    perform annul_sale(s, 'prueba');
+    n := pg_temp.nota(s);
+    perform pg_temp.igual(pg_temp.dice(n), 'pendiente/externo/empresa 8000.00+1440.00=9440.00', 'por hacer fuera');
+    perform pg_temp.debe_fallar(format('select compra_resolver(%L)', n.id), 'Anota el número%');
+    perform pg_temp.debe_fallar(format('select compra_anotar(%L, ''E410000990002'', %L)', n.id, hoy), '%E34 y 10 dígitos%');
+    perform compra_anotar(n.id, 'E340000990001', hoy);
+    perform pg_temp.igual(row((pg_temp.nota(s)).status, (pg_temp.nota(s)).ncf)::text, '(externo,E340000990001)', 'anotada');
+    insert into cc_resultado values ('N6 emitido fuera', null);
+  exception when others then insert into cc_resultado values ('N6 emitido fuera', sqlerrm);
+  end;
+end $$;
+
+-- N7. No vuelve ninguno: la compra ocurrió y el comprobante no cambia. Sin artículos, tampoco hay nada.
+do $$
+declare s uuid; c purchase_receipts;
+begin
+  begin
+    perform pg_temp.empezar();
+    s := pg_temp.vende_dos(); c := pg_temp.cc(s); perform pg_temp.dgii_dice(c.id, 'aceptado');
+    perform annul_sale(s, 'prueba', 'none');
+    perform pg_temp.igual(row(pg_temp.dice(pg_temp.cc(s)), (pg_temp.nota(s)).id)::text, row(pg_temp.dice(c), null)::text, 'sin devolución');
+    perform pg_temp.dgii('si');
+    s := pg_temp.vende_dos(); perform annul_sale(s, 'prueba');
+    perform pg_temp.igual(row((pg_temp.cc(s)).status, (pg_temp.nota(s)).id)::text, row('no_corresponde', null)::text, 'no le correspondía');
+    insert into cc_resultado values ('N7 no vuelve ninguno', null);
+  exception when others then insert into cc_resultado values ('N7 no vuelve ninguno', sqlerrm);
+  end;
+end $$;
+
+-- N8. Sin números de nota al llegar la aceptación: el estado se guarda igual y la nota se emite después.
+do $$
+declare s uuid; c purchase_receipts;
+begin
+  begin
+    perform pg_temp.empezar();
+    s := pg_temp.vende_dos(); c := pg_temp.cc(s); perform annul_sale(s, 'prueba');
+    update ncf_sequences set active = false where company_id = '00000000-0000-0000-0000-0000000000aa' and tipo = 'nota_credito';
+    perform pg_temp.dgii_dice(c.id, 'aceptado');
+    perform pg_temp.igual(pg_temp.docs(c.id), '41:aceptado', 'aceptado');
+    perform pg_temp.igual((pg_temp.nota(s)).motivo, 'sin_numeros', 'nota');
+    update ncf_sequences set active = true where company_id = '00000000-0000-0000-0000-0000000000aa' and tipo = 'nota_credito';
+    perform pg_temp.igual(compra_resolver((pg_temp.nota(s)).id), 'emitido', 'con números');
+    insert into cc_resultado values ('N8 sin números de nota', null);
+  exception when others then insert into cc_resultado values ('N8 sin números de nota', sqlerrm);
+  end;
+end $$;
+
+-- N9. Reemitir: solo un administrador, solo lo rechazado, y queda uno solo vigente.
+do $$
+declare s uuid; c purchase_receipts; v_viejo text;
+begin
+  begin
+    perform pg_temp.empezar();
+    s := pg_temp.vende_dos(); c := pg_temp.cc(s); v_viejo := c.ncf;
+    perform pg_temp.debe_fallar(format('select compra_reemitir(%L)', c.id), 'Solo se puede reemitir%');
+    perform pg_temp.dgii_dice(c.id, 'rechazado');
+    update purchase_receipts set issued_on = issued_on - 3, operated_on = operated_on - 3 where id = c.id;
+    perform pg_temp.cajero();
+    perform pg_temp.debe_fallar(format('select compra_reemitir(%L)', c.id), 'Solo un administrador%');
+    perform pg_temp.debe_fallar('select compra_reemitir(''00000000-0000-0000-0000-00000000c4ff'')', 'Comprobante no encontrado.');
+    perform pg_temp.admin();
+    perform pg_temp.igual(compra_reemitir(c.id), pg_temp.numero(2), 'número nuevo');
+    c := pg_temp.cc(s);
+    perform pg_temp.igual(row(c.ncf, c.issued_on, c.status)::text, row(pg_temp.numero(2), company_today(c.company_id) - 3, 'emitido')::text, 'conserva la fecha');
+    perform pg_temp.igual((select count(*)::int from ecf_documentos where purchase_receipt_id = c.id and reemplazado_por is null), 1, 'uno vigente');
+    perform pg_temp.igual((select encf from ecf_documentos where purchase_receipt_id = c.id and reemplazado_por is not null), v_viejo, 'el rechazado, reemplazado');
+    -- Una nota rechazada se reemite igual.
+    perform pg_temp.dgii_dice(c.id, 'aceptado'); perform annul_sale(s, 'prueba');
+    perform pg_temp.dgii_dice((pg_temp.nota(s)).id, 'rechazado');
+    perform compra_reemitir((pg_temp.nota(s)).id);
+    perform pg_temp.igual(pg_temp.docs((pg_temp.nota(s)).id), '34:rechazado,34:por_enviar', 'la nota');
+    insert into cc_resultado values ('N9 reemitir', null);
+  exception when others then
+    perform pg_temp.admin();
+    insert into cc_resultado values ('N9 reemitir', sqlerrm);
+  end;
+end $$;
+
 -- FIN: el conteo cambia al agregar casos.
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from cc_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from cc_resultado) <> 13 then raise exception 'corrieron % casos de 13', (select count(*) from cc_resultado); end if;
+  if (select count(*) from cc_resultado) <> 22 then raise exception 'corrieron % casos de 22', (select count(*) from cc_resultado); end if;
 end $$;
 
 select 'ok';

@@ -88,6 +88,33 @@ $$;
 -- -----------------------------------------------------------------------------
 -- 3. Emitir
 -- -----------------------------------------------------------------------------
+-- El siguiente e-NCF. Uno que la empresa ya usó fuera y anotó se salta: repetirlo
+-- tumbaría la venta. Sin números, el error de assign_ncf.
+create function public._compra_numero(p_company uuid, p_kind text)
+returns text language plpgsql security definer set search_path to 'public'
+as $$
+declare v_ncf text;
+begin
+  loop
+    v_ncf := public.assign_ncf(p_company, case p_kind when 'nota' then 'nota_credito' else 'compras' end);
+    exit when v_ncf is null
+      or not exists (select 1 from public.purchase_receipts where company_id = p_company and ncf = v_ncf);
+  end loop;
+  return v_ncf;
+end $$;
+
+-- Lo pone en la cola de envío. Devuelve el documento.
+create function public._compra_encolar(p_id uuid, p_encf text)
+returns uuid language sql security definer set search_path to 'public'
+as $$
+  insert into public.ecf_documentos (company_id, branch_id, purchase_receipt_id, tipo_ecf, encf, ambiente, estado)
+  select p.company_id, p.branch_id, p.id, substr(p_encf, 2, 2)::smallint, p_encf, c.ambiente, 'por_enviar'
+    from public.purchase_receipts p
+    join public.ecf_config c on c.company_id = p.company_id
+   where p.id = p_id
+  returning id;
+$$;
+
 -- Le da número y lo pone en la cola. Si falta algo, lo deja pendiente con su motivo.
 -- Quien la llama ya tiene la fila bloqueada: así no se gastan dos números.
 create function public._compra_emitir(p_id uuid)
@@ -103,12 +130,7 @@ begin
     v_motivo := 'sin_ecf';
   else
     begin
-      -- Un número que la empresa ya usó fuera y anotó se salta: repetirlo tumbaría la venta.
-      loop
-        v_ncf := public.assign_ncf(v.company_id, case v.kind when 'nota' then 'nota_credito' else 'compras' end);
-        exit when v_ncf is null
-          or not exists (select 1 from public.purchase_receipts where company_id = v.company_id and ncf = v_ncf);
-      end loop;
+      v_ncf := public._compra_numero(v.company_id, v.kind);
     exception when raise_exception then
       v_motivo := 'sin_numeros';
     end;
@@ -124,10 +146,7 @@ begin
   update public.purchase_receipts
      set status = 'emitido', motivo = null, ncf = v_ncf, issued_on = public.company_today(v.company_id), updated_at = now()
    where id = p_id;
-  insert into public.ecf_documentos (company_id, branch_id, purchase_receipt_id, tipo_ecf, encf, ambiente, estado)
-  select v.company_id, v.branch_id, v.id, substr(v_ncf, 2, 2)::smallint, v_ncf, c.ambiente, 'por_enviar'
-    from public.ecf_config c
-   where c.company_id = v.company_id;
+  perform public._compra_encolar(p_id, v_ncf);
 end $$;
 
 -- El comprobante de los artículos de una venta recién hecha.
@@ -338,9 +357,11 @@ begin
 end $$;
 
 revoke all on function public.compra_situacion(uuid, text), public._compra_regla_que_aplica(text, text),
+  public._compra_numero(uuid, text), public._compra_encolar(uuid, text),
   public._compra_emitir(uuid), public._compra_crear(uuid, text, text), public._compra_pendiente(uuid),
   public.compra_resolver(uuid), public.compra_anotar(uuid, text, date)
   from public, anon, authenticated;
 grant execute on function public.compra_situacion(uuid, text), public._compra_regla_que_aplica(text, text),
+  public._compra_numero(uuid, text), public._compra_encolar(uuid, text),
   public._compra_emitir(uuid), public._compra_crear(uuid, text, text), public._compra_pendiente(uuid) to service_role;
 grant execute on function public.compra_resolver(uuid), public.compra_anotar(uuid, text, date) to authenticated, service_role;
