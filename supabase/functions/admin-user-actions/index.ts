@@ -1,5 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.8";
+import { CAMPOS_PERFIL, llamanteDesde, porQueNoCrear, porQueNoTocar } from "../_shared/usuarios/permisos.ts";
+import type { Perfil } from "../_shared/usuarios/permisos.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -48,13 +50,10 @@ serve(async (req) => {
       );
     }
 
-    // Consultar el perfil del invocador y sus roles personalizados
+    // Consultar el perfil del invocador, sus empresas y sus roles personalizados
     const { data: callerProfile, error: profileError } = await supabaseAdmin
       .from("profiles")
-      .select(`
-        role, is_super_admin, company_id,
-        profile_roles(roles(id, name, key))
-      `)
+      .select(CAMPOS_PERFIL)
       .eq("id", caller.id)
       .single();
 
@@ -65,27 +64,20 @@ serve(async (req) => {
       );
     }
 
-    const isSuperAdmin = !!callerProfile.is_super_admin;
-    const isAdmin = callerProfile.role === "admin";
-    
-    // Verificar si el invocador tiene un rol personalizado de Gerente
-    const customRoles = (callerProfile.profile_roles ?? [])
-      .map((pr: any) => pr.roles)
-      .filter(Boolean);
-    const isManager = customRoles.some((r: any) => 
-      r.key === "manager" || 
-      r.name?.toLowerCase().includes("gerente") ||
-      r.name?.toLowerCase().includes("manager")
-    );
+    const quien = llamanteDesde(callerProfile as unknown as Perfil);
 
-    const callerCompanyId = callerProfile.company_id;
-
-    if (!isSuperAdmin && !isAdmin && !isManager) {
+    if (!quien.puedeEntrar) {
       return new Response(
         JSON.stringify({ error: "Permisos insuficientes. Debes ser Administrador, Gerente o Super Admin." }),
         { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+
+    // Por qué no puede tocar a ese usuario, o null si puede (_shared/usuarios/permisos.ts)
+    const motivoParaNoTocar = async (id: string): Promise<string | null> => {
+      const { data } = await supabaseAdmin.from("profiles").select(CAMPOS_PERFIL).eq("id", id).maybeSingle();
+      return porQueNoTocar(quien, data as unknown as Perfil | null);
+    };
 
     // Parsear payload
     const { action, userId, password, companyId, name, email, role, branchId, branchIds, branchRoles, roleIds } = await req.json();
@@ -106,20 +98,12 @@ serve(async (req) => {
         );
       }
 
-      // Si no es super admin, verificar que el usuario objetivo pertenezca a la misma empresa
-      if (!isSuperAdmin) {
-        const { data: targetProfile } = await supabaseAdmin
-          .from("profiles")
-          .select("company_id")
-          .eq("id", userId)
-          .single();
-
-        if (!targetProfile || targetProfile.company_id !== callerCompanyId) {
-          return new Response(
-            JSON.stringify({ error: "No tienes permiso para modificar usuarios de otras empresas." }),
-            { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-          );
-        }
+      const motivo = await motivoParaNoTocar(userId);
+      if (motivo) {
+        return new Response(
+          JSON.stringify({ error: motivo }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
       }
 
       const { error: updateError } = await supabaseAdmin.auth.admin.updateUserById(userId, {
@@ -155,20 +139,12 @@ serve(async (req) => {
         );
       }
 
-      // Si no es super admin, verificar que el usuario pertenezca a la misma empresa
-      if (!isSuperAdmin) {
-        const { data: targetProfile } = await supabaseAdmin
-          .from("profiles")
-          .select("company_id")
-          .eq("id", userId)
-          .single();
-
-        if (!targetProfile || targetProfile.company_id !== callerCompanyId) {
-          return new Response(
-            JSON.stringify({ error: "No tienes permiso para eliminar usuarios de otras empresas." }),
-            { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-          );
-        }
+      const motivo = await motivoParaNoTocar(userId);
+      if (motivo) {
+        return new Response(
+          JSON.stringify({ error: motivo }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
       }
 
       // Eliminar de auth.users (el cascade en base de datos debería limpiar profiles, etc.,
@@ -200,10 +176,22 @@ serve(async (req) => {
         );
       }
 
-      // Validar permisos de empresa
-      if (!isSuperAdmin && companyId !== callerCompanyId) {
+      // Validar permisos de empresa y los roles que se le darían, también por sucursal
+      const rolesPedidos = [...(roleIds ?? []), ...Object.values(branchRoles ?? {})].filter(Boolean);
+      const { data: rolesDados, error: rolesError } = rolesPedidos.length > 0
+        ? await supabaseAdmin.from("roles").select("key").in("id", rolesPedidos)
+        : { data: [], error: null };
+      if (rolesError) {
         return new Response(
-          JSON.stringify({ error: "No tienes permiso para crear usuarios en otra empresa." }),
+          JSON.stringify({ error: `No se pudieron verificar los roles: ${rolesError.message}` }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const motivo = porQueNoCrear(quien, { companyId, role, roles: rolesDados ?? [] });
+      if (motivo) {
+        return new Response(
+          JSON.stringify({ error: motivo }),
           { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }

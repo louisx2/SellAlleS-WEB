@@ -22,6 +22,9 @@ export default function RolesPage() {
   const { appUser } = useAuth();
   const { isModuleEnabled } = useModules();
   const { toast } = useToast();
+  // La base solo le guarda roles a quien administra la empresa: el rol
+  // «Administrador» de una sucursal ve la lista, pero no la cambia.
+  const puedeEditar = !!appUser?.isCompanyAdmin || !!appUser?.isSuperAdmin;
   const activeCompanyId = appUser?.impersonatedCompanyId || appUser?.companyId || null;
 
   const [roles, setRoles] = useState<Role[]>([]);
@@ -61,16 +64,25 @@ export default function RolesPage() {
     onEdit: (role) => { setDialogRole(role); setDialogOpen(true); },
     onDelete: (role) => setDeleteTarget(role),
     isSuperAdmin: appUser?.isSuperAdmin,
+    soloVer: !puedeEditar,
   });
 
   return (
     <div>
       <PageHeader title="Roles y Permisos">
-        <Button onClick={() => { setDialogRole(null); setDialogOpen(true); }}>
-          <PlusCircle className="mr-2 h-4 w-4" />
-          Nuevo Rol
-        </Button>
+        {puedeEditar && (
+          <Button onClick={() => { setDialogRole(null); setDialogOpen(true); }}>
+            <PlusCircle className="mr-2 h-4 w-4" />
+            Nuevo Rol
+          </Button>
+        )}
       </PageHeader>
+
+      {!puedeEditar && (
+        <p className="mb-4 text-sm text-muted-foreground">
+          Solo un administrador de la empresa puede crear o cambiar los roles.
+        </p>
+      )}
 
       <RoleDataTable columns={columns} data={roles} />
 

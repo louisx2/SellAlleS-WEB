@@ -10,10 +10,11 @@ interface RoleColumnsActions {
   onEdit: (role: Role) => void;
   onDelete: (role: Role) => void;
   isSuperAdmin?: boolean;
+  soloVer?: boolean;
 }
 
-export function getRoleColumns({ onEdit, onDelete, isSuperAdmin }: RoleColumnsActions): ColumnDef<Role>[] {
-  return [
+export function getRoleColumns({ onEdit, onDelete, isSuperAdmin, soloVer }: RoleColumnsActions): ColumnDef<Role>[] {
+  const columnas: ColumnDef<Role>[] = [
     {
       accessorKey: 'name',
       header: 'Nombre',
@@ -47,4 +48,5 @@ export function getRoleColumns({ onEdit, onDelete, isSuperAdmin }: RoleColumnsAc
       ),
     },
   ];
+  return soloVer ? columnas.filter((c) => c.id !== 'actions') : columnas;
 }
