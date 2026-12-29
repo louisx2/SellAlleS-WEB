@@ -149,6 +149,16 @@ export function esDocumentoExtranjero(texto: string): boolean {
 }
 
 /**
+ * El documento de quien entrega un artículo, en dígitos, o null si no sirve: vale una
+ * cédula o un RNC con su verificador correcto; un pasaporte (letras), no. La base lo
+ * repite en `documento_valido`.
+ */
+export function documentoDeEntrega(texto: string | null | undefined): string | null {
+  const digitos = digitosDeDocumento(texto ?? '');
+  return !esDocumentoExtranjero(texto ?? '') && documentoValido(digitos) ? digitos : null;
+}
+
+/**
  * Lo que le falta a un cliente para guardarse, o null. El nombre siempre; el
  * teléfono, solo si no tiene RNC o cédula completos (al que se crea desde el
  * carrito con su RNC no se le pide teléfono, y editarlo después no debe trabarse).

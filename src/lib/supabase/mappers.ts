@@ -1166,6 +1166,7 @@ export const rowToTradeInType = (r: any): TradeInType => ({
   identifierLabel: r.identifier_label || 'Serie',
   extraFields: Array.isArray(r.extra_fields) ? r.extra_fields : [],
   isVehicle: !!r.is_vehicle,
+  itbisExempt: !!r.itbis_exempt,
   position: Number(r.position ?? 0),
   isActive: r.is_active ?? true,
 });
