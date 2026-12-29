@@ -58,13 +58,26 @@ const YMD = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const soloDigitos = (s: string) => s.replace(/\D/g, '');
 
 // La DGII limita el nombre del renglón a 80 caracteres.
-const MAX_NOMBRE_ITEM = 80;
+export const MAX_NOMBRE_ITEM = 80;
 
 /** 'YYYY-MM-DD' -> 'DD-MM-YYYY', el formato de fecha de la DGII. */
 export function aFechaDgii(ymd: string): string {
   if (!YMD.test(ymd)) throw new Error(`Fecha inválida (se esperaba AAAA-MM-DD): ${ymd}`);
   const [a, m, d] = ymd.split('-');
   return `${d}-${m}-${a}`;
+}
+
+/** El bloque `Emisor`. `emision` va ya en el formato de la DGII. */
+export function bloqueEmisor(e: DatosEcf['emisor'], emision: string): Record<string, string> {
+  const emisor: Record<string, string> = {
+    RNCEmisor: soloDigitos(e.rnc),
+    RazonSocialEmisor: e.razonSocial,
+  };
+  const nombreComercial = e.nombreComercial?.trim();
+  if (nombreComercial) emisor.NombreComercial = nombreComercial;
+  emisor.DireccionEmisor = e.direccion;
+  emisor.FechaEmision = emision;
+  return emisor;
 }
 
 /** Día calendario de un instante en la zona horaria de la empresa ('YYYY-MM-DD'). */
@@ -506,20 +519,11 @@ export function armarEcf(d: DatosEcf): ResultadoArmado {
   idDoc.TipoPago = d.aCredito ? 2 : 1;
   if (d.aCredito && limitePago) idDoc.FechaLimitePago = aFechaDgii(limitePago);
 
-  const emisor: Record<string, string> = {
-    RNCEmisor: soloDigitos(d.emisor.rnc),
-    RazonSocialEmisor: d.emisor.razonSocial,
-  };
-  const nombreComercial = d.emisor.nombreComercial?.trim();
-  if (nombreComercial) emisor.NombreComercial = nombreComercial;
-  emisor.DireccionEmisor = d.emisor.direccion;
-  emisor.FechaEmision = aFechaDgii(d.fechaEmision);
-
   const ecf: Record<string, unknown> = {
     Encabezado: {
       Version: '1.0',
       IdDoc: idDoc,
-      Emisor: emisor,
+      Emisor: bloqueEmisor(d.emisor, aFechaDgii(d.fechaEmision)),
       Comprador: comprador,
       Totales: totales,
     },

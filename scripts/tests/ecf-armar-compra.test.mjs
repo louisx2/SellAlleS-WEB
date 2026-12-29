@@ -1,0 +1,156 @@
+// Pruebas del armado del Comprobante de Compras (e-CF 41) y de la nota que lo
+// modifica (e-CF 34). El orden de las claves importa: es el del esquema de la DGII,
+// por eso se comparan también como texto.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { armarCompra, datosDeCompra } from '../../supabase/functions/_shared/ecf/armar-compra.ts';
+
+const emisor = { rnc: '130-00000-1', razonSocial: 'Negocio Ejemplo SRL', nombreComercial: 'Ejemplo', direccion: 'Calle 1' };
+const datos = (over = {}) => ({
+  tipo: 41,
+  encf: 'E410000000001',
+  fechaEmision: '2027-01-10',
+  vencimientoSecuencia: '2028-12-31',
+  emisor,
+  vendedor: { documento: '00100000017', nombre: 'Persona Inventada' },
+  lineas: [{ nombre: 'Artículo usado', base: 8000, itbis: 1440 }],
+  itbisGuardado: 1440,
+  totalGuardado: 9440,
+  ...over,
+});
+const armar = (over) => {
+  const r = armarCompra(datos(over));
+  assert.equal(r.ok, true, r.ok ? '' : r.error);
+  return r.json.ECF;
+};
+const igual = (real, esperado) => assert.equal(JSON.stringify(real, null, 1), JSON.stringify(esperado, null, 1));
+
+test('E41 con ITBIS: lo que recibe la DGII, en su orden', () => {
+  igual(armar(), {
+    Encabezado: {
+      Version: '1.0',
+      IdDoc: {
+        TipoeCF: 41,
+        eNCF: 'E410000000001',
+        FechaVencimientoSecuencia: '31-12-2028',
+        IndicadorMontoGravado: 0,
+        TipoPago: 1,
+        TablaFormasPago: { FormaDePago: [{ FormaPago: 6, MontoPago: 9440 }] },
+      },
+      Emisor: {
+        RNCEmisor: '130000001',
+        RazonSocialEmisor: 'Negocio Ejemplo SRL',
+        NombreComercial: 'Ejemplo',
+        DireccionEmisor: 'Calle 1',
+        FechaEmision: '10-01-2027',
+      },
+      Comprador: { RNCComprador: '00100000017', RazonSocialComprador: 'Persona Inventada' },
+      Totales: {
+        MontoGravadoTotal: 8000,
+        MontoGravadoI1: 8000,
+        ITBIS1: 18,
+        TotalITBIS: 1440,
+        TotalITBIS1: 1440,
+        MontoTotal: 9440,
+        TotalITBISRetenido: 1440,
+      },
+    },
+    DetallesItems: {
+      Item: [{
+        NumeroLinea: 1,
+        IndicadorFacturacion: 1,
+        Retencion: { IndicadorAgenteRetencionoPercepcion: 1, MontoITBISRetenido: 1440 },
+        NombreItem: 'Artículo usado',
+        IndicadorBienoServicio: 1,
+        CantidadItem: 1,
+        PrecioUnitarioItem: 8000,
+        MontoItem: 8000,
+      }],
+    },
+    FechaHoraFirma: '',
+  });
+});
+
+test('E41 sin ITBIS: exento y con retención en cero', () => {
+  const ecf = armar({ lineas: [{ nombre: 'Artículo usado', base: 8000, itbis: 0 }], itbisGuardado: 0, totalGuardado: 8000 });
+  igual(ecf.Encabezado.Totales, { MontoExento: 8000, MontoTotal: 8000 });
+  assert.equal(ecf.DetallesItems.Item[0].IndicadorFacturacion, 4);
+  assert.deepEqual(ecf.DetallesItems.Item[0].Retencion, { IndicadorAgenteRetencionoPercepcion: 1, MontoITBISRetenido: 0 });
+});
+
+test('una línea gravada y una exenta: el ITBIS es la suma de las líneas', () => {
+  // Tres de 0.03: cada una redondea su ITBIS a 0.01 y el 18 % del total sería 0.02.
+  const tres = [1, 2, 3].map((n) => ({ nombre: `Pieza ${n}`, base: 0.03, itbis: 0.01 }));
+  const ecf = armar({ lineas: [...tres, { nombre: 'Exenta', base: 500, itbis: 0 }], itbisGuardado: 0.03, totalGuardado: 500.12 });
+  igual(ecf.Encabezado.Totales, {
+    MontoGravadoTotal: 0.09,
+    MontoGravadoI1: 0.09,
+    MontoExento: 500,
+    ITBIS1: 18,
+    TotalITBIS: 0.03,
+    TotalITBIS1: 0.03,
+    MontoTotal: 500.12,
+    TotalITBISRetenido: 0.03,
+  });
+  assert.deepEqual(ecf.DetallesItems.Item.map((i) => [i.NumeroLinea, i.IndicadorFacturacion]), [[1, 1], [2, 1], [3, 1], [4, 4]]);
+});
+
+const fila = (over = {}) => ({
+  kind: 'compra', ncf: 'E410000000001', document: '00100000017', customer_name: 'Persona Inventada',
+  lines: [{ nombre: 'Uno', base: '8000.00', itbis: '1440.00' }, { nombre: 'Dos', base: 500, itbis: 0 }],
+  itbis: '1440.00', total: '9940.00', issued_on: '2027-01-10', ...over,
+});
+
+test('de las filas de la base: el E41', () => {
+  assert.deepEqual(datosDeCompra({ fila: fila(), encf: 'E410000000001', emisor, vencimientoSecuencia: '2028-12-31' }), {
+    tipo: 41, encf: 'E410000000001', fechaEmision: '2027-01-10', vencimientoSecuencia: '2028-12-31', emisor,
+    vendedor: { documento: '00100000017', nombre: 'Persona Inventada' },
+    lineas: [{ nombre: 'Uno', base: 8000, itbis: 1440 }, { nombre: 'Dos', base: 500, itbis: 0 }],
+    itbisGuardado: 1440, totalGuardado: 9940,
+  });
+});
+
+const nota = (over = {}) => armarCompra(datosDeCompra({
+  fila: fila({ kind: 'nota', ncf: 'E340000000009', issued_on: '2027-02-09', ...over }),
+  original: fila(), encf: 'E340000000009', emisor,
+})).json.ECF;
+
+test('la nota de crédito: sin vencimiento, con su referencia y la misma retención', () => {
+  const ecf = nota();
+  igual(ecf.Encabezado.IdDoc, {
+    TipoeCF: 34, eNCF: 'E340000000009', IndicadorNotaCredito: 0, IndicadorMontoGravado: 0, TipoIngresos: '01', TipoPago: 1,
+  });
+  igual(ecf.InformacionReferencia, { NCFModificado: 'E410000000001', FechaNCFModificado: '10-01-2027', CodigoModificacion: 1 });
+  assert.equal(ecf.Encabezado.Totales.TotalITBISRetenido, 1440);
+  assert.deepEqual(Object.keys(ecf), ['Encabezado', 'DetallesItems', 'InformacionReferencia', 'FechaHoraFirma']);
+});
+
+test('la nota: a los 31 días lleva el indicador, y por una parte corrige montos', () => {
+  assert.equal(nota({ issued_on: '2027-02-10' }).Encabezado.IdDoc.IndicadorNotaCredito, 1);
+  const parte = nota({ lines: [{ nombre: 'Dos', base: 500, itbis: 0 }], itbis: 0, total: 500 });
+  assert.equal(parte.InformacionReferencia.CodigoModificacion, 3);
+});
+
+test('la nota sin su original lanza', () => {
+  assert.throws(() => datosDeCompra({ fila: fila({ kind: 'nota' }), encf: 'E340000000009', emisor }), /comprobante que modifica/);
+});
+
+test('lo que no se arma, con su motivo', () => {
+  const error = (over) => {
+    const r = armarCompra(datos(over));
+    assert.equal(r.ok, false);
+    return r.error;
+  };
+  assert.match(error({ vencimientoSecuencia: undefined }), /vencimiento de la secuencia/);
+  assert.match(error({ vendedor: { documento: '101001577', nombre: 'X' } }), /cédula/);
+  assert.match(error({ vendedor: { documento: '', nombre: 'X' } }), /cédula/);
+  assert.match(error({ vendedor: { documento: '00100000017', nombre: ' ' } }), /nombre/);
+  assert.match(error({ lineas: [] }), /líneas/);
+  assert.match(error({ lineas: [{ nombre: 'X', base: 0, itbis: 0 }] }), /monto inválido/);
+  assert.match(error({ totalGuardado: 9440.02 }), /no cuadra con el total/);
+  assert.match(error({ itbisGuardado: 1439.98 }), /no cuadra con el ITBIS/);
+  assert.match(error({ tipo: 34, encf: 'E340000000001' }), /referencia/);
+  assert.match(error({ fechaEmision: '10/01/2027' }), /AAAA-MM-DD/);
+  assert.equal(armarCompra(datos({ totalGuardado: 9440.01 })).ok, true); // un centavo se tolera
+});
