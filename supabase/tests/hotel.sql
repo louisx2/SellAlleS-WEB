@@ -3352,9 +3352,15 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- Reservas, bloqueos y apartados (R*)
 -- ---------------------------------------------------------------------------
--- La base usa su reloj de verdad: las fechas fijas son de febrero de 2027 y lo de «hoy» se arma
+-- La base usa su reloj de verdad: las fechas fijas son de febrero de 2083 y lo de «hoy» se arma
 -- con now(), que es el mismo en toda la suite (una sola transacción). Para dar entrada desde una
 -- reserva futura, sus horas se mueven como dueño de la tabla (pg_temp.mover).
+-- Por qué 2083: las reservas tienen que ser de mañana en adelante, y con fechas de 2027 la suite
+-- empezaba a fallar en febrero de 2027. 2083 y 2084 tienen el mismo calendario que 2027 y 2028
+-- (56 años = 2,922 semanas justas): cada fecha cae en el mismo día de la semana, que es lo que
+-- miran los precios por fecha. Si algún día hay que moverlas, que sea de 28 en 28 años y sin
+-- pasar de 2099 (2100 no es bisiesto y rompe el ciclo). E1 y el formato de N6 no miran el reloj
+-- y se quedan con sus fechas.
 
 -- Lo que falta para los casos:
 --   …e168 «5 horas» (1,000, extra 200) de «Sencilla», con su artículo …e198.
@@ -3404,7 +3410,7 @@ create function pg_temp.dia_base() returns date language sql stable as $$
          - case when (now() at time zone 'America/Santo_Domingo')::time < '06:00' then 1 else 0 end
 $$;
 
--- «2027-02-18 15:00 → 2027-02-20 13:00», en hora de RD.
+-- «2083-02-18 15:00 → 2083-02-20 13:00», en hora de RD.
 create function pg_temp.rato(p_desde timestamptz, p_hasta timestamptz) returns text language sql stable as $$
   select to_char(p_desde at time zone 'America/Santo_Domingo', 'YYYY-MM-DD HH24:MI') || ' → '
          || to_char(p_hasta at time zone 'America/Santo_Domingo', 'YYYY-MM-DD HH24:MI')
@@ -3447,7 +3453,7 @@ begin
   return (select pg_temp.rato(arrives_at, departs_at) from hotel_reservations where id = p_res);
 end $$;
 
--- El apartado de una estadía, reserva o bloqueo: «101 2027-02-18 15:00 → …», o null.
+-- El apartado de una estadía, reserva o bloqueo: «101 2083-02-18 15:00 → …», o null.
 create function pg_temp.apartado(p_id uuid) returns text
 language plpgsql security definer set search_path = public as $$
 begin
@@ -3472,7 +3478,7 @@ begin
 
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
-    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-18', 2);
+    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-18', 2);
     select * into v_r from hotel_reservations where id = v;
     perform pg_temp.igual(
       jsonb_build_array(v_r.number, v_r.company_id, v_r.room_id, v_r.rate_id, v_r.rate_name, v_r.kind, v_r.nights, v_r.hours,
@@ -3481,8 +3487,8 @@ begin
       jsonb_build_array(1, pg_temp.u('e1a0'), pg_temp.u('e141'), pg_temp.u('e161'), 'Noche', 'night', 2, null,
                         1800, 'Rosa Prueba', '809-555-0101', 2, null, 'confirmed', null, pg_temp.u('e1f2')),
       'la reserva');
-    perform pg_temp.igual(pg_temp.horas(v), '2027-02-18 15:00 → 2027-02-20 13:00', 'llega y sale');
-    perform pg_temp.igual(pg_temp.apartado(v), '101 2027-02-18 15:00 → 2027-02-20 13:00', 'su apartado');
+    perform pg_temp.igual(pg_temp.horas(v), '2083-02-18 15:00 → 2083-02-20 13:00', 'llega y sale');
+    perform pg_temp.igual(pg_temp.apartado(v), '101 2083-02-18 15:00 → 2083-02-20 13:00', 'su apartado');
 
     perform pg_temp.como(pg_temp.u('e1f1'));
     perform hotel_guardar_tarifa(jsonb_build_object('id', pg_temp.u('e161'), 'price', 2000));
@@ -3492,37 +3498,37 @@ begin
     select * into v_r from hotel_reservations where id = v;
     perform pg_temp.igual(jsonb_build_array(v_r.unit_price, v_r.guest_phone, v_r.guest_name, v_r.people, v_r.nights),
                           jsonb_build_array(1800, '809-555-0202', 'Rosa Prueba', 2, 2), 'editar el teléfono');
-    perform hotel_editar_reserva(v, '{"day": "2027-02-19"}');
+    perform hotel_editar_reserva(v, '{"day": "2083-02-19"}');
     select * into v_r from hotel_reservations where id = v;
     perform pg_temp.igual(jsonb_build_array(v_r.unit_price, v_r.guest_phone, v_r.nights), jsonb_build_array(2000, '809-555-0202', 2),
                           'editar las fechas');
-    perform pg_temp.igual(pg_temp.horas(v), '2027-02-19 15:00 → 2027-02-21 13:00', 'las fechas nuevas');
-    perform pg_temp.igual(pg_temp.apartado(v), '101 2027-02-19 15:00 → 2027-02-21 13:00', 'el apartado se mudó');
+    perform pg_temp.igual(pg_temp.horas(v), '2083-02-19 15:00 → 2083-02-21 13:00', 'las fechas nuevas');
+    perform pg_temp.igual(pg_temp.apartado(v), '101 2083-02-19 15:00 → 2083-02-21 13:00', 'el apartado se mudó');
     perform pg_temp.debe_fallar(format($q$select hotel_editar_reserva(%L, '{"guest_name": "  "}')$q$, v),
                                 'Escribe el nombre de quien reserva.');
 
     -- Lo que no deja.
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-03-01', 0)$q$, 'Las noches van de 1 a 365.');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-03-01')$q$, 'Las noches van de 1 a 365.');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e165', '2027-03-01', 1)$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-03-01', 0)$q$, 'Las noches van de 1 a 365.');
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-03-01')$q$, 'Las noches van de 1 a 365.');
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e165', '2083-03-01', 1)$q$,
                                 'Esa tarifa no es de este tipo de habitación.');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e167', '2027-03-01', 1)$q$, 'Tarifa no encontrada.');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e151'), 'e161', '2027-03-01', 1)$q$, 'Habitación no encontrada.');
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e167', '2083-03-01', 1)$q$, 'Tarifa no encontrada.');
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e151'), 'e161', '2083-03-01', 1)$q$, 'Habitación no encontrada.');
     perform pg_temp.debe_fallar($q$select hotel_reservar(jsonb_build_object('branch_id', pg_temp.u('e1b1'), 'room_id', pg_temp.u('e142'),
-      'rate_id', pg_temp.u('e161'), 'day', '2027-03-01', 'nights', 1, 'guest_name', '  '))$q$, 'Escribe el nombre de quien reserva.');
+      'rate_id', pg_temp.u('e161'), 'day', '2083-03-01', 'nights', 1, 'guest_name', '  '))$q$, 'Escribe el nombre de quien reserva.');
     perform pg_temp.debe_fallar($q$select hotel_reservar(jsonb_build_object('branch_id', pg_temp.u('e1b1'), 'room_id', pg_temp.u('e142'),
       'rate_id', pg_temp.u('e161'), 'nights', 1, 'guest_name', 'Rosa'))$q$, 'Escoge el día de llegada.');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e162', '2027-03-01')$q$, 'Escoge la hora de llegada.');
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e162', '2083-03-01')$q$, 'Escoge la hora de llegada.');
     perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161',
       (now() at time zone 'America/Santo_Domingo')::date - 1, 1)$q$, 'La llegada no puede ser antes de hoy.');
     perform pg_temp.debe_fallar($q$select pg_temp.reservar_a(pg_temp.u('e142'), 'e162', now() - interval '1 hour')$q$,
                                 'La hora de llegada ya pasó.');
     perform pg_temp.debe_fallar($q$select hotel_reservar(jsonb_build_object('branch_id', pg_temp.u('e1b1'), 'room_id', pg_temp.u('e142'),
-      'rate_id', pg_temp.u('e161'), 'day', '2027-03-01', 'nights', 1, 'guest_name', 'Rosa', 'people', 0))$q$,
+      'rate_id', pg_temp.u('e161'), 'day', '2083-03-01', 'nights', 1, 'guest_name', 'Rosa', 'people', 0))$q$,
       'Las personas tienen que ser al menos una.');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-03-01', 1, null, pg_temp.u('e182'))$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-03-01', 1, null, pg_temp.u('e182'))$q$,
                                 'Ese cliente no es de esta sucursal.');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-03-01', 1, null, pg_temp.u('e184'))$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-03-01', 1, null, pg_temp.u('e184'))$q$,
                                 'Ese cliente no es de esta sucursal.');
     perform pg_temp.como(pg_temp.u('e2f1'));
     perform pg_temp.debe_fallar($q$select hotel_reservar(jsonb_build_object('branch_id', pg_temp.u('e2b1')))$q$,
@@ -3532,7 +3538,7 @@ begin
     update hotel_settings set rents_hourly = false where branch_id = pg_temp.u('e1b1');
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e162', '2027-03-01', null, '15:00')$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e162', '2083-03-01', null, '15:00')$q$,
                                 'Esta sucursal no alquila por horas.');
     perform pg_temp.igual((select count(*)::int from hotel_reservations where company_id = pg_temp.u('e1a0')), 1, 'solo entró una');
 
@@ -3561,28 +3567,28 @@ begin
     perform pg_temp.limpiar();
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
-    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-18', 2);
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-19', 2)$q$,
+    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-18', 2);
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-19', 2)$q$,
                                 'La habitación 101 ya está apartada: reserva R-1 del 18 al 20 de feb.');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-17', 2)$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-17', 2)$q$,
                                 '%ya está apartada: reserva R-1 del 18 al 20 de feb.%');
-    v_otra := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-20', 2);
+    v_otra := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-20', 2);
     perform pg_temp.igual((select number from hotel_reservations where id = v_otra), 2, 'del 20 al 22 entra');
-    v_otra := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-17', 1);
+    v_otra := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-17', 1);
     perform pg_temp.igual((select number from hotel_reservations where id = v_otra), 3, 'la noche del 17 entra');
 
-    v_horas := pg_temp.reservar(pg_temp.u('e142'), 'e162', '2027-02-18', null, '15:00');
-    perform pg_temp.igual(pg_temp.apartado(v_horas), '102 2027-02-18 15:00 → 2027-02-18 19:00', 'el apartado por horas');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-02-18', 1)$q$,
+    v_horas := pg_temp.reservar(pg_temp.u('e142'), 'e162', '2083-02-18', null, '15:00');
+    perform pg_temp.igual(pg_temp.apartado(v_horas), '102 2083-02-18 15:00 → 2083-02-18 19:00', 'el apartado por horas');
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-02-18', 1)$q$,
                                 'La habitación 102 ya está apartada: reserva R-4, 18 de feb. de 3:00 p. m. a 7:00 p. m.');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e163', '2027-02-18', null, '12:00')$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e163', '2083-02-18', null, '12:00')$q$,
                                 'La habitación 102 ya está apartada: reserva R-4, 18 de feb. de 3:00 p. m. a 7:00 p. m.');
     -- La de 11:00 a 3:00 termina cuando la otra empieza.
-    perform pg_temp.reservar(pg_temp.u('e142'), 'e162', '2027-02-18', null, '11:00');
+    perform pg_temp.reservar(pg_temp.u('e142'), 'e162', '2083-02-18', null, '11:00');
     -- Cambiar una reserva a otra habitación también mira.
     perform pg_temp.debe_fallar(format($q$select hotel_editar_reserva(%L, jsonb_build_object('room_id', pg_temp.u('e141')))$q$, v_horas),
                                 'La habitación 101 ya está apartada: reserva R-1 del 18 al 20 de feb.');
-    perform pg_temp.igual(pg_temp.apartado(v_horas), '102 2027-02-18 15:00 → 2027-02-18 19:00', 'se quedó donde estaba');
+    perform pg_temp.igual(pg_temp.apartado(v_horas), '102 2083-02-18 15:00 → 2083-02-18 19:00', 'se quedó donde estaba');
     reset role;
     perform set_config('request.jwt.claims', '', true);
 
@@ -3591,13 +3597,13 @@ begin
       delete from hotel_room_holds where reservation_id = v_horas;
       insert into hotel_room_holds (company_id, branch_id, room_id, during, reservation_id)
       values (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e141'),
-              tstzrange(pg_temp.rd('2027-02-19', '00:00'), pg_temp.rd('2027-02-19', '04:00')), v_horas);
+              tstzrange(pg_temp.rd('2083-02-19', '00:00'), pg_temp.rd('2083-02-19', '04:00')), v_horas);
       raise exception 'el apartado directo entró';
     exception when exclusion_violation then
       v_choca := true;
     end;
     perform pg_temp.igual(v_choca, true, 'apartado directo que se cruza');
-    perform pg_temp.igual(pg_temp.apartado(v_horas), '102 2027-02-18 15:00 → 2027-02-18 19:00', 'sigue el de antes');
+    perform pg_temp.igual(pg_temp.apartado(v_horas), '102 2083-02-18 15:00 → 2083-02-18 19:00', 'sigue el de antes');
     perform pg_temp.debe_fallar(format($q$insert into hotel_room_holds (company_id, branch_id, room_id, during, reservation_id, block_id)
       values (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e143'), tstzrange(now(), now() + interval '1 hour'), %L, null)$q$, v_horas),
       '%hotel_room_holds_reservation_id_key%');
@@ -3623,46 +3629,46 @@ begin
     perform pg_temp.limpiar();
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
-    perform pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-18', 2);
-    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e141'), '2027-02-18', '2027-02-19', 'Pintura')$q$,
+    perform pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-18', 2);
+    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e141'), '2083-02-18', '2083-02-19', 'Pintura')$q$,
                                 'La habitación 101 ya está apartada: reserva R-1 del 18 al 20 de feb.');
 
-    select * into v_b from hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e142'), '2027-02-18', '2027-02-19', ' Pintura ');
+    select * into v_b from hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e142'), '2083-02-18', '2083-02-19', ' Pintura ');
     perform pg_temp.igual(jsonb_build_array(v_b.company_id, v_b.room_id, v_b.reason, v_b.created_by, v_b.removed_at),
                           jsonb_build_array(pg_temp.u('e1a0'), pg_temp.u('e142'), 'Pintura', pg_temp.u('e1f2'), null), 'el bloqueo');
-    perform pg_temp.igual(pg_temp.apartado(v_b.id), '102 2027-02-18 13:00 → 2027-02-20 13:00', 'su apartado');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-02-19', 2)$q$,
+    perform pg_temp.igual(pg_temp.apartado(v_b.id), '102 2083-02-18 13:00 → 2083-02-20 13:00', 'su apartado');
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-02-19', 2)$q$,
                                 'La habitación 102 está bloqueada del 18 al 19 de feb.: Pintura.');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e162', '2027-02-19', null, '08:00')$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e142'), 'e162', '2083-02-19', null, '08:00')$q$,
                                 '%bloqueada del 18 al 19 de feb.: Pintura%');
     -- Quien sale el 18 a la 1:00 y quien llega el 20 a las 3:00 no chocan.
-    perform pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-02-17', 1);
-    perform pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-02-20', 1);
+    perform pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-02-17', 1);
+    perform pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-02-20', 1);
     -- Un día solo.
-    perform hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2027-02-25', '2027-02-25', 'Avería');
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e143'), 'e161', '2027-02-25', 1)$q$,
+    perform hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2083-02-25', '2083-02-25', 'Avería');
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e143'), 'e161', '2083-02-25', 1)$q$,
                                 'La habitación 103 está bloqueada el 25 de feb.: Avería.');
-    perform pg_temp.reservar(pg_temp.u('e143'), 'e161', '2027-02-24', 1);
+    perform pg_temp.reservar(pg_temp.u('e143'), 'e161', '2083-02-24', 1);
 
-    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2027-03-01', '2027-03-02', '  ')$q$,
+    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2083-03-01', '2083-03-02', '  ')$q$,
                                 'Escribe el motivo.');
-    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), null, '2027-03-02', 'Pintura')$q$,
+    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), null, '2083-03-02', 'Pintura')$q$,
                                 'Escoge las fechas del bloqueo.');
-    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2027-03-02', '2027-03-01', 'Pintura')$q$,
+    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2083-03-02', '2083-03-01', 'Pintura')$q$,
                                 'La fecha final no puede ser antes de la inicial.');
-    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2027-03-01', '2028-03-01', 'Pintura')$q$,
+    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2083-03-01', '2084-03-01', 'Pintura')$q$,
                                 'Un bloqueo dura como mucho un año.');
     perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'),
       (now() at time zone 'America/Santo_Domingo')::date - 1, (now() at time zone 'America/Santo_Domingo')::date, 'Pintura')$q$,
       'El bloqueo no puede empezar antes de hoy.');
-    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e151'), '2027-03-01', '2027-03-02', 'Pintura')$q$,
+    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e151'), '2083-03-01', '2083-03-02', 'Pintura')$q$,
                                 'Habitación no encontrada.');
 
     perform hotel_quitar_bloqueo(v_b.id);
     perform pg_temp.igual(pg_temp.apartado(v_b.id), null::text, 'quitarlo suelta el apartado');
     perform pg_temp.igual((select jsonb_build_array(removed_at is not null, removed_by) from hotel_room_blocks where id = v_b.id),
                           jsonb_build_array(true, pg_temp.u('e1f2')), 'quién lo quitó');
-    perform pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-02-18', 2);
+    perform pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-02-18', 2);
     perform pg_temp.debe_fallar(format('select hotel_quitar_bloqueo(%L)', v_b.id), 'Este bloqueo ya se quitó.');
     reset role;
     perform set_config('request.jwt.claims', '', true);
@@ -3771,7 +3777,7 @@ begin
     perform pg_temp.limpiar();
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
-    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-18', 3, null, pg_temp.u('e181'));
+    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-18', 3, null, pg_temp.u('e181'));
     perform pg_temp.como(pg_temp.u('e1f1'));
     perform hotel_guardar_tarifa(jsonb_build_object('id', pg_temp.u('e161'), 'price', 2000));
     perform pg_temp.como(pg_temp.u('e1f2'));
@@ -3795,7 +3801,7 @@ begin
     perform pg_temp.debe_fallar(format($q$select hotel_editar_reserva(%L, '{"guest_phone": "1"}')$q$, v), 'Esta reserva ya tiene entrada.');
 
     -- Por horas: el 18 de feb. es otro día; hoy, antes de la hora menos la gracia, dice la hora.
-    v := pg_temp.reservar(pg_temp.u('e142'), 'e162', '2027-02-18', null, '15:00');
+    v := pg_temp.reservar(pg_temp.u('e142'), 'e162', '2083-02-18', null, '15:00');
     perform pg_temp.debe_fallar(format('select pg_temp.entrada(%L)', v), 'Esta reserva es para el 18 de feb.');
     v := pg_temp.reservar_a(pg_temp.u('e143'), 'e162', v_t);
     v_msg := case
@@ -3835,7 +3841,7 @@ begin
     perform pg_temp.limpiar();
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
-    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-18', 2);
+    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-18', 2);
     perform pg_temp.mover(v, pg_temp.rd(v_b - 1, '15:00'), pg_temp.rd(v_b + 1, '13:00'));
     v_stay := pg_temp.entrada(v);
     select * into v_s from hotel_stays where id = v_stay;
@@ -3849,7 +3855,7 @@ begin
     perform pg_temp.igual((select expected_out_at from hotel_stays where id = v_stay), now() + interval '4 hours',
                           'las 4 horas desde que entra');
 
-    v := pg_temp.reservar(pg_temp.u('e143'), 'e161', '2027-02-18', 1);
+    v := pg_temp.reservar(pg_temp.u('e143'), 'e161', '2083-02-18', 1);
     perform pg_temp.mover(v, pg_temp.rd(v_b - 2, '15:00'), pg_temp.rd(v_b, '13:00'));
     perform pg_temp.debe_fallar(format('select pg_temp.entrada(%L)', v), 'Esta reserva ya pasó.');
     v := pg_temp.reservar_a(pg_temp.u('e145'), 'e166', date_trunc('minute', now()) + interval '1 hour');
@@ -3877,14 +3883,14 @@ begin
     perform pg_temp.limpiar();
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
-    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-18', 2);
+    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-18', 2);
     perform pg_temp.debe_fallar(format('select hotel_cancelar_reserva(%L, %L)', v, '  '), 'Escribe el motivo.');
     perform hotel_cancelar_reserva(v, ' Cambió de planes ');
     select * into v_r from hotel_reservations where id = v;
     perform pg_temp.igual(jsonb_build_array(v_r.status, v_r.closed_reason, v_r.closed_at is not null, v_r.closed_by),
                           jsonb_build_array('cancelled', 'Cambió de planes', true, pg_temp.u('e1f2')), 'cancelada');
     perform pg_temp.igual(pg_temp.apartado(v), null::text, 'soltó el apartado');
-    v2 := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-18', 2);
+    v2 := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-18', 2);
     perform pg_temp.debe_fallar(format('select hotel_cancelar_reserva(%L, %L)', v, 'Otra vez'), 'Esta reserva está cancelada.');
     perform pg_temp.debe_fallar(format($q$select hotel_editar_reserva(%L, '{"guest_phone": "1"}')$q$, v), 'Esta reserva está cancelada.');
     perform pg_temp.debe_fallar(format('select pg_temp.entrada(%L)', v), 'Esta reserva está cancelada.');
@@ -3926,8 +3932,8 @@ begin
     perform pg_temp.limpiar();
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
-    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-18', 2);
-    v_b := (hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e142'), '2027-02-18', '2027-02-19', 'Pintura')).id;
+    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-18', 2);
+    v_b := (hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e142'), '2083-02-18', '2083-02-19', 'Pintura')).id;
 
     foreach v_user in array array[pg_temp.u('e1f1'), pg_temp.u('e1f2'), pg_temp.u('e1f3'), pg_temp.u('e1f4'),
                                   pg_temp.u('e1f5'), pg_temp.u('e1f6'), pg_temp.u('e2f1')] loop
@@ -3945,7 +3951,7 @@ begin
     perform pg_temp.debe_fallar($q$update hotel_reservations set unit_price = 1$q$, '%permission denied%');
     perform pg_temp.debe_fallar($q$delete from hotel_reservations$q$, '%permission denied%');
     perform pg_temp.debe_fallar($q$insert into hotel_room_blocks (company_id, branch_id, room_id, starts_on, ends_on, reason)
-      values (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e143'), '2027-03-01', '2027-03-01', 'Directo')$q$, '%permission denied%');
+      values (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e143'), '2083-03-01', '2083-03-01', 'Directo')$q$, '%permission denied%');
     perform pg_temp.debe_fallar($q$update hotel_room_blocks set removed_at = now()$q$, '%permission denied%');
     perform pg_temp.debe_fallar($q$delete from hotel_room_blocks$q$, '%permission denied%');
     perform pg_temp.debe_fallar($q$delete from hotel_room_holds$q$, '%permission denied%');
@@ -3963,22 +3969,22 @@ begin
     -- Las RPC: limpieza no tiene Recepción; la otra sucursal y la otra empresa no la encuentran.
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f4'));
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e143'), 'e161', '2027-03-01', 1)$q$, 'Tu rol no permite reservar.');
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e143'), 'e161', '2083-03-01', 1)$q$, 'Tu rol no permite reservar.');
     perform pg_temp.debe_fallar(format($q$select hotel_editar_reserva(%L, '{"guest_phone": "1"}')$q$, v), 'Tu rol no permite cambiar reservas.');
     perform pg_temp.debe_fallar(format('select hotel_cancelar_reserva(%L, %L)', v, 'x'), 'Tu rol no permite cambiar reservas.');
     perform pg_temp.debe_fallar(format('select hotel_no_llego(%L, null)', v), 'Tu rol no permite cambiar reservas.');
     perform pg_temp.debe_fallar(format('select pg_temp.entrada(%L)', v), 'Tu rol no permite dar entrada.');
-    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2027-03-01', '2027-03-01', 'x')$q$,
+    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2083-03-01', '2083-03-01', 'x')$q$,
                                 'Tu rol no permite bloquear habitaciones.');
     perform pg_temp.debe_fallar(format('select hotel_quitar_bloqueo(%L)', v_b), 'Tu rol no permite bloquear habitaciones.');
     foreach v_user in array array[pg_temp.u('e1f5'), pg_temp.u('e2f1')] loop
       perform pg_temp.como(v_user);
-      perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e143'), 'e161', '2027-03-01', 1)$q$, 'Sucursal no encontrada.');
+      perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e143'), 'e161', '2083-03-01', 1)$q$, 'Sucursal no encontrada.');
       perform pg_temp.debe_fallar(format($q$select hotel_editar_reserva(%L, '{"guest_phone": "1"}')$q$, v), 'Reserva no encontrada.');
       perform pg_temp.debe_fallar(format('select hotel_cancelar_reserva(%L, %L)', v, 'x'), 'Reserva no encontrada.');
       perform pg_temp.debe_fallar(format('select hotel_no_llego(%L, null)', v), 'Reserva no encontrada.');
       perform pg_temp.debe_fallar(format('select pg_temp.entrada(%L)', v), 'Reserva no encontrada.');
-      perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2027-03-01', '2027-03-01', 'x')$q$,
+      perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2083-03-01', '2083-03-01', 'x')$q$,
                                   'Sucursal no encontrada.');
       perform pg_temp.debe_fallar(format('select hotel_quitar_bloqueo(%L)', v_b), 'Bloqueo no encontrado.');
     end loop;
@@ -3990,9 +3996,9 @@ begin
     update companies set status = 'suspended' where id = pg_temp.u('e1a0');
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e143'), 'e161', '2027-03-01', 1)$q$, '%está suspendida%');
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e143'), 'e161', '2083-03-01', 1)$q$, '%está suspendida%');
     perform pg_temp.debe_fallar(format('select hotel_cancelar_reserva(%L, %L)', v, 'x'), '%está suspendida%');
-    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2027-03-01', '2027-03-01', 'x')$q$,
+    perform pg_temp.debe_fallar($q$select hotel_bloquear(pg_temp.u('e1b1'), pg_temp.u('e143'), '2083-03-01', '2083-03-01', 'x')$q$,
                                 '%está suspendida%');
     perform pg_temp.debe_fallar(format('select hotel_quitar_bloqueo(%L)', v_b), '%está suspendida%');
     reset role;
@@ -4030,7 +4036,7 @@ begin
     v := pg_temp.entrar('e141', 'e161', 1);
     select expected_out_at into v_out from hotel_stays where id = v;
     perform pg_temp.igual(pg_temp.apartado(v), '101 ' || pg_temp.rato(date_trunc('minute', now()), v_out), 'el apartado al entrar');
-    v_res := pg_temp.reservar(pg_temp.u('e143'), 'e161', '2027-02-18', 1);
+    v_res := pg_temp.reservar(pg_temp.u('e143'), 'e161', '2083-02-18', 1);
     perform pg_temp.mover(v_res, pg_temp.rd(v_b, '15:00'), pg_temp.rd(v_b + 1, '13:00'));
 
     perform hotel_cambiar_habitacion(v, pg_temp.u('e142'), null, null, null);
@@ -4072,7 +4078,7 @@ begin
     update hotel_rooms set status = 'dirty' where id = pg_temp.u('e142');
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
-    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e143'), 'e161', '2027-02-18', 1)$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.reservar(pg_temp.u('e143'), 'e161', '2083-02-18', 1)$q$,
                                 'La habitación 103 está fuera de servicio.');
     perform pg_temp.reservar(pg_temp.u('e142'), 'e161', v_b + 1, 1);
     perform pg_temp.entrar('e141', 'e161', 1);
@@ -4102,7 +4108,7 @@ begin
     perform pg_temp.limpiar();
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f2'));
-    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-18', 2);
+    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-18', 2);
     perform pg_temp.igual((select unit_price from hotel_reservations where id = v), 1800::numeric, 'reservada a 1,800');
     perform pg_temp.como(pg_temp.u('e1f1'));
     perform hotel_guardar_tarifa(jsonb_build_object('id', pg_temp.u('e161'), 'price', 2000));
@@ -4112,7 +4118,7 @@ begin
     select * into v_r from hotel_reservations where id = v;
     perform pg_temp.igual(jsonb_build_array(v_r.room_id, v_r.rate_id, v_r.unit_price, v_r.nights),
                           jsonb_build_array(pg_temp.u('e142'), pg_temp.u('e161'), 1800, 2), 'otra habitación, el mismo precio');
-    perform pg_temp.igual(pg_temp.apartado(v), '102 2027-02-18 15:00 → 2027-02-20 13:00', 'el apartado se mudó');
+    perform pg_temp.igual(pg_temp.apartado(v), '102 2083-02-18 15:00 → 2083-02-20 13:00', 'el apartado se mudó');
     perform pg_temp.debe_fallar(format('select hotel_editar_reserva(%L, %L)', v, jsonb_build_object('room_id', v_h)),
                                 'Esa tarifa no es de este tipo de habitación.');
     perform pg_temp.igual((select jsonb_build_array(room_id, unit_price) from hotel_reservations where id = v),
@@ -4122,7 +4128,7 @@ begin
     select * into v_r from hotel_reservations where id = v;
     perform pg_temp.igual(jsonb_build_array(v_r.room_id, v_r.unit_price, v_r.nights),
                           jsonb_build_array(pg_temp.u('e142'), 2000, 3), 'otras noches, el precio de hoy');
-    perform pg_temp.igual(pg_temp.apartado(v), '102 2027-02-18 15:00 → 2027-02-21 13:00', 'el apartado se alargó');
+    perform pg_temp.igual(pg_temp.apartado(v), '102 2083-02-18 15:00 → 2083-02-21 13:00', 'el apartado se alargó');
 
     perform pg_temp.como(pg_temp.u('e1f1'));
     perform hotel_guardar_tarifa(jsonb_build_object('id', pg_temp.u('e161'), 'price', 1800));
@@ -4138,7 +4144,7 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- Precios por fecha (F*)
 -- ---------------------------------------------------------------------------
--- Las fechas fijas son de 2027 (el 20 de feb. y el 25 de dic. son sábados). Lo de «hoy» sale de
+-- Las fechas fijas son de 2083 (el 20 de feb. y el 25 de dic. son sábados, como en 2027). Lo de «hoy» sale de
 -- now(): las reglas se ponen en el día de la semana que toca, así que da igual a qué hora corra.
 
 -- Cada caso empieza y termina así: lo de pg_temp.limpiar(), y ningún precio por fecha.
@@ -4180,7 +4186,7 @@ begin
 end $$;
 
 -- F1. Qué precio manda: el de entre fechas; si no hay, el del día de la semana; si no, el de la
---     tarifa. «Noche» vale 1,800, los sábados 2,500 y «Navidad», del 24 al 26 de dic. de 2027,
+--     tarifa. «Noche» vale 1,800, los sábados 2,500 y «Navidad», del 24 al 26 de dic. de 2083,
 --     3,000. Lo pone quien configura, sin ser administradora.
 do $$
 declare
@@ -4196,9 +4202,9 @@ begin
       '{"company_id": "00000000-0000-0000-0000-00000000e1a0", "branch_id": "00000000-0000-0000-0000-00000000e1b1",
         "rate_id": "00000000-0000-0000-0000-00000000e161", "weekdays": [6], "starts_on": null, "ends_on": null,
         "price": 2500, "label": null}'::jsonb, 'la regla del sábado');
-    perform pg_temp.regla('e161', 3000, null, '2027-12-24', '2027-12-26', ' Navidad ');
+    perform pg_temp.regla('e161', 3000, null, '2083-12-24', '2083-12-26', ' Navidad ');
     perform pg_temp.igual((select jsonb_build_array(weekdays, starts_on, ends_on, price, label) from hotel_rate_prices where starts_on is not null),
-                          '[null, "2027-12-24", "2027-12-26", 3000, "Navidad"]'::jsonb, 'la de Navidad');
+                          '[null, "2083-12-24", "2083-12-26", 3000, "Navidad"]'::jsonb, 'la de Navidad');
     -- Los días se guardan sin repetir y en orden. El 0 es domingo.
     perform pg_temp.regla('e162', 950.555, '{6,0,6}');
     perform pg_temp.igual((select jsonb_build_array(weekdays, price) from hotel_rate_prices where rate_id = pg_temp.u('e162')),
@@ -4207,22 +4213,22 @@ begin
     perform set_config('request.jwt.claims', '', true);
 
     for v in select * from (values
-      ('e161', '2027-02-19', 1800), -- viernes
-      ('e161', '2027-02-20', 2500), -- sábado
-      ('e161', '2027-02-21', 1800),
-      ('e161', '2027-12-23', 1800),
-      ('e161', '2027-12-24', 3000),
-      ('e161', '2027-12-25', 3000), -- sábado y Navidad: manda la fecha
-      ('e161', '2027-12-26', 3000),
-      ('e161', '2027-12-27', 1800),
-      ('e161', '2028-12-25', 1800), -- la de otro año no cuenta
-      ('e162', '2027-02-19', 800),  -- otra tarifa, sus reglas
-      ('e162', '2027-02-20', 950.56),
-      ('e162', '2027-02-21', 950.56)
+      ('e161', '2083-02-19', 1800), -- viernes
+      ('e161', '2083-02-20', 2500), -- sábado
+      ('e161', '2083-02-21', 1800),
+      ('e161', '2083-12-23', 1800),
+      ('e161', '2083-12-24', 3000),
+      ('e161', '2083-12-25', 3000), -- sábado y Navidad: manda la fecha
+      ('e161', '2083-12-26', 3000),
+      ('e161', '2083-12-27', 1800),
+      ('e161', '2084-12-25', 1800), -- la de otro año no cuenta
+      ('e162', '2083-02-19', 800),  -- otra tarifa, sus reglas
+      ('e162', '2083-02-20', 950.56),
+      ('e162', '2083-02-21', 950.56)
     ) t(tarifa, dia, precio) loop
       perform pg_temp.igual(_hotel_precio(pg_temp.u(v.tarifa), v.dia::date), v.precio::numeric, format('precio de %s el %s', v.tarifa, v.dia));
     end loop;
-    perform pg_temp.igual(_hotel_precios(pg_temp.u('e161'), '2027-02-19', 3), '{1800,2500,1800}'::numeric[], 'tres noches desde el viernes');
+    perform pg_temp.igual(_hotel_precios(pg_temp.u('e161'), '2083-02-19', 3), '{1800,2500,1800}'::numeric[], 'tres noches desde el viernes');
     perform pg_temp.sin_reglas();
     insert into hot_resultado values ('F1 qué precio manda', null);
   exception when others then
@@ -4244,18 +4250,18 @@ begin
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f6'));
     v_sab := pg_temp.regla('e161', 2500, '{6}');
-    v_nav := pg_temp.regla('e161', 3000, null, '2027-12-24', '2027-12-26', 'Navidad');
+    v_nav := pg_temp.regla('e161', 3000, null, '2083-12-24', '2083-12-26', 'Navidad');
     perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 2600, '{6}')$q$, 'Ya hay un precio para el sábado en esta tarifa.');
     perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 2600, '{2,6}')$q$, 'Ya hay un precio para el sábado en esta tarifa.');
-    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 3100, null, '2027-12-26', '2028-01-02')$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 3100, null, '2083-12-26', '2084-01-02')$q$,
                                 'Ya hay un precio del 24 al 26 de dic. en esta tarifa.');
-    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 3100, null, '2027-12-25', '2027-12-25')$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 3100, null, '2083-12-25', '2083-12-25')$q$,
                                 'Ya hay un precio del 24 al 26 de dic. en esta tarifa.');
-    perform pg_temp.regla('e161', 3500, null, '2027-12-31', '2027-12-31', 'Fin de año');
-    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 3100, null, '2027-12-27', '2028-01-02')$q$,
+    perform pg_temp.regla('e161', 3500, null, '2083-12-31', '2083-12-31', 'Fin de año');
+    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 3100, null, '2083-12-27', '2084-01-02')$q$,
                                 'Ya hay un precio el 31 de dic. en esta tarifa.');
     -- Pegadas, otros días y otra tarifa, sí.
-    perform pg_temp.regla('e161', 2900, null, '2027-12-27', '2027-12-30');
+    perform pg_temp.regla('e161', 2900, null, '2083-12-27', '2083-12-30');
     perform pg_temp.regla('e161', 2200, '{5,0}');
     perform pg_temp.regla('e163', 2000, '{6}');
     perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, '{0}')$q$, 'Ya hay un precio para el domingo en esta tarifa.');
@@ -4263,10 +4269,10 @@ begin
     -- Editar: lo que no viene se queda, y no choca consigo misma.
     select * into v_r from hotel_guardar_precio_por_fecha(jsonb_build_object('id', v_nav, 'price', 3200));
     perform pg_temp.igual(jsonb_build_array(v_r.id, v_r.starts_on, v_r.ends_on, v_r.price, v_r.label),
-                          jsonb_build_array(v_nav, '2027-12-24', '2027-12-26', 3200, 'Navidad'), 'solo el precio');
-    select * into v_r from hotel_guardar_precio_por_fecha(jsonb_build_object('id', v_nav, 'starts_on', '2027-12-23', 'label', null));
-    perform pg_temp.igual(jsonb_build_array(v_r.starts_on, v_r.ends_on, v_r.label), '["2027-12-23", "2027-12-26", null]'::jsonb, 'un día antes y sin nombre');
-    perform pg_temp.debe_fallar(format($q$select hotel_guardar_precio_por_fecha('{"id": "%s", "ends_on": "2027-12-28"}')$q$, v_nav),
+                          jsonb_build_array(v_nav, '2083-12-24', '2083-12-26', 3200, 'Navidad'), 'solo el precio');
+    select * into v_r from hotel_guardar_precio_por_fecha(jsonb_build_object('id', v_nav, 'starts_on', '2083-12-23', 'label', null));
+    perform pg_temp.igual(jsonb_build_array(v_r.starts_on, v_r.ends_on, v_r.label), '["2083-12-23", "2083-12-26", null]'::jsonb, 'un día antes y sin nombre');
+    perform pg_temp.debe_fallar(format($q$select hotel_guardar_precio_por_fecha('{"id": "%s", "ends_on": "2083-12-28"}')$q$, v_nav),
                                 'Ya hay un precio del 27 al 30 de dic. en esta tarifa.');
     perform hotel_guardar_precio_por_fecha(jsonb_build_object('id', v_sab, 'weekdays', '[6, 1]'::jsonb));
     perform pg_temp.debe_fallar(format($q$select hotel_guardar_precio_por_fecha('{"id": "%s", "weekdays": [6, 5]}')$q$, v_sab),
@@ -4274,8 +4280,8 @@ begin
     perform pg_temp.igual((select weekdays from hotel_rate_prices where id = v_sab), '{1,6}'::smallint[], 'se quedó como estaba');
     -- De días a fechas: el null quita los días.
     select * into v_r from hotel_guardar_precio_por_fecha(jsonb_build_object(
-      'id', v_sab, 'weekdays', null, 'starts_on', '2027-08-01', 'ends_on', '2027-08-31'));
-    perform pg_temp.igual(jsonb_build_array(v_r.weekdays, v_r.starts_on, v_r.ends_on), '[null, "2027-08-01", "2027-08-31"]'::jsonb, 'de días a fechas');
+      'id', v_sab, 'weekdays', null, 'starts_on', '2083-08-01', 'ends_on', '2083-08-31'));
+    perform pg_temp.igual(jsonb_build_array(v_r.weekdays, v_r.starts_on, v_r.ends_on), '[null, "2083-08-01", "2083-08-31"]'::jsonb, 'de días a fechas');
     perform pg_temp.debe_fallar(format($q$select hotel_guardar_precio_por_fecha(jsonb_build_object('id', '%s', 'rate_id', pg_temp.u('e163')))$q$, v_sab),
                                 'Ese precio es de otra tarifa.');
 
@@ -4286,13 +4292,13 @@ begin
                                 'Precio por fecha no encontrado.');
     perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, null)$q$, 'Escoge los días de la semana o las fechas.');
     perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, '{}')$q$, 'Escoge los días de la semana o las fechas.');
-    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, '{2}', '2027-03-01', '2027-03-02')$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, '{2}', '2083-03-01', '2083-03-02')$q$,
                                 'Escoge días de la semana o fechas, no las dos cosas.');
     perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, '{7}')$q$, 'Los días de la semana van de 0 (domingo) a 6 (sábado).');
     perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, '{2,null}')$q$, 'Los días de la semana van de 0 (domingo) a 6 (sábado).');
-    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, null, '2027-03-01')$q$, 'Escoge la fecha inicial y la final.');
-    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, null, null, '2027-03-01')$q$, 'Escoge la fecha inicial y la final.');
-    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, null, '2027-03-02', '2027-03-01')$q$,
+    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, null, '2083-03-01')$q$, 'Escoge la fecha inicial y la final.');
+    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, null, null, '2083-03-01')$q$, 'Escoge la fecha inicial y la final.');
+    perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 1, null, '2083-03-02', '2083-03-01')$q$,
                                 'La fecha final no puede ser antes de la inicial.');
     perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', null, '{2}')$q$, 'Escribe el precio.');
     perform pg_temp.debe_fallar($q$select pg_temp.regla('e161', 'NaN', '{2}')$q$, 'Escribe el precio.');
@@ -4304,7 +4310,7 @@ begin
     -- La última defensa, sin el trigger que da el mensaje.
     alter table hotel_rate_prices disable trigger trg_hotel_precio_sin_choques;
     perform pg_temp.debe_fallar($q$insert into hotel_rate_prices (company_id, branch_id, rate_id, starts_on, ends_on, price)
-      values (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e161'), '2027-12-26', '2027-12-26', 1)$q$, '%hotel_rate_prices_sin_choques%');
+      values (pg_temp.u('e1a0'), pg_temp.u('e1b1'), pg_temp.u('e161'), '2083-12-26', '2083-12-26', 1)$q$, '%hotel_rate_prices_sin_choques%');
     perform pg_temp.debe_fallar(format($q$update hotel_rate_prices set price = 'NaN' where id = '%s'$q$, v_nav), '%hotel_rate_prices_price_check%');
     perform pg_temp.debe_fallar(format($q$update hotel_rate_prices set starts_on = null, ends_on = null, weekdays = '{}' where id = '%s'$q$, v_nav),
                                 '%hotel_rate_prices_dias%');
@@ -4363,22 +4369,22 @@ begin
     v := pg_temp.entrar('e143', 'e161', 1);
     perform pg_temp.igual(pg_temp.noches(v), jsonb_build_array(jsonb_build_array(1, 2500, v_hoy)), 'la noche de ayer');
 
-    -- Entró el sábado 20 de feb. de 2027 a las 2:00 a. m.: paga la noche del viernes y la del sábado.
+    -- Entró el sábado 20 de feb. de 2083 a las 2:00 a. m.: paga la noche del viernes y la del sábado.
     perform pg_temp.como(pg_temp.u('e1f1'));
     perform hotel_quitar_precio_por_fecha(id) from hotel_rate_prices;
     perform pg_temp.regla('e161', 2500, '{6}');
     update hotel_settings set night_cutoff = '06:00', checkout_time = '13:00' where branch_id = pg_temp.u('e1b1');
-    perform pg_temp.fechar(v, '2027-02-20 02:00', '2027-02-20 13:00');
+    perform pg_temp.fechar(v, '2083-02-20 02:00', '2083-02-20 13:00');
     perform hotel_cambiar_tarifa(v, pg_temp.u('e161'), 2, 'De madrugada');
-    perform pg_temp.igual(pg_temp.noches(v), '[[1, 1800, "2027-02-20"], [1, 2500, "2027-02-21"]]'::jsonb, 'viernes y sábado');
+    perform pg_temp.igual(pg_temp.noches(v), '[[1, 1800, "2083-02-20"], [1, 2500, "2083-02-21"]]'::jsonb, 'viernes y sábado');
     -- Y con la salida antes del corte, entrando entre las dos: igual, y al quitar una se va la última.
     update hotel_settings set checkout_time = '05:00' where branch_id = pg_temp.u('e1b1');
-    perform pg_temp.fechar(v, '2027-02-20 05:30', '2027-02-21 05:00');
+    perform pg_temp.fechar(v, '2083-02-20 05:30', '2083-02-21 05:00');
     perform hotel_cambiar_tarifa(v, pg_temp.u('e161'), 2, 'De madrugada');
-    perform pg_temp.igual(pg_temp.noches(v), '[[1, 1800, "2027-02-20"], [1, 2500, "2027-02-21"]]'::jsonb, 'la primera ya terminó');
+    perform pg_temp.igual(pg_temp.noches(v), '[[1, 1800, "2083-02-20"], [1, 2500, "2083-02-21"]]'::jsonb, 'la primera ya terminó');
     perform pg_temp.como(pg_temp.u('e1f3'));
     perform hotel_quitar_noches(v, 1, 'Se va antes');
-    perform pg_temp.igual(pg_temp.noches(v), '[[1, 1800, "2027-02-20"]]'::jsonb, 'queda la del viernes');
+    perform pg_temp.igual(pg_temp.noches(v), '[[1, 1800, "2083-02-20"]]'::jsonb, 'queda la del viernes');
     reset role;
     perform set_config('request.jwt.claims', '', true);
     perform pg_temp.sin_reglas();
@@ -4504,10 +4510,10 @@ begin
     perform pg_temp.como(pg_temp.u('e1f1'));
     v_sab := pg_temp.regla('e161', 2500, '{6}');
     perform pg_temp.como(pg_temp.u('e1f2'));
-    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-19', 2);
-    v_tarde := pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-02-19', 2);
-    v_otra := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2027-02-12', 2);
-    v_horas := pg_temp.reservar(pg_temp.u('e141'), 'e162', '2027-02-27', null, '15:00');
+    v := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-19', 2);
+    v_tarde := pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-02-19', 2);
+    v_otra := pg_temp.reservar(pg_temp.u('e141'), 'e161', '2083-02-12', 2);
+    v_horas := pg_temp.reservar(pg_temp.u('e141'), 'e162', '2083-02-27', null, '15:00');
     perform pg_temp.igual((select jsonb_build_array(unit_price, night_prices) from hotel_reservations where id = v), '[1800, [1800, 2500]]'::jsonb, 'cada noche');
 
     -- Cambia todo lo que se congeló.
@@ -4529,21 +4535,21 @@ begin
     perform hotel_editar_reserva(v, jsonb_build_object('room_id', pg_temp.u('e143')));
     perform pg_temp.igual((select to_jsonb(r) - 'room_id' from hotel_reservations r where id = v), v_antes, 'el mismo trato');
     perform pg_temp.igual(jsonb_build_array(v_antes->'rate_name', v_antes->'unit_price', v_antes->'night_prices'), '["Noche", 1800, [1800, 2500]]'::jsonb, 'el de antes');
-    perform pg_temp.igual(pg_temp.apartado(v), '103 2027-02-19 15:00 → 2027-02-21 13:00', 'en la 103, a las mismas horas');
+    perform pg_temp.igual(pg_temp.apartado(v), '103 2083-02-19 15:00 → 2083-02-21 13:00', 'en la 103, a las mismas horas');
     select to_jsonb(r) - 'room_id' into v_antes from hotel_reservations r where id = v_horas;
     perform hotel_editar_reserva(v_horas, jsonb_build_object('room_id', pg_temp.u('e143')));
     perform pg_temp.igual((select to_jsonb(r) - 'room_id' from hotel_reservations r where id = v_horas), v_antes, 'por horas, también');
     perform pg_temp.igual(jsonb_build_array(v_antes->'rate_name', v_antes->'unit_price', v_antes->'hours'), '["4 horas", 800, 4]'::jsonb, 'a 800 por 4 horas');
-    perform pg_temp.igual(pg_temp.apartado(v_horas), '103 2027-02-27 15:00 → 2027-02-27 19:00', 'de 3:00 a 7:00');
+    perform pg_temp.igual(pg_temp.apartado(v_horas), '103 2083-02-27 15:00 → 2083-02-27 19:00', 'de 3:00 a 7:00');
 
     -- Otra habitación y otras fechas a la vez: que la vieja esté apartada esos días no importa.
-    perform hotel_editar_reserva(pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-02-12', 2),
-                                 jsonb_build_object('room_id', pg_temp.u('e141'), 'day', '2027-02-19'));
+    perform hotel_editar_reserva(pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-02-12', 2),
+                                 jsonb_build_object('room_id', pg_temp.u('e141'), 'day', '2083-02-19'));
 
     -- Otras noches: los precios, el nombre y las horas de hoy.
     perform hotel_editar_reserva(v_otra, '{"nights": 3}');
     perform pg_temp.igual((select jsonb_build_array(rate_name, unit_price, night_prices, pg_temp.rato(arrives_at, departs_at)) from hotel_reservations where id = v_otra),
-                          '["Noche nueva", 2000, [2000, 2700, 2000], "2027-02-12 16:00 → 2027-02-15 11:00"]'::jsonb, 'otras noches, lo de hoy');
+                          '["Noche nueva", 2000, [2000, 2700, 2000], "2083-02-12 16:00 → 2083-02-15 11:00"]'::jsonb, 'otras noches, lo de hoy');
 
     -- Entrar hoy cobra lo congelado, y no deja rastro de los cargos con el precio de hoy.
     perform pg_temp.mover(v, pg_temp.rd(v_b, '15:00'), pg_temp.rd(v_b + 2, '13:00'));
@@ -4609,10 +4615,10 @@ begin
 
     perform hotel_quitar_precio_por_fecha(v_ayer);
     perform hotel_quitar_precio_por_fecha(v_regla);
-    v_regla := pg_temp.regla('e162', 990, null, '2027-02-20', '2027-02-20');
-    v := pg_temp.reservar(pg_temp.u('e142'), 'e162', '2027-02-19', null, '23:00');
+    v_regla := pg_temp.regla('e162', 990, null, '2083-02-20', '2083-02-20');
+    v := pg_temp.reservar(pg_temp.u('e142'), 'e162', '2083-02-19', null, '23:00');
     perform pg_temp.igual((select unit_price from hotel_reservations where id = v), 800::numeric, 'llega el 19 a las 11:00 p. m.');
-    v := pg_temp.reservar(pg_temp.u('e141'), 'e162', '2027-02-20', null, '01:00');
+    v := pg_temp.reservar(pg_temp.u('e141'), 'e162', '2083-02-20', null, '01:00');
     perform pg_temp.igual((select jsonb_build_array(unit_price, night_prices) from hotel_reservations where id = v), '[990, null]'::jsonb, 'llega el 20 a la 1:00 a. m.');
     perform hotel_guardar_precio_por_fecha(jsonb_build_object('id', v_regla, 'price', 1200));
     perform pg_temp.mover(v, date_trunc('minute', now()), date_trunc('minute', now()) + interval '4 hours');
@@ -4647,7 +4653,7 @@ begin
     perform hotel_agregar_noches(v, 1);
     perform pg_temp.igual(pg_temp.noches(v), jsonb_build_array(jsonb_build_array(4, 1800, v_b + 4)), 'un solo cargo');
     perform pg_temp.igual(pg_temp.en_mapa(v), '[7200, false]'::jsonb, 'en el mapa');
-    v := pg_temp.reservar(pg_temp.u('e142'), 'e161', '2027-02-19', 2);
+    v := pg_temp.reservar(pg_temp.u('e142'), 'e161', '2083-02-19', 2);
     perform pg_temp.igual((select jsonb_build_array(unit_price, night_prices) from hotel_reservations where id = v), '[1800, [1800, 1800]]'::jsonb, 'la reserva');
     perform pg_temp.mover(v, pg_temp.rd(v_b, '15:00'), pg_temp.rd(v_b + 2, '13:00'));
     perform pg_temp.igual(pg_temp.noches(pg_temp.entrada(v)), jsonb_build_array(jsonb_build_array(2, 1800, v_b + 2)), 'y su estadía');
@@ -4929,7 +4935,7 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- Depósito de la reserva (D*)
 -- ---------------------------------------------------------------------------
--- El fin de semana del 19 al 21 de feb. de 2027 vale 1,800 el viernes y 2,500 el sábado. Para dar
+-- El fin de semana del 19 al 21 de feb. de 2083 vale 1,800 el viernes y 2,500 el sábado. Para dar
 -- entrada, la reserva se mueve a hoy (pg_temp.a_hoy): sus precios ya están congelados.
 
 -- Lo que pide …e1b1 al reservar.
@@ -4961,7 +4967,7 @@ end $$;
 create function pg_temp.finde(p_mas jsonb default '{}') returns uuid language plpgsql as $$
 begin
   return (hotel_reservar(jsonb_build_object(
-    'branch_id', pg_temp.u('e1b1'), 'room_id', pg_temp.u('e141'), 'rate_id', pg_temp.u('e161'), 'day', '2027-02-19', 'nights', 2,
+    'branch_id', pg_temp.u('e1b1'), 'room_id', pg_temp.u('e141'), 'rate_id', pg_temp.u('e161'), 'day', '2083-02-19', 'nights', 2,
     'guest_name', 'Rosa Prueba') || p_mas)).id;
 end $$;
 
@@ -5047,7 +5053,7 @@ begin
     select product_id into v_artic from hotel_rates where id = pg_temp.u('e161');
     set local role authenticated;
     select * into v_r from hotel_reservar(jsonb_build_object(
-      'branch_id', pg_temp.u('e1b1'), 'room_id', pg_temp.u('e141'), 'rate_id', pg_temp.u('e161'), 'day', '2027-02-19', 'nights', 2,
+      'branch_id', pg_temp.u('e1b1'), 'room_id', pg_temp.u('e141'), 'rate_id', pg_temp.u('e161'), 'day', '2083-02-19', 'nights', 2,
       'guest_name', 'Rosa Prueba'));
     perform pg_temp.igual(v_r.deposit_amount, 1800::numeric, 'primera noche, en lo que devuelve la función');
     perform pg_temp.igual(pg_temp.va(v_r.id), '[1800, 0, 1800]'::jsonb, 'primera noche');
@@ -5056,38 +5062,38 @@ begin
     perform pg_temp.igual((select jsonb_build_array(kind, rate_id, quantity, from_at, to_at, branch_id, company_id, created_by)
                              from hotel_charges where reservation_id = v_r.id),
                           jsonb_build_array('deposit', pg_temp.u('e161'), 1, null, null, pg_temp.u('e1b1'), pg_temp.u('e1a0'), pg_temp.u('e1f2')), 'lo demás del cargo');
-    v := pg_temp.reservar(pg_temp.u('e142'), 'e162', '2027-02-19', null, '15:00');
+    v := pg_temp.reservar(pg_temp.u('e142'), 'e162', '2083-02-19', null, '15:00');
     perform pg_temp.igual(pg_temp.va(v), '[800, 0, 800]'::jsonb, 'por horas, su precio');
 
     perform pg_temp.pide('percent', 50);
-    perform pg_temp.igual(pg_temp.va(pg_temp.finde('{"day": "2027-02-26"}')), '[2150, 0, 2150]'::jsonb, 'el 50 %');
-    perform pg_temp.igual(pg_temp.va(pg_temp.reservar(pg_temp.u('e142'), 'e162', '2027-02-20', null, '15:00')), '[400, 0, 400]'::jsonb, 'por horas, el 50 %');
+    perform pg_temp.igual(pg_temp.va(pg_temp.finde('{"day": "2083-02-26"}')), '[2150, 0, 2150]'::jsonb, 'el 50 %');
+    perform pg_temp.igual(pg_temp.va(pg_temp.reservar(pg_temp.u('e142'), 'e162', '2083-02-20', null, '15:00')), '[400, 0, 400]'::jsonb, 'por horas, el 50 %');
     -- 1 % de 2,500.50 son 25.005: sube a 25.01, como en `depositoSugerido`.
     perform pg_temp.como(pg_temp.u('e1f1'));
-    perform pg_temp.regla('e161', 2500.50, null, '2027-03-06', '2027-03-06');
+    perform pg_temp.regla('e161', 2500.50, null, '2083-03-06', '2083-03-06');
     perform pg_temp.como(pg_temp.u('e1f2'));
     perform pg_temp.pide('percent', 1);
-    perform pg_temp.igual(pg_temp.va(pg_temp.finde('{"day": "2027-03-06", "nights": 1}')), '[25.01, 0, 25.01]'::jsonb, 'redondeo');
+    perform pg_temp.igual(pg_temp.va(pg_temp.finde('{"day": "2083-03-06", "nights": 1}')), '[25.01, 0, 25.01]'::jsonb, 'redondeo');
 
     -- Lo que escoge quien reserva manda sobre el ajuste.
-    v := pg_temp.finde('{"day": "2027-03-12", "deposit": null}');
+    v := pg_temp.finde('{"day": "2083-03-12", "deposit": null}');
     perform pg_temp.igual(pg_temp.va(v), '[null, 0, 0]'::jsonb, 'sin depósito');
     perform pg_temp.igual(pg_temp.sus_cargos(v), '[]'::jsonb, 'ni cargo');
-    perform pg_temp.igual(pg_temp.va(pg_temp.finde('{"day": "2027-03-19", "deposit": 1234.567}')), '[1234.57, 0, 1234.57]'::jsonb, 'otro monto');
+    perform pg_temp.igual(pg_temp.va(pg_temp.finde('{"day": "2083-03-19", "deposit": 1234.567}')), '[1234.57, 0, 1234.57]'::jsonb, 'otro monto');
     perform pg_temp.pide('none');
-    v := pg_temp.finde('{"day": "2027-03-26"}');
+    v := pg_temp.finde('{"day": "2083-03-26"}');
     perform pg_temp.igual(pg_temp.va(v), '[null, 0, 0]'::jsonb, 'la sucursal no pide');
-    perform pg_temp.igual(pg_temp.va(pg_temp.finde('{"day": "2027-04-02", "deposit": 4300}')), '[4300, 0, 4300]'::jsonb, 'todo lo que vale');
+    perform pg_temp.igual(pg_temp.va(pg_temp.finde('{"day": "2083-04-02", "deposit": 4300}')), '[4300, 0, 4300]'::jsonb, 'todo lo que vale');
 
     foreach v_malo in array array['0', '0.004', '-5'] loop
-      perform pg_temp.debe_fallar(format('select pg_temp.finde(%L)', jsonb_build_object('day', '2027-04-09', 'deposit', v_malo)),
+      perform pg_temp.debe_fallar(format('select pg_temp.finde(%L)', jsonb_build_object('day', '2083-04-09', 'deposit', v_malo)),
                                   'El depósito tiene que ser mayor que cero.');
       perform pg_temp.debe_fallar(format('select hotel_fijar_deposito(%L, %L)', v, v_malo), 'El depósito tiene que ser mayor que cero.');
     end loop;
-    perform pg_temp.debe_fallar(format('select pg_temp.finde(%L)', '{"day": "2027-04-09", "deposit": "NaN"}'), 'Escribe el monto del depósito.');
+    perform pg_temp.debe_fallar(format('select pg_temp.finde(%L)', '{"day": "2083-04-09", "deposit": "NaN"}'), 'Escribe el monto del depósito.');
     perform pg_temp.debe_fallar(format('select hotel_fijar_deposito(%L, ''NaN'')', v), 'Escribe el monto del depósito.');
     foreach v_malo in array array['4300.01', 'Infinity'] loop
-      perform pg_temp.debe_fallar(format('select pg_temp.finde(%L)', jsonb_build_object('day', '2027-04-09', 'deposit', v_malo)),
+      perform pg_temp.debe_fallar(format('select pg_temp.finde(%L)', jsonb_build_object('day', '2083-04-09', 'deposit', v_malo)),
                                   'El depósito no puede pasar de lo que vale la habitación (RD$4,300.00).');
       perform pg_temp.debe_fallar(format('select hotel_fijar_deposito(%L, %L)', v, v_malo),
                                   'El depósito no puede pasar de lo que vale la habitación (RD$4,300.00).');
@@ -5162,7 +5168,7 @@ begin
     perform pg_temp.igual((select count(*)::int from sale_items where hotel_charge_id = pg_temp.su_cargo(v)), 1, 'cobrado una vez');
 
     -- El monto cambia con el carrito abierto: ese ya no entra, y el nuevo sí.
-    v_otra := pg_temp.finde('{"day": "2027-02-26"}');
+    v_otra := pg_temp.finde('{"day": "2083-02-26"}');
     v_items := pg_temp.carrito(v_otra);
     perform hotel_fijar_deposito(v_otra, 1000);
     perform pg_temp.igual(pg_temp.apuntado(v_otra), false, 'se suelta el cobro');
@@ -5291,7 +5297,7 @@ declare
   v_items   jsonb;
   v_como    text;
   v_texto   text;
-  v_dia     date := '2027-02-19';
+  v_dia     date := '2083-02-19';
 begin
   begin
     perform pg_temp.empezar('first_night');
@@ -5456,7 +5462,7 @@ begin
     perform pg_temp.empezar('percent', 50);
     set local role authenticated;
     v := pg_temp.finde();
-    v_sin := pg_temp.finde('{"day": "2027-02-26", "deposit": null}');
+    v_sin := pg_temp.finde('{"day": "2083-02-26", "deposit": null}');
     perform pg_temp.pide('first_night');
     v_antes := pg_temp.sus_cargos(v);
     perform hotel_editar_reserva(v, '{"guest_phone": "809-555-0202"}');
@@ -5561,7 +5567,7 @@ begin
     perform pg_temp.igual(pg_temp.corre(v_stay), 3400::numeric, 'la cuenta vale 900 menos');
 
     -- Devuelto entero antes de llegar: no cobrado.
-    v := pg_temp.finde('{"day": "2027-02-26", "room_id": "00000000-0000-0000-0000-00000000e145", "rate_id": "00000000-0000-0000-0000-00000000e165"}');
+    v := pg_temp.finde('{"day": "2083-02-26", "room_id": "00000000-0000-0000-0000-00000000e145", "rate_id": "00000000-0000-0000-0000-00000000e165"}');
     v_venta := pg_temp.cobrar_deposito(v);
     perform pg_temp.devolver(v_venta, pg_temp.su_cargo(v), 1);
     perform pg_temp.como(pg_temp.u('e1f2'));
@@ -5707,7 +5713,7 @@ begin
   begin
     perform pg_temp.empezar('first_night');
     set local role authenticated;
-    v := pg_temp.finde('{"day": "2027-02-16"}'); -- martes y miércoles: 1,800 cada una
+    v := pg_temp.finde('{"day": "2083-02-16"}'); -- martes y miércoles: 1,800 cada una
     v_venta := pg_temp.cobrar_deposito(v);
     perform pg_temp.a_hoy(v);
     v_stay := pg_temp.entrada(v);
@@ -5742,7 +5748,7 @@ begin
     -- Pagó las dos noches en dos ventas, le devolvieron la segunda y anularon la del depósito: se cobra
     -- la que durmió, y el nombre sigue diciendo las dos.
     perform pg_temp.como(pg_temp.u('e1f2'));
-    v := pg_temp.finde('{"room_id": "00000000-0000-0000-0000-00000000e143", "day": "2027-02-16"}');
+    v := pg_temp.finde('{"room_id": "00000000-0000-0000-0000-00000000e143", "day": "2083-02-16"}');
     v_venta := pg_temp.cobrar_deposito(v);
     perform pg_temp.a_hoy(v);
     v_stay := pg_temp.entrada(v);
@@ -5854,7 +5860,7 @@ begin
     -- Pagado, devuelto a medias y la otra mitad a crédito: cada parte a lo suyo, y la venta que se dice
     -- es la pagada.
     perform pg_temp.como(pg_temp.u('e1f2'));
-    v := pg_temp.finde(jsonb_build_object('customer_id', pg_temp.u('e181'), 'day', '2027-02-26'));
+    v := pg_temp.finde(jsonb_build_object('customer_id', pg_temp.u('e181'), 'day', '2083-02-26'));
     v_contado := pg_temp.cobrar_deposito(v);
     perform pg_temp.devolver(v_contado, pg_temp.su_cargo(v), 0.5);
     perform pg_temp.como(pg_temp.u('e1f2'));
@@ -5882,11 +5888,11 @@ begin
     perform pg_temp.empezar('first_night');
     set local role authenticated;
     perform pg_temp.como(pg_temp.u('e1f1'));
-    perform pg_temp.regla('e161', 1500, null, '2027-03-10', '2027-03-11');
+    perform pg_temp.regla('e161', 1500, null, '2083-03-10', '2083-03-11');
     perform pg_temp.como(pg_temp.u('e1f2'));
     v := pg_temp.finde('{"nights": 1}');
     v_venta := pg_temp.cobrar_deposito(v);
-    perform hotel_editar_reserva(v, '{"day": "2027-03-10"}');
+    perform hotel_editar_reserva(v, '{"day": "2083-03-10"}');
     perform pg_temp.igual(pg_temp.va(v), '[1800, 1800, 0]'::jsonb, 'cobrado, no cambia');
     perform pg_temp.anular(v_venta);
     perform pg_temp.como(pg_temp.u('e1f2'));
