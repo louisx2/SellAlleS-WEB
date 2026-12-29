@@ -359,6 +359,8 @@ begin
     perform pg_temp.debe_fallar(format('update expenses set voided_at = now() where id = %L', l), 'Se anula desde%');
     perform pg_temp.debe_fallar(format('update expenses set void_reason = ''x'' where id = %L', l), 'Se anula desde%');
     perform pg_temp.debe_fallar(format('insert into expenses (company_id, branch_id, description, amount, voided_at) values (%L, %L, ''x'', 1, now())', c.company_id, c.branch_id), 'Se anula desde%');
+    -- Lo de siempre, desde la app: un gasto sin nada de esto.
+    insert into expenses (company_id, branch_id, description, amount) values (c.company_id, c.branch_id, 'Normal', 10);
     update expenses set amount = 200 where id = l;
     delete from expenses where id = l;
     reset role;
@@ -846,8 +848,13 @@ begin
     perform pg_temp.debe_fallar(format('update supplier_invoices set amount_paid = 0 where id = %L', c.supplier_invoice_id), 'Tiene un comprobante de compra%');
     perform pg_temp.debe_fallar(format('update supplier_invoices set status = ''pending'' where id = %L', c.supplier_invoice_id), 'Tiene un comprobante de compra%');
     update supplier_invoices set notes = 'Otra nota' where id = c.supplier_invoice_id;
+    -- La factura de siempre, sin comprobante de compra, sigue igual.
+    perform create_supplier_invoice(p_supplier_id => '00000000-0000-0000-0000-00000000c501', p_issue_date => company_today(c.company_id),
+      p_branch_id => c.branch_id, p_subtotal_goods => 100, p_initial_payment => 40, p_initial_method => 'transfer', p_initial_reference => 'T-9');
     reset role;
     perform pg_temp.igual((select notes from supplier_invoices where id = c.supplier_invoice_id), 'Otra nota', 'las notas sí');
+    perform pg_temp.igual((select row(total, amount_paid, status)::text from supplier_invoices where supplier_id = '00000000-0000-0000-0000-00000000c501' and total = 100),
+      '(100,40,partial)', 'la factura de siempre');
     insert into cg_resultado values ('R5 lo pagado', null);
   exception when others then
     reset role;
