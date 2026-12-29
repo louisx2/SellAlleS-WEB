@@ -148,6 +148,10 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
   idDoc.TipoPago = 1;
   if (!esNota) idDoc.TablaFormasPago = { FormaDePago: [{ FormaPago: PERMUTA, MontoPago: total }] };
 
+  // El 41 lleva la retención en todas las líneas, aunque sea cero (sin ella la DGII lo rechaza).
+  // En el 34 va solo donde existe: el cero lo observa.
+  const llevaRetencion = (itbisRetenido: number) => !esNota || itbisRetenido > 0;
+
   const totales: Record<string, unknown> = {};
   if (gravadas.length > 0) {
     totales.MontoGravadoTotal = gravado;
@@ -160,7 +164,7 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
     totales.TotalITBIS1 = itbis;
   }
   totales.MontoTotal = total;
-  totales.TotalITBISRetenido = itbis; // la DGII lo exige aunque sea cero
+  if (llevaRetencion(itbis)) totales.TotalITBISRetenido = itbis;
 
   const ecf: Record<string, unknown> = {
     Encabezado: {
@@ -174,8 +178,10 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
       Item: d.lineas.map((l, i) => ({
         NumeroLinea: i + 1,
         IndicadorFacturacion: l.itbis > 0 ? 1 : 4,
-        // Se retiene el ITBIS completo; en una línea exenta el formato pide el cero.
-        Retencion: { IndicadorAgenteRetencionoPercepcion: 1, MontoITBISRetenido: l.itbis },
+        // Se retiene el ITBIS completo.
+        ...(llevaRetencion(l.itbis) && {
+          Retencion: { IndicadorAgenteRetencionoPercepcion: 1, MontoITBISRetenido: l.itbis },
+        }),
         NombreItem: (l.nombre.trim() || 'Artículo').slice(0, MAX_NOMBRE_ITEM),
         IndicadorBienoServicio: 1,
         CantidadItem: 1,

@@ -133,6 +133,21 @@ test('la nota: a los 31 días lleva el indicador, y por una parte corrige montos
   assert.equal(parte.InformacionReferencia.CodigoModificacion, 3);
 });
 
+// En el 41 la retención va en todas las líneas, aunque sea cero; en el 34 solo «si existe»,
+// y la DGII observa el cero (código 263, TesteCF, 29-dic-2026).
+test('la nota: una línea exenta va sin retención, y sin líneas gravadas no hay total retenido', () => {
+  const mixta = nota();
+  assert.deepEqual(mixta.DetallesItems.Item.map((i) => i.Retencion), [
+    { IndicadorAgenteRetencionoPercepcion: 1, MontoITBISRetenido: 1440 }, undefined,
+  ]);
+  const exenta = nota({ lines: [{ nombre: 'Dos', base: 500, itbis: 0 }], itbis: 0, total: 500 });
+  igual(exenta.DetallesItems.Item, [{
+    NumeroLinea: 1, IndicadorFacturacion: 4, NombreItem: 'Dos', IndicadorBienoServicio: 1,
+    CantidadItem: 1, PrecioUnitarioItem: 500, MontoItem: 500,
+  }]);
+  igual(exenta.Encabezado.Totales, { MontoExento: 500, MontoTotal: 500 });
+});
+
 test('un comprobante cancelado no se envía, aunque siga en la cola', () => {
   const r = armarCompra(datosDeCompra({ fila: fila({ status: 'cancelado' }), encf: 'E410000000001', emisor, vencimientoSecuencia: '2028-12-31' }));
   assert.equal(r.ok, false);
