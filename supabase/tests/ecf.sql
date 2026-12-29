@@ -1006,15 +1006,18 @@ begin
 end $t$;
 
 -- La bandeja la llena el servidor: la venta de un usuario con rol `authenticated`
--- (que solo puede leer ecf_documentos) también crea su documento.
+-- (que solo puede leer ecf_documentos) también crea su documento. La marca «vendiendo» la
+-- pone create_sale_with_items; sin ella la API no crea ventas (20261231110000).
 select pg_temp.como('92381752-13b2-4f43-8b09-612647754599');
 set local role authenticated;
 do $t$
 declare d ecf_documentos;
 begin
+  perform set_config('sellalles.vendiendo', 'on', true);
   insert into sales (id, company_id, branch_id, subtotal, itbis_amount, total, payment_method, payment_status, amount_paid)
   values ('00000000-0000-0000-0000-00000000ec60', '00000000-0000-0000-0000-0000000000aa',
           '00000000-0000-0000-0000-0000000000b1', 100, 0, 100, 'transfer', 'paid', 100);
+  perform set_config('sellalles.vendiendo', '', true);
   select * into d from ecf_documentos where sale_id = '00000000-0000-0000-0000-00000000ec60';
   if d.id is null then
     raise exception 'e-CF: la venta hecha como authenticated debía crear su documento';

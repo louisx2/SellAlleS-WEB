@@ -6,12 +6,13 @@ import { useCompanyProfile } from '@/context/company-profile-provider';
 import { calculateFinancingStatus, formatCurrency } from '@/lib/utils';
 import { overdueDays } from '@/lib/late-fee';
 import { abonosDelEstado } from '@/lib/estado-financiamiento';
-import type { CreditPayment, PaymentMethod, Sale } from '@/lib/types';
+import type { CreditPayment, CreditPaymentMethod, Sale } from '@/lib/types';
 
-const METODO: Record<PaymentMethod, string> = {
+const METODO: Record<CreditPaymentMethod, string> = {
   cash: 'Efectivo',
   card: 'Tarjeta',
   transfer: 'Transferencia',
+  trade_in: 'Artículo recibido',
 };
 
 const ESTADO_CUOTA: Record<string, string> = {

@@ -1,4 +1,5 @@
--- Pruebas de los candados de ventas y Restaurante (20261216090000). NO es una migración:
+-- Pruebas de los candados de ventas y Restaurante (20261216090000; 20261231100000, el de
+-- agregar líneas; y 20261231110000, el de crear la venta). NO es una migración:
 -- se corre contra producción dentro de una transacción que se revierte, después del SQL
 -- de la migración si todavía no está aplicada:
 --
@@ -7,7 +8,8 @@
 -- C1 los artículos de una venta no se cambian ni se borran por fuera de la app; C2 vender,
 -- devolver y anular siguen igual; C3 empresa suspendida: ninguna de las 14 tablas del
 -- Restaurante deja escribir; C4 ni abrir un pedido; C5 los crons y el super admin sí;
--- C6 al reactivarla todo vuelve. Empresa demo (…00aa), sucursal Principal (…0b1).
+-- C6 al reactivarla todo vuelve; C7 a una venta no se le agregan líneas por fuera de la app
+-- y C8 no se crea una venta por fuera de la app (corren después de C2, con la demo activa). Empresa demo (…00aa), sucursal Principal (…0b1).
 
 set local lock_timeout = '5s';
 
@@ -123,6 +125,60 @@ begin
   end;
 end $$;
 
+-- C7: a una venta hecha no se le agregan líneas por la API, ni siquiera justo después de
+-- cobrarla (la marca «vendiendo» se apaga al terminar). El servidor (importar) sí puede.
+do $$
+declare s uuid; v_antes numeric; v_sql text;
+begin
+  begin
+    s := pg_temp.vender();
+    select stock into v_antes from products where id = '00000000-0000-0000-0000-00000000c501';
+    v_sql := format('insert into sale_items (sale_id, company_id, product_id, product_name, quantity, price)
+      values (%L, ''00000000-0000-0000-0000-0000000000aa'', ''00000000-0000-0000-0000-00000000c501'', ''De más'', 1, 50)', s);
+    set local role authenticated;
+    perform pg_temp.debe_fallar(v_sql, 'Las líneas de una venta solo se agregan al vender.');
+    -- Tampoco una línea sin producto, que no pasa por el inventario.
+    perform pg_temp.debe_fallar(format('insert into sale_items (sale_id, company_id, product_name, quantity, price)
+      values (%L, ''00000000-0000-0000-0000-0000000000aa'', ''De más'', 1, 50)', s), 'Las líneas de una venta solo se agregan al vender.');
+    reset role;
+    perform pg_temp.igual((select count(*)::int from sale_items where sale_id = s), 1, 'líneas de la venta');
+    perform pg_temp.igual((select stock from products where id = '00000000-0000-0000-0000-00000000c501'), v_antes, 'existencia');
+
+    set local role service_role;
+    execute v_sql;
+    reset role;
+    perform pg_temp.igual((select count(*)::int from sale_items where sale_id = s), 2, 'el servidor sí agrega');
+    insert into can_resultado values ('C7 agregar líneas', null);
+  exception when others then
+    insert into can_resultado values ('C7 agregar líneas', sqlerrm);
+  end;
+end $$;
+
+-- C8: una venta no se crea por la API, que quedaría sin artículos y con comprobante. El
+-- servidor (importar) sí puede, y vender desde la app sigue igual.
+do $$
+declare
+  v_sql constant text := $q$insert into sales (company_id, branch_id, subtotal, total, payment_method, payment_status, amount_paid, notes)
+    values ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 100, 100, 'cash', 'paid', 100, 'Prueba C8')$q$;
+  s uuid;
+begin
+  begin
+    s := pg_temp.vender();
+    set local role authenticated;
+    perform pg_temp.debe_fallar(v_sql, 'Una venta solo se crea al cobrar en la app.');
+    reset role;
+    perform pg_temp.igual((select count(*)::int from sales where notes = 'Prueba C8'), 0, 'ventas por fuera');
+
+    set local role service_role;
+    execute v_sql;
+    reset role;
+    perform pg_temp.igual((select count(*)::int from sales where notes = 'Prueba C8'), 1, 'el servidor sí crea');
+    insert into can_resultado values ('C8 crear ventas', null);
+  exception when others then
+    insert into can_resultado values ('C8 crear ventas', sqlerrm);
+  end;
+end $$;
+
 -- C3 a C6: la demo suspendida (solo dentro de esta transacción).
 select pg_temp.como(null);
 update companies set status = 'suspended' where id = '00000000-0000-0000-0000-0000000000aa';
@@ -213,5 +269,5 @@ declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from can_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from can_resultado) <> 6 then raise exception 'corrieron % casos de 6', (select count(*) from can_resultado); end if;
+  if (select count(*) from can_resultado) <> 8 then raise exception 'corrieron % casos de 8', (select count(*) from can_resultado); end if;
 end $$;

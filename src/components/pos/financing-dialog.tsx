@@ -38,9 +38,12 @@ interface FinancingDialogProps {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   totalAmount: number;
+  /** Lo pagado con artículos recibidos: es parte del inicial, pero no es dinero. */
+  recibido?: number;
   /** Crédito disponible del cliente (null = sin límite). */
   availableCredit?: number | null;
   onFinancingComplete: (details: {
+    /** Solo el dinero del inicial. */
     downPayment: number;
     financingDetails: FinancingDetails;
     downPaymentMethod?: 'cash' | 'card' | 'transfer';
@@ -49,7 +52,7 @@ interface FinancingDialogProps {
 }
 
 
-export function FinancingDialog({ isOpen, onOpenChange, totalAmount, availableCredit, onFinancingComplete }: FinancingDialogProps) {
+export function FinancingDialog({ isOpen, onOpenChange, totalAmount, recibido = 0, availableCredit, onFinancingComplete }: FinancingDialogProps) {
   const { cashBlocked } = useCaja();
   // Los valores con los que abre el diálogo salen de la sucursal activa, y de
   // la empresa para lo que la sucursal no tenga propio.
@@ -94,7 +97,7 @@ export function FinancingDialog({ isOpen, onOpenChange, totalAmount, availableCr
   const { amountToFinance, installmentAmount, totalWithInterest, totalFinanced, months } = useMemo(() => {
     const dp = Number(downPayment) || 0;
     const rate = Number(interestRate) || 0;
-    const principal = totalAmount - dp;
+    const principal = Math.round((totalAmount - recibido - dp) * 100) / 100;
 
     if (principal <= 0 || nInstallments <= 0 || nInstallments > maxInstallments(frequency)) {
       return { amountToFinance: principal, installmentAmount: 0, totalWithInterest: totalAmount, totalFinanced: 0, months: 0 };
@@ -111,11 +114,11 @@ export function FinancingDialog({ isOpen, onOpenChange, totalAmount, availableCr
     return {
       amountToFinance: principal,
       installmentAmount: financed / nInstallments,
-      totalWithInterest: financed + dp,
+      totalWithInterest: financed + dp + recibido,
       totalFinanced: financed,
       months: m,
     };
-  }, [totalAmount, downPayment, interestRate, nInstallments, frequency, interestMode]);
+  }, [totalAmount, recibido, downPayment, interestRate, nInstallments, frequency, interestMode]);
 
   // Cronograma estimado; las fechas definitivas las calcula el servidor desde
   // el día de la venta en hora del país (o desde el primer pago elegido).
@@ -145,7 +148,7 @@ export function FinancingDialog({ isOpen, onOpenChange, totalAmount, availableCr
       installments: nInstallments,
       installmentAmount: installmentAmount,
       totalWithInterest: totalWithInterest,
-      downPayment: Number(downPayment) || 0,
+      downPayment: Math.round(((Number(downPayment) || 0) + recibido) * 100) / 100,
       ...(customFirstDue ? { firstDueDate: customFirstDue } : {}),
     };
 
@@ -158,7 +161,7 @@ export function FinancingDialog({ isOpen, onOpenChange, totalAmount, availableCr
   };
 
   const hasDownPayment = Number(downPayment) > 0;
-  const isDownPaymentInvalid = Number(downPayment) < 0 || Number(downPayment) >= totalAmount;
+  const isDownPaymentInvalid = Number(downPayment) < 0 || Math.round((Number(downPayment) + recibido) * 100) >= Math.round(totalAmount * 100);
   const isRateInvalid = interestRate === '' || Number(interestRate) < 0 || Number(interestRate) > 100;
   const isOverCreditLimit = availableCredit != null && totalFinanced > availableCredit;
   const isDownPaymentCashBlocked = hasDownPayment && downPaymentMethod === 'cash' && cashBlocked;
@@ -183,7 +186,7 @@ export function FinancingDialog({ isOpen, onOpenChange, totalAmount, availableCr
         <div className="grid gap-6 py-4">
             <div className="grid grid-cols-2 gap-4">
                  <div className="space-y-2">
-                    <Label htmlFor="downPayment">Abono Inicial (Opcional)</Label>
+                    <Label htmlFor="downPayment">{recibido > 0 ? 'Inicial en dinero (Opcional)' : 'Abono Inicial (Opcional)'}</Label>
                     <Input
                         id="downPayment"
                         type="text"
@@ -193,7 +196,8 @@ export function FinancingDialog({ isOpen, onOpenChange, totalAmount, availableCr
                         onChange={handleAmountChange(setDownPayment)}
                         onFocus={(e) => e.target.select()}
                     />
-                    {isDownPaymentInvalid && <p className="text-xs text-destructive">El abono no puede ser negativo o mayor al total.</p>}
+                    {isDownPaymentInvalid && <p className="text-xs text-destructive">{recibido > 0 ? 'El inicial cubre el total: cobra de contado.' : 'El abono no puede ser negativo o mayor al total.'}</p>}
+                    {recibido > 0 && <p className="text-xs text-muted-foreground">Más {formatCurrency(recibido)} en artículos recibidos.</p>}
                 </div>
                  <div className="space-y-2">
                     <Label htmlFor="amountToFinance">Monto a Financiar</Label>
