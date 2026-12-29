@@ -3,48 +3,62 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/context/auth-provider';
 import { useCompanyProfile } from '@/context/company-profile-provider';
-import { useModules } from '@/context/modules-provider';
 import { exigir, useLectura } from '@/hooks/use-lectura';
 import {
-  juntarNotas, situacionDeDgii,
-  type AccionCompra, type ComprobanteCompra, type ReglaItbis, type SituacionDgii,
+  juntarNotas, retieneIsrDeFabrica, situacionDeDgii,
+  type AccionCompra, type ComprobanteCompra, type OrigenCompra, type ReglaItbis, type SituacionDgii,
 } from '@/lib/comprobante-compra';
-import { ECF_EMBED } from '@/context/sales-provider';
+import { COMPRA_SELECT } from '@/context/sales-provider';
 import { ECF_ESTADOS_CON_PROBLEMA } from '@/lib/ecf';
 import { emitirEcf } from '@/lib/ecf-client';
-import { rowToComprobanteCompra } from '@/lib/supabase/mappers';
+import { origenDeCompra, rowToComprobanteCompra } from '@/lib/supabase/mappers';
 import { consultarRncDgii } from '@/lib/dgii-client';
 import { supabase } from '@/lib/supabase/client';
 import { fetchAllByIds, fetchAllRows } from '@/lib/supabase/paginate';
 
-export type CambioDeRegla = { regla: ReglaItbis; quien?: string; cuando: Date };
+/** Un cambio de uno de los dos ajustes. */
+export type CambioDeRegla = { regla?: ReglaItbis; retieneIsr?: boolean; quien?: string; cuando: Date };
 
 /**
- * Qué hace la empresa con el ITBIS de los artículos que recibe, y quién lo cambió. Solo se
- * lee donde aplica: empresa formalizada y con el módulo encendido. Sin cambios guardados es
- * `empresa`, igual que en la base (`compra_regla`). `activo: false` no lee nada; al volver a
- * activarse lee de nuevo.
+ * Qué hace la empresa con el ITBIS de lo que le compra a una persona sin RNC, si retiene ISR, y
+ * quién lo cambió. Solo se lee donde aplica: empresa formalizada. Sin cambios guardados, la regla
+ * es `empresa` y el ISR depende del RNC, igual que en la base (`compra_regla`, `compra_retiene_isr`).
+ * `activo: false` no lee nada; al volver a activarse lee de nuevo.
  */
 export function useReglaDeCompra(activo = true) {
   const { appUser } = useAuth();
   const { profile } = useCompanyProfile();
-  const { isModuleEnabled } = useModules();
   const companyId = appUser?.impersonatedCompanyId || appUser?.companyId;
-  const aplica = profile.isFormalized && isModuleEnabled('trade-in');
+  const aplica = profile.isFormalized;
 
-  const { datos, error, loading, reload } = useLectura<CambioDeRegla[]>(activo && aplica && companyId ? companyId : '', async () =>
-    (exigir(await supabase.from('purchase_tax_rules').select('rule, created_by_name, created_at')
-      .eq('company_id', companyId!).order('created_at', { ascending: false }).limit(20)) ?? [])
-      .map((r) => ({ regla: r.rule as ReglaItbis, quien: r.created_by_name ?? undefined, cuando: new Date(r.created_at) })));
+  const { datos, error, loading, reload } = useLectura<CambioDeRegla[]>(activo && aplica && companyId ? companyId : '', async () => {
+    // Cada ajuste por su lado: muchos cambios de uno no pueden tapar el último del otro.
+    const cambiosDe = async (columna: 'rule' | 'retiene_isr') =>
+      exigir(await supabase.from('purchase_tax_rules').select('rule, retiene_isr, created_by_name, created_at')
+        .eq('company_id', companyId!).not(columna, 'is', null).order('created_at', { ascending: false }).limit(10)) ?? [];
+    return (await Promise.all([cambiosDe('rule'), cambiosDe('retiene_isr')])).flat()
+      .map((r) => ({
+        regla: (r.rule as ReglaItbis | null) ?? undefined, retieneIsr: r.retiene_isr ?? undefined,
+        quien: r.created_by_name ?? undefined, cuando: new Date(r.created_at),
+      }))
+      .sort((a, b) => b.cuando.getTime() - a.cuando.getTime());
+  });
 
   const guardar = async (regla: ReglaItbis, confirmado: boolean) => {
     exigir(await supabase.rpc('compra_guardar_regla', { p_regla: regla, p_confirmado: confirmado }));
     await reload();
   };
+  const guardarIsr = async (retiene: boolean) => {
+    exigir(await supabase.rpc('compra_guardar_isr', { p_retiene: retiene }));
+    await reload();
+  };
 
   return {
-    aplica, regla: datos?.[0]?.regla ?? 'empresa', historial: datos ?? [], error, loading, reload, guardar,
-    /** Falló y no hay nada leído: `regla` es una suposición y no se puede cobrar con ella. */
+    aplica,
+    regla: datos?.find((d) => d.regla)?.regla ?? 'empresa',
+    retieneIsr: datos?.find((d) => d.retieneIsr !== undefined)?.retieneIsr ?? retieneIsrDeFabrica(profile.rnc),
+    historial: datos ?? [], error, loading, reload, guardar, guardarIsr,
+    /** Falló y no hay nada leído: los ajustes son una suposición y no se puede cobrar ni guardar con ellos. */
     sinLeer: !!error && !datos,
   };
 }
@@ -94,7 +108,7 @@ export async function leerCompras(de: { saleId: string } | { ids: string[] }): P
 }
 
 const consultaDeCompras = () =>
-  supabase.from('purchase_receipts').select(`*, ecf_documentos!ecf_documentos_purchase_receipt_id_fkey(${ECF_EMBED}, ultimo_error)`);
+  supabase.from('purchase_receipts').select(COMPRA_SELECT);
 
 /** Los comprobantes de compra emitidos en un mes (AAAA-MM) en la sucursal activa, para el 606 y el IT-1.
  *  Una nota de ese mes trae el comprobante que modifica, aunque sea de otro. */
@@ -142,12 +156,17 @@ export async function ejecutarAccionDeCompra(accion: AccionCompra, c: Comprobant
   await emitirEcf({ purchaseReceiptId: c.id });
 }
 
-export type CompraPorResolver = { id: string; sucursalId: string; operadoEl: string; pendiente: boolean };
+/** Anula el gasto o la factura junto con su comprobante. Si le toca una nota de crédito, la manda el servidor. */
+export async function anularCompra(id: string, motivo: string): Promise<void> {
+  exigir(await supabase.rpc('compra_anular', { p_id: id, p_motivo: motivo }));
+}
+
+export type CompraPorResolver = { id: string; origen: OrigenCompra; sucursalId: string; operadoEl: string; pendiente: boolean };
 
 /** Lo que alguien tiene que resolver en la empresa: pendientes, y emitidos que la DGII devolvió o que
  *  no salieron. `id` es siempre el del comprobante, aunque lo que falte sea su nota. */
 export async function comprasPorResolver(companyId: string): Promise<CompraPorResolver[]> {
-  const COLUMNAS = 'id, modifies_id, branch_id, operated_on';
+  const COLUMNAS = 'id, modifies_id, branch_id, operated_on, expense_id, supplier_invoice_id';
   const [pendientes, problemas] = await Promise.all([
     supabase.from('purchase_receipts').select(COLUMNAS)
       .eq('company_id', companyId).eq('status', 'pendiente').neq('motivo', 'espera_original'),
@@ -156,7 +175,7 @@ export async function comprasPorResolver(companyId: string): Promise<CompraPorRe
       .eq('purchase_receipts.status', 'emitido'),
   ]);
   const una = (pendiente: boolean) => (r: any): CompraPorResolver =>
-    ({ id: r.modifies_id ?? r.id, sucursalId: r.branch_id, operadoEl: r.operated_on, pendiente });
+    ({ id: r.modifies_id ?? r.id, origen: origenDeCompra(r), sucursalId: r.branch_id, operadoEl: r.operated_on, pendiente });
   return [
     ...(exigir(pendientes) ?? []).map(una(true)),
     ...(exigir(problemas) ?? []).map((d: any) => d.purchase_receipts).map(una(false)),

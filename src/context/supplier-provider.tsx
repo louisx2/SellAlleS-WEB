@@ -10,6 +10,7 @@ interface SupplierContextType {
   addSupplier: (supplier: Omit<Supplier, 'id'>) => Promise<Supplier>;
   updateSupplier: (supplier: Supplier) => Promise<void>;
   deleteSupplier: (id: string) => Promise<void>;
+  reload: () => Promise<void>;
   loading: boolean;
 }
 
@@ -48,7 +49,7 @@ export function SupplierProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <SupplierContext.Provider value={{ suppliers, addSupplier, updateSupplier, deleteSupplier, loading }}>
+    <SupplierContext.Provider value={{ suppliers, addSupplier, updateSupplier, deleteSupplier, reload: load, loading }}>
       {children}
     </SupplierContext.Provider>
   );

@@ -1,11 +1,14 @@
 'use client';
 
-import React, { createContext, useContext, ReactNode, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, ReactNode, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { PaymentMethod, SupplierInvoice, SupplierPaymentResult, VoidSupplierPaymentResult } from '@/lib/types';
 import { supabase } from '@/lib/supabase/client';
 import { rowToSupplierInvoice, rowToSupplierPaymentResult } from '@/lib/supabase/mappers';
-import { resolveBranchId } from '@/context/sales-provider';
+import { COMPRA_SELECT, resolveBranchId } from '@/context/sales-provider';
 import { useAuth } from '@/context/auth-provider';
+import { exigir } from '@/hooks/use-lectura';
+import type { Concepto, Pago } from '@/lib/comprobante-compra';
+import { emitirEcf } from '@/lib/ecf-client';
 
 // Línea de una factura nueva. productId presente + módulo 'purchases' activo
 // = la cantidad entra al inventario (lo hace la RPC en la misma transacción).
@@ -51,8 +54,36 @@ export type NewSupplierInvoice = {
   items?: NewSupplierInvoiceItem[];
 };
 
+/** Una factura de un suplidor que es una persona sin RNC. `pago` es lo que mostró la pantalla: la
+ *  base hace la misma cuenta y no guarda si no da igual. Con `items`, los montos salen de ellos;
+ *  sin ellos, de `descripcion` y `acordado`. */
+export type FacturaAPersona = {
+  supplierId: string;
+  invoiceNumber?: string;
+  issueDate: string;     // yyyy-mm-dd
+  dueDate?: string;
+  expenseType: string;
+  paymentForm: string;
+  notes?: string;
+  documento: string;
+  concepto: Concepto;
+  descripcion: string;
+  acordado: number;
+  items: NewSupplierInvoiceItem[];
+  exento: boolean;
+  asumido: boolean;
+  pago: Pago;
+  contado: boolean;
+  metodo: PaymentMethod;
+  referencia?: string;
+};
+
 interface PayablesContextType {
+  /** Las vigentes: lo que cuenta en balances y reportes. */
   invoices: SupplierInvoice[];
+  anuladas: SupplierInvoice[];
+  /** Guarda la factura con su comprobante de compra y lo manda a la DGII. Devuelve el id del comprobante. */
+  addInvoiceAPersona: (factura: FacturaAPersona) => Promise<string>;
   addInvoice: (invoice: NewSupplierInvoice) => Promise<void>;
   /** Abono a una factura de suplidor (RPC atómica en la base). */
   payInvoice: (invoiceId: string, amount: number, method: PaymentMethod, branchName: string, notes?: string, reference?: string) => Promise<SupplierPaymentResult>;
@@ -64,11 +95,20 @@ interface PayablesContextType {
   loading: boolean;
 }
 
+const itemToRow = (it: NewSupplierInvoiceItem) => ({
+  product_id: it.productId ?? null,
+  presentation_id: it.presentationId ?? null,
+  description: it.description,
+  quantity: it.quantity,
+  unit_cost: it.unitCost,
+  itbis_amount: it.itbisAmount,
+});
+
 const PayablesContext = createContext<PayablesContextType | undefined>(undefined);
 
 export function PayablesProvider({ children }: { children: ReactNode }) {
   const { appUser } = useAuth();
-  const [invoices, setInvoices] = useState<SupplierInvoice[]>([]);
+  const [todas, setTodas] = useState<SupplierInvoice[]>([]);
   const [loading, setLoading] = useState(true);
 
   const activeBranchId = appUser?.activeBranchId;
@@ -77,15 +117,50 @@ export function PayablesProvider({ children }: { children: ReactNode }) {
     if (!activeBranchId) return;
     const { data, error } = await supabase
       .from('supplier_invoices')
-      .select('*, supplier_invoice_items(*), supplier_payments(*, branches(name)), suppliers(*), branches(name)')
+      .select('*, supplier_invoice_items(*), supplier_payments(*, branches(name)), suppliers(*), branches(name), ' +
+        `purchase_receipts!purchase_receipts_supplier_invoice_id_fkey(${COMPRA_SELECT})`)
       .eq('branch_id', activeBranchId)
       .order('issue_date', { ascending: false })
       .order('created_at', { ascending: false });
-    if (!error && data) setInvoices(data.map(rowToSupplierInvoice));
+    if (!error && data) setTodas(data.map(rowToSupplierInvoice));
     setLoading(false);
   }, [activeBranchId]);
 
   useEffect(() => { load(); }, [load]);
+  // La DGII contesta después de guardar: si se cambió de sucursal, se relee la de ahora.
+  const releer = useRef(load);
+  releer.current = load;
+
+  const invoices = useMemo(() => todas.filter((i) => !i.anulado), [todas]);
+  const anuladas = useMemo(() => todas.filter((i) => i.anulado), [todas]);
+
+  const addInvoiceAPersona = async (f: FacturaAPersona) => {
+    const id: string = exigir(await supabase.rpc('compra_registrar_factura', {
+      p_branch_id: activeBranchId,
+      p_supplier_id: f.supplierId,
+      p_fecha: f.issueDate,
+      p_numero: f.invoiceNumber ?? null,
+      p_vence: f.dueDate ?? null,
+      p_tipo_gasto: f.expenseType,
+      p_forma_pago: f.paymentForm,
+      p_notas: f.notes ?? null,
+      p_documento: f.documento,
+      p_concepto: f.concepto,
+      p_descripcion: f.descripcion,
+      p_acordado: f.acordado,
+      p_items: f.items.map(itemToRow),
+      p_exento: f.exento,
+      p_asumido: f.asumido,
+      p_total: f.pago.total,
+      p_isr: f.pago.isr,
+      p_contado: f.contado,
+      p_metodo: f.metodo,
+      p_referencia: f.referencia ?? null,
+    }));
+    await load();
+    void emitirEcf({ purchaseReceiptId: id }).then((doc) => { if (doc) void releer.current(); });
+    return id;
+  };
 
   const addInvoice = async (inv: NewSupplierInvoice) => {
     let branchUuid: string | null = null;
@@ -119,14 +194,7 @@ export function PayablesProvider({ children }: { children: ReactNode }) {
       p_initial_payment: inv.initialPayment ?? 0,
       p_initial_method: inv.initialMethod ?? 'cash',
       p_initial_reference: inv.initialReference ?? null,
-      p_items: (inv.items ?? []).map((it) => ({
-        product_id: it.productId ?? null,
-        presentation_id: it.presentationId ?? null,
-        description: it.description,
-        quantity: it.quantity,
-        unit_cost: it.unitCost,
-        itbis_amount: it.itbisAmount,
-      })),
+      p_items: (inv.items ?? []).map(itemToRow),
     });
     if (error) throw error;
     await load();
@@ -165,11 +233,11 @@ export function PayablesProvider({ children }: { children: ReactNode }) {
     const { data, error } = await supabase.from('supplier_invoices').delete().eq('id', id).select('id');
     if (error) throw error;
     if (!data?.length) throw new Error('No se pudo eliminar: la factura tiene abonos registrados.');
-    setInvoices((prev) => prev.filter((i) => i.id !== id));
+    setTodas((prev) => prev.filter((i) => i.id !== id));
   };
 
   return (
-    <PayablesContext.Provider value={{ invoices, addInvoice, payInvoice, voidPayment, deleteInvoice, reload: load, loading }}>
+    <PayablesContext.Provider value={{ invoices, anuladas, addInvoiceAPersona, addInvoice, payInvoice, voidPayment, deleteInvoice, reload: load, loading }}>
       {children}
     </PayablesContext.Provider>
   );

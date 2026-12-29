@@ -94,6 +94,10 @@ export function calcularPago(montos: number[], o: { regla: ReglaItbis; exento: b
   return { base: base / 100, itbis: itbis / 100, isr: isr / 100, total: (base + itbis) / 100, neto: (base - isr) / 100, dgii: (itbis + isr) / 100 };
 }
 
+/** Cantidad por costo, al centavo y como la base (en coma flotante, 1.005 bajaría a 1.00). */
+export const montoDeLinea = (cantidad: number, costo: number) =>
+  Math.round((Math.round(cantidad * 1000) * Math.round(costo * 10000)) / 100000) / 100;
+
 /** Retienen ISR las sociedades y los negocios de único dueño, no las personas físicas. */
 export const retieneIsrDeFabrica = (rnc: string | undefined) => (rnc ?? '').replace(/\D/g, '').length === 9;
 
@@ -341,6 +345,13 @@ export function juntarNotas(filas: ComprobanteCompra[]): ComprobanteCompra[] {
     const nota = notas.get(c.id);
     return nota ? { ...c, nota } : c;
   });
+}
+
+/** El comprobante de un gasto o una factura: el vigente o, si no queda ninguno, el último.
+ *  `filas` son los suyos y sus notas, del más viejo al más nuevo. */
+export function laQueVale(filas: ComprobanteCompra[]): ComprobanteCompra | undefined {
+  const compras = juntarNotas(filas);
+  return compras.find(estaVivo) ?? compras[compras.length - 1];
 }
 
 /** Lo que se muestra junto a un artículo: su nota si volvió al cliente, o el comprobante. */

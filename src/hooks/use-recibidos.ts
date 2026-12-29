@@ -116,7 +116,7 @@ export function useRecibidos(filtro: { estado: FiltroDeRecibidos; texto: string 
   const lista = useLectura(base, async () => {
     let q = supabase.from('trade_ins').select(SELECT, { count: 'exact' }).eq('branch_id', branchId!);
     if (filtro.estado === 'comprobante') {
-      const porResolver = (await comprasPorResolver(companyId!)).filter((c) => c.sucursalId === branchId);
+      const porResolver = (await comprasPorResolver(companyId!)).filter((c) => c.origen === 'venta' && c.sucursalId === branchId);
       // Los ids viajan en la URL: con muchos, primero los más viejos; al resolverlos entran los demás.
       porResolver.sort((a, b) => a.operadoEl.localeCompare(b.operadoEl));
       q = q.in('purchase_receipt_id', [...new Set(porResolver.map((c) => c.id))].slice(0, 100));

@@ -5,7 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  CONCEPTOS, avisoAlAnularCompra, avisoDePersona, calcularPago, conceptoDe, estaVivo, estadoDeCompra, retieneIsrDeFabrica, rotuloIsr,
+  CONCEPTOS, avisoAlAnularCompra, avisoDePersona, calcularPago, conceptoDe, estaVivo, estadoDeCompra, laQueVale, montoDeLinea,
+  retieneIsrDeFabrica, rotuloIsr,
 } from '../../src/lib/comprobante-compra.ts';
 
 const pago = (montos, o = {}) => calcularPago(montos, { regla: 'empresa', exento: false, tasa: 3, asumido: false, ...o });
@@ -118,4 +119,23 @@ test('avisoAlAnularCompra: una frase por situación', () => {
   assert.match(avisoAlAnularCompra(conEcf('recibido')), /cuando la DGII acepte ese comprobante\.$/);
   assert.equal(avisoAlAnularCompra(compra({ status: 'externo' })),
     'El comprobante de compra E410000000001 se emitió fuera: anúlalo allá y anota aquí el número de la nota de crédito.');
+});
+
+test('de los comprobantes de un gasto vale el vigente; sin ninguno, el último', () => {
+  const c = (id, extra) => ({ id, kind: 'compra', status: 'emitido', origen: 'gasto', lineas: [], ...extra });
+  assert.equal(laQueVale([]), undefined);
+  assert.equal(laQueVale([c('a', { status: 'no_corresponde' }), c('b', { status: 'pendiente' })]).id, 'b');
+  assert.equal(laQueVale([c('a'), c('b', { status: 'cancelado' })]).id, 'a');
+  assert.equal(laQueVale([c('a', { status: 'cancelado' }), c('b', { status: 'cancelado' })]).id, 'b');
+  // Trae su nota dentro.
+  assert.equal(laQueVale([c('a'), c('n', { kind: 'nota', modificaA: 'a' })]).nota.id, 'n');
+});
+
+test('cantidad por costo se redondea como en la base', () => {
+  // En coma flotante, 1.005 × 100 da 100.49999: la base (numeric) da 1.01.
+  assert.equal(montoDeLinea(1, 1.005), 1.01);
+  assert.equal(montoDeLinea(0.5, 33.35), 16.68);
+  assert.equal(montoDeLinea(2.375, 40.2), 95.48);
+  assert.equal(montoDeLinea(20, 150), 3000);
+  assert.equal(montoDeLinea(3, 0), 0);
 });
