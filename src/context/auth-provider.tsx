@@ -486,12 +486,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } else {
           // Entró por el botón de la EMPRESA: fijar una sucursal de respaldo;
           // el selector, si aplica, la sobrescribirá al elegir.
-          const { data: branchData } = await supabase
+          // Una de las que ya tiene asignadas: solo el admin de la empresa puede
+          // entrar a otra (la base rechaza el cambio a los demás).
+          const { data: asignadas } = await supabase
+            .from('profile_branches')
+            .select('branch_id')
+            .eq('profile_id', appUser.id)
+            .eq('company_id', companyId);
+          const esAdmin = appUser.companies.find((c) => c.id === companyId)?.role === 'admin';
+
+          let respaldo = supabase
             .from('branches')
             .select('id, name')
             .eq('company_id', companyId)
-            .eq('is_active', true)
-            .limit(1);
+            .eq('is_active', true);
+          if (!esAdmin) respaldo = respaldo.in('id', (asignadas ?? []).map((pb) => pb.branch_id));
+          const { data: branchData } = await respaldo.limit(1);
 
           if (branchData && branchData[0]) {
             await supabase.from('profiles').update({ branch_id: branchData[0].id }).eq('id', appUser.id);
