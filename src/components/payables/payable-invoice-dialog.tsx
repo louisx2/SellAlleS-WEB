@@ -157,7 +157,7 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
     const c = condicionesDelProveedor(elegido, issueDate);
     setCondition(c.condition);
     setDueDate(c.dueDate);
-    setExpenseType(c.expenseType);
+    setExpenseType(!elegido?.expenseType606 && aPersona && persona.concepto ? conceptoDe(persona.concepto).tipoGasto : c.expenseType);
     setPersona((p) => ({ ...p, documento: documentoDeEntrega(elegido?.rnc) ?? '' }));
   };
   // Cada concepto trae su tipo de gasto, salvo que el proveedor ya tenga el suyo.

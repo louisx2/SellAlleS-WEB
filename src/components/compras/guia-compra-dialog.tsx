@@ -1,10 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useReglaDeCompra } from '@/hooks/use-comprobantes-compra';
+import { calcularPago, conceptoDe } from '@/lib/comprobante-compra';
+import { formatCurrency } from '@/lib/utils';
 
-const PUNTOS: { titulo: string; texto: string }[] = [
+type Punto = { titulo: string; texto: ReactNode };
+
+/** Lo recibido como parte de pago de una venta. */
+const DE_UNA_VENTA: Punto[] = [
   {
     titulo: 'Son dos comprobantes',
     texto: 'Vendes algo de RD$20,000 y recibes un usado de RD$8,000. La factura de tu venta sale por RD$20,000. ' +
@@ -29,9 +35,53 @@ const PUNTOS: { titulo: string; texto: string }[] = [
   },
 ];
 
-/** «¿Qué es esto?»: el comprobante de compra explicado a quien cobra. */
-export function GuiaCompraDialog() {
+/** Lo que se le compra o se le paga a una persona, en Gastos y en Cuentas por Pagar. */
+const DE_UN_PAGO: Punto[] = [
+  {
+    titulo: 'Por qué lo emites tú',
+    texto: 'Quien te limpia el local o te vende algo de su casa no puede darte una factura con NCF. El comprobante lo ' +
+      'emite tu empresa, y con él ese pago entra al Formato 606.',
+  },
+  {
+    titulo: 'Por qué pedimos la cédula',
+    texto: 'El comprobante sale a nombre de esa persona. Sin la cédula solo se puede guardar «Sin comprobante».',
+  },
+  { titulo: 'Cuánto se le retiene', texto: <CuantoSeRetiene /> },
+  {
+    titulo: 'Si esa persona es contribuyente',
+    texto: 'Le toca a ella darte su factura. Pídesela y anótala con «Me dio su factura».',
+  },
+  {
+    titulo: 'Si quedó pendiente',
+    texto: 'El pago ya está guardado. Búscalo con el filtro «Comprobante pendiente» y resuélvelo antes de fin de mes.',
+  },
+  {
+    titulo: 'Si te equivocaste',
+    texto: 'Con el comprobante hecho no se edita ni se elimina: se anula, y se registra de nuevo. Lo anulado queda a la vista.',
+  },
+];
+
+const TRABAJO = 5000;
+
+/** El ejemplo, con los ajustes de la empresa: si los cambia, cambia. */
+function CuantoSeRetiene() {
+  const { regla, retieneIsr, loading, sinLeer } = useReglaDeCompra();
+  if (loading || sinLeer) return <>Depende de los ajustes de tu empresa. El cuadro te lo dice antes de guardar.</>;
+  const p = calcularPago([TRABAJO], { regla, exento: false, tasa: retieneIsr ? conceptoDe('tecnico').tasa : 0, asumido: false });
+  if (p.dgii === 0) return <>Con los ajustes de tu empresa no se le retiene nada: le pagas completo.</>;
+  const partes = [p.itbis > 0 && `${formatCurrency(p.itbis)} de ITBIS`, p.isr > 0 && `${formatCurrency(p.isr)} de ISR`].filter(Boolean);
+  return (
+    <>
+      Acuerdas {formatCurrency(TRABAJO)} por un trabajo técnico. Le pagas {formatCurrency(p.neto)} a la persona y{' '}
+      {formatCurrency(p.dgii)} a la DGII ({partes.join(' y ')}). Te queda en {formatCurrency(p.total)}.
+    </>
+  );
+}
+
+/** «¿Qué es esto?»: el comprobante de compra explicado a quien lo usa. */
+export function GuiaCompraDialog({ de = 'venta' }: { de?: 'venta' | 'pago' }) {
   const [abierta, setAbierta] = useState(false);
+  const puntos = de === 'venta' ? DE_UNA_VENTA : DE_UN_PAGO;
   return (
     <>
       <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setAbierta(true)}>
@@ -42,11 +92,13 @@ export function GuiaCompraDialog() {
           <DialogHeader>
             <DialogTitle>El comprobante de compra</DialogTitle>
             <DialogDescription>
-              Lo emite tu empresa cuando recibe un artículo de una persona que no es contribuyente.
+              {de === 'venta'
+                ? 'Lo emite tu empresa cuando recibe un artículo de una persona que no es contribuyente.'
+                : 'Lo emite tu empresa cuando le compra o le paga a una persona que no es contribuyente.'}
             </DialogDescription>
           </DialogHeader>
           <ol className="space-y-3">
-            {PUNTOS.map((p, i) => (
+            {puntos.map((p, i) => (
               <li key={p.titulo} className="flex gap-3">
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">{i + 1}</span>
                 <div>

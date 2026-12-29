@@ -95,7 +95,7 @@ export function PersonaSinRnc({ valor, onCambio, compra, queda, suplidor, disabl
         {!cedula && !completo && (
           <p className="text-muted-foreground">Sin la cédula no hay comprobante. Si no la tienes ahora, elige «Sin comprobante».</p>
         )}
-        <GuiaCompraDialog />
+        <GuiaCompraDialog de="pago" />
       </div>
 
       <div className="space-y-1">

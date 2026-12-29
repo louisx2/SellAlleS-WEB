@@ -34,6 +34,7 @@ import { useActualizacionDisponible, aplicarActualizacion, VERSION } from '@/lib
 import { AvisoDeCuota, avisoDeCuota, type Tono } from '@/components/subscription/aviso-de-cuota';
 import { EcfProblemasBanner } from '@/components/ecf/ecf-problemas-banner';
 import { ComprasBanner } from '@/components/compras/compras-banner';
+import { SECCION_DE_COMPRA, type OrigenCompra } from '@/lib/comprobante-compra';
 import { EcfCupoBanner } from '@/components/ecf/ecf-cupo-banner';
 import { useMiCuenta } from '@/hooks/use-mi-cuenta';
 import { useComprobantesPendientes } from '@/hooks/use-comprobantes-pendientes';
@@ -333,9 +334,12 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
   const hasExtra = (resource?: PermissionResource | PermissionResource[]) =>
     !!resource && (isSuperAdmin || [resource].flat().some((r) => hasPermission(effectivePermissions, r, 'view')));
 
-  // Comprobantes de compra por resolver: a quien puede resolverlos en Recibidos (bloqueada, esa pantalla no abre).
-  const verAvisoCompras = showOperationalMenus && !bloqueo && profile.isFormalized && isModuleEnabled('trade-in')
-    && (isSuperAdmin || hasPermission(effectivePermissions, 'trade-in', 'edit'));
+  // Comprobantes de compra por resolver: los de las secciones donde puede resolverlos (bloqueada, no abren).
+  const seccionesDeCompra = !showOperationalMenus || bloqueo || !profile.isFormalized ? []
+    : (Object.keys(SECCION_DE_COMPRA) as OrigenCompra[]).filter((o) => {
+      const { permiso } = SECCION_DE_COMPRA[o];
+      return isModuleEnabled(permiso) && (isSuperAdmin || hasPermission(effectivePermissions, permiso, 'edit'));
+    });
 
   // 'caja' es el único módulo que además se decide por sucursal: la empresa lo
   // enciende y cada sucursal dice si lo usa. El resto se resuelve solo con el
@@ -1018,8 +1022,10 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
                   <EcfProblemasBanner companyId={appUser.impersonatedCompanyId || appUser.companyId} />
                 </>
               )}
-              {verAvisoCompras && !isPosPage && (
-                <ComprasBanner companyId={appUser.impersonatedCompanyId || appUser.companyId} branchId={appUser.activeBranchId} />
+              {seccionesDeCompra.length > 0 && !isPosPage && (
+                <ComprasBanner
+                  companyId={appUser.impersonatedCompanyId || appUser.companyId} branchId={appUser.activeBranchId} secciones={seccionesDeCompra}
+                />
               )}
               {children}
             </>

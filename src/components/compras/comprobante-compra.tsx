@@ -48,7 +48,7 @@ export function ComprobanteDeCompra({ compra, onCambio }: { compra: ComprobanteC
     <div className="space-y-3 rounded-md border p-3 text-sm print:hidden">
       <div className="flex items-center justify-between gap-2">
         <p className="font-semibold">Comprobante de compra</p>
-        <GuiaCompraDialog />
+        <GuiaCompraDialog de={compra.origen === 'venta' ? 'venta' : 'pago'} />
       </div>
       <Uno compra={compra} onCambio={onCambio} />
       {compra.nota && (

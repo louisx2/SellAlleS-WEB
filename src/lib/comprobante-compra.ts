@@ -269,6 +269,12 @@ export const SECCION_DE_COMPRA: Record<OrigenCompra, { nombre: string; permiso: 
   factura: { nombre: 'Cuentas por Pagar', permiso: 'payables', ruta: '/payables' },
 };
 
+/** Las secciones de `origenes` y cuántos hay en cada una. */
+export const porSeccion = (origenes: OrigenCompra[]) =>
+  (Object.keys(SECCION_DE_COMPRA) as OrigenCompra[])
+    .map((origen) => ({ origen, ...SECCION_DE_COMPRA[origen], cuantos: origenes.filter((o) => o === origen).length }))
+    .filter((s) => s.cuantos > 0);
+
 /** Dónde se corrige el nombre o la cédula. Un gasto no tiene ficha: se hace de nuevo. */
 const DONDE_CORREGIR: Record<OrigenCompra, string> = {
   venta: 'corrígelos antes en la ficha del cliente',

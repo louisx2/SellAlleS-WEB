@@ -7,12 +7,13 @@ import { useAlDia } from '@/components/ecf/ecf-problemas-banner';
 import { Button } from '@/components/ui/button';
 import { useBranches } from '@/context/branch-provider';
 import { comprasPorResolver, type CompraPorResolver } from '@/hooks/use-comprobantes-compra';
-import { avisoDePendientes } from '@/lib/comprobante-compra';
+import { avisoDePendientes, porSeccion, type OrigenCompra } from '@/lib/comprobante-compra';
 import { hoyLocal } from '@/lib/subscription-status';
 
 /** Los comprobantes de compra que alguien tiene que resolver: los que la DGII devolvió o no
- *  salieron, siempre; los pendientes, al acercarse el fin de mes. */
-export function ComprasBanner({ companyId, branchId }: { companyId?: string; branchId?: string }) {
+ *  salieron, siempre; los pendientes, al acercarse el fin de mes. `secciones`: donde esta persona
+ *  puede resolverlos. */
+export function ComprasBanner({ companyId, branchId, secciones }: { companyId?: string; branchId?: string; secciones: OrigenCompra[] }) {
   const { branches } = useBranches();
   const [compras, setCompras] = useState<CompraPorResolver[]>([]);
 
@@ -22,13 +23,15 @@ export function ComprasBanner({ companyId, branchId }: { companyId?: string; bra
   }, [companyId]);
   useAlDia(contar);
 
-  const problemas = compras.filter((c) => !c.pendiente);
-  const pendientes = compras.filter((c) => c.pendiente);
+  const suyas = compras.filter((c) => secciones.includes(c.origen));
+  const problemas = suyas.filter((c) => !c.pendiente);
+  const pendientes = suyas.filter((c) => c.pendiente);
   const deLosPendientes = avisoDePendientes(pendientes.map((c) => c.operadoEl), hoyLocal());
   if (problemas.length === 0 && !deLosPendientes) return null;
 
-  const avisadas = deLosPendientes ? compras : problemas;
-  // Recibidos muestra la sucursal activa: sin decirlo, uno de otra sucursal no se encontraría.
+  const avisadas = deLosPendientes ? suyas : problemas;
+  const donde = porSeccion(avisadas.map((c) => c.origen));
+  // Cada sección muestra la sucursal activa: sin decirlo, uno de otra sucursal no se encontraría.
   const otras = branches.filter((b) => b.id !== branchId && avisadas.some((c) => c.sucursalId === b.id)).map((b) => b.name);
   const n = problemas.length;
 
@@ -43,9 +46,13 @@ export function ComprasBanner({ companyId, branchId }: { companyId?: string; bra
         {deLosPendientes && <p className="font-semibold">{deLosPendientes}</p>}
         {otras.length > 0 && <p className="opacity-90">Cambia de sucursal para ver los de: {otras.join(', ')}.</p>}
       </div>
-      <Button asChild size="sm" className="bg-amber-500 text-white hover:bg-amber-600 sm:flex-none">
-        <Link href="/recibidos?comprobante=pendiente">Ver en Recibidos</Link>
-      </Button>
+      <div className="flex flex-wrap gap-2 sm:flex-none">
+        {donde.map((s) => (
+          <Button key={s.origen} asChild size="sm" className="flex-1 bg-amber-500 text-white hover:bg-amber-600 sm:flex-none">
+            <Link href={`${s.ruta}?comprobante=pendiente`}>Ver en {s.nombre}{donde.length > 1 ? ` (${s.cuantos})` : ''}</Link>
+          </Button>
+        ))}
+      </div>
     </div>
   );
 }

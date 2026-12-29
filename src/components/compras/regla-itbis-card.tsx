@@ -89,7 +89,7 @@ export function ReglaItbisCard() {
         </CardTitle>
         <CardDescription>
           Cuando le compras o le pagas a una persona que no es contribuyente, tu empresa emite un comprobante de compra y le
-          paga a la DGII lo que le retiene. <GuiaCompraDialog />
+          paga a la DGII lo que le retiene. <GuiaCompraDialog de="pago" />
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

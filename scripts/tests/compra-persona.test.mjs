@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  CONCEPTOS, avisoAlAnularCompra, avisoDePersona, calcularPago, conceptoDe, estaVivo, estadoDeCompra, laQueVale, montoDeLinea, porResolver,
+  CONCEPTOS, avisoAlAnularCompra, avisoDePersona, calcularPago, conceptoDe, estaVivo, estadoDeCompra, laQueVale, montoDeLinea, porResolver, porSeccion,
   retieneIsrDeFabrica, rotuloIsr,
 } from '../../src/lib/comprobante-compra.ts';
 
@@ -148,4 +148,12 @@ test('por resolver: el comprobante o su nota', () => {
   assert.equal(porResolver(c({ nota: c({ kind: 'nota', status: 'pendiente', motivo: 'externo' }) })), true);
   // Esta sale sola: nadie tiene que hacer nada.
   assert.equal(porResolver(c({ nota: c({ kind: 'nota', status: 'pendiente', motivo: 'espera_original' }) })), false);
+});
+
+test('por sección: cuántos hay en cada una, en el orden del menú', () => {
+  assert.deepEqual(porSeccion(['factura', 'gasto', 'factura']), [
+    { origen: 'gasto', nombre: 'Gastos', permiso: 'expenses', ruta: '/expenses', cuantos: 1 },
+    { origen: 'factura', nombre: 'Cuentas por Pagar', permiso: 'payables', ruta: '/payables', cuantos: 2 },
+  ]);
+  assert.deepEqual(porSeccion([]), []);
 });
