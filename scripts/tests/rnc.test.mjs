@@ -196,7 +196,7 @@ test('nombresParecidos: sin palabras que comparar no avisa', () => {
 
 test('el documento de quien entrega un artículo: cédula o RNC que cuadre, nunca un pasaporte', () => {
   assert.equal(documentoDeEntrega('001-0000001-7'), '00100000017');
-  assert.equal(documentoDeEntrega('101-00157-7'), '101001577');
+  assert.equal(documentoDeEntrega('130-00000-1'), '130000001');
   assert.equal(documentoDeEntrega('00100000018'), null); // el verificador no da
   assert.equal(documentoDeEntrega('AB123456'), null);
   assert.equal(documentoDeEntrega('P00100000017'), null); // con letras, aunque sus dígitos cuadren

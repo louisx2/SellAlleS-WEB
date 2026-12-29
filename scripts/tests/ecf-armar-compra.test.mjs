@@ -143,7 +143,7 @@ test('lo que no se arma, con su motivo', () => {
     return r.error;
   };
   assert.match(error({ vencimientoSecuencia: undefined }), /vencimiento de la secuencia/);
-  assert.match(error({ vendedor: { documento: '101001577', nombre: 'X' } }), /cédula/);
+  assert.match(error({ vendedor: { documento: '130000001', nombre: 'X' } }), /cédula/);
   assert.match(error({ vendedor: { documento: '', nombre: 'X' } }), /cédula/);
   assert.match(error({ vendedor: { documento: '00100000017', nombre: ' ' } }), /nombre/);
   assert.match(error({ lineas: [] }), /líneas/);

@@ -25,7 +25,8 @@ create table public.purchase_receipts (
   customer_id      uuid references public.customers(id) on delete set null,
   document         text not null check (btrim(document) <> ''),
   customer_name    text not null check (btrim(customer_name) <> ''),
-  rule             text not null check (rule in ('empresa', 'descuento', 'sin_itbis')),
+  -- La regla del ITBIS con que se calculó; sin ella, no le corresponde comprobante.
+  rule             text check (rule in ('empresa', 'descuento', 'sin_itbis')),
   lines            jsonb not null default '[]'::jsonb check (jsonb_typeof(lines) = 'array'),
   base             numeric(12,2) not null default 0,
   itbis            numeric(12,2) not null default 0,
@@ -44,6 +45,7 @@ create table public.purchase_receipts (
   updated_at       timestamptz not null default now(),
   constraint purchase_receipts_motivo_pendiente_check check ((status = 'pendiente') = (motivo is not null)),
   constraint purchase_receipts_modifica_check check ((kind = 'nota') = (modifies_id is not null)),
+  constraint purchase_receipts_regla_check check (rule is not null or status = 'no_corresponde'),
   constraint purchase_receipts_total_check check (total = base + itbis),
   constraint purchase_receipts_ncf_check check (ncf ~ case kind when 'nota' then '^E34\d{10}$' else '^E41\d{10}$' end),
   constraint purchase_receipts_emitido_check
