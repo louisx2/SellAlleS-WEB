@@ -161,7 +161,7 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
     totales.TotalITBIS1 = itbis;
   }
   totales.MontoTotal = total;
-  if (gravadas.length > 0) totales.TotalITBISRetenido = itbis;
+  totales.TotalITBISRetenido = itbis; // la DGII lo exige aunque sea cero
 
   const ecf: Record<string, unknown> = {
     Encabezado: {

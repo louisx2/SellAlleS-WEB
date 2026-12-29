@@ -74,7 +74,8 @@ test('E41 con ITBIS: lo que recibe la DGII, en su orden', () => {
 
 test('E41 sin ITBIS: exento y con retención en cero', () => {
   const ecf = armar({ lineas: [{ nombre: 'Artículo usado', base: 8000, itbis: 0 }], itbisGuardado: 0, totalGuardado: 8000 });
-  igual(ecf.Encabezado.Totales, { MontoExento: 8000, MontoTotal: 8000 });
+  // La DGII rechaza el comprobante sin el total retenido, aunque sea cero (TesteCF, 29-dic-2026).
+  igual(ecf.Encabezado.Totales, { MontoExento: 8000, MontoTotal: 8000, TotalITBISRetenido: 0 });
   assert.equal(ecf.DetallesItems.Item[0].IndicadorFacturacion, 4);
   assert.deepEqual(ecf.DetallesItems.Item[0].Retencion, { IndicadorAgenteRetencionoPercepcion: 1, MontoITBISRetenido: 0 });
 });
