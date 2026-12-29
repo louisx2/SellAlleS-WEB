@@ -375,13 +375,13 @@ end $t$;
 do $t$
 declare x int; e text;
 begin
-  foreach x in array array[0, 30, 35, 41, 43, 46, 99] loop
+  foreach x in array array[0, 30, 35, 43, 46, 99] loop
     perform pg_temp.debe_fallar(
       format($q$insert into ecf_documentos (company_id, sale_id, tipo_ecf, encf, ambiente)
                 values ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-00000000ec01', %s, 'E320000000003', 'TesteCF')$q$, x),
       '%ecf_documentos_tipo_ecf_check%');
   end loop;
-  foreach x in array array[31, 32, 33, 34, 44, 45] loop
+  foreach x in array array[31, 32, 33, 34, 41, 44, 45] loop
     insert into ecf_documentos (company_id, sale_id, tipo_ecf, encf, ambiente)
     values ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-00000000ec01', x,
             'E' || x::text || '0000000100', 'TesteCF');
