@@ -11,7 +11,7 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useCategories } from '@/context/category-provider';
 import { useProducts } from '@/context/product-provider';
-import { useCart } from '@/context/cart-provider';
+import { useBranches } from '@/context/branch-provider';
 import type { Recibido } from '@/hooks/use-recibidos';
 import { datoParecido } from '@/lib/parte-de-pago';
 import { parseMonto } from '@/lib/motos';
@@ -31,8 +31,9 @@ export function PonerEnVentaDialog({ item, comoVehiculo, open, onOpenChange, onG
 }) {
   const { categories } = useCategories();
   const { products } = useProducts();
-  const { itbisIncluded } = useCart();
-  const modelos = useMemo(() => products.filter((p) => p.isVehicle), [products]);
+  const { branches } = useBranches();
+  const itbisIncluded = !!branches.find((b) => b.id === item.branchId)?.itbisIncluded;
+  const modelos = useMemo(() => products.filter((p) => p.isVehicle && (!p.branchId || p.branchId === item.branchId)), [products, item.branchId]);
   const [t, setT] = useState<Textos>({} as Textos);
   const [itbis, setItbis] = useState(false);
   const [categoria, setCategoria] = useState(SIN_CATEGORIA);
