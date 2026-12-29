@@ -122,7 +122,7 @@ async function cargarCompra(
     una<FilaCompra & { modifies_id: string | null }>(
       admin
         .from('purchase_receipts')
-        .select('kind, status, ncf, document, customer_name, lines, itbis, total, issued_on, modifies_id')
+        .select('kind, status, ncf, document, customer_name, lines, itbis, total, issued_on, modifies_id, concept, payment_form, due_on')
         .eq('id', id)
         .limit(1),
       'el comprobante de compras',
