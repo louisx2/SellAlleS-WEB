@@ -34,6 +34,20 @@ export async function emitirEcf(
   }
 }
 
+/**
+ * Manda el comprobante de compras de los artículos de una venta recién hecha, si lo lleva.
+ * Nunca lanza: si algo falla, el servidor lo reintenta solo.
+ */
+export async function emitirCompraDeVenta(saleId: string): Promise<void> {
+  try {
+    const { data } = await supabase.from('purchase_receipts').select('id')
+      .eq('sale_id', saleId).eq('kind', 'compra').eq('status', 'emitido').maybeSingle();
+    if (data) await emitirEcf({ purchaseReceiptId: data.id });
+  } catch (e) {
+    console.error('No se pudo mandar el comprobante de compras:', e);
+  }
+}
+
 /** Lo que contesta `ecf-anular`. `resultado` falta cuando la base no dejó pedirla (motivo en `mensaje`). */
 export type RespuestaAnularNumero = {
   ok: boolean;

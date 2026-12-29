@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { reinicioAlCambiarCliente, cuponAlCambiarCliente, montoAlCambiarTotal } from '../../src/lib/checkout-reinicio.ts';
+import { reinicioAlCambiarCliente, cuponAlCambiarCliente, debeVaciarRecibidos, montoAlCambiarTotal } from '../../src/lib/checkout-reinicio.ts';
 
 test('cerrado no reinicia nada (y la marca se descarta)', () => {
   assert.equal(reinicioAlCambiarCliente(false, 'c1', 'c1'), 'ninguno');
@@ -50,4 +50,13 @@ test('cuponAlCambiarCliente: el mismo cliente (se le acaba de guardar el RNC) co
 test('cuponAlCambiarCliente: otro cliente pierde el cupón', () => {
   assert.equal(cuponAlCambiarCliente('juan', 'pedro', { code: 'JUAN10' }), undefined);
   assert.equal(cuponAlCambiarCliente(undefined, 'pedro', { code: 'JUAN10' }), undefined);
+});
+
+// Los artículos recibidos son de quien los entrega.
+test('debeVaciarRecibidos: al cambiar de cliente o cerrar, sí; si el cliente salió de la cédula, no', () => {
+  assert.equal(debeVaciarRecibidos({ abierto: true, clienteNuevo: 'b', clienteDeLaCedula: 'b' }), false);
+  assert.equal(debeVaciarRecibidos({ abierto: true, clienteNuevo: 'c', clienteDeLaCedula: 'b' }), true);
+  assert.equal(debeVaciarRecibidos({ abierto: true, clienteNuevo: 'b', clienteDeLaCedula: null }), true);
+  assert.equal(debeVaciarRecibidos({ abierto: false, clienteNuevo: 'b', clienteDeLaCedula: 'b' }), true);
+  assert.equal(debeVaciarRecibidos({ abierto: true, clienteNuevo: undefined, clienteDeLaCedula: null }), true);
 });

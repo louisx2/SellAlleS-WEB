@@ -578,7 +578,7 @@ export const rowToSale = (r: any): Sale => ({
   tradeInTotal: Number(r.trade_in_total ?? 0),
   tradeIns: Array.isArray(r.trade_ins) && r.trade_ins.length > 0
     ? [...r.trade_ins].sort((a: any, b: any) => a.position - b.position)
-        .map((t: any) => ({ name: t.name, identifier: t.identifier ?? undefined, value: Number(t.value) }))
+        .map((t: any) => ({ name: t.name, identifier: t.identifier ?? undefined, value: Number(t.value), agreedValue: Number(t.agreed_value ?? t.value) }))
     : undefined,
   paymentReference: r.payment_reference ?? undefined,
   customer: r.customers ? rowToCustomer(r.customers) : undefined,

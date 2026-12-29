@@ -79,6 +79,31 @@ export async function situacionDeDgii(consulta: Promise<RespuestaRnc>, ms = ESPE
   }
 }
 
+/** Lo que se le dice al cajero de quien entrega el artículo. `hayNumeros` null: todavía no se sabe. */
+export function avisoDeEntrega(
+  situacion: SituacionDgii,
+  o: { ecfActiva: boolean; hayNumeros: boolean | null },
+): { tono: 'ok' | 'aviso'; texto: string } | null {
+  switch (situacion) {
+    case 'contribuyente':
+      return { tono: 'aviso', texto: 'Esta persona está registrada en la DGII: le toca a ella darte su factura. Pídesela.' };
+    case 'sin_respuesta':
+      return { tono: 'aviso', texto: 'La DGII no respondió. Puedes cobrar: el comprobante queda pendiente en Recibidos.' };
+    case 'no_registrado':
+      if (!o.ecfActiva) {
+        return { tono: 'aviso', texto: 'Tu empresa no tiene activa la facturación electrónica. Puedes cobrar: el comprobante queda pendiente en Recibidos.' };
+      }
+      return o.hayNumeros === false
+        ? { tono: 'aviso', texto: 'No quedan números de comprobante de compra. Puedes cobrar: queda pendiente en Recibidos.' }
+        : { tono: 'ok', texto: 'No es contribuyente: el comprobante de compra lo emitimos nosotros.' };
+    default:
+      return null;
+  }
+}
+
+/** Cómo empieza el error de la base cuando la regla o la DGII cambiaron con el cobro abierto. */
+export const CAMBIO_DE_CALCULO = 'El cálculo del ITBIS cambió';
+
 /** El aviso de los pendientes: los de otro mes, siempre; los de este, desde el día 25.
  *  `operados` son las fechas de las operaciones y `hoy` la de la empresa (AAAA-MM-DD). */
 export function avisoDePendientes(operados: string[], hoy: string): string | null {

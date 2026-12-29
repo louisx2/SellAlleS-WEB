@@ -13,6 +13,7 @@ import { useState, useEffect } from 'react';
 import { useCompanyProfile } from '@/context/company-profile-provider';
 import { lineasDatosCliente } from '@/lib/datos-cliente';
 import { pagadoEnDinero } from '@/lib/parte-de-pago';
+import { DescuentoDeItbis } from '@/components/compras/descuento-de-itbis';
 
 interface ReceiptProps {
   sale: Sale;
@@ -217,10 +218,11 @@ export function ReceiptTotals({ sale }: ReceiptProps) {
       {recibido > 0 && (
         <div className="mt-1 space-y-1 text-sm">
           {/* Sin permiso para ver Recibidos no llegan los nombres: queda el valor. */}
-          {(sale.tradeIns ?? [{ name: '', identifier: undefined, value: recibido }]).map((t, i) => (
+          {(sale.tradeIns ?? [{ name: '', identifier: undefined, value: recibido, agreedValue: undefined }]).map((t, i) => (
             <div key={i} className="flex justify-between gap-2">
               <span className="min-w-0 break-words">
                 Artículo recibido{t.name ? `: ${t.name}` : ''}{t.identifier ? ` · ${t.identifier}` : ''}
+                <DescuentoDeItbis item={t} />
               </span>
               <span className="shrink-0">−{formatCurrency(t.value)}</span>
             </div>

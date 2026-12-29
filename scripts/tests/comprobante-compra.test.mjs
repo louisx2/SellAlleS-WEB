@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  aplicarRegla, avisoDePendientes, calcularCompra, reglaQueAplica, situacionDeDgii,
+  aplicarRegla, avisoDeEntrega, avisoDePendientes, calcularCompra, reglaQueAplica, situacionDeDgii,
 } from '../../src/lib/comprobante-compra.ts';
 
 test('las tres opciones con 8,000', () => {
@@ -67,4 +67,22 @@ test('pendientes: calla hasta el 25 y siempre avisa de los de otro mes', () => {
   assert.equal(avisoDePendientes(['2027-01-10'], '2027-01-25'), 'Tienes 1 comprobante de compra pendiente. Resuélvelo antes de fin de mes.');
   assert.equal(avisoDePendientes(['2027-01-10', '2027-01-11'], '2027-01-25'), 'Tienes 2 comprobantes de compra pendientes. Resuélvelos antes de fin de mes.');
   assert.equal(avisoDePendientes(['2026-12-28', '2027-01-02'], '2027-01-03'), 'Tienes 1 comprobante de compra pendiente de un mes anterior. Resuélvelo y consúltalo con tu contador.');
+});
+
+test('lo que se le dice al cajero de quien entrega', () => {
+  const bien = { ecfActiva: true, hayNumeros: true };
+  assert.equal(avisoDeEntrega('no_aplica', bien), null);
+  assert.equal(avisoDeEntrega('consultando', bien), null);
+  assert.deepEqual(avisoDeEntrega('no_registrado', bien),
+    { tono: 'ok', texto: 'No es contribuyente: el comprobante de compra lo emitimos nosotros.' });
+  assert.deepEqual(avisoDeEntrega('contribuyente', { ecfActiva: false, hayNumeros: false }),
+    { tono: 'aviso', texto: 'Esta persona está registrada en la DGII: le toca a ella darte su factura. Pídesela.' });
+  assert.deepEqual(avisoDeEntrega('sin_respuesta', bien),
+    { tono: 'aviso', texto: 'La DGII no respondió. Puedes cobrar: el comprobante queda pendiente en Recibidos.' });
+  assert.deepEqual(avisoDeEntrega('no_registrado', { ecfActiva: true, hayNumeros: false }),
+    { tono: 'aviso', texto: 'No quedan números de comprobante de compra. Puedes cobrar: queda pendiente en Recibidos.' });
+  assert.deepEqual(avisoDeEntrega('no_registrado', { ecfActiva: false, hayNumeros: false }),
+    { tono: 'aviso', texto: 'Tu empresa no tiene activa la facturación electrónica. Puedes cobrar: el comprobante queda pendiente en Recibidos.' });
+  // Mientras no se sabe si quedan números no se dice que faltan.
+  assert.equal(avisoDeEntrega('no_registrado', { ecfActiva: true, hayNumeros: null }).tono, 'ok');
 });
