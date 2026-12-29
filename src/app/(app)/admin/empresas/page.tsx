@@ -35,6 +35,7 @@ import { EmpresasPanel, type ActividadEmpresa } from '@/components/admin/empresa
 import { ActivarEmpresaDialog } from '@/components/admin/activar-empresa-dialog';
 import { cuentaDesdeJson, fechaLocal, hoyLocal, sumarDias, type CobroEmpresa } from '@/lib/subscription-status';
 import { fmtDate } from '@/components/admin/cobros-fila';
+import { avisoDePurga } from '@/lib/purga-cuentas';
 import { createClient } from '@supabase/supabase-js';
 import type { Company } from '@/lib/types';
 import { BUSINESS_TYPE_PRESETS, OPTIONAL_VERTICALS, type BusinessType } from '@/lib/business-types';
@@ -694,18 +695,23 @@ export default function CompaniesManagementPage() {
   // Borra la empresa y TODO su historial (ventas, clientes, financiamientos,
   // usuarios...) vía RPC. Los perfiles borrados por SQL dejan cuentas de auth
   // huérfanas, así que se purgan aparte con la Edge Function admin-user-actions.
+  // Quien también está en otra empresa pasa a ella y no viene en la lista.
   const handleDeleteCompany = async () => {
     if (!deleteCompanyTarget) return;
     const { data: profileIds, error } = await supabase.rpc('delete_company_cascade', {
       p_company_id: deleteCompanyTarget.id,
     });
     if (error) { toast({ title: 'No se pudo eliminar', description: error.message, variant: 'destructive' }); return; }
+    let aviso: string | null = null;
     if (Array.isArray(profileIds) && profileIds.length > 0) {
-      await supabase.functions.invoke('admin-user-actions', {
+      const { data, error: purgaError } = await supabase.functions.invoke('admin-user-actions', {
         body: { action: 'purge_users', userIds: profileIds },
       });
+      aviso = await avisoDePurga(profileIds.length, data, purgaError);
     }
-    toast({ title: 'Empresa eliminada', description: deleteCompanyTarget.name });
+    toast(aviso
+      ? { title: 'La empresa se eliminó, pero quedaron cuentas', description: aviso, variant: 'destructive' }
+      : { title: 'Empresa eliminada', description: deleteCompanyTarget.name });
     setDeleteCompanyTarget(null);
     await load();
   };
@@ -1371,7 +1377,7 @@ export default function CompaniesManagementPage() {
         open={deleteCompanyTarget !== null}
         onOpenChange={(o) => { if (!o) setDeleteCompanyTarget(null); }}
         title="Eliminar empresa definitivamente"
-        description={`Esto borra "${deleteCompanyTarget?.name ?? ''}" y TODO su historial: sucursales, ventas, clientes, financiamientos y usuarios. No se puede deshacer.`}
+        description={`Esto borra "${deleteCompanyTarget?.name ?? ''}" y TODO su historial: sucursales, ventas, clientes, financiamientos y usuarios. Quien también está en otra empresa conserva su cuenta. No se puede deshacer.`}
         confirmName={deleteCompanyTarget?.name ?? ''}
         onConfirm={handleDeleteCompany}
       />
