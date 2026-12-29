@@ -95,8 +95,8 @@ export function CedulaDeQuienEntrega({ cliente, formalizada, situacion, ecfActiv
         </Button>
       </div>
       {existente && <p className="text-xs text-muted-foreground">Es de {existente.name}.</p>}
-      {completo && !escrito && <p className="text-xs text-destructive" role="alert">El número no es válido. Revísalo.</p>}
-      <p className="text-xs text-destructive">{FALTA_CEDULA}</p>
+      {completo && !escrito && <p className="text-xs text-red-700 dark:text-red-400" role="alert">El número no es válido. Revísalo.</p>}
+      <p className="text-xs text-red-700 dark:text-red-400">{FALTA_CEDULA}</p>
       {escrito && !existente && <p className="text-xs text-muted-foreground">Se guarda en la ficha de {cliente.name}.</p>}
       {formalizada && <GuiaCompraDialog />}
     </div>

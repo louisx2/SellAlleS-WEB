@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 export function EstadoCompra({ compra, ecfActiva, className }: { compra: ComprobanteCompra; ecfActiva: boolean; className?: string }) {
   const { etiqueta, porResolver } = estadoDeCompra(compra, ecfActiva);
   return (
-    <Badge variant="outline" className={cn(porResolver ? 'border-destructive text-destructive' : 'text-muted-foreground', className)}>
+    <Badge variant="outline" className={cn(porResolver ? 'border-red-700/50 text-red-700 dark:text-red-400 dark:border-red-400/50' : 'text-muted-foreground', className)}>
       {etiqueta}
     </Badge>
   );

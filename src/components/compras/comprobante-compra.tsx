@@ -35,9 +35,12 @@ const BOTON: Record<AccionCompra, string> = {
 
 const quienEs = (c: ComprobanteCompra) => `${c.documento.length === 9 ? 'RNC' : 'Cédula'} ${formatCedulaOrRnc(c.documento)}`;
 
+/** Tras resolver algo, con el comprobante como quedó (sin él si no se pudo volver a leer). */
+type OnCambio = (nueva?: ComprobanteCompra) => unknown;
+
 /** El comprobante de lo recibido en una venta, y su nota de crédito si la tiene: cómo está, qué
  *  falta y el documento. En el detalle de un artículo recibido y en el de la venta. */
-export function ComprobanteDeCompra({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: () => unknown }) {
+export function ComprobanteDeCompra({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: OnCambio }) {
   return (
     <div className="space-y-3 rounded-md border p-3 text-sm print:hidden">
       <div className="flex items-center justify-between gap-2">
@@ -56,7 +59,7 @@ export function ComprobanteDeCompra({ compra, onCambio }: { compra: ComprobanteC
   );
 }
 
-function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: () => unknown }) {
+function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: OnCambio }) {
   const { toast } = useToast();
   const { appUser } = useAuth();
   const { profile } = useCompanyProfile();
@@ -75,11 +78,12 @@ function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: () => 
 
   const ejecutar = async (accion: AccionCompra) => {
     setEnCurso(accion);
+    let nueva: ComprobanteCompra | undefined;
     try {
       await ejecutarAccionDeCompra(accion, compra, { ncf, fecha });
       setAbierta(null);
       // Se dice cómo quedó, no que la acción corrió.
-      const [nueva] = await leerCompras({ saleId: compra.saleId });
+      [nueva] = await leerCompras({ saleId: compra.saleId });
       const queda = nueva && (compra.kind === 'nota' ? nueva.nota : nueva);
       const v = queda ? estadoDeCompra(queda, profile.ecfActiva) : null;
       toast({
@@ -92,7 +96,7 @@ function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: () => 
     } finally {
       setEnCurso(null);
       avisarCambioDeEcf();
-      await onCambio();
+      await onCambio(nueva);
     }
   };
 
@@ -182,7 +186,7 @@ function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: () => 
 function Renglon({ label, valor }: { label: string; valor: string }) {
   return (
     <div className="flex justify-between gap-3">
-      <dt className="text-muted-foreground">{label}</dt>
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
       <dd className="break-words text-right">{valor}</dd>
     </div>
   );

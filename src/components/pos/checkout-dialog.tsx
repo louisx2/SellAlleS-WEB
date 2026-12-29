@@ -578,7 +578,8 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid md:grid-cols-2 gap-8 md:overflow-hidden overflow-y-auto py-4">
+        {/* En el teléfono se desplaza todo junto: sin auto-rows-max, el pago quedaba en una rendija. */}
+        <div className="grid md:grid-cols-2 gap-8 md:overflow-hidden overflow-y-auto py-4 max-md:auto-rows-max">
             <ScrollArea className='pr-4 -mr-4'>
             <div className="flex flex-col gap-6">
                 {puedeRecibir && (
@@ -614,13 +615,13 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
                       />
                     )}
                     {reglaSinLeer && (
-                      <p className="text-xs text-destructive" role="alert">
+                      <p className="text-xs text-red-700 dark:text-red-400" role="alert">
                         No se pudo leer el ajuste del ITBIS de tu empresa.{' '}
                         <button type="button" className="underline underline-offset-2" onClick={() => void reglaDeCompra.reload()}>Reintentar</button>
                       </p>
                     )}
                     {errorDeLosRecibidos && errorDeLosRecibidos !== FALTA_CEDULA && (
-                      <p className="text-xs text-destructive" role="alert">{errorDeLosRecibidos}</p>
+                      <p className="text-xs text-red-700 dark:text-red-400" role="alert">{errorDeLosRecibidos}</p>
                     )}
                     {cubreTodo && !errorDeLosRecibidos && (
                       <p className="text-xs text-muted-foreground">El artículo cubre el total: no hay nada más que cobrar.</p>

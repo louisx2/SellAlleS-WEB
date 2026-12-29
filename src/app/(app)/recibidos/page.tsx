@@ -22,7 +22,7 @@ import { useProducts } from '@/context/product-provider';
 import { usePermission } from '@/hooks/use-permission';
 import { copiarFotosAlVehiculo, useRecibidos, useTiposDeRecibido, type FiltroDeRecibidos, type Recibido } from '@/hooks/use-recibidos';
 import { useToast } from '@/hooks/use-toast';
-import { compraDelArticulo } from '@/lib/comprobante-compra';
+import { compraDelArticulo, type ComprobanteCompra } from '@/lib/comprobante-compra';
 import { formatCurrency } from '@/lib/utils';
 
 const PESTANAS: { key: FiltroDeRecibidos; label: string }[] = [
@@ -72,6 +72,11 @@ function Recibidos() {
   const item = abierto ? items.find((i) => i.id === abierto.id) ?? abierto : null;
   const comoVehiculo = !!item && isModuleEnabled('motoprestamos') && !!tipos.find((t) => t.id === item.typeId)?.isVehicle;
   const cerrar = () => { setAbierto(null); setAccion('ver'); };
+  // Al resolverse, el artículo sale de «Comprobante pendiente»: el detalle abierto se queda con cómo quedó.
+  const alCambiarLaCompra = (r: Recibido, nueva?: ComprobanteCompra) => {
+    if (nueva) setAbierto((a) => (a?.id === r.id ? { ...r, compra: nueva } : a));
+    return reload();
+  };
 
   const vender = async (r: Recibido, datos: Record<string, unknown>) => {
     const res = await ponerEnVenta(r.id, datos);
@@ -169,7 +174,7 @@ function Recibidos() {
           <DetalleRecibidoDialog
             item={item} tipos={tipos} canEdit={canEdit} canAdd={canCreate} open={accion === 'ver'}
             onOpenChange={(v) => !v && cerrar()}
-            onEditar={(datos) => editar(item.id, datos)} onCambioDeCompra={reload}
+            onEditar={(datos) => editar(item.id, datos)} onCambioDeCompra={(nueva) => alCambiarLaCompra(item, nueva)}
             onPonerEnVenta={() => setAccion('vender')} onDescartar={() => setAccion('descartar')}
           />
           <PonerEnVentaDialog

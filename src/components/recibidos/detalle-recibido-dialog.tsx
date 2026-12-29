@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { ComprobanteDeCompra } from '@/components/compras/comprobante-compra';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import type { ComprobanteCompra } from '@/lib/comprobante-compra';
 import { datosDelTipo, type TextosDeRecibido, type TradeInType } from '@/lib/parte-de-pago';
 import { parseMonto } from '@/lib/motos';
 import { formatCurrency } from '@/lib/utils';
@@ -24,7 +25,7 @@ export function DetalleRecibidoDialog({ item, tipos, canEdit, canAdd, open, onOp
   onEditar: (datos: Record<string, unknown>) => Promise<unknown>;
   onPonerEnVenta: () => void;
   onDescartar: () => void;
-  onCambioDeCompra: () => unknown;
+  onCambioDeCompra: (nueva?: ComprobanteCompra) => unknown;
 }) {
   const [textos, setTextos] = useState<TextosDeRecibido | null>(null); // null = solo lectura
   const [tipoId, setTipoId] = useState(GENERAL);
