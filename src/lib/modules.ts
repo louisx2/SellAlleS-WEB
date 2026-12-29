@@ -25,7 +25,8 @@ export type ModuleKey =
   | 'commissions'
   | 'motoprestamos'
   | 'restaurant'
-  | 'hotel';
+  | 'hotel'
+  | 'trade-in';
 
 export interface AppModule {
   key: ModuleKey;
@@ -58,6 +59,7 @@ export const APP_MODULES: AppModule[] = [
   { key: 'motoprestamos', label: 'Motopréstamos', description: 'Motos con chasis, venta a cuotas y préstamos con la moto en garantía, matrículas en custodia y cobranza en la calle. Necesita Préstamos.', defaultEnabled: false },
   { key: 'restaurant', label: 'Restaurante', description: 'Pedidos con mesas opcionales, pantalla de cocina en vivo, plato armado y comisión del camarero. El cobro pasa por el POS.', defaultEnabled: false },
   { key: 'hotel', label: 'Hotel', description: 'Habitaciones por noche o por horas, mapa en vivo, cuenta del huésped y limpieza. El cobro pasa por el POS.', defaultEnabled: false },
+  { key: 'trade-in', label: 'Artículo como parte de pago', description: 'Recibir artículos usados de los clientes como parte del pago, con lista de Recibidos para revisarlos antes de venderlos.', defaultEnabled: false },
   { key: 'commissions', label: 'Comisiones por Vendedor', description: 'Cada usuario tiene un % de comisión sobre lo que vende (sin ITBIS). En el cobro se elige el vendedor y hay un reporte de comisiones por período.', defaultEnabled: false },
 ];
 
@@ -93,6 +95,7 @@ const ROUTE_MODULE: Array<{ prefix: string; module: ModuleKey }> = [
   { prefix: '/motos',     module: 'motoprestamos' },
   { prefix: '/restaurante', module: 'restaurant' },
   { prefix: '/hotel',     module: 'hotel' },
+  { prefix: '/recibidos', module: 'trade-in' },
 ];
 
 export function moduleForRoute(pathname: string): ModuleKey | null {

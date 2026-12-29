@@ -1556,8 +1556,10 @@ declare
   v_fn text;
 begin
   begin
+    -- Huella al día con «Artículo como parte de pago» (29-dic-2026): la función cambió solo por sus
+    -- parches (20261230110000). Deshechos sobre la versión viva, dan la de antes (242383f3…).
     perform pg_temp.igual(md5(pg_get_functiondef('public.create_sale_with_items(jsonb,jsonb)'::regprocedure)),
-                          '242383f31d051c38bc0fd5a17293c51e', 'huella de create_sale_with_items');
+                          '4a27bd67220956f6d51e4447e464c26c', 'huella de create_sale_with_items');
     perform pg_temp.igual((select proacl::text from pg_proc where oid = 'public.create_sale_with_items(jsonb,jsonb)'::regprocedure),
                           '{=X/postgres,postgres=X/postgres,anon=X/postgres,authenticated=X/postgres,service_role=X/postgres}',
                           'grants de create_sale_with_items');

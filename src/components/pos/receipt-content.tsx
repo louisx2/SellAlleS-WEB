@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { useState, useEffect } from 'react';
 import { useCompanyProfile } from '@/context/company-profile-provider';
 import { lineasDatosCliente } from '@/lib/datos-cliente';
+import { pagadoEnDinero } from '@/lib/parte-de-pago';
 
 interface ReceiptProps {
   sale: Sale;
@@ -169,6 +170,8 @@ export function ReceiptTotals({ sale }: ReceiptProps) {
   // El ticket lo muestra en bruto y deja que la resta lleve al total.
   const grossSubtotal = sale.subtotal + totalDiscount;
 
+  // Lo pagado con artículos recibidos; `amountPaid` lo incluye.
+  const recibido = sale.tradeInTotal ?? 0;
   const paymentMethodStyles = {
     cash: 'bg-green-100 border-green-600 text-green-800',
     card: 'bg-blue-100 border-blue-600 text-blue-800',
@@ -211,6 +214,19 @@ export function ReceiptTotals({ sale }: ReceiptProps) {
         <span className="text-base uppercase">TOTAL:</span>
         <span className="text-lg">{formatCurrency(sale.total)}</span>
       </div>
+      {recibido > 0 && (
+        <div className="mt-1 space-y-1 text-sm">
+          {/* Sin permiso para ver Recibidos no llegan los nombres: queda el valor. */}
+          {(sale.tradeIns ?? [{ name: '', identifier: undefined, value: recibido }]).map((t, i) => (
+            <div key={i} className="flex justify-between gap-2">
+              <span className="min-w-0 break-words">
+                Artículo recibido{t.name ? `: ${t.name}` : ''}{t.identifier ? ` · ${t.identifier}` : ''}
+              </span>
+              <span className="shrink-0">−{formatCurrency(t.value)}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
      <Separator className="my-2" />
 
@@ -221,7 +237,7 @@ export function ReceiptTotals({ sale }: ReceiptProps) {
             variant="outline" 
             className={cn("capitalize font-semibold", paymentMethodStyles[sale.paymentMethod])}
           >
-            {paymentMethodText[sale.paymentMethod]}
+            {recibido > 0 && recibido >= sale.total ? 'Artículo recibido' : paymentMethodText[sale.paymentMethod]}
           </Badge>
        </div>
        {sale.paymentReference && (
@@ -231,8 +247,8 @@ export function ReceiptTotals({ sale }: ReceiptProps) {
           </div>
        )}
        <div className="flex justify-between items-center">
-          <span className="uppercase">Monto Pagado:</span>
-          <span className="font-medium">{formatCurrency(sale.amountPaid)}</span>
+          <span className="uppercase">{recibido > 0 ? 'Pagado en dinero:' : 'Monto Pagado:'}</span>
+          <span className="font-medium">{formatCurrency(recibido > 0 ? pagadoEnDinero(sale) : sale.amountPaid)}</span>
        </div>
         <div className="flex justify-between items-center font-semibold">
             <span className="uppercase">Devolución:</span>

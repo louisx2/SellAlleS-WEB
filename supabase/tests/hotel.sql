@@ -2647,6 +2647,7 @@ end $$;
 -- C12. Una venta normal de una empresa sin Hotel sale igual que siempre, columna por columna.
 --      (Este caso pasa también con la función de antes: lo esperado es lo que ella grababa.)
 --      Cambiar o borrar sus líneas por la API no lo deja el permiso de la tabla (20261216090000).
+--      `trade_in_total` es de «Artículo como parte de pago» (20261230110000): sin artículos, 0.
 do $$
 declare
   v_sale sales;
@@ -2671,7 +2672,7 @@ begin
       'down_payment_method', null, 'down_payment_reference', null, 'itbis_included', false, 'cancelled_at', null, 'ncf_requested', false,
       'seller_id', pg_temp.u('e2f1'), 'seller_name', 'Otto Otra', 'commission_rate', null, 'service_id', null, 'recovered_at', null,
       'written_off_amount', null, 'restaurant_order_id', null, 'propina_legal', 0, 'returned_total', 0, 'returned_subtotal', 0,
-      'returned_itbis', 0, 'returned_propina', 0, 'hotel_stay_id', null), 'la venta');
+      'returned_itbis', 0, 'returned_propina', 0, 'hotel_stay_id', null, 'trade_in_total', 0), 'la venta');
     perform pg_temp.igual((select to_jsonb(s) from sales s where id = v_sale.id), to_jsonb(v_sale), 'quedó como la devolvió');
     perform pg_temp.igual(
       (select jsonb_agg(to_jsonb(i) - 'id' order by i.quantity desc) from sale_items i where sale_id = v_sale.id),
@@ -4008,8 +4009,11 @@ begin
     perform pg_temp.igual((select string_agg(tablename, ', ' order by tablename) from pg_publication_tables
                             where pubname = 'supabase_realtime' and schemaname = 'public' and tablename like 'hotel\_%'),
                           'hotel_charges, hotel_reservations, hotel_room_blocks, hotel_rooms, hotel_stays', 'en vivo');
+    -- Huellas al día con «Artículo como parte de pago» (29-dic-2026): create_sale_with_items y annul_sale
+    -- cambiaron solo por sus parches (20261230110000 y 20261230130000). Deshechos esos parches sobre la
+    -- versión viva, dan las huellas de antes (242383f3… y 3dc37920…). Lo mismo en F8, D7 y Q14.
     perform pg_temp.igual(md5(pg_get_functiondef('public.create_sale_with_items(jsonb, jsonb)'::regprocedure)),
-                          '242383f31d051c38bc0fd5a17293c51e', 'huella de create_sale_with_items');
+                          '4a27bd67220956f6d51e4447e464c26c', 'huella de create_sale_with_items');
     perform pg_temp.igual(md5(pg_get_functiondef('public.decrement_product_stock_for_sale_item()'::regprocedure)),
                           'df891ff4e45f5f51038fceb3af8ef74b', 'huella de la función de existencias');
     perform pg_temp.limpiar();
@@ -4708,7 +4712,7 @@ begin
       (select jsonb_object_agg(f, md5(pg_get_functiondef(f::regprocedure)))
          from unnest(array['public.create_sale_with_items(jsonb, jsonb)', 'public.decrement_product_stock_for_sale_item()',
                            'public._hotel_correr(uuid)']) f),
-      '{"public.create_sale_with_items(jsonb, jsonb)": "242383f31d051c38bc0fd5a17293c51e",
+      '{"public.create_sale_with_items(jsonb, jsonb)": "4a27bd67220956f6d51e4447e464c26c",
         "public.decrement_product_stock_for_sale_item()": "df891ff4e45f5f51038fceb3af8ef74b",
         "public._hotel_correr(uuid)": "2250f9bcd2f2c5119293b17487132d45"}'::jsonb, 'huellas');
     perform pg_temp.sin_reglas();
@@ -5439,7 +5443,7 @@ begin
       (select jsonb_object_agg(f, md5(pg_get_functiondef(f::regprocedure)))
          from unnest(array['public.create_sale_with_items(jsonb, jsonb)', 'public.decrement_product_stock_for_sale_item()',
                            'public._hotel_correr(uuid)']) f),
-      '{"public.create_sale_with_items(jsonb, jsonb)": "242383f31d051c38bc0fd5a17293c51e",
+      '{"public.create_sale_with_items(jsonb, jsonb)": "4a27bd67220956f6d51e4447e464c26c",
         "public.decrement_product_stock_for_sale_item()": "df891ff4e45f5f51038fceb3af8ef74b",
         "public._hotel_correr(uuid)": "2250f9bcd2f2c5119293b17487132d45"}'::jsonb, 'huellas');
     perform pg_temp.sin_deposito();
@@ -8089,8 +8093,8 @@ begin
     perform pg_temp.igual(
       (select jsonb_object_agg(f1, md5(pg_get_functiondef(f1::regprocedure)))
          from unnest(array['public.create_sale_with_items(jsonb, jsonb)', 'public.annul_sale(uuid, text, text)']) f1),
-      '{"public.create_sale_with_items(jsonb, jsonb)": "242383f31d051c38bc0fd5a17293c51e",
-        "public.annul_sale(uuid, text, text)": "3dc379207595c59819d040dd9d83d3ac"}'::jsonb, 'huellas');
+      '{"public.create_sale_with_items(jsonb, jsonb)": "4a27bd67220956f6d51e4447e464c26c",
+        "public.annul_sale(uuid, text, text)": "0c8580affbaa74ed47a8ec5594136e20"}'::jsonb, 'huellas');
     insert into hot_resultado values ('Q14 nada más se abre', null);
   exception when others then
     insert into hot_resultado values ('Q14 nada más se abre', sqlerrm);

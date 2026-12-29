@@ -1,6 +1,7 @@
 import type { RegistrationStatus, VehicleCondition, VehicleOrigin, VehicleStatus } from '@/lib/motos';
 import type { ResultadoVisita } from '@/lib/cobranza';
 import type { EstadoDeRecuperacion } from '@/lib/motos-recuperacion';
+import type { TradeInDraft, TradeInLine } from '@/lib/parte-de-pago';
 import type { UnitCode } from './units';
 import type { InterestMode, PaymentFrequency } from './frequency';
 import type { LateFeeMode } from './late-fee';
@@ -299,7 +300,8 @@ export type PermissionResource =
   | 'service-types' | 'quick-sales' | 'services-all' | 'motos' | 'motos-config'
   | 'cobranza' | 'cobranza-all' | 'cobranza-cuadre'
   | 'restaurant' | 'restaurant-void' | 'restaurant-tip' | 'restaurant-kitchen' | 'restaurant-config'
-  | 'hotel' | 'hotel-void' | 'hotel-housekeeping' | 'hotel-config';
+  | 'hotel' | 'hotel-void' | 'hotel-housekeeping' | 'hotel-config'
+  | 'trade-in';
 
 // reports_visible: slugs de src/lib/permissions.ts#REPORT_ITEMS que este rol
 // puede ver dentro de "Reportes"; ausente = todos visibles.
@@ -618,6 +620,12 @@ export type Sale = {
   returnedPropina?: number;
   // Las notas de devolución parcial, de la más vieja a la más nueva.
   devoluciones?: NotaCreditoDeVenta[];
+  // Lo pagado con artículos recibidos. `amountPaid` ya lo incluye: el dinero
+  // real sale de dineroDeLaVenta() (src/lib/parte-de-pago.ts).
+  tradeInTotal?: number;
+  tradeIns?: TradeInLine[];
+  // Solo al crear la venta: los artículos con todo lo escrito en el cobro.
+  tradeInDrafts?: TradeInDraft[];
 };
 
 export type NotaCreditoDeVenta = {
@@ -660,6 +668,8 @@ export type CreditNote = {
   itbisAmount: number;
   total: number;
   refundMethod?: RefundMethod;
+  // De ese total, lo que se devolvió entregando el artículo recibido.
+  tradeInReturned?: number;
   reason?: string;
   userName?: string;
   createdAt: Date;
@@ -751,6 +761,10 @@ export type CompanyProfile = {
 
 export type PaymentMethod = 'cash' | 'card' | 'transfer';
 
+// Cómo se pagó un abono ya guardado. 'trade_in' es la parte del inicial cubierta
+// con un artículo recibido: la escribe solo la base, nadie la elige en pantalla.
+export type CreditPaymentMethod = PaymentMethod | 'trade_in';
+
 // Cómo vuelve el dinero al anular una venta. 'none' es para la venta que se
 // facturó por error y nunca se cobró: se anula y se repone el inventario, pero
 // no hubo dinero que devolver.
@@ -772,7 +786,7 @@ export type CreditPayment = {
   kind: CreditPaymentKind;
   amount: number;
   lateFeePaid: number;  // parte del abono que fue mora
-  method: PaymentMethod;
+  method: CreditPaymentMethod;
   reference?: string;   // identificador de transferencia/tarjeta
   notes?: string;
   userName?: string;

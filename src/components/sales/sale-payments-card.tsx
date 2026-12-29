@@ -9,7 +9,7 @@ import { rowToCreditPayment } from '@/lib/supabase/mappers';
 import { formatCurrency, calculateFinancingStatus } from '@/lib/utils';
 import { estadoDisponible } from '@/lib/estado-financiamiento';
 import { useCompanyProfile } from '@/context/company-profile-provider';
-import type { CreditPayment, PaymentMethod, Sale } from '@/lib/types';
+import type { CreditPayment, CreditPaymentMethod, Sale } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -20,10 +20,11 @@ import { CompartirDocumento } from '@/components/sharing/compartir-documento';
 import { FinancingStatementContent } from '@/components/financing/financing-statement-content';
 import { PaymentPlanDialog } from '@/components/financing/payment-plan-dialog';
 
-const METHOD_LABEL: Record<PaymentMethod, string> = {
+const METHOD_LABEL: Record<CreditPaymentMethod, string> = {
   cash: 'Efectivo',
   card: 'Tarjeta',
   transfer: 'Transferencia',
+  trade_in: 'Artículo recibido',
 };
 
 /**
@@ -125,6 +126,7 @@ export function SalePaymentsCard({ sale }: { sale: Sale }) {
             {esFinanciamiento ? 'Financiamiento' : 'Venta a crédito'} por {formatCurrency(deuda)}
             {inicial != null && inicial > 0 && <> · inicial {formatCurrency(inicial)}</>}
             {' · '}pagado {formatCurrency(sale.amountPaid)}
+            {!!sale.tradeInTotal && !sale.cancelledAt && <> ({formatCurrency(sale.tradeInTotal)} en artículos recibidos)</>}
           </CardDescription>
         </div>
         {/* Con documentos, el enlace al financiamiento va en su bloque. */}

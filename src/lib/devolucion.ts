@@ -51,12 +51,14 @@ export function esDevolvible(item: CartItem): boolean {
 /**
  * Se puede devolver si es de contado, sigue viva, tiene algo devolvible y ya
  * está en la base (una venta hecha sin conexión se devuelve al sincronizarse).
+ * Si llevó un artículo como parte de pago, se anula completa.
  */
 export function puedeDevolver(sale: Sale): boolean {
   const contado = sale.paymentMethod === 'cash' || sale.paymentMethod === 'card' || sale.paymentMethod === 'transfer';
   return contado
     && !sale.cancelledAt
     && !sale.recoveredAt
+    && !sale.tradeInTotal
     && UUID_RE.test(sale.id)
     && sale.items.some(esDevolvible);
 }

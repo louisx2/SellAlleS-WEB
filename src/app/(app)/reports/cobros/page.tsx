@@ -22,14 +22,15 @@ import { ExportButton } from '@/components/reports/export-button';
 import { useModules } from '@/context/modules-provider';
 import { useSales } from '@/context/sales-provider';
 import { supabase } from '@/lib/supabase/client';
-import type { PaymentMethod } from '@/lib/types';
+import type { CreditPaymentMethod, PaymentMethod } from '@/lib/types';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-const METHOD_LABEL: Record<PaymentMethod, string> = {
+const METHOD_LABEL: Record<CreditPaymentMethod, string> = {
   cash: 'Efectivo',
   card: 'Tarjeta',
   transfer: 'Transferencia',
+  trade_in: 'Artículo recibido',
 };
 
 const METHOD_ICON = {
@@ -50,7 +51,7 @@ type Cobro = {
   date: Date;
   customer: string;
   origen: Origen;
-  method: PaymentMethod;
+  method: CreditPaymentMethod;
   reference?: string;
   /** Lo que entró en caja. */
   amount: number;
@@ -189,7 +190,15 @@ export default function CobrosReportPage() {
 
   // Un abono anulado nunca fue dinero: se muestra en el detalle para dejar
   // rastro, pero no suma en ningún total.
-  const validos = React.useMemo(() => visibles.filter((c) => !c.voided), [visibles]);
+  // El artículo recibido como inicial tampoco es dinero: va aparte.
+  const validos = React.useMemo(
+    () => visibles.filter((c): c is Cobro & { method: PaymentMethod } => !c.voided && c.method !== 'trade_in'),
+    [visibles],
+  );
+  const enArticulos = React.useMemo(
+    () => round2(visibles.filter((c) => !c.voided && c.method === 'trade_in').reduce((a, c) => a + c.amount, 0)),
+    [visibles],
+  );
 
   const totals = React.useMemo(() => ({
     amount: round2(validos.reduce((a, c) => a + c.amount, 0)),
@@ -300,6 +309,7 @@ export default function CobrosReportPage() {
               <SelectItem value="cash">Efectivo</SelectItem>
               <SelectItem value="card">Tarjeta</SelectItem>
               <SelectItem value="transfer">Transferencia</SelectItem>
+              {cobros.some((c) => c.method === 'trade_in') && <SelectItem value="trade_in">Artículo recibido</SelectItem>}
             </SelectContent>
           </Select>
 
@@ -423,6 +433,12 @@ export default function CobrosReportPage() {
           );
         })}
       </div>
+
+      {enArticulos > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Además, {formatCurrency(enArticulos)} del inicial se pagó con artículos recibidos. No es dinero y no suma en lo cobrado.
+        </p>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-5">
         <Card className="lg:col-span-3 bg-card/40 backdrop-blur-sm border-muted/50">
