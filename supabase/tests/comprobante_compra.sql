@@ -492,6 +492,38 @@ begin
   end;
 end $$;
 
+-- V9. Un rango vuelto a cargar trae números ya usados: se saltan, también el de uno rechazado y
+-- reemitido, que solo queda en la cola.
+do $$
+declare s uuid; c purchase_receipts;
+begin
+  begin
+    perform pg_temp.empezar();
+    s := pg_temp.vende(pg_temp.usado(8000)); c := pg_temp.cc(s);
+    update ecf_documentos set estado = 'rechazado' where purchase_receipt_id = c.id;
+    perform compra_reemitir(c.id);
+    update ncf_sequences set current_val = range_from where company_id = '00000000-0000-0000-0000-0000000000aa' and tipo = 'compras';
+    perform pg_temp.igual((pg_temp.cc(pg_temp.vende(pg_temp.usado(8000)))).ncf, pg_temp.numero(3), 'salta los dos');
+    insert into cc_resultado values ('V9 números repetidos', null);
+  exception when others then insert into cc_resultado values ('V9 números repetidos', sqlerrm);
+  end;
+end $$;
+
+-- V10. La ficha de otra empresa no sirve: ni se recibe ni se copian sus datos.
+do $$
+begin
+  begin
+    perform pg_temp.empezar();
+    update customers set company_id = (select id from companies where id <> '00000000-0000-0000-0000-0000000000aa' order by created_at limit 1)
+     where id = '00000000-0000-0000-0000-00000000c401';
+    perform pg_temp.debe_fallar('select pg_temp.vende(pg_temp.usado(8000))', 'Falta la cédula de quien entrega el artículo%');
+    update customers set company_id = '00000000-0000-0000-0000-0000000000aa' where id = '00000000-0000-0000-0000-00000000c401';
+    insert into cc_resultado values ('V10 ficha ajena', null);
+  exception when others then
+    insert into cc_resultado values ('V10 ficha ajena', sqlerrm);
+  end;
+end $$;
+
 -- Ayudantes de las anulaciones.
 create function pg_temp.nota(p_sale uuid) returns purchase_receipts language sql as $$
   select * from purchase_receipts where sale_id = p_sale and kind = 'nota'
@@ -707,13 +739,85 @@ begin
   end;
 end $$;
 
+-- N10. No llegó a salir hacia la DGII (error de datos o sin cupo): igual que un pendiente. No hay
+-- nada que una nota pueda modificar, y si volvió todo no se envía nunca.
+do $$
+declare s uuid; c purchase_receipts; e text;
+begin
+  begin
+    perform pg_temp.empezar();
+    foreach e in array array['error_datos', 'sin_cupo'] loop
+      s := pg_temp.vende_dos(); c := pg_temp.cc(s); perform pg_temp.dgii_dice(c.id, e); perform annul_sale(s, 'prueba');
+      perform pg_temp.igual(row((pg_temp.cc(s)).status, (pg_temp.nota(s)).id, pg_temp.docs(c.id))::text,
+        row('cancelado', null, '41:error_datos')::text, e || ', todo');
+      perform pg_temp.debe_fallar(format('select compra_reintentar(%L)', c.id), '%cancelado%');
+      s := pg_temp.vende_dos(true); c := pg_temp.cc(s); perform pg_temp.dgii_dice(c.id, e); perform annul_sale(s, 'prueba');
+      perform pg_temp.igual(row(pg_temp.dice(pg_temp.cc(s)), (pg_temp.nota(s)).id, pg_temp.docs(c.id))::text,
+        row('emitido/empresa 500.00+90.00=590.00', null, '41:' || e)::text, e || ', una parte');
+      -- Se anuló antes de saberlo: la nota que esperaba se cancela.
+      s := pg_temp.vende_dos(); c := pg_temp.cc(s); perform annul_sale(s, 'prueba'); perform pg_temp.dgii_dice(c.id, e);
+      perform pg_temp.igual(row((pg_temp.cc(s)).status, (pg_temp.nota(s)).status, (pg_temp.nota(s)).ncf, pg_temp.docs(c.id))::text,
+        row('cancelado', 'cancelado', null, '41:error_datos')::text, e || ', después');
+    end loop;
+    -- Si el proveedor de firmas ya lo tenía, no se sabe: la nota sigue esperando.
+    s := pg_temp.vende_dos(); c := pg_temp.cc(s);
+    update ecf_documentos set enviado_at = now() where purchase_receipt_id = c.id;
+    perform pg_temp.dgii_dice(c.id, 'error_datos'); perform annul_sale(s, 'prueba');
+    perform pg_temp.igual(row((pg_temp.cc(s)).status, (pg_temp.nota(s)).motivo)::text, '(emitido,espera_original)', 'enviado');
+    insert into cc_resultado values ('N10 no llegó a salir', null);
+  exception when others then insert into cc_resultado values ('N10 no llegó a salir', sqlerrm);
+  end;
+end $$;
+
+-- N11. Lo que se corrige en la ficha sale al reintentar y al reemitir.
+do $$
+declare s uuid; c purchase_receipts; f uuid := '00000000-0000-0000-0000-00000000c401';
+begin
+  begin
+    perform pg_temp.empezar();
+    delete from dgii_contribuyentes where rnc = '00100000025';
+    s := pg_temp.vende(pg_temp.usado(8000)); c := pg_temp.cc(s); perform pg_temp.dgii_dice(c.id, 'error_datos');
+    perform pg_temp.cajero();
+    perform pg_temp.debe_fallar(format('select compra_reintentar(%L)', c.id), 'Solo un administrador%');
+    perform pg_temp.debe_fallar('select compra_reintentar(''00000000-0000-0000-0000-00000000c4ff'')', 'Comprobante no encontrado.');
+    perform pg_temp.admin();
+    update customers set name = 'Persona Corregida', rnc = '001-0000002-5' where id = f;
+    -- Una cédula distinta tiene que haberla mirado la DGII.
+    perform pg_temp.debe_fallar(format('select compra_reintentar(%L)', c.id), '%001-0000002-5%');
+    insert into dgii_contribuyentes (rnc, encontrado, consultado_at) values ('00100000025', false, now());
+    perform compra_reintentar(c.id);
+    perform pg_temp.igual((select row(document, customer_name, ncf)::text from purchase_receipts where id = c.id),
+      row('00100000025', 'Persona Corregida', c.ncf)::text, 'reintentado');
+    perform pg_temp.igual(pg_temp.docs(c.id), '41:por_enviar', 'a la cola');
+    perform pg_temp.dgii_dice(c.id, 'rechazado');
+    update customers set rnc = '001-0000001-7' where id = f;
+    perform compra_reemitir(c.id);
+    perform pg_temp.igual((select document from purchase_receipts where id = c.id), '00100000017', 'reemitido');
+    -- La ficha pasó a un RNC: el comprobante sigue a nombre de la persona que entregó.
+    perform pg_temp.dgii_dice(c.id, 'rechazado');
+    update customers set name = 'Negocio Inventado', rnc = '130000001' where id = f;
+    perform compra_reemitir(c.id);
+    perform pg_temp.igual((select row(document, customer_name)::text from purchase_receipts where id = c.id),
+      '(00100000017,"Persona Corregida")', 'con un RNC en la ficha');
+    -- Lo que ya tiene el proveedor de firmas no cambia al reintentar.
+    update customers set name = 'Otro Nombre', rnc = '001-0000001-7' where id = f;
+    update ecf_documentos set enviado_at = now() where purchase_receipt_id = c.id and reemplazado_por is null;
+    perform pg_temp.dgii_dice(c.id, 'error_datos'); perform compra_reintentar(c.id);
+    perform pg_temp.igual((select customer_name from purchase_receipts where id = c.id), 'Persona Corregida', 'ya enviado');
+    insert into cc_resultado values ('N11 ficha corregida', null);
+  exception when others then
+    perform pg_temp.admin();
+    insert into cc_resultado values ('N11 ficha corregida', sqlerrm);
+  end;
+end $$;
+
 -- FIN: el conteo cambia al agregar casos.
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from cc_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from cc_resultado) <> 22 then raise exception 'corrieron % casos de 22', (select count(*) from cc_resultado); end if;
+  if (select count(*) from cc_resultado) <> 26 then raise exception 'corrieron % casos de 26', (select count(*) from cc_resultado); end if;
 end $$;
 
 select 'ok';

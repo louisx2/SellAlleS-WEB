@@ -132,6 +132,12 @@ test('la nota: a los 31 días lleva el indicador, y por una parte corrige montos
   assert.equal(parte.InformacionReferencia.CodigoModificacion, 3);
 });
 
+test('un comprobante cancelado no se envía, aunque siga en la cola', () => {
+  const r = armarCompra(datosDeCompra({ fila: fila({ status: 'cancelado' }), encf: 'E410000000001', emisor, vencimientoSecuencia: '2028-12-31' }));
+  assert.equal(r.ok, false);
+  assert.match(r.error, /volvieron al cliente/);
+});
+
 test('la nota sin su original lanza', () => {
   assert.throws(() => datosDeCompra({ fila: fila({ kind: 'nota' }), encf: 'E340000000009', emisor }), /comprobante que modifica/);
 });

@@ -126,6 +126,9 @@ function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: () => 
           </ul>
         </div>
       )}
+      {vista.porResolver && !!compra.ecf?.ultimoError && !compra.ecf.mensajesDgii.length && (
+        <p className="line-clamp-4 break-words text-xs text-muted-foreground">Detalle: {compra.ecf.ultimoError}</p>
+      )}
       {otroMes && <p className="text-xs text-amber-600 dark:text-amber-400" role="alert">{otroMes}</p>}
       {vista.porResolver && acciones.length === 0 && (
         <p className="text-xs text-muted-foreground">Lo resuelve {vista.acciones.includes('anotar') ? 'quien puede editar Recibidos' : 'un administrador'}.</p>

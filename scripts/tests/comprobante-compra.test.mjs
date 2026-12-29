@@ -101,6 +101,8 @@ const mira = (c, ecfActiva) => { const e = estadoDeCompra(c, ecfActiva); return 
 test('estadoDeCompra: qué se puede hacer con un pendiente', () => {
   assert.deepEqual(mira(pendiente('dgii')), [['consultar', 'anotar'], true]);
   assert.deepEqual(mira(pendiente('sin_numeros')), [['emitir', 'anotar'], true]);
+  // Los números electrónicos no los carga la empresa: los carga SellAlleS con la autorización de la DGII.
+  assert.match(estadoDeCompra(pendiente('sin_numeros')).explicacion, /DGII.*autorización a SellAlleS/);
   assert.deepEqual(mira(pendiente('sin_ecf')), [['anotar'], true]);
   // La empresa activó la facturación electrónica después: ya se puede emitir aquí.
   assert.deepEqual(mira(pendiente('sin_ecf'), true), [['emitir', 'anotar'], true]);
@@ -121,6 +123,11 @@ test('estadoDeCompra: lo que dice la DGII', () => {
   assert.deepEqual(mira(conEcf('rechazado')), [['reemitir'], true]);
   assert.deepEqual(mira(conEcf('error_datos')), [['reintentar'], true]);
   assert.deepEqual(mira(conEcf('sin_cupo')), [['reintentar'], true]);
+  // Dónde se corrige lo que está mal: en la ficha de quien entregó (la nota lleva lo del comprobante).
+  for (const e of ['rechazado', 'error_datos']) {
+    assert.match(estadoDeCompra(conEcf(e)).explicacion, /ficha del cliente/, e);
+    assert.doesNotMatch(estadoDeCompra(conEcf(e, nota())).explicacion, /ficha/, e);
+  }
   // Sin leer el documento no se inventa un estado.
   assert.deepEqual(mira(compra()), [[], false]);
 });
@@ -162,8 +169,11 @@ test('avisoCompraAlAnular: una fila por situación', () => {
   assert.match(avisoCompraAlAnular(pendiente('dgii'), 'todos'), /se cancela, sin nota de crédito/);
   assert.match(avisoCompraAlAnular(pendiente('dgii'), 'algunos'), /solo por los artículos que se quedan/);
   assert.match(avisoCompraAlAnular(pendiente('dgii'), 'ninguno'), /sigue pendiente/);
-  assert.match(avisoCompraAlAnular(conEcf('rechazado'), 'todos'), /se cancela, sin nota de crédito/);
-  assert.match(avisoCompraAlAnular(conEcf('rechazado'), 'algunos'), /solo por los artículos que se quedan/);
+  // Rechazado, o que no llegó a salir: la DGII no lo tiene.
+  for (const e of ['rechazado', 'error_datos', 'sin_cupo']) {
+    assert.match(avisoCompraAlAnular(conEcf(e), 'todos'), /se cancela, sin nota de crédito/, e);
+    assert.match(avisoCompraAlAnular(conEcf(e), 'algunos'), /solo por los artículos que se quedan/, e);
+  }
   assert.match(avisoCompraAlAnular(compra({ status: 'externo' }), 'todos'), /anúlalo allá y anota en Recibidos el número de la nota/);
   assert.match(avisoCompraAlAnular(compra({ status: 'externo' }), 'ninguno'), /sigue válido/);
 });

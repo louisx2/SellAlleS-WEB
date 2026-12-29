@@ -88,8 +88,8 @@ $$;
 -- -----------------------------------------------------------------------------
 -- 3. Emitir
 -- -----------------------------------------------------------------------------
--- El siguiente e-NCF. Uno que la empresa ya usó fuera y anotó se salta: repetirlo
--- tumbaría la venta. Sin números, el error de assign_ncf.
+-- El siguiente e-NCF. Uno ya usado se salta (anotado como emitido fuera, o rechazado y
+-- reemitido, que solo queda en la cola): repetirlo tumbaría la venta. Sin números, el error de assign_ncf.
 create function public._compra_numero(p_company uuid, p_kind text)
 returns text language plpgsql security definer set search_path to 'public'
 as $$
@@ -98,7 +98,8 @@ begin
   loop
     v_ncf := public.assign_ncf(p_company, case p_kind when 'nota' then 'nota_credito' else 'compras' end);
     exit when v_ncf is null
-      or not exists (select 1 from public.purchase_receipts where company_id = p_company and ncf = v_ncf);
+      or not (exists (select 1 from public.purchase_receipts where company_id = p_company and ncf = v_ncf)
+              or exists (select 1 from public.ecf_documentos where company_id = p_company and encf = v_ncf));
   end loop;
   return v_ncf;
 end $$;
@@ -221,7 +222,7 @@ begin
     raise exception 'Elige el cliente que entrega el artículo.';
   end if;
   -- La cédula es la constancia de quién lo entregó, emita o no comprobantes la empresa.
-  select * into v_cliente from public.customers where id = v_sale.customer_id;
+  select * into v_cliente from public.customers where id = v_sale.customer_id and company_id = v_sale.company_id;
   if not public.documento_valido(v_cliente.rnc) then
     raise exception 'Falta la cédula de quien entrega el artículo. Complétala en la ficha del cliente.';
   end if;

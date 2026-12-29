@@ -549,6 +549,8 @@ export type EcfDocumento = {
   // imprime igual en el ticket, así que no se convierte a Date.
   signedAt?: string;
   mensajesDgii: EcfMensajeDgii[];
+  // Por qué no salió, si quien lo lee lo pide (los comprobantes de compra).
+  ultimoError?: string;
   // El documento nuevo, si este se rechazó y se volvió a emitir.
   reemplazadoPor?: string;
   createdAt: Date;

@@ -27,6 +27,8 @@ export interface DatosCompra {
   lineas: LineaCompra[];
   itbisGuardado: number;
   totalGuardado: number;
+  /** Los artículos volvieron al cliente antes de enviarlo. */
+  cancelado?: boolean;
   // codigoModificacion: 1 anula el comprobante; 3 corrige montos (volvió una parte).
   referencia?: { encf: string; fechaEmision: string; masDe30Dias: boolean; codigoModificacion: 1 | 3 };
 }
@@ -34,6 +36,7 @@ export interface DatosCompra {
 /** La fila de `purchase_receipts`. PostgREST puede mandar los numeric como texto. */
 export interface FilaCompra {
   kind: 'compra' | 'nota';
+  status: string;
   ncf: string | null;
   document: string;
   customer_name: string;
@@ -70,6 +73,7 @@ export function datosDeCompra(e: {
     itbisGuardado: Number(fila.itbis),
     totalGuardado: Number(fila.total),
   };
+  if (fila.status === 'cancelado') d.cancelado = true;
   if (e.vencimientoSecuencia) d.vencimientoSecuencia = e.vencimientoSecuencia;
   if (fila.kind === 'nota') {
     if (!original?.ncf || !original.issued_on) {
@@ -90,6 +94,7 @@ export function datosDeCompra(e: {
  * (así lo guarda el comprobante), no el 18 % del total.
  */
 export function armarCompra(d: DatosCompra): ResultadoArmado {
+  if (d.cancelado) return { ok: false, error: 'Los artículos volvieron al cliente: este comprobante ya no se envía.' };
   const falla = (error: string): ResultadoArmado => ({ ok: false, error });
   const esNota = d.tipo === 34;
   const { referencia, vencimientoSecuencia: vencimiento } = d;

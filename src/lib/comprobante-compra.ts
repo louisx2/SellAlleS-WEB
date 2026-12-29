@@ -163,6 +163,8 @@ const vista = (etiqueta: string, explicacion = '', acciones: AccionCompra[] = []
 /** Estados del e-CF en que el servidor sigue solo. */
 const ENVIANDO: EcfEstado[] = ['por_enviar', 'enviando', 'recibido'];
 const ACEPTADO: EcfEstado[] = ['aceptado', 'aceptado_condicional'];
+/** La DGII no lo tiene: lo rechazó o no llegó a salir. */
+const SIN_VALER: EcfEstado[] = ['rechazado', 'error_datos', 'sin_cupo'];
 
 /** Cómo está un comprobante (o su nota). `ecfActiva`: uno que quedó pendiente por no tener
  *  facturación electrónica ya se puede emitir si la empresa la activó después. */
@@ -186,10 +188,13 @@ export function estadoDeCompra(c: ComprobanteCompra, ecfActiva = false): VistaDe
   const estado = c.ecf?.estado;
   if (estado === 'rechazado') {
     return vista(`${cual} ${nota ? 'rechazada' : 'rechazado'}`,
-      `La DGII ${nota ? 'la' : 'lo'} rechazó. Al reemitir sale con un número nuevo.`, ['reemitir']);
+      `La DGII ${nota ? 'la' : 'lo'} rechazó. ${nota ? '' : 'Si es por el nombre o la cédula, corrígelos antes en la ficha del cliente. '}` +
+      'Al reemitir sale con un número nuevo.', ['reemitir']);
   }
   if (estado === 'error_datos') {
-    return vista(`${cual} con error`, 'No se pudo armar con los datos que tiene. Corrígelos y reintenta el envío.', ['reintentar']);
+    return vista(`${cual} con error`, `No se pudo enviar con los datos que tiene. ${
+      nota ? 'Cuando se corrijan, reintenta.' : 'Corrige el nombre o la cédula en la ficha del cliente y reintenta.'} ` +
+      'Si sigue igual, escríbenos.', ['reintentar']);
   }
   if (estado === 'sin_cupo') {
     return vista(`${cual} sin cupo`, 'No había cupo para enviarlo. Reintenta cuando tu plan lo permita.', ['reintentar']);
@@ -215,7 +220,7 @@ function pendienteDeCompra(c: ComprobanteCompra, cual: string, nota: boolean, ec
         : vista(etiqueta, 'Tu empresa no tiene activa la facturación electrónica. Emítelo fuera de SellAlleS y anota aquí el número.', ['anotar']);
     default:
       return vista(etiqueta, `No quedaban números de ${nota ? 'nota de crédito (E34)' : 'comprobante de compra (E41)'}. ` +
-        'Un administrador los carga en Ajustes de la Empresa; después, emítelo.', ['emitir', 'anotar']);
+        `Pide a la DGII el rango ${nota ? 'E34' : 'E41'} y envíale la autorización a SellAlleS; cuando esté cargado, emítelo.`, ['emitir', 'anotar']);
   }
 }
 
@@ -249,7 +254,7 @@ export function avisoCompraAlAnular(c: ComprobanteCompra | undefined, vuelven: '
       : `El artículo se queda en el negocio: ${elComprobante} sigue válido.`;
   }
   // Sin un comprobante que la DGII haya aceptado no hay nada que una nota pueda modificar.
-  if (c.status === 'pendiente' || c.ecf?.estado === 'rechazado') {
+  if (c.status === 'pendiente' || (c.ecf && SIN_VALER.includes(c.ecf.estado))) {
     return vuelven === 'todos'
       ? 'El comprobante de compra se cancela, sin nota de crédito.'
       : 'El comprobante de compra queda solo por los artículos que se quedan.';

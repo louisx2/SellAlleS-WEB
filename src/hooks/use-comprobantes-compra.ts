@@ -94,7 +94,7 @@ export async function leerCompras(de: { saleId: string } | { ids: string[] }): P
 }
 
 const consultaDeCompras = () =>
-  supabase.from('purchase_receipts').select(`*, ecf_documentos!ecf_documentos_purchase_receipt_id_fkey(${ECF_EMBED})`);
+  supabase.from('purchase_receipts').select(`*, ecf_documentos!ecf_documentos_purchase_receipt_id_fkey(${ECF_EMBED}, ultimo_error)`);
 
 /** Los comprobantes de compra emitidos en un mes (AAAA-MM) en la sucursal activa, para el 606 y el IT-1.
  *  Una nota de ese mes trae el comprobante que modifica, aunque sea de otro. */
@@ -137,7 +137,7 @@ export async function ejecutarAccionDeCompra(accion: AccionCompra, c: Comprobant
   }
   if (accion === 'consultar' || accion === 'emitir') exigir(await supabase.rpc('compra_resolver', { p_id: c.id }));
   if (accion === 'reemitir') exigir(await supabase.rpc('compra_reemitir', { p_id: c.id }));
-  if (accion === 'reintentar') exigir(await supabase.rpc('ecf_reintentar', { p_documento: c.ecf?.id }));
+  if (accion === 'reintentar') exigir(await supabase.rpc('compra_reintentar', { p_id: c.id }));
   // Sin documento que mandar (siguió pendiente, o no le toca) responde vacío, y si tarda lo reintenta el servidor.
   await emitirEcf({ purchaseReceiptId: c.id });
 }

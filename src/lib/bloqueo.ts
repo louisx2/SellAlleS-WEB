@@ -95,7 +95,7 @@ const RPC_DE_SUSCRIPCION = new Set(['reportar_pago_de_suscripcion', 'anular_repo
 const RPC_DE_FACTURACION = new Set([
   'create_sale_with_items', 'redeem_coupon', 'register_sale_payment', 'register_customer_payment',
   'register_loan_payment', 'open_caja_session', 'close_caja_session', 'register_caja_movement',
-  'ecf_reintentar', 'reemitir_ecf', 'compra_resolver', 'compra_anotar', 'compra_reemitir',
+  'ecf_reintentar', 'reemitir_ecf', 'compra_resolver', 'compra_anotar', 'compra_reintentar', 'compra_reemitir',
   'hotel_preparar_cobro', 'hotel_dar_salida',
 ]);
 

@@ -565,6 +565,7 @@ export const rowToEcfDocumento = (r: any): EcfDocumento => ({
   mensajesDgii: Array.isArray(r.mensajes_dgii)
     ? r.mensajes_dgii.map((m: any) => ({ codigo: Number(m.codigo), valor: sinNombreDelProveedor(String(m.valor ?? '')) }))
     : [],
+  ultimoError: r.ultimo_error ? sinNombreDelProveedor(r.ultimo_error) : undefined,
   reemplazadoPor: r.reemplazado_por ?? undefined,
   createdAt: new Date(r.created_at),
 });
