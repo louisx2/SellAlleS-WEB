@@ -119,6 +119,7 @@ do $$
 declare v_demo uuid := '00000000-0000-0000-0000-0000000000aa';
 begin
   begin
+    delete from purchase_tax_rules where company_id = v_demo; -- lo que la demo tenga guardado no cuenta
     perform pg_temp.igual(compra_regla(v_demo), 'empresa', 'de fábrica');
     perform pg_temp.cajero();
     perform pg_temp.debe_fallar('select compra_guardar_regla(''descuento'', false)', 'Solo un administrador%');
@@ -151,7 +152,7 @@ begin
     perform pg_temp.cajero();
     set local role authenticated;
     select count(*) into v_ajenos from purchase_receipts where id = '00000000-0000-0000-0000-00000000c4ff';
-    select count(*) into v_reglas from purchase_tax_rules;
+    select count(*) into v_reglas from purchase_tax_rules where company_id <> '00000000-0000-0000-0000-0000000000aa';
     begin
       update purchase_receipts set status = 'cancelado';
       v_error := 'dejó editar';
@@ -467,16 +468,16 @@ begin
     perform pg_temp.debe_fallar(format(q, 'E310000000005', hoy), '%E41 y 10 dígitos%');
     perform pg_temp.debe_fallar(format(q, null, hoy), '%E41 y 10 dígitos%');
     perform pg_temp.debe_fallar(format(q, o.ncf, hoy), 'Ese número ya está%');
-    perform pg_temp.debe_fallar(format(q, 'E410000000005', hoy + 1), '%fecha%');
-    perform pg_temp.debe_fallar(format(q, 'E410000000005', hoy - 1), '%fecha%');
-    perform pg_temp.debe_fallar(format(q, 'E410000000005', null), '%fecha%');
+    perform pg_temp.debe_fallar(format(q, 'E419999999905', hoy + 1), '%fecha%');
+    perform pg_temp.debe_fallar(format(q, 'E419999999905', hoy - 1), '%fecha%');
+    perform pg_temp.debe_fallar(format(q, 'E419999999905', null), '%fecha%');
     perform pg_temp.cajero();
-    perform pg_temp.debe_fallar(format(q, 'E410000000005', hoy), 'Tu rol no permite%');
+    perform pg_temp.debe_fallar(format(q, 'E419999999905', hoy), 'Tu rol no permite%');
     perform pg_temp.admin();
-    perform compra_anotar(c.id, ' e410000000005 ', hoy);
+    perform compra_anotar(c.id, ' e419999999905 ', hoy);
     c := pg_temp.cc(c.sale_id);
-    perform pg_temp.igual(row(c.status, c.motivo, c.ncf, c.issued_on)::text, row('externo', null, 'E410000000005', hoy)::text, 'anotado');
-    perform pg_temp.debe_fallar(format(q, 'E410000000006', hoy), 'Este comprobante ya no está pendiente.');
+    perform pg_temp.igual(row(c.status, c.motivo, c.ncf, c.issued_on)::text, row('externo', null, 'E419999999905', hoy)::text, 'anotado');
+    perform pg_temp.debe_fallar(format(q, 'E419999999906', hoy), 'Este comprobante ya no está pendiente.');
     perform pg_temp.igual((select count(*)::int from ecf_documentos where purchase_receipt_id = c.id), 0, 'no se envía');
     -- Si el rango de la empresa llega a un número ya usado fuera, se lo salta.
     perform pg_temp.dgii('nada');
