@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { MoreHorizontal, Eye, HandCoins, Trash2 } from 'lucide-react';
+import { Ban, MoreHorizontal, Eye, HandCoins, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -11,30 +11,30 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import type { SupplierInvoice, SupplierPayment } from '@/lib/types';
+import type { SupplierInvoice } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
-import { useAuth } from '@/context/auth-provider';
 import { usePayables } from '@/context/payables-provider';
-import { PayableDetailDialog } from './payable-detail-dialog';
+import { usePermission } from '@/hooks/use-permission';
+import { estaVivo } from '@/lib/comprobante-compra';
 import { PayablePaymentDialog } from './payable-payment-dialog';
-import { VoidSupplierPaymentDialog } from './void-supplier-payment-dialog';
 
 interface PayableActionsProps {
   invoice: SupplierInvoice;
+  onVer: (i: SupplierInvoice) => void;
+  onAnular: (i: SupplierInvoice) => void;
 }
 
-export function PayableActions({ invoice }: PayableActionsProps) {
+export function PayableActions({ invoice, onVer, onAnular }: PayableActionsProps) {
   const { toast } = useToast();
-  const { appUser } = useAuth();
   const { deleteInvoice } = usePayables();
-  const [detailOpen, setDetailOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
-  const [voiding, setVoiding] = useState<SupplierPayment | null>(null);
+  const puedeEliminar = usePermission('payables', 'delete');
 
-  // Anular un pago es cosa de administradores: la RPC lo exige igual.
-  const isAdmin = appUser?.role === 'admin';
+  // Con un comprobante de compra vigente no se elimina: se anula, y antes sus pagos. La base lo exige igual.
+  const conComprobante = estaVivo(invoice.compra);
+  const canVoid = conComprobante && !invoice.anulado && puedeEliminar;
   // Un pago anulado sigue en el historial y lo referencia: la factura ya no se borra.
-  const canDelete = invoice.amountPaid === 0 && invoice.payments.length === 0;
+  const canDelete = !conComprobante && !invoice.anulado && invoice.amountPaid === 0 && invoice.payments.length === 0;
   const supplierName = invoice.supplier?.name ?? 'el suplidor';
 
   const handleDelete = async () => {
@@ -69,37 +69,33 @@ export function PayableActions({ invoice }: PayableActionsProps) {
         <DropdownMenuContent align="end">
           <DropdownMenuLabel>Acciones</DropdownMenuLabel>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => setDetailOpen(true)}>
+          <DropdownMenuItem onClick={() => onVer(invoice)}>
             <Eye className="mr-2 h-4 w-4" />
             <span>Ver detalle</span>
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setPayOpen(true)} disabled={invoice.status === 'paid'}>
+          <DropdownMenuItem onClick={() => setPayOpen(true)} disabled={invoice.status === 'paid' || !!invoice.anulado}>
             <HandCoins className="mr-2 h-4 w-4" />
             <span>Registrar abono</span>
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={handleDelete} disabled={!canDelete} className="text-destructive">
-            <Trash2 className="mr-2 h-4 w-4" />
-            <span>Eliminar</span>
-          </DropdownMenuItem>
+          {canVoid && (
+            <DropdownMenuItem onClick={() => onAnular(invoice)} disabled={invoice.amountPaid > 0} className="text-destructive">
+              <Ban className="mr-2 h-4 w-4 shrink-0" />
+              <span>
+                Anular
+                {invoice.amountPaid > 0 && <span className="block text-xs">Anula primero sus pagos, en «Ver detalle».</span>}
+              </span>
+            </DropdownMenuItem>
+          )}
+          {!conComprobante && (
+            <DropdownMenuItem onClick={handleDelete} disabled={!canDelete} className="text-destructive">
+              <Trash2 className="mr-2 h-4 w-4" />
+              <span>Eliminar</span>
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <PayableDetailDialog
-        invoice={invoice}
-        open={detailOpen}
-        onOpenChange={setDetailOpen}
-        // Se cierra el detalle para no apilar dos diálogos modales.
-        onVoidPayment={isAdmin ? (p) => { setDetailOpen(false); setVoiding(p); } : undefined}
-      />
       <PayablePaymentDialog invoice={invoice} open={payOpen} onOpenChange={setPayOpen} />
-      {voiding && (
-        <VoidSupplierPaymentDialog
-          payment={voiding}
-          supplierName={invoice.supplier?.name}
-          open={!!voiding}
-          onOpenChange={(o) => !o && setVoiding(null)}
-        />
-      )}
     </>
   );
 }

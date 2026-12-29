@@ -8,6 +8,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Undo2 } from 'lucide-react';
+import { ComprobanteDeCompra } from '@/components/compras/comprobante-compra';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import type { SupplierInvoice, SupplierInvoiceItem, SupplierPayment } from '@/lib/types';
@@ -22,6 +23,8 @@ interface PayableDetailDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Solo para administradores: sin esto no se ofrece anular. */
   onVoidPayment?: (payment: SupplierPayment) => void;
+  /** Tras resolver o reintentar su comprobante de compra. */
+  onCambio: () => Promise<void>;
 }
 
 const formatDateStr = (iso?: string) => {
@@ -40,10 +43,11 @@ const Row = ({ label, value }: { label: string; value: React.ReactNode }) => (
   </div>
 );
 
-export function PayableDetailDialog({ invoice, open, onOpenChange, onVoidPayment }: PayableDetailDialogProps) {
+export function PayableDetailDialog({ invoice, open, onOpenChange, onVoidPayment, onCambio }: PayableDetailDialogProps) {
   const { products } = useProducts();
   const retenciones = invoice.itbisRetenido + invoice.isrRetentionAmount;
-  const hasFiscal = !!invoice.ncf || invoice.itbisFacturado > 0 || retenciones > 0;
+  // Con comprobante de compra, lo fiscal lo dice él.
+  const hasFiscal = !invoice.compra && (!!invoice.ncf || invoice.itbisFacturado > 0 || retenciones > 0);
 
   // La línea guardada no trae la unidad del producto, solo su id. Con presentación
   // hace falta ("2 Saco x125 lb"); el producto puede estar archivado o no cargado, y
@@ -76,7 +80,19 @@ export function PayableDetailDialog({ invoice, open, onOpenChange, onVoidPayment
           {invoice.branchId && <Row label="Sucursal" value={invoice.branchId} />}
           {invoice.userName && <Row label="Registrada por" value={invoice.userName} />}
           {invoice.notes && <Row label="Notas" value={invoice.notes} />}
+          {invoice.anulado && (
+            <p className="text-sm text-destructive">
+              Anulada{invoice.anulado.quien ? ` por ${invoice.anulado.quien}` : ''}: {invoice.anulado.motivo}
+            </p>
+          )}
         </div>
+
+        {invoice.compra && (
+          <>
+            <Separator />
+            <ComprobanteDeCompra compra={invoice.compra} onCambio={onCambio} />
+          </>
+        )}
 
         {hasFiscal && (
           <>
@@ -131,7 +147,9 @@ export function PayableDetailDialog({ invoice, open, onOpenChange, onVoidPayment
           <Row label="Abonado" value={formatCurrency(invoice.amountPaid)} />
           <Row
             label="Balance pendiente"
-            value={<span className={invoice.balance > 0 ? 'text-destructive' : 'text-emerald-600'}>{formatCurrency(Math.max(invoice.balance, 0))}</span>}
+            value={invoice.anulado ? formatCurrency(0) : (
+              <span className={invoice.balance > 0 ? 'text-destructive' : 'text-emerald-600'}>{formatCurrency(Math.max(invoice.balance, 0))}</span>
+            )}
           />
         </div>
 

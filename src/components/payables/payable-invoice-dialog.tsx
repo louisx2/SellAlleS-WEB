@@ -19,7 +19,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Separator } from '@/components/ui/separator';
 import type { PaymentMethod } from '@/lib/types';
+import { PERSONA_VACIA, PersonaSinRnc, type DatosDePersona } from '@/components/compras/persona-sin-rnc';
+import { QuienDaComprobante, type QuienDa } from '@/components/compras/quien-da-comprobante';
+import { avisarCambioDeEcf } from '@/components/ecf/ecf-problemas-banner';
+import { useCompraAPersona } from '@/hooks/use-compra-persona';
 import { useToast } from '@/hooks/use-toast';
+import { conceptoDe, montoDeLinea } from '@/lib/comprobante-compra';
+import { documentoDeEntrega } from '@/lib/rnc';
+import { hoyLocal } from '@/lib/subscription-status';
 import { usePayables, type NewSupplierInvoiceItem } from '@/context/payables-provider';
 import { useSuppliers } from '@/context/supplier-provider';
 import { useProducts } from '@/context/product-provider';
@@ -54,15 +61,13 @@ const LOOSE = 'suelto';
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-const today = () => new Date().toISOString().slice(0, 10);
-
 const num = (v: number | '') => (v === '' ? 0 : Number(v));
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
   const { toast } = useToast();
-  const { addInvoice } = usePayables();
-  const { suppliers } = useSuppliers();
+  const { addInvoice, addInvoiceAPersona } = usePayables();
+  const { suppliers, reload: reloadSuppliers } = useSuppliers();
   const { products, reload: reloadProducts } = useProducts();
   const { isModuleEnabled } = useModules();
   const { cashBlocked } = useCaja();
@@ -70,7 +75,7 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
 
   // Empresas informales no llevan datos fiscales; el módulo 'purchases'
   // habilita las líneas de productos que entran al inventario.
-  const showFiscal = profile.isFormalized;
+  const formalizada = profile.isFormalized;
   const purchasesOn = isModuleEnabled('purchases');
 
   const [open, setOpen] = useState(false);
@@ -78,7 +83,7 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
 
   const [supplierId, setSupplierId] = useState('');
   const [invoiceNumber, setInvoiceNumber] = useState('');
-  const [issueDate, setIssueDate] = useState(today());
+  const [issueDate, setIssueDate] = useState(hoyLocal());
   const [condition, setCondition] = useState<'credit' | 'cash'>('credit');
   const [dueDate, setDueDate] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
@@ -86,6 +91,14 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
   const [goods, setGoods] = useState<number | ''>('');
   const [services, setServices] = useState<number | ''>('');
   const [notes, setNotes] = useState('');
+
+  // Quién da el comprobante (solo formalizadas). Lo fiscal a mano es para la factura del suplidor.
+  const [quien, setQuien] = useState<QuienDa>('factura');
+  const showFiscal = formalizada && quien === 'factura';
+  const aPersona = formalizada && quien === 'persona';
+  const [persona, setPersona] = useState<DatosDePersona>(PERSONA_VACIA);
+  const [descripcion, setDescripcion] = useState('');
+  const [acordado, setAcordado] = useState<number | ''>('');
 
   // Fiscal (solo formalizadas)
   const [ncf, setNcf] = useState('');
@@ -109,7 +122,7 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
     if (!open) return;
     setSupplierId('');
     setInvoiceNumber('');
-    setIssueDate(today());
+    setIssueDate(hoyLocal());
     setCondition('credit');
     setDueDate('');
     setMethod(cashBlocked ? 'transfer' : 'cash');
@@ -130,16 +143,27 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
     setOtrosImpuestos('');
     setPropinaLegal('');
     setItems([]);
+    setQuien('factura');
+    setPersona(PERSONA_VACIA);
+    setDescripcion('');
+    setAcordado('');
   }, [open, cashBlocked]);
 
   // Elegir el proveedor trae sus condiciones (plazo y tipo de gasto del 606).
   const proveedorElegido = suppliers.find((s) => s.id === supplierId);
   const elegirProveedor = (id: string) => {
     setSupplierId(id);
-    const c = condicionesDelProveedor(suppliers.find((s) => s.id === id), issueDate);
+    const elegido = suppliers.find((s) => s.id === id);
+    const c = condicionesDelProveedor(elegido, issueDate);
     setCondition(c.condition);
     setDueDate(c.dueDate);
     setExpenseType(c.expenseType);
+    setPersona((p) => ({ ...p, documento: documentoDeEntrega(elegido?.rnc) ?? '' }));
+  };
+  // Cada concepto trae su tipo de gasto, salvo que el proveedor ya tenga el suyo.
+  const cambiarPersona = (cambio: Partial<DatosDePersona>) => {
+    setPersona((p) => ({ ...p, ...cambio }));
+    if (cambio.concepto) setExpenseType(proveedorElegido?.expenseType606 || conceptoDe(cambio.concepto).tipoGasto);
   };
   // El vencimiento que se calculó con el plazo sigue a la fecha del comprobante.
   const cambiarFecha = (nueva: string) => {
@@ -183,6 +207,17 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
   const retenciones = showFiscal ? num(itbisRetenido) + num(isrRetentionAmount) : 0;
   const total = round2(effGoods + effServices + effItbis + extras);
   const aPagar = round2(total - retenciones);
+
+  // A una persona sin RNC: cada línea de productos es una del comprobante; un servicio lleva una sola.
+  const esServicio = !!persona.concepto && conceptoDe(persona.concepto).servicio;
+  const conProductos = hasItems && !esServicio;
+  const compra = useCompraAPersona({
+    activo: open && aPersona && !!supplierId,
+    documento: persona.documento,
+    // Lo que costó cero (una regalía) entra al inventario pero no al comprobante.
+    montos: conProductos ? items.map((it) => montoDeLinea(num(it.quantity), num(it.unitCost))).filter((m) => m > 0) : [num(acordado)],
+    concepto: persona.concepto, exento: persona.exento, asumido: persona.asumido,
+  });
 
   const setItem = (index: number, patch: Partial<ItemRow>) => {
     setItems((prev) => prev.map((it, i) => (i === index ? { ...it, ...patch } : it)));
@@ -306,11 +341,15 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
       toast({ title: 'Falta la fecha', description: 'Indica la fecha del comprobante.', variant: 'destructive' });
       return;
     }
-    if (effGoods + effServices <= 0) {
+    if (aPersona && !conProductos && !descripcion.trim()) {
+      toast({ title: 'Falta la descripción', description: esServicio ? 'Escribe qué trabajo hizo.' : 'Escribe qué compraste.', variant: 'destructive' });
+      return;
+    }
+    if (!aPersona && effGoods + effServices <= 0) {
       toast({ title: 'Monto inválido', description: 'El monto facturado debe ser mayor que cero.', variant: 'destructive' });
       return;
     }
-    for (const it of items) {
+    for (const it of aPersona && !conProductos ? [] : items) {
       if (!it.description.trim() && !it.productId) {
         toast({ title: 'Línea incompleta', description: 'Cada línea debe tener un producto o una descripción.', variant: 'destructive' });
         return;
@@ -368,6 +407,37 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
       itbisAmount: showFiscal ? num(it.itbisAmount) : 0,
     }));
 
+    if (aPersona) {
+      if (!compra.pago || !compra.cedula || !persona.concepto) return;
+      setSaving(true);
+      try {
+        await addInvoiceAPersona({
+          supplierId, invoiceNumber: invoiceNumber.trim() || undefined, issueDate,
+          dueDate: condition === 'credit' ? (dueDate || undefined) : undefined,
+          expenseType, paymentForm: suggestPaymentForm606(condition === 'credit', method), notes: notes.trim() || undefined,
+          documento: compra.cedula, concepto: persona.concepto, descripcion: descripcion.trim(), acordado: num(acordado),
+          items: conProductos ? payloadItems : [], exento: persona.exento, asumido: persona.asumido, pago: compra.pago,
+          contado: condition === 'cash', metodo: method, referencia: condition === 'cash' ? (reference.trim() || undefined) : undefined,
+        });
+        toast({
+          title: 'Factura registrada',
+          description: compra.aviso?.tono === 'ok' ? 'El comprobante de compra se está enviando a la DGII.' : 'El comprobante de compra quedó pendiente.',
+        });
+        avisarCambioDeEcf();
+        setOpen(false);
+        // La base sumó el stock, y guardó la cédula en la ficha si le faltaba.
+        if (conProductos && payloadItems.some((it) => it.productId)) void reloadProducts();
+        if (!documentoDeEntrega(proveedorElegido?.rnc)) void reloadSuppliers();
+      } catch (e: any) {
+        toast({ title: 'No se pudo registrar la factura', description: e?.message || 'Error de conexión con el servidor.', variant: 'destructive' });
+        // La regla, el ISR o la DGII pudieron cambiar con el formulario abierto.
+        compra.refrescar();
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     setSaving(true);
     try {
       await addInvoice({
@@ -420,6 +490,77 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
     }
   };
 
+  const lineasDeProductos = (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <Label>Productos de la compra (entran al inventario)</Label>
+        <Button
+          type="button" variant="outline" size="sm"
+          onClick={() => setItems((prev) => [...prev, { description: '', quantity: 1, unitCost: '', itbisAmount: '' }])}
+        >
+          <Plus className="mr-1 h-4 w-4" /> Agregar línea
+        </Button>
+      </div>
+      {items.map((item, index) => (
+        <div key={index} className="grid grid-cols-12 gap-2 items-end">
+          <div className="col-span-12 sm:col-span-4 space-y-1">
+            <Label className="text-xs text-muted-foreground">Producto</Label>
+            <Select value={item.productId ?? 'libre'} onValueChange={(v) => handleProductPick(index, v)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="libre">Línea libre (sin inventario)</SelectItem>
+                {products.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="col-span-12 sm:col-span-3 space-y-1">
+            <Label className="text-xs text-muted-foreground">Descripción</Label>
+            <Input value={item.description} onChange={(e) => setItem(index, { description: e.target.value })} />
+          </div>
+          <div className="col-span-4 sm:col-span-2 space-y-1">
+            <Label className="text-xs text-muted-foreground">{quantityLabel(item)}</Label>
+            {/* El paso sigue la unidad del producto ligado: comprar
+                2.55 cajas dejaría el inventario en cajas partidas.
+                Una presentación va siempre entera. */}
+            <Input
+              type="number"
+              step={lineAllowsDecimals(item) ? '0.001' : '1'}
+              min="0"
+              value={item.quantity}
+              onChange={(e) => setItemAmounts(index, { quantity: e.target.value === '' ? '' : Number(e.target.value) })}
+            />
+          </div>
+          <div className="col-span-5 sm:col-span-2 space-y-1">
+            <Label className="text-xs text-muted-foreground">{costLabel(item)}</Label>
+            {/* Escrito a mano, el costo ya no se re-sugiere al cambiar la
+                presentación; vaciado, vuelve a ser el sugerido. */}
+            <Input
+              type="number" step="0.01" min="0" value={item.unitCost}
+              onChange={(e) => setItemAmounts(index, {
+                unitCost: e.target.value === '' ? '' : Number(e.target.value),
+                costByHand: e.target.value !== '',
+              })}
+            />
+          </div>
+          <div className="col-span-3 sm:col-span-1">
+            <Button type="button" variant="ghost" size="icon" onClick={() => setItems((prev) => prev.filter((_, i) => i !== index))}>
+              <Trash2 className="h-4 w-4 text-destructive" />
+            </Button>
+          </div>
+          {renderPresentationRow(item, index)}
+        </div>
+      ))}
+      {hasItems && (
+        <p className="text-xs text-muted-foreground">
+          Monto en bienes calculado de las líneas: <span className="font-medium">{formatCurrency(itemsGoods)}</span>
+          {showFiscal && <> · ITBIS de las líneas: <span className="font-medium">{formatCurrency(itemsItbis)}</span></>}
+        </p>
+      )}
+    </div>
+  );
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>{children}</DialogTrigger>
@@ -427,7 +568,7 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
         <DialogHeader>
           <DialogTitle>Registrar Factura de Suplidor</DialogTitle>
           <DialogDescription>
-            {showFiscal
+            {formalizada
               ? 'Registra la factura con sus datos fiscales para el Formato 606 de DGII.'
               : 'Registra la factura del suplidor y su condición de pago.'}
           </DialogDescription>
@@ -451,7 +592,7 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
             </div>
             <div className="space-y-2">
               <Label htmlFor="pi-date">Fecha del comprobante</Label>
-              <Input id="pi-date" type="date" value={issueDate} onChange={(e) => cambiarFecha(e.target.value)} required />
+              <Input id="pi-date" type="date" value={issueDate} onChange={(e) => cambiarFecha(e.target.value)} max={aPersona ? hoyLocal() : undefined} required />
             </div>
             <div className="space-y-2">
               <Label htmlFor="pi-condition">Condición de pago</Label>
@@ -499,80 +640,49 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
             )}
           </div>
 
-          {purchasesOn && (
-            <>
-              <Separator />
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label>Productos de la compra (entran al inventario)</Label>
-                  <Button
-                    type="button" variant="outline" size="sm"
-                    onClick={() => setItems((prev) => [...prev, { description: '', quantity: 1, unitCost: '', itbisAmount: '' }])}
-                  >
-                    <Plus className="mr-1 h-4 w-4" /> Agregar línea
-                  </Button>
-                </div>
-                {items.map((item, index) => (
-                  <div key={index} className="grid grid-cols-12 gap-2 items-end">
-                    <div className="col-span-12 sm:col-span-4 space-y-1">
-                      <Label className="text-xs text-muted-foreground">Producto</Label>
-                      <Select value={item.productId ?? 'libre'} onValueChange={(v) => handleProductPick(index, v)}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="libre">Línea libre (sin inventario)</SelectItem>
-                          {products.map((p) => (
-                            <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+          {formalizada && <QuienDaComprobante valor={quien} onCambio={setQuien} disabled={saving} />}
+
+          {aPersona && !supplierId && <p className="text-sm text-muted-foreground">Elige arriba el suplidor: es la persona a la que le pagas.</p>}
+          {aPersona && proveedorElegido && (
+            <PersonaSinRnc
+              valor={persona} onCambio={cambiarPersona} compra={compra} queda="La factura queda en" disabled={saving}
+              suplidor={{ nombre: proveedorElegido.name, tieneCedula: !!documentoDeEntrega(proveedorElegido.rnc) }}
+            >
+              {persona.concepto && (
+                <div className="space-y-4">
+                  {purchasesOn && !esServicio && lineasDeProductos}
+                  {!conProductos && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2">
+                        <Label htmlFor="pi-descripcion">{esServicio ? 'Qué trabajo hizo' : 'Qué compraste'}</Label>
+                        <Input id="pi-descripcion" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="pi-acordado">{persona.asumido && compra.seLeDescuenta ? 'Lo que recibió (RD$)' : 'Acordado (RD$)'}</Label>
+                        <Input
+                          id="pi-acordado" type="number" step="0.01" min="0" value={acordado}
+                          onChange={(e) => setAcordado(e.target.value === '' ? '' : Number(e.target.value))}
+                        />
+                      </div>
                     </div>
-                    <div className="col-span-12 sm:col-span-3 space-y-1">
-                      <Label className="text-xs text-muted-foreground">Descripción</Label>
-                      <Input value={item.description} onChange={(e) => setItem(index, { description: e.target.value })} />
-                    </div>
-                    <div className="col-span-4 sm:col-span-2 space-y-1">
-                      <Label className="text-xs text-muted-foreground">{quantityLabel(item)}</Label>
-                      {/* El paso sigue la unidad del producto ligado: comprar
-                          2.55 cajas dejaría el inventario en cajas partidas.
-                          Una presentación va siempre entera. */}
-                      <Input
-                        type="number"
-                        step={lineAllowsDecimals(item) ? '0.001' : '1'}
-                        min="0"
-                        value={item.quantity}
-                        onChange={(e) => setItemAmounts(index, { quantity: e.target.value === '' ? '' : Number(e.target.value) })}
-                      />
-                    </div>
-                    <div className="col-span-5 sm:col-span-2 space-y-1">
-                      <Label className="text-xs text-muted-foreground">{costLabel(item)}</Label>
-                      {/* Escrito a mano, el costo ya no se re-sugiere al cambiar la
-                          presentación; vaciado, vuelve a ser el sugerido. */}
-                      <Input
-                        type="number" step="0.01" min="0" value={item.unitCost}
-                        onChange={(e) => setItemAmounts(index, {
-                          unitCost: e.target.value === '' ? '' : Number(e.target.value),
-                          costByHand: e.target.value !== '',
-                        })}
-                      />
-                    </div>
-                    <div className="col-span-3 sm:col-span-1">
-                      <Button type="button" variant="ghost" size="icon" onClick={() => setItems((prev) => prev.filter((_, i) => i !== index))}>
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
-                    </div>
-                    {renderPresentationRow(item, index)}
+                  )}
+                  <div className="space-y-2">
+                    <Label htmlFor="pi-tipo">Tipo de gasto (casilla 3)</Label>
+                    <Select value={expenseType} onValueChange={setExpenseType}>
+                      <SelectTrigger id="pi-tipo"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {EXPENSE_TYPES_606.map((t) => <SelectItem key={t.code} value={t.code}>{t.label}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
                   </div>
-                ))}
-                {hasItems && (
-                  <p className="text-xs text-muted-foreground">
-                    Monto en bienes calculado de las líneas: <span className="font-medium">{formatCurrency(itemsGoods)}</span>
-                    {showFiscal && <> · ITBIS de las líneas: <span className="font-medium">{formatCurrency(itemsItbis)}</span></>}
-                  </p>
-                )}
-              </div>
-            </>
+                </div>
+              )}
+            </PersonaSinRnc>
           )}
 
+          {!aPersona && purchasesOn && <><Separator />{lineasDeProductos}</>}
+
+          {!aPersona && (<>
           <Separator />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-2">
@@ -592,6 +702,7 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
               />
             </div>
           </div>
+          </>)}
 
           {showFiscal && (
             <>
@@ -712,7 +823,7 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
             <Textarea id="pi-notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
           </div>
 
-          <Separator />
+          {!aPersona && <><Separator />
           <div className="rounded-md bg-muted/50 p-3 text-sm space-y-1">
             <div className="flex justify-between"><span className="text-muted-foreground">Total factura</span><span className="font-semibold">{formatCurrency(total)}</span></div>
             {retenciones > 0 && (
@@ -722,13 +833,13 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
               <span className="text-muted-foreground">{condition === 'cash' ? 'A pagar ahora' : 'Queda pendiente'}</span>
               <span className="font-semibold">{formatCurrency(aPagar)}</span>
             </div>
-          </div>
+          </div></>}
 
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline">Cancelar</Button>
             </DialogClose>
-            <Button type="submit" disabled={saving}>
+            <Button type="submit" disabled={saving || (aPersona && !compra.listo)}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Registrar Factura
             </Button>
