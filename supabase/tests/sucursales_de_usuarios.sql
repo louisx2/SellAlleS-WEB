@@ -1,4 +1,5 @@
--- Pruebas de quién asigna sucursales y roles (20261229130000). NO es una migración: se
+-- Pruebas de quién asigna sucursales y roles (20261229130000, y S4 también con
+-- 20261229140000). NO es una migración: se
 -- corre contra producción dentro de una transacción que se revierte, después del SQL de
 -- la migración si todavía no está aplicada:
 --
@@ -115,7 +116,9 @@ begin
   perform pg_temp.entrar('00000000-0000-0000-0000-00000000e001');
   perform pg_temp.filas($q$delete from profile_branches where profile_id = '00000000-0000-0000-0000-00000000e002'$q$);
   perform pg_temp.igual(pg_temp.tiene('00000000-0000-0000-0000-00000000e002'), 'Principal=Cajero', 'la compañera');
-  perform pg_temp.debe_fallar($q$update profiles set branch_id = '169fe6bb-91fa-4633-8e43-5a45e410e2b0' where id = '00000000-0000-0000-0000-00000000e002'$q$, '%Solo un administrador%');
+  -- Su perfil ya ni se lo deja tocar el RLS (20261229140000): 0 filas, sin error.
+  perform pg_temp.igual(pg_temp.filas($q$update profiles set branch_id = '169fe6bb-91fa-4633-8e43-5a45e410e2b0' where id = '00000000-0000-0000-0000-00000000e002'$q$), 0, 'su perfil');
+  perform pg_temp.igual(pg_temp.tiene('00000000-0000-0000-0000-00000000e002'), 'Principal=Cajero', 'la compañera, al final');
 end $c$);
 
 -- «Administrador» de una sucursal y un rol a medida con «Usuarios» operan, no administran
