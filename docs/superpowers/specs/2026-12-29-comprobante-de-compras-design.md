@@ -1,7 +1,7 @@
 # Comprobante de Compras (E41) — diseño
 
-Fecha: 2026-12-29 · **Borrador: falta la aprobación de Louis** (alcance y diseño completo).
-Lo marcado con (L) ya lo decidió Louis; lo demás es propuesta.
+Fecha: 2026-12-29 · **Aprobado por Louis** con las dos entregas («dale con las 2 entregas»).
+Lo marcado con (L) lo decidió Louis; lo demás lo propuse yo y quedó aprobado con el diseño.
 
 ## Para qué
 
@@ -21,7 +21,7 @@ empieza a ver temas fiscales.
 ## Alcance
 
 - **Entrega 1:** el artículo recibido como parte de pago, sobre una base que no depende de la venta.
-- **Entrega 2 (por aprobar):** la misma base en Cuentas por Pagar y Gastos, para compras y servicios de
+- **Entrega 2:** la misma base en Cuentas por Pagar y Gastos, para compras y servicios de
   personas sin RNC. Tendrá su propio diseño corto: los servicios llevan retención de ISR.
 
 **No incluye:** serie B (la base no la emite desde el 15-nov-2026), pago de la retención a la DGII, ni
