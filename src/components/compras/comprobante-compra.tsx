@@ -83,7 +83,7 @@ function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: OnCamb
       await ejecutarAccionDeCompra(accion, compra, { ncf, fecha });
       setAbierta(null);
       // Se dice cómo quedó, no que la acción corrió.
-      [nueva] = await leerCompras({ saleId: compra.saleId });
+      [nueva] = await leerCompras({ ids: [compra.modificaA ?? compra.id] });
       const queda = nueva && (compra.kind === 'nota' ? nueva.nota : nueva);
       const v = queda ? estadoDeCompra(queda, profile.ecfActiva) : null;
       toast({
@@ -203,7 +203,7 @@ function Confirmar({ children, onCancelar, disabled }: { children: ReactNode; on
 
 /** Imprimir, enviar y PDF. Solo del que se emitió aquí y la DGII no devolvió. */
 function Documento({ compra }: { compra: ComprobanteCompra }) {
-  const { sale } = useVenta(compra.saleId);
+  const { sale } = useVenta(compra.saleId ?? '');
   const ref = useRef<HTMLDivElement>(null);
   const imprimir = useReactToPrint({ content: () => ref.current, onBeforeGetContent: () => esperarQrEcf(ref.current) });
   if (compra.status !== 'emitido' || estadoDeCompra(compra).porResolver || !sale) return null;
@@ -239,7 +239,7 @@ function DocumentoCompra({ compra }: { compra: ComprobanteCompra }) {
         <p className="font-semibold">{nombreDeEncf(compra.ncf)}</p>
         <p className="font-semibold">e-NCF: {compra.ncf}</p>
         {compra.emitidoEl && <p>Fecha: {fechaDMA(compra.emitidoEl)}</p>}
-        <p>Venta: #{compra.saleId.slice(0, 8).toUpperCase()}</p>
+        {compra.saleId && <p>Venta: #{compra.saleId.slice(0, 8).toUpperCase()}</p>}
       </div>
       <Separator />
       <div>
@@ -247,8 +247,8 @@ function DocumentoCompra({ compra }: { compra: ComprobanteCompra }) {
         <p>{quienEs(compra)}</p>
       </div>
       <div className="space-y-2 border-y border-dashed border-black/50 py-3 font-mono">
-        {compra.lineas.map((l) => (
-          <div key={l.tradeInId}>
+        {compra.lineas.map((l, i) => (
+          <div key={l.tradeInId ?? i}>
             <p className="break-words">{l.nombre}</p>
             <div className="flex justify-between pl-2"><span>Valor</span><span>{formatCurrency(l.base)}</span></div>
             <div className="flex justify-between pl-2"><span>ITBIS</span><span>{l.itbis > 0 ? formatCurrency(l.itbis) : 'Exento'}</span></div>

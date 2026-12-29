@@ -1,9 +1,9 @@
-// Comprobante de Compras (E41): lo que la empresa emite cuando recibe un artículo de
-// una persona que no es contribuyente. Aquí está lo puro: cuánto ITBIS lleva, a quién
+// Comprobante de Compras (E41): lo que la empresa emite cuando le compra o le paga a una
+// persona que no es contribuyente. Aquí está lo puro: cuánto ITBIS e ISR lleva, a quién
 // le toca y cuándo se avisa de los pendientes.
 //
-// La base repite las cuentas (`compra_calcular`, `compra_situacion`) y rechaza la venta
-// si no coinciden: si cambias algo aquí, cámbialo allá. Node carga este archivo quitando
+// La base repite las cuentas (`compra_calcular`, `compra_calcular_pago`, `compra_situacion`) y
+// no guarda si no coinciden: si cambias algo aquí, cámbialo allá. Node carga este archivo quitando
 // los tipos: solo puede tener `import type`.
 
 import type { TradeInDraft } from './parte-de-pago';
@@ -43,6 +43,80 @@ export function reglaQueAplica(regla: ReglaItbis, situacion: SituacionDgii): Reg
   if (situacion === 'no_registrado') return regla;
   if (situacion === 'sin_respuesta') return regla === 'descuento' ? 'empresa' : regla;
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Gastos y Cuentas por Pagar: lo que se le paga a una persona sin RNC
+// ---------------------------------------------------------------------------
+
+export type Concepto = 'bien' | 'matricula' | 'tecnico' | 'profesional' | 'alquiler';
+
+/** Qué se retiene de ISR según lo que se paga (Ley 30-26, art. 17; Reglamento 139-98, art. 70),
+ *  y qué lleva el 606: el tipo de retención (casilla 17) y el tipo de gasto que se sugiere (3).
+ *  La base repite las tasas en `compra_tasa_isr`. */
+export const CONCEPTOS: { valor: Concepto; nombre: string; ayuda: string; tasa: number; servicio: boolean; tipoIsr606: string; tipoGasto: string }[] = [
+  { valor: 'bien', nombre: 'Mercancía u otro bien', ayuda: 'No lleva retención de ISR.', tasa: 0, servicio: false, tipoIsr606: '', tipoGasto: '09' },
+  { valor: 'matricula', nombre: 'Vehículo, motor u otro bien con matrícula', ayuda: 'Lleva 3 % de ISR.', tasa: 3, servicio: false, tipoIsr606: '04', tipoGasto: '10' },
+  { valor: 'tecnico', nombre: 'Trabajo técnico o manual', ayuda: 'Plomería, transporte, limpieza, albañilería y otros parecidos. Lleva 3 % de ISR.', tasa: 3, servicio: true, tipoIsr606: '04', tipoGasto: '02' },
+  { valor: 'profesional', nombre: 'Servicio profesional o comisión', ayuda: 'Abogacía, diseño, asesoría, comisiones por ventas. Lleva 15 % de ISR.', tasa: 15, servicio: true, tipoIsr606: '02', tipoGasto: '02' },
+  { valor: 'alquiler', nombre: 'Alquiler', ayuda: 'Lleva 15 % de ISR. El de una vivienda está exento de ITBIS.', tasa: 15, servicio: true, tipoIsr606: '01', tipoGasto: '03' },
+];
+export const conceptoDe = (c: Concepto) => CONCEPTOS.find((x) => x.valor === c) ?? CONCEPTOS[0];
+
+export const rotuloIsr = (tasa: number) => `Retención de ISR (${tasa} %)`;
+
+/** `total` es lo que le cuesta a la empresa; `neto`, lo que recibe la persona, y `dgii`, lo retenido. */
+export type Pago = { base: number; itbis: number; isr: number; total: number; neto: number; dgii: number };
+
+/** Cuánto se le paga a la persona y cuánto a la DGII. Cada monto es una línea del comprobante y se
+ *  redondea por separado. `asumido`: la persona ya recibió ese monto completo, y lo retenido lo
+ *  pone la empresa (también el ITBIS, aunque su regla sea descontarlo). */
+export function calcularPago(montos: number[], o: { regla: ReglaItbis; exento: boolean; tasa: number; asumido: boolean }): Pago {
+  const regla = o.asumido && o.regla === 'descuento' ? 'empresa' : o.regla;
+  let base = 0;
+  let itbis = 0;
+  let isr = 0;
+  for (const m of montos) {
+    if (o.asumido) {
+      const pagado = centavos(m);
+      const b = Math.round(pagado / (1 - o.tasa / 100));
+      base += b;
+      isr += b - pagado;
+      itbis += centavos(calcularCompra(b / 100, regla, o.exento).itbis);
+    } else {
+      const c = calcularCompra(m, regla, o.exento);
+      const b = centavos(c.base);
+      base += b;
+      isr += Math.round((b * o.tasa) / 100);
+      itbis += centavos(c.itbis);
+    }
+  }
+  return { base: base / 100, itbis: itbis / 100, isr: isr / 100, total: (base + itbis) / 100, neto: (base - isr) / 100, dgii: (itbis + isr) / 100 };
+}
+
+/** Retienen ISR las sociedades y los negocios de único dueño, no las personas físicas. */
+export const retieneIsrDeFabrica = (rnc: string | undefined) => (rnc ?? '').replace(/\D/g, '').length === 9;
+
+/** Lo que se le dice a quien registra el gasto o la factura. `hayNumeros` null: todavía no se sabe. */
+export function avisoDePersona(
+  situacion: SituacionDgii,
+  o: { ecfActiva: boolean; hayNumeros: boolean | null },
+): { tono: 'ok' | 'aviso'; texto: string } | null {
+  switch (situacion) {
+    case 'contribuyente':
+      return { tono: 'aviso', texto: 'Esta persona está registrada en la DGII: le toca a ella darte su factura. Elige «Me dio su factura».' };
+    case 'sin_respuesta':
+      return { tono: 'aviso', texto: 'La DGII no respondió. Puedes guardar: el comprobante queda pendiente.' };
+    case 'no_registrado':
+      if (!o.ecfActiva) {
+        return { tono: 'aviso', texto: 'Tu empresa no tiene activa la facturación electrónica. Puedes guardar: el comprobante queda pendiente.' };
+      }
+      return o.hayNumeros === false
+        ? { tono: 'aviso', texto: 'No quedan números de comprobante de compra. Puedes guardar: queda pendiente.' }
+        : { tono: 'ok', texto: 'No es contribuyente: el comprobante lo emitimos nosotros.' };
+    default:
+      return null;
+  }
 }
 
 /** Los artículos como se cobran: `value` es lo reconocido y `agreedValue`, lo que se escribió. */
@@ -127,24 +201,38 @@ export function avisoDePendientes(operados: string[], hoy: string): string | nul
 export type EstadoCompra = 'pendiente' | 'emitido' | 'externo' | 'no_corresponde' | 'cancelado';
 export type MotivoCompra = 'dgii' | 'sin_numeros' | 'sin_ecf' | 'espera_original' | 'externo';
 
-export type LineaDeCompra = { tradeInId: string; nombre: string; acordado: number; base: number; itbis: number };
+/** `tradeInId`: el artículo recibido, si salió de una venta. */
+export type LineaDeCompra = { tradeInId?: string; nombre: string; acordado: number; base: number; itbis: number; isr: number };
 
-/** El comprobante de lo recibido en una venta (E41), o la nota de crédito que lo modifica (E34). */
+/** De dónde salió: lo recibido en una venta, un gasto o una factura de Cuentas por Pagar. */
+export type OrigenCompra = 'venta' | 'gasto' | 'factura';
+
+/** Un comprobante de compra (E41), o la nota de crédito que lo modifica (E34). */
 export type ComprobanteCompra = {
   id: string;
   kind: 'compra' | 'nota';
   status: EstadoCompra;
   motivo?: MotivoCompra;
   ncf?: string;
-  saleId: string;
+  origen: OrigenCompra;
+  saleId?: string;
+  expenseId?: string;
+  supplierInvoiceId?: string;
   sucursalId: string;
   documento: string;
   nombre: string;
   lineas: LineaDeCompra[];
+  concepto: Concepto;
   base: number;
   itbis: number;
   itbisRetenido: number;
+  /** Lo que se le retuvo de ISR, y la tasa (%) de ese día. */
+  isr: number;
+  tasaIsr: number;
   total: number;
+  /** Códigos del 606: tipo de gasto (casilla 3) y forma de pago (23). */
+  tipoGasto: string;
+  formaPago: string;
   operadoEl: string;
   emitidoEl?: string;
   ecf?: EcfDocumento;
@@ -166,18 +254,35 @@ const ACEPTADO: EcfEstado[] = ['aceptado', 'aceptado_condicional'];
 /** La DGII no lo tiene: lo rechazó o no llegó a salir. */
 const SIN_VALER: EcfEstado[] = ['rechazado', 'error_datos', 'sin_cupo'];
 
+/** Todavía vale o puede valer: mientras tanto no se edita ni se elimina su gasto o su factura. */
+export const estaVivo = (c: ComprobanteCompra | undefined): c is ComprobanteCompra =>
+  !!c && (c.status === 'pendiente' || c.status === 'emitido' || c.status === 'externo');
+
+/** Dónde se corrige el nombre o la cédula. Un gasto no tiene ficha: se hace de nuevo. */
+const DONDE_CORREGIR: Record<OrigenCompra, string> = {
+  venta: 'corrígelos antes en la ficha del cliente',
+  factura: 'corrígelos antes en la ficha del suplidor',
+  gasto: 'anula el gasto y regístralo de nuevo',
+};
+const LE_TOCA_A_ELLA: Record<OrigenCompra, string> = {
+  venta: 'Pídesela.',
+  gasto: 'Pídesela y anótala editando el gasto.',
+  factura: 'Pídesela, elimina esta factura y regístrala con su NCF.',
+};
+
 /** Cómo está un comprobante (o su nota). `ecfActiva`: uno que quedó pendiente por no tener
  *  facturación electrónica ya se puede emitir si la empresa la activó después. */
 export function estadoDeCompra(c: ComprobanteCompra, ecfActiva = false): VistaDeCompra {
   const nota = c.kind === 'nota';
   const cual = nota ? 'Nota de crédito' : 'Comprobante';
+  const origen = c.origen ?? 'venta';
   switch (c.status) {
     case 'no_corresponde':
-      return vista('Sin comprobante', 'Esta persona está registrada en la DGII: le toca a ella darte su factura. Pídesela.');
+      return vista('Sin comprobante', `Esta persona está registrada en la DGII: le toca a ella darte su factura. ${LE_TOCA_A_ELLA[origen]}`);
     case 'cancelado':
       return vista(`${cual} ${nota ? 'cancelada' : 'cancelado'}`, nota
         ? 'La DGII no aceptó el comprobante que esta nota modificaba, así que ya no hace falta.'
-        : 'Los artículos volvieron al cliente antes de que hubiera un comprobante válido.');
+        : `${origen === 'venta' ? 'Los artículos volvieron al cliente' : 'Se anuló'} antes de que hubiera un comprobante válido.`);
     case 'externo':
       return vista(`${cual} ${nota ? 'emitida' : 'emitido'} fuera`, `Anotaste el número ${c.ncf ?? ''}.`);
     case 'pendiente':
@@ -188,12 +293,12 @@ export function estadoDeCompra(c: ComprobanteCompra, ecfActiva = false): VistaDe
   const estado = c.ecf?.estado;
   if (estado === 'rechazado') {
     return vista(`${cual} ${nota ? 'rechazada' : 'rechazado'}`,
-      `La DGII ${nota ? 'la' : 'lo'} rechazó. ${nota ? '' : 'Si es por el nombre o la cédula, corrígelos antes en la ficha del cliente. '}` +
+      `La DGII ${nota ? 'la' : 'lo'} rechazó. ${nota ? '' : `Si es por el nombre o la cédula, ${DONDE_CORREGIR[origen]}. `}` +
       'Al reemitir sale con un número nuevo.', ['reemitir']);
   }
   if (estado === 'error_datos') {
     return vista(`${cual} con error`, `No se pudo enviar con los datos que tiene. ${
-      nota ? 'Cuando se corrijan, reintenta.' : 'Corrige el nombre o la cédula en la ficha del cliente y reintenta.'} ` +
+      nota ? 'Cuando se corrijan, reintenta.' : `Si es por el nombre o la cédula, ${DONDE_CORREGIR[origen]}. Si no, reintenta.`} ` +
       'Si sigue igual, escríbenos.', ['reintentar']);
   }
   if (estado === 'sin_cupo') {
@@ -208,7 +313,7 @@ function pendienteDeCompra(c: ComprobanteCompra, cual: string, nota: boolean, ec
   const etiqueta = `${cual} pendiente`;
   switch (c.motivo) {
     case 'dgii':
-      return vista(etiqueta, 'La DGII no respondió cuando se recibió el artículo. Vuelve a consultar: si la persona no es ' +
+      return vista(etiqueta, 'La DGII no respondió en su momento. Vuelve a consultar: si la persona no es ' +
         'contribuyente, el comprobante sale en el momento.', ['consultar', 'anotar']);
     case 'externo':
       return vista(etiqueta, 'Anúlalo donde lo emitiste y anota aquí el número de la nota de crédito.', ['anotar']);
@@ -244,33 +349,43 @@ export function compraDelArticulo(c: ComprobanteCompra | undefined, tradeInId: s
   return nota && nota.status !== 'cancelado' && nota.lineas.some((l) => l.tradeInId === tradeInId) ? nota : c;
 }
 
+const nombreDelComprobante = (c: ComprobanteCompra) => `el comprobante de compra${c.ncf ? ` ${c.ncf}` : ''}`;
+/** Sin un comprobante que la DGII haya aceptado no hay nada que una nota pueda modificar. */
+const seCancelaSinNota = (c: ComprobanteCompra) => c.status === 'pendiente' || (!!c.ecf && SIN_VALER.includes(c.ecf.estado));
+const saleUnaNota = (c: ComprobanteCompra, por = '') =>
+  `Sale una nota de crédito electrónica (E34) por ${nombreDelComprobante(c)}${por}${
+    c.ecf && ACEPTADO.includes(c.ecf.estado) ? '' : ', cuando la DGII acepte ese comprobante'}.`;
+const anularFuera = (c: ComprobanteCompra, donde: string) => {
+  const cual = nombreDelComprobante(c);
+  return `${cual[0].toUpperCase()}${cual.slice(1)} se emitió fuera: anúlalo allá y anota ${donde} el número de la nota de crédito.`;
+};
+
+/** Al anular un gasto o una factura, qué pasa con su comprobante. */
+export function avisoAlAnularCompra(c: ComprobanteCompra): string {
+  if (seCancelaSinNota(c)) return 'El comprobante de compra se cancela, sin nota de crédito.';
+  return c.status === 'externo' ? anularFuera(c, 'aquí') : saleUnaNota(c);
+}
+
 /** Al anular la venta, qué pasa con el comprobante de lo recibido. null: nada que decir. */
 export function avisoCompraAlAnular(c: ComprobanteCompra | undefined, vuelven: 'todos' | 'algunos' | 'ninguno'): string | null {
   if (!c || c.status === 'no_corresponde' || c.status === 'cancelado') return null;
-  const elComprobante = `el comprobante de compra${c.ncf ? ` ${c.ncf}` : ''}`;
   if (vuelven === 'ninguno') {
     return c.status === 'pendiente'
       ? 'El artículo se queda en el negocio: su comprobante de compra sigue pendiente en Recibidos.'
-      : `El artículo se queda en el negocio: ${elComprobante} sigue válido.`;
+      : `El artículo se queda en el negocio: ${nombreDelComprobante(c)} sigue válido.`;
   }
-  // Sin un comprobante que la DGII haya aceptado no hay nada que una nota pueda modificar.
-  if (c.status === 'pendiente' || (c.ecf && SIN_VALER.includes(c.ecf.estado))) {
+  if (seCancelaSinNota(c)) {
     return vuelven === 'todos'
       ? 'El comprobante de compra se cancela, sin nota de crédito.'
       : 'El comprobante de compra queda solo por los artículos que se quedan.';
   }
-  if (c.status === 'externo') {
-    const E = elComprobante[0].toUpperCase() + elComprobante.slice(1);
-    return `${E} se emitió fuera: anúlalo allá y anota en Recibidos el número de la nota de crédito.`;
-  }
-  const por = vuelven === 'algunos' ? ', por los artículos que vuelven' : '';
-  const cuando = c.ecf && ACEPTADO.includes(c.ecf.estado) ? '' : ', cuando la DGII acepte ese comprobante';
-  return `Sale una nota de crédito electrónica (E34) por ${elComprobante}${por}${cuando}.`;
+  if (c.status === 'externo') return anularFuera(c, 'en Recibidos');
+  return saleUnaNota(c, vuelven === 'algunos' ? ', por los artículos que vuelven' : '');
 }
 
 /** Al emitir uno de un mes que ya cerró. Fechas AAAA-MM-DD. */
 export function avisoDeOtroMes(operadoEl: string, hoy: string): string | null {
   return operadoEl.slice(0, 7) < hoy.slice(0, 7)
-    ? 'El artículo se recibió en un mes anterior. Antes de emitir el comprobante, consúltalo con tu contador.'
+    ? 'Es de un mes anterior. Antes de emitir el comprobante, consúltalo con tu contador.'
     : null;
 }
