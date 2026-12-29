@@ -120,7 +120,7 @@ const nota = (over = {}) => armarCompra(datosDeCompra({
 test('la nota de crédito: sin vencimiento, con su referencia y la misma retención', () => {
   const ecf = nota();
   igual(ecf.Encabezado.IdDoc, {
-    TipoeCF: 34, eNCF: 'E340000000009', IndicadorNotaCredito: 0, IndicadorMontoGravado: 0, TipoIngresos: '01', TipoPago: 1,
+    TipoeCF: 34, eNCF: 'E340000000009', IndicadorNotaCredito: 0, IndicadorMontoGravado: 0, TipoPago: 1,
   });
   igual(ecf.InformacionReferencia, { NCFModificado: 'E410000000001', FechaNCFModificado: '10-01-2027', CodigoModificacion: 1 });
   assert.equal(ecf.Encabezado.Totales.TotalITBISRetenido, 1440);

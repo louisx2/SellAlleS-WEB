@@ -139,13 +139,12 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
     return falla(`El total del e-CF (${total}) no cuadra con el total guardado (${d.totalGuardado}).`);
   }
 
-  // Las claves van en el orden del esquema de la DGII. El 41 no lleva TipoIngresos (la
-  // empresa compra) y el 34 no lleva la tabla de formas de pago.
+  // Las claves van en el orden del esquema de la DGII. Ni el 41 ni su nota llevan TipoIngresos
+  // (la empresa compra; en la nota la DGII lo observa) y el 34 no lleva la tabla de formas de pago.
   const idDoc: Record<string, unknown> = { TipoeCF: d.tipo, eNCF: d.encf };
   if (!esNota) idDoc.FechaVencimientoSecuencia = vence;
   if (referencia && esNota) idDoc.IndicadorNotaCredito = referencia.masDe30Dias ? 1 : 0;
   idDoc.IndicadorMontoGravado = 0; // las líneas van sin el ITBIS dentro
-  if (esNota) idDoc.TipoIngresos = '01';
   idDoc.TipoPago = 1;
   if (!esNota) idDoc.TablaFormasPago = { FormaDePago: [{ FormaPago: PERMUTA, MontoPago: total }] };
 
