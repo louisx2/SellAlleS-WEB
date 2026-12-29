@@ -102,7 +102,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           role: (pc.role === 'admin' ? 'admin' : 'cashier') as 'admin' | 'cashier'
         }));
 
-      setNeedsCompany(!data.company_id && companyList.length === 0);
+      // El super admin no necesita empresa: se queda sin ella si elimina la suya.
+      setNeedsCompany(!data.is_super_admin && !data.company_id && companyList.length === 0);
       
       // Construir la lista de sucursales a las que pertenece. Las sucursales
       // desactivadas se excluyen: no se pueden seleccionar ni operar desde ellas.

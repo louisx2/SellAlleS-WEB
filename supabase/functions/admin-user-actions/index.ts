@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.8";
 import { CAMPOS_PERFIL, llamanteDesde, porQueNoCrear, porQueNoTocar } from "../_shared/usuarios/permisos.ts";
 import type { Perfil } from "../_shared/usuarios/permisos.ts";
+import { idsDeCuentas, porQueNoPurgar, purgarCuentas } from "../_shared/usuarios/purgar.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -80,7 +81,7 @@ serve(async (req) => {
     };
 
     // Parsear payload
-    const { action, userId, password, companyId, name, email, role, branchId, branchIds, branchRoles, roleIds } = await req.json();
+    const { action, userId, userIds, password, companyId, name, email, role, branchId, branchIds, branchRoles, roleIds } = await req.json();
 
     if (!action) {
       return new Response(
@@ -163,6 +164,46 @@ serve(async (req) => {
 
       return new Response(
         JSON.stringify({ message: "Usuario eliminado correctamente." }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // --- ACCIÓN: PURGE_USERS ---
+    // Las cuentas que dejó una empresa eliminada. Admin → Empresas la llama con lo que
+    // devuelve delete_company_cascade.
+    if (action === "purge_users") {
+      const motivo = porQueNoPurgar(quien);
+      if (motivo) {
+        return new Response(
+          JSON.stringify({ error: motivo }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const ids = idsDeCuentas(userIds);
+      if (!ids) {
+        return new Response(
+          JSON.stringify({ error: "userIds debe ser una lista de ids de usuario." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const resultado = await purgarCuentas(ids, {
+        tienePerfil: async (id) => {
+          const { data, error } = await supabaseAdmin.from("profiles").select("id").eq("id", id).maybeSingle();
+          if (error) throw new Error(error.message);
+          return data !== null;
+        },
+        borrar: async (id) => {
+          const { error } = await supabaseAdmin.auth.admin.deleteUser(id);
+          // 404: ya no existe, que es lo que se buscaba.
+          if (error && error.status !== 404) throw new Error(error.message);
+        },
+      });
+      if (resultado.fallidas.length > 0) console.error("purge_users:", JSON.stringify(resultado.fallidas));
+
+      return new Response(
+        JSON.stringify(resultado),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
