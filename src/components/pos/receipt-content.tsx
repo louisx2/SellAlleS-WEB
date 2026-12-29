@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { useState, useEffect } from 'react';
 import { useCompanyProfile } from '@/context/company-profile-provider';
 import { lineasDatosCliente } from '@/lib/datos-cliente';
+import { pagadoEnDinero } from '@/lib/parte-de-pago';
 
 interface ReceiptProps {
   sale: Sale;
@@ -247,7 +248,7 @@ export function ReceiptTotals({ sale }: ReceiptProps) {
        )}
        <div className="flex justify-between items-center">
           <span className="uppercase">{recibido > 0 ? 'Pagado en dinero:' : 'Monto Pagado:'}</span>
-          <span className="font-medium">{formatCurrency(sale.amountPaid - recibido)}</span>
+          <span className="font-medium">{formatCurrency(recibido > 0 ? pagadoEnDinero(sale) : sale.amountPaid)}</span>
        </div>
         <div className="flex justify-between items-center font-semibold">
             <span className="uppercase">Devolución:</span>

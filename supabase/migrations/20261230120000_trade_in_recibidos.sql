@@ -79,6 +79,7 @@ declare
   v_vehiculo uuid;
   v_cat      record;
   v_restr    text;
+  v_vieja    record;
 begin
   if v_precio is null or v_precio <= 0 or v_precio in ('NaN', 'Infinity') then
     raise exception 'Escribe el precio de venta.';
@@ -94,6 +95,23 @@ begin
     end if;
     if btrim(coalesce(p_datos->>'chassis', '')) = '' then
       raise exception 'Escribe el chasis.';
+    end if;
+    -- La moto que vendió la misma tienda (o que fue garantía suya) y vuelve: su ficha vieja
+    -- queda de baja con su historial, y entra una nueva. El chasis se compara como en vehicles_chassis_uq.
+    select id, status, sale_id into v_vieja from public.vehicles
+     where company_id = v.company_id and status in ('vendido', 'liberado')
+       and upper(regexp_replace(chassis, '\s', '', 'g')) = upper(regexp_replace(p_datos->>'chassis', '\s', '', 'g'))
+     for update;
+    if found then
+      if v_vieja.status = 'vendido' and exists (
+           select 1 from public.sales where id = v_vieja.sale_id and cancelled_at is null and payment_status::text <> 'paid') then
+        raise exception 'Ese vehículo lo vendió la tienda y esa venta todavía se debe. Sáldala antes de ponerlo en venta.';
+      end if;
+      perform set_config('motos.sistema', 'si', true);
+      perform set_config('motos.nota', 'Volvió como parte de pago de otra venta.', true);
+      update public.vehicles set status = 'baja' where id = v_vieja.id;
+      perform set_config('motos.sistema', '', true);
+      perform set_config('motos.nota', '', true);
     end if;
     begin
       insert into public.vehicles

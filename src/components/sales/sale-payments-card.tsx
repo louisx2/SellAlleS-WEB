@@ -126,7 +126,7 @@ export function SalePaymentsCard({ sale }: { sale: Sale }) {
             {esFinanciamiento ? 'Financiamiento' : 'Venta a crédito'} por {formatCurrency(deuda)}
             {inicial != null && inicial > 0 && <> · inicial {formatCurrency(inicial)}</>}
             {' · '}pagado {formatCurrency(sale.amountPaid)}
-            {!!sale.tradeInTotal && <> ({formatCurrency(sale.tradeInTotal)} en artículos recibidos)</>}
+            {!!sale.tradeInTotal && !sale.cancelledAt && <> ({formatCurrency(sale.tradeInTotal)} en artículos recibidos)</>}
           </CardDescription>
         </div>
         {/* Con documentos, el enlace al financiamiento va en su bloque. */}

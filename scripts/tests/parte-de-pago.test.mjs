@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  totalRecibido, aCobrar, dineroDeLaVenta, errorDeRecibidos, pagadoDeLaVenta, errorDePlazo, filasDeRecibidos, armarRecibido, sigueDisponible, dineroPorMetodo, devolucionAlAnular, datoParecido,
+  totalRecibido, aCobrar, dineroDeLaVenta, errorDeRecibidos, pagadoDeLaVenta, errorDePlazo, filasDeRecibidos, armarRecibido, sigueDisponible, dineroPorMetodo, devolucionAlAnular, datoParecido, pagadoEnDinero,
 } from '../../src/lib/parte-de-pago.ts';
 
 test('suma en centavos', () => assert.equal(totalRecibido([{ value: 0.1 }, { value: 0.2 }]), 0.3));
@@ -109,4 +109,9 @@ test('al poner en venta se aprovecha lo escrito al recibir', () => {
   assert.equal(datoParecido(data, ['año', 'ano']), '2020');
   assert.equal(datoParecido(data, ['matricula']), 'M1');
   assert.equal(datoParecido(data, ['placa']), '');
+});
+test('pagado en dinero: con la devuelta, y nunca negativo en una venta anulada', () => {
+  assert.equal(pagadoEnDinero({ amountPaid: 25500, tradeInTotal: 8000 }), 17500);
+  assert.equal(pagadoEnDinero({ amountPaid: 500 }), 500);
+  assert.equal(pagadoEnDinero({ amountPaid: 0, tradeInTotal: 8000 }), 0);
 });

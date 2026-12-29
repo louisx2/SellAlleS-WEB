@@ -78,3 +78,7 @@ test('nota que devolvió el artículo', () => {
   const [f] = campos([], [nota({ tradeInReturned: 100 })]);
   assert.deepEqual(f.slice(16, 23), ['313.00', '0.00', '0.00', '0.00', '0.00', '100.00', '0.00']);
 });
+test('a crédito y anulada (amountPaid en cero): las casillas siguen sumando el total', () => {
+  const [f] = campos([venta({ tradeInTotal: 100, amountPaid: 0, paymentMethod: 'credit', paymentStatus: 'credit' })]);
+  assert.deepEqual(f.slice(16, 23), ['0.00', '0.00', '0.00', '313.00', '0.00', '100.00', '0.00']);
+});

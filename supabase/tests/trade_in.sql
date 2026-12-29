@@ -316,7 +316,7 @@ create function pg_temp.motor_en_venta(p_sale uuid, p_chasis text) returns uuid 
     'chassis', p_chasis, 'price', 12000, 'brand', 'Honda', 'year', '2020', 'registration_received', true))->>'vehicle_id')::uuid
 $$;
 do $$
-declare s uuid; s2 uuid; v uuid;
+declare s uuid; s2 uuid; s3 uuid; v uuid; v2 uuid;
 begin
   begin
     perform pg_temp.caja(true);
@@ -336,6 +336,21 @@ begin
     perform annul_sale(s, 'prueba', 'cash');
     perform pg_temp.igual((select status from vehicles where id = v), 'baja', 'baja');
     perform pg_temp.igual((select stock from products where id = '00000000-0000-0000-0000-00000000b707'), 0::numeric, 'sin existencia');
+    -- La que vendió la tienda y vuelve: con la venta debiéndose no entra; saldada, la ficha vieja queda de baja.
+    v := pg_temp.motor_en_venta(s2, 'CH-B7-2');
+    perform set_config('motos.sistema', 'si', true);
+    update vehicles set status = 'vendido', customer_id = '00000000-0000-0000-0000-00000000b701',
+           sale_id = pg_temp.vende('{"payment_method":"credit","amount_paid":0,"payment_status":"credit"}') where id = v;
+    perform set_config('motos.sistema', '', true);
+    s3 := pg_temp.vende(pg_temp.con(pg_temp.motor()));
+    perform pg_temp.debe_fallar(format('select pg_temp.motor_en_venta(%L, ''ch-b7 -2'')', s3), '%todavía se debe%');
+    update sales set payment_status = 'paid', amount_paid = total where id = (select sale_id from vehicles where id = v);
+    v2 := pg_temp.motor_en_venta(s3, 'ch-b7 -2');
+    perform pg_temp.igual((select status || (sale_id is not null) from vehicles where id = v), 'bajatrue', 'ficha vieja');
+    perform pg_temp.igual((select note from vehicle_events where vehicle_id = v and kind = 'baja'), 'Volvió como parte de pago de otra venta.', 'historial');
+    perform pg_temp.igual((select status from vehicles where id = v2), 'disponible', 'ficha nueva');
+    perform pg_temp.igual((select stock from products where id = '00000000-0000-0000-0000-00000000b707'), 1::numeric, 'existencia de la que vuelve');
+    s2 := pg_temp.vende(pg_temp.con(pg_temp.motor()));
     update company_modules set enabled = false where company_id = '00000000-0000-0000-0000-0000000000aa' and module_key = 'motoprestamos';
     v := pg_temp.en_venta(s2); -- fuera del where: ahí se llamaría una vez por producto
     perform pg_temp.igual((select is_vehicle from products where id = v), false, 'apagado: artículo normal');

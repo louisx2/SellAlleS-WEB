@@ -184,3 +184,8 @@ export function datoParecido(data: Record<string, string | number>, nombres: str
   const clave = claves.find((k) => nombres.includes(k)) ?? claves.find((k) => k.split('_').some((p) => nombres.includes(p)));
   return clave === undefined ? '' : String(data[clave]);
 }
+
+/** Lo que el cliente entregó en dinero, con la devuelta. Al anular, `amountPaid` baja a cero y `tradeInTotal` queda. */
+export function pagadoEnDinero(s: { amountPaid: number; tradeInTotal?: number }): number {
+  return Math.max(0, centavos(s.amountPaid) - centavos(s.tradeInTotal ?? 0)) / 100;
+}

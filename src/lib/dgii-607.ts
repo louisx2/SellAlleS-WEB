@@ -78,7 +78,8 @@ const paymentBreakdown = (sale: Sale): { cash: number; transfer: number; card: n
     else out.cash = sale.total - barter;
     return out;
   }
-  const down = Math.min(Math.max(sale.amountPaid, 0), sale.total);
+  // Al anular, `amountPaid` baja a cero pero el artículo se facturó como permuta.
+  const down = Math.min(Math.max(sale.amountPaid, barter), sale.total);
   const dinero = Math.max(0, down - barter);
   if (dinero > 0) {
     if (sale.downPaymentMethod === 'transfer') out.transfer = dinero;
