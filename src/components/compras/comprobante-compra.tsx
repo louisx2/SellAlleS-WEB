@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState, type ReactNode } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Download, Loader2, Printer } from 'lucide-react';
 import { useReactToPrint } from 'react-to-print';
 import { EstadoCompra } from '@/components/compras/estado-compra';
 import { GuiaCompraDialog } from '@/components/compras/guia-compra-dialog';
@@ -19,9 +19,12 @@ import { usePermission } from '@/hooks/use-permission';
 import { useTicketProfile } from '@/hooks/use-ticket-profile';
 import { useToast } from '@/hooks/use-toast';
 import { useVenta } from '@/hooks/use-venta';
-import { avisoDeOtroMes, estadoDeCompra, type AccionCompra, type ComprobanteCompra } from '@/lib/comprobante-compra';
+import {
+  SECCION_DE_COMPRA, avisoDeOtroMes, conceptoDe, estadoDeCompra, rotuloIsr, type AccionCompra, type ComprobanteCompra,
+} from '@/lib/comprobante-compra';
 import { esperarQrEcf, fechaDMA, nombreDeEncf } from '@/lib/ecf';
 import { formatCedulaOrRnc } from '@/lib/format';
+import { downloadReceiptPdfFile } from '@/lib/receipt-sharing';
 import { hoyLocal } from '@/lib/subscription-status';
 import { formatCurrency } from '@/lib/utils';
 
@@ -38,8 +41,8 @@ const quienEs = (c: ComprobanteCompra) => `${c.documento.length === 9 ? 'RNC' : 
 /** Tras resolver algo, con el comprobante como quedó (sin él si no se pudo volver a leer). */
 type OnCambio = (nueva?: ComprobanteCompra) => unknown;
 
-/** El comprobante de lo recibido en una venta, y su nota de crédito si la tiene: cómo está, qué
- *  falta y el documento. En el detalle de un artículo recibido y en el de la venta. */
+/** Un comprobante de compra, y su nota de crédito si la tiene: cómo está, qué falta y el documento.
+ *  En el detalle de un artículo recibido, de su venta, de un gasto y de una factura. */
 export function ComprobanteDeCompra({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: OnCambio }) {
   return (
     <div className="space-y-3 rounded-md border p-3 text-sm print:hidden">
@@ -63,7 +66,8 @@ function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: OnCamb
   const { toast } = useToast();
   const { appUser } = useAuth();
   const { profile } = useCompanyProfile();
-  const puedeEditar = usePermission('trade-in', 'edit');
+  const seccion = SECCION_DE_COMPRA[compra.origen];
+  const puedeEditar = usePermission(seccion.permiso, 'edit');
   const esAdmin = !!appUser?.isCompanyAdmin || !!appUser?.isSuperAdmin;
   const [enCurso, setEnCurso] = useState<AccionCompra | null>(null);
   // Anotar pide el número y la fecha, y Reemitir gasta un número: los dos se confirman aquí mismo.
@@ -72,7 +76,7 @@ function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: OnCamb
   const [fecha, setFecha] = useState('');
 
   const vista = estadoDeCompra(compra, profile.ecfActiva);
-  // Lo mismo que exige la base: el envío lo resuelve un administrador; un pendiente, quien edita Recibidos.
+  // Lo mismo que exige la base: el envío lo resuelve un administrador; un pendiente, quien edita en su sección.
   const acciones = vista.acciones.filter((a) => (a === 'reintentar' || a === 'reemitir' ? esAdmin : puedeEditar));
   const otroMes = vista.acciones.some((a) => a === 'emitir' || a === 'consultar') ? avisoDeOtroMes(compra.operadoEl, hoyLocal()) : null;
 
@@ -117,9 +121,14 @@ function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: OnCamb
       {compra.status !== 'no_corresponde' && (
         <dl className="space-y-0.5 text-xs">
           <Renglon label="A nombre de" valor={`${compra.nombre}, ${quienEs(compra)}`} />
-          <Renglon label="Artículos" valor={formatCurrency(compra.base)} />
+          {compra.origen !== 'venta' && <Renglon label="Qué fue" valor={conceptoDe(compra.concepto).nombre} />}
+          <Renglon label={compra.origen === 'venta' ? 'Artículos' : 'Monto'} valor={formatCurrency(compra.base)} />
           <Renglon label="ITBIS que retiene la empresa" valor={formatCurrency(compra.itbisRetenido)} />
+          {compra.isr > 0 && <Renglon label={rotuloIsr(compra.tasaIsr)} valor={formatCurrency(compra.isr)} />}
           <Renglon label="Total del comprobante" valor={formatCurrency(compra.total)} />
+          {compra.origen !== 'venta' && compra.kind === 'compra' && (
+            <Renglon label="Le pagas a la persona" valor={formatCurrency(loQueRecibe(compra))} />
+          )}
         </dl>
       )}
       {compra.status === 'emitido' && !!compra.ecf?.mensajesDgii.length && (
@@ -135,7 +144,7 @@ function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: OnCamb
       )}
       {otroMes && <p className="text-xs text-amber-600 dark:text-amber-400" role="alert">{otroMes}</p>}
       {vista.porResolver && acciones.length === 0 && (
-        <p className="text-xs text-muted-foreground">Lo resuelve {vista.acciones.includes('anotar') ? 'quien puede editar Recibidos' : 'un administrador'}.</p>
+        <p className="text-xs text-muted-foreground">Lo resuelve {vista.acciones.includes('anotar') ? `quien puede editar ${seccion.nombre}` : 'un administrador'}.</p>
       )}
 
       {abierta === null && acciones.length > 0 && (
@@ -201,15 +210,39 @@ function Confirmar({ children, onCancelar, disabled }: { children: ReactNode; on
   );
 }
 
-/** Imprimir, enviar y PDF. Solo del que se emitió aquí y la DGII no devolvió. */
+const loQueRecibe = (c: ComprobanteCompra) => c.total - c.itbisRetenido - c.isr;
+
+/** Imprimir y PDF, y enviar si salió de una venta. Solo del que se emitió aquí y la DGII no devolvió. */
 function Documento({ compra }: { compra: ComprobanteCompra }) {
+  const { toast } = useToast();
   const { sale } = useVenta(compra.saleId ?? '');
   const ref = useRef<HTMLDivElement>(null);
+  const [bajando, setBajando] = useState(false);
   const imprimir = useReactToPrint({ content: () => ref.current, onBeforeGetContent: () => esperarQrEcf(ref.current) });
-  if (compra.status !== 'emitido' || estadoDeCompra(compra).porResolver || !sale) return null;
+  if (compra.status !== 'emitido' || estadoDeCompra(compra).porResolver || (compra.saleId && !sale)) return null;
+
+  const bajar = async () => {
+    if (!ref.current) return;
+    setBajando(true);
+    try {
+      await downloadReceiptPdfFile(ref.current, `comprobante_de_compra_${compra.ncf}.pdf`);
+    } catch (e: any) {
+      toast({ title: 'No se pudo hacer el PDF', description: e?.message || 'Inténtalo de nuevo.', variant: 'destructive' });
+    } finally {
+      setBajando(false);
+    }
+  };
+
   return (
     <>
-      <CompartirDocumento sale={sale} documento="compra" pdfRef={ref} onImprimir={imprimir} />
+      {sale ? <CompartirDocumento sale={sale} documento="compra" pdfRef={ref} onImprimir={imprimir} /> : (
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={imprimir}><Printer className="mr-1.5 h-4 w-4" /> Imprimir</Button>
+          <Button type="button" variant="outline" size="sm" onClick={bajar} disabled={bajando}>
+            {bajando ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />} PDF
+          </Button>
+        </div>
+      )}
       {/* Fuera de pantalla, a 100 mm: de aquí salen el PDF y la impresión, como en la factura. */}
       <div style={{ position: 'absolute', left: '-9999px', top: '-9999px' }} aria-hidden>
         <div ref={ref} className="receipt-container w-[100mm] bg-white p-4 text-black"><DocumentoCompra compra={compra} /></div>
@@ -243,7 +276,7 @@ function DocumentoCompra({ compra }: { compra: ComprobanteCompra }) {
       </div>
       <Separator />
       <div>
-        <p className="font-semibold uppercase">Entregado por: {compra.nombre}</p>
+        <p className="font-semibold uppercase">{compra.saleId ? 'Entregado por' : 'Pagado a'}: {compra.nombre}</p>
         <p>{quienEs(compra)}</p>
       </div>
       <div className="space-y-2 border-y border-dashed border-black/50 py-3 font-mono">
@@ -260,9 +293,14 @@ function DocumentoCompra({ compra }: { compra: ComprobanteCompra }) {
         <div className="flex justify-between"><span>ITBIS</span><span>{formatCurrency(compra.itbis)}</span></div>
         <div className="flex justify-between text-base font-bold"><span>TOTAL</span><span>{formatCurrency(compra.total)}</span></div>
         <div className="flex justify-between"><span>ITBIS retenido por la empresa</span><span>−{formatCurrency(compra.itbisRetenido)}</span></div>
-        <div className="flex justify-between font-semibold"><span>Reconocido como parte de pago</span><span>{formatCurrency(compra.total - compra.itbisRetenido)}</span></div>
+        {compra.isr > 0 && (
+          <div className="flex justify-between"><span>ISR retenido por la empresa ({compra.tasaIsr} %)</span><span>−{formatCurrency(compra.isr)}</span></div>
+        )}
+        <div className="flex justify-between font-semibold">
+          <span>{compra.saleId ? 'Reconocido como parte de pago' : 'Le corresponde a la persona'}</span><span>{formatCurrency(loQueRecibe(compra))}</span>
+        </div>
       </div>
-      <QrDeEcf ecf={compra.ecf} desde="Recibidos" />
+      <QrDeEcf ecf={compra.ecf} desde={SECCION_DE_COMPRA[compra.origen].nombre} />
     </div>
   );
 }

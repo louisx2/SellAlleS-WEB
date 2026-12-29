@@ -22,7 +22,8 @@ export function useCompraAPersona({ activo, documento, montos, concepto, exento,
   activo: boolean;
   documento: string;
   montos: number[];
-  concepto: Concepto;
+  /** undefined: todavía no lo eligió. */
+  concepto: Concepto | undefined;
   exento: boolean;
   asumido: boolean;
 }) {
@@ -35,9 +36,9 @@ export function useCompraAPersona({ activo, documento, montos, concepto, exento,
   const { hayCompras } = useNcfAvailability(activo && profile.ecfActiva, profile.ecfActiva);
 
   const regla = reglaQueAplica(reglaDeLaEmpresa, situacion);
-  const tasa = retieneIsr ? conceptoDe(concepto).tasa : 0;
+  const tasa = retieneIsr && concepto ? conceptoDe(concepto).tasa : 0;
   // Sin saber los ajustes o qué dice la DGII, cualquier cuenta sería una suposición.
-  const pago = activo && regla && !loading && !sinLeer && montos.length > 0 && montos.every((m) => m > 0)
+  const pago = activo && concepto && regla && !loading && !sinLeer && montos.length > 0 && montos.every((m) => m > 0)
     ? calcularPago(montos, { regla, exento, tasa, asumido })
     : null;
 
@@ -50,7 +51,7 @@ export function useCompraAPersona({ activo, documento, montos, concepto, exento,
   const refrescar = useCallback(() => { void reload(); consultar(); }, [reload, consultar]);
 
   return {
-    cedula, situacion, consultar, refrescar, pago, tasa,
+    cedula, situacion, consultar, refrescar, pago, tasa, retieneIsr,
     aviso: avisoDePersona(situacion, { ecfActiva: profile.ecfActiva, hayNumeros: hayCompras }),
     /** Se le quita algo de lo acordado: tiene sentido preguntar si ya se le pagó completo. */
     seLeDescuenta: tasa > 0 || (regla === 'descuento' && !exento),

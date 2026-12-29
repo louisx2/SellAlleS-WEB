@@ -386,8 +386,8 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
   const visibleReportsNavItems = reportsNavItems.filter((item) => {
     const slug = reportSlugForRoute(item.href);
     // El 606 es un reporte fiscal DGII: aplica solo a empresas formalizadas, y sale de Cuentas
-    // por Pagar y de los comprobantes de compra de lo recibido como parte de pago.
-    if (slug === 'compras-606' && (!profile.isFormalized || !(isModuleEnabled('payables') || isModuleEnabled('trade-in')))) return false;
+    // por Pagar, de los gastos y de los comprobantes de compra que emite la empresa.
+    if (slug === 'compras-606' && (!profile.isFormalized || !(['payables', 'expenses', 'trade-in'] as const).some((m) => isModuleEnabled(m)))) return false;
     // El 607 remite las ventas con NCF: solo aplica a empresas formalizadas.
     if (slug === 'ventas-607' && !profile.isFormalized) return false;
     // El 608 registra NCF anulados: solo aplica a empresas formalizadas.

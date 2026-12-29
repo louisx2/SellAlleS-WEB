@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  CONCEPTOS, avisoAlAnularCompra, avisoDePersona, calcularPago, conceptoDe, estaVivo, estadoDeCompra, laQueVale, montoDeLinea,
+  CONCEPTOS, avisoAlAnularCompra, avisoDePersona, calcularPago, conceptoDe, estaVivo, estadoDeCompra, laQueVale, montoDeLinea, porResolver,
   retieneIsrDeFabrica, rotuloIsr,
 } from '../../src/lib/comprobante-compra.ts';
 
@@ -138,4 +138,14 @@ test('cantidad por costo se redondea como en la base', () => {
   assert.equal(montoDeLinea(2.375, 40.2), 95.48);
   assert.equal(montoDeLinea(20, 150), 3000);
   assert.equal(montoDeLinea(3, 0), 0);
+});
+
+test('por resolver: el comprobante o su nota', () => {
+  const c = (extra) => ({ id: 'a', kind: 'compra', status: 'emitido', origen: 'gasto', lineas: [], ...extra });
+  assert.equal(porResolver(undefined), false);
+  assert.equal(porResolver(c({})), false);
+  assert.equal(porResolver(c({ status: 'pendiente', motivo: 'dgii' })), true);
+  assert.equal(porResolver(c({ nota: c({ kind: 'nota', status: 'pendiente', motivo: 'externo' }) })), true);
+  // Esta sale sola: nadie tiene que hacer nada.
+  assert.equal(porResolver(c({ nota: c({ kind: 'nota', status: 'pendiente', motivo: 'espera_original' }) })), false);
 });

@@ -8,15 +8,20 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
+import { PERSONA_VACIA, PersonaSinRnc, type DatosDePersona } from '@/components/compras/persona-sin-rnc';
+import { QuienDaComprobante, type QuienDa } from '@/components/compras/quien-da-comprobante';
+import { avisarCambioDeEcf } from '@/components/ecf/ecf-problemas-banner';
+import { useCompraAPersona } from '@/hooks/use-compra-persona';
 import { useToast } from '@/hooks/use-toast';
 import { useExpenses } from '@/context/expense-provider';
 import { useAuth } from '@/context/auth-provider';
 import { useCompanyProfile } from '@/context/company-profile-provider';
 import { EXPENSE_TYPES_606, PAYMENT_FORMS_606 } from '@/lib/dgii-606';
+import { conceptoDe } from '@/lib/comprobante-compra';
+import { fechaLocal, hoyLocal } from '@/lib/subscription-status';
 import type { Expense } from '@/lib/types';
 
 interface ExpenseDialogProps {
@@ -26,38 +31,50 @@ interface ExpenseDialogProps {
   expense?: Expense;
 }
 
-const emptyForm = {
+const formVacio = () => ({
   description: '',
   amount: '',
   category: '',
-  date: new Date().toISOString().slice(0, 10),
+  date: hoyLocal(),
   rnc: '',
   ncf: '',
   expenseType: '',
   itbisAmount: '',
   isGoods: false,
   paymentForm: '01',
-};
+});
 
-// Alta/edición de gastos. La sección fiscal (NCF, RNC, tipo 606) solo aparece
-// en empresas formalizadas: con NCF el gasto entra al Formato 606.
+// Un gasto se paga al registrarse: a crédito va en Cuentas por Pagar.
+const FORMAS_A_PERSONA = PAYMENT_FORMS_606.filter((p) => ['01', '02', '03', '07'].includes(p.code));
+
+// Alta/edición de gastos. Quién da el comprobante solo se pregunta en empresas formalizadas:
+// con la factura del suplidor, o con el comprobante de compra que emite la empresa, el gasto
+// entra al Formato 606.
 export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProps) {
-  const { addExpense, updateExpense } = useExpenses();
+  const { addExpense, updateExpense, addExpenseAPersona } = useExpenses();
   const { appUser } = useAuth();
   const { profile } = useCompanyProfile();
   const { toast } = useToast();
-  const [form, setForm] = useState(emptyForm);
-  const [withNcf, setWithNcf] = useState(false);
+  const [form, setForm] = useState(formVacio);
+  const [quien, setQuien] = useState<QuienDa>('ninguno');
+  const [persona, setPersona] = useState<DatosDePersona>(PERSONA_VACIA);
   const [saving, setSaving] = useState(false);
+  const withNcf = quien === 'factura';
+  const aPersona = quien === 'persona';
+  const compra = useCompraAPersona({
+    activo: open && aPersona, documento: persona.documento, montos: [Number(form.amount)],
+    concepto: persona.concepto, exento: persona.exento, asumido: persona.asumido,
+  });
 
   useEffect(() => {
     if (!open) return;
+    setPersona(PERSONA_VACIA);
     if (expense) {
       setForm({
         description: expense.description,
         amount: String(expense.amount),
         category: expense.category,
-        date: expense.date.toISOString().slice(0, 10),
+        date: fechaLocal(expense.date),
         rnc: expense.rnc ?? '',
         ncf: expense.ncf ?? '',
         expenseType: expense.expenseType ?? '',
@@ -65,20 +82,59 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
         isGoods: expense.isGoods,
         paymentForm: expense.paymentForm ?? '01',
       });
-      setWithNcf(!!expense.ncf);
+      // Si la DGII dijo que es contribuyente, lo que falta es anotar su factura.
+      setQuien(expense.ncf || expense.compra?.status === 'no_corresponde' ? 'factura' : 'ninguno');
     } else {
-      setForm(emptyForm);
-      setWithNcf(false);
+      setForm(formVacio());
+      setQuien('ninguno');
     }
   }, [open, expense]);
 
-  const set = (patch: Partial<typeof emptyForm>) => setForm((f) => ({ ...f, ...patch }));
+  const set = (patch: Partial<ReturnType<typeof formVacio>>) => setForm((f) => ({ ...f, ...patch }));
+
+  const cambiarQuien = (v: QuienDa) => {
+    setQuien(v);
+    if (v === 'persona' && !FORMAS_A_PERSONA.some((p) => p.code === form.paymentForm)) set({ paymentForm: '01' });
+  };
+  // Cada concepto trae su tipo de gasto; se puede cambiar después.
+  const cambiarPersona = (cambio: Partial<DatosDePersona>) => {
+    setPersona((p) => ({ ...p, ...cambio }));
+    if (cambio.concepto) set({ expenseType: conceptoDe(cambio.concepto).tipoGasto });
+  };
 
   const handleSave = async () => {
     const amount = Number(form.amount);
     const itbis = Number(form.itbisAmount || 0);
     if (!form.description.trim() || !Number.isFinite(amount) || amount <= 0) {
       toast({ title: 'Datos incompletos', description: 'Descripción y monto mayor que cero son obligatorios.', variant: 'destructive' });
+      return;
+    }
+    if (aPersona) {
+      if (!compra.pago || !compra.cedula || !persona.concepto) return;
+      if (!persona.nombre.trim()) {
+        toast({ title: 'Falta el nombre', description: 'Escribe el nombre de la persona.', variant: 'destructive' });
+        return;
+      }
+      setSaving(true);
+      try {
+        await addExpenseAPersona({
+          expenseId: expense?.id, fecha: form.date, descripcion: form.description.trim(), categoria: form.category.trim(),
+          tipoGasto: form.expenseType, formaPago: form.paymentForm, documento: compra.cedula, nombre: persona.nombre.trim(),
+          concepto: persona.concepto, acordado: amount, exento: persona.exento, asumido: persona.asumido, pago: compra.pago,
+        });
+        toast({
+          title: expense ? 'Gasto actualizado' : 'Gasto registrado',
+          description: compra.aviso?.tono === 'ok' ? 'El comprobante de compra se está enviando a la DGII.' : 'El comprobante de compra quedó pendiente.',
+        });
+        avisarCambioDeEcf();
+        onOpenChange(false);
+      } catch (e: any) {
+        toast({ title: 'No se pudo guardar el gasto', description: e?.message || 'Inténtalo de nuevo.', variant: 'destructive' });
+        // La regla, el ISR o la DGII pudieron cambiar con el formulario abierto.
+        compra.refrescar();
+      } finally {
+        setSaving(false);
+      }
       return;
     }
     if (withNcf) {
@@ -157,7 +213,7 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className="space-y-1">
-              <Label htmlFor="exp-amount">Monto (RD$)</Label>
+              <Label htmlFor="exp-amount">{!aPersona ? 'Monto (RD$)' : persona.asumido && compra.seLeDescuenta ? 'Lo que recibió (RD$)' : 'Acordado (RD$)'}</Label>
               <Input
                 id="exp-amount"
                 type="number"
@@ -172,6 +228,7 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
               <Input
                 id="exp-date"
                 type="date"
+                max={aPersona ? hoyLocal() : undefined}
                 value={form.date}
                 onChange={(e) => e.target.value && set({ date: e.target.value })}
               />
@@ -188,16 +245,33 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
           </div>
 
           {profile.isFormalized && (
-            <div className="rounded-lg border p-3 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium">Comprobante fiscal (NCF)</p>
-                  <p className="text-xs text-muted-foreground">
-                    Con NCF, el gasto entra al Formato 606 del período.
-                  </p>
-                </div>
-                <Switch checked={withNcf} onCheckedChange={setWithNcf} />
-              </div>
+            <>
+              <QuienDaComprobante valor={quien} onCambio={cambiarQuien} disabled={saving} />
+
+              {aPersona && (
+                <PersonaSinRnc valor={persona} onCambio={cambiarPersona} compra={compra} queda="El gasto queda en" disabled={saving}>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="exp-tipo" className="text-xs">Tipo de gasto (casilla 3)</Label>
+                      <Select value={form.expenseType} onValueChange={(v) => set({ expenseType: v })} disabled={saving}>
+                        <SelectTrigger id="exp-tipo"><SelectValue placeholder="Selecciona el tipo" /></SelectTrigger>
+                        <SelectContent>
+                          {EXPENSE_TYPES_606.map((t) => <SelectItem key={t.code} value={t.code}>{t.label}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="exp-forma" className="text-xs">Forma de pago</Label>
+                      <Select value={form.paymentForm} onValueChange={(v) => set({ paymentForm: v })} disabled={saving}>
+                        <SelectTrigger id="exp-forma"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {FORMAS_A_PERSONA.map((p) => <SelectItem key={p.code} value={p.code}>{p.label}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                </PersonaSinRnc>
+              )}
 
               {withNcf && (
                 <>
@@ -275,7 +349,7 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
                   </div>
                 </>
               )}
-            </div>
+            </>
           )}
         </div>
 
@@ -283,7 +357,7 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="button" onClick={handleSave} disabled={saving}>
+          <Button type="button" onClick={handleSave} disabled={saving || (aPersona && !compra.listo)}>
             {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {expense ? 'Guardar cambios' : 'Registrar gasto'}
           </Button>

@@ -262,6 +262,13 @@ const SIN_VALER: EcfEstado[] = ['rechazado', 'error_datos', 'sin_cupo'];
 export const estaVivo = (c: ComprobanteCompra | undefined): c is ComprobanteCompra =>
   !!c && (c.status === 'pendiente' || c.status === 'emitido' || c.status === 'externo');
 
+/** La sección de cada uno, que es también la que da el permiso para resolverlo o anularlo. */
+export const SECCION_DE_COMPRA: Record<OrigenCompra, { nombre: string; permiso: 'trade-in' | 'expenses' | 'payables'; ruta: string }> = {
+  venta: { nombre: 'Recibidos', permiso: 'trade-in', ruta: '/recibidos' },
+  gasto: { nombre: 'Gastos', permiso: 'expenses', ruta: '/expenses' },
+  factura: { nombre: 'Cuentas por Pagar', permiso: 'payables', ruta: '/payables' },
+};
+
 /** Dónde se corrige el nombre o la cédula. Un gasto no tiene ficha: se hace de nuevo. */
 const DONDE_CORREGIR: Record<OrigenCompra, string> = {
   venta: 'corrígelos antes en la ficha del cliente',
@@ -312,6 +319,10 @@ export function estadoDeCompra(c: ComprobanteCompra, ecfActiva = false): VistaDe
   if (estado && ACEPTADO.includes(estado)) return vista(`${cual} ${nota ? 'aceptada' : 'aceptado'}`);
   return vista(`${cual} ${nota ? 'emitida' : 'emitido'}`);
 }
+
+/** ¿Alguien tiene que hacer algo con él o con su nota? */
+export const porResolver = (c: ComprobanteCompra | undefined): boolean =>
+  !!c && (estadoDeCompra(c).porResolver || porResolver(c.nota));
 
 function pendienteDeCompra(c: ComprobanteCompra, cual: string, nota: boolean, ecfActiva: boolean): VistaDeCompra {
   const etiqueta = `${cual} pendiente`;

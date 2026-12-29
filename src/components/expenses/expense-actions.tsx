@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { Ban, MoreHorizontal, Pencil, ReceiptText, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -18,19 +18,29 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { useExpenses } from '@/context/expense-provider';
 import { usePermission } from '@/hooks/use-permission';
+import { estaVivo } from '@/lib/comprobante-compra';
 import { formatCurrency } from '@/lib/utils';
 import type { Expense } from '@/lib/types';
 import { ExpenseDialog } from './expense-dialog';
 
-export function ExpenseActions({ expense }: { expense: Expense }) {
-  const canEdit = usePermission('expenses', 'edit');
-  const canDelete = usePermission('expenses', 'delete');
+export function ExpenseActions({ expense, onVer, onAnular }: {
+  expense: Expense;
+  onVer: (e: Expense) => void;
+  onAnular: (e: Expense) => void;
+}) {
+  // Con un comprobante de compra vigente no se edita ni se elimina: se anula. La base lo exige igual.
+  const conComprobante = estaVivo(expense.compra);
+  const fijo = conComprobante || !!expense.anulado;
+  const canEdit = usePermission('expenses', 'edit') && !fijo;
+  const puedeEliminar = usePermission('expenses', 'delete');
+  const canDelete = puedeEliminar && !fijo;
+  const canVoid = puedeEliminar && conComprobante && !expense.anulado;
   const { deleteExpense } = useExpenses();
   const { toast } = useToast();
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  if (!canEdit && !canDelete) return null;
+  if (!canEdit && !canDelete && !canVoid && !expense.compra) return null;
 
   const handleDelete = async () => {
     try {
@@ -53,6 +63,18 @@ export function ExpenseActions({ expense }: { expense: Expense }) {
         <DropdownMenuContent align="end">
           <DropdownMenuLabel>Acciones</DropdownMenuLabel>
           <DropdownMenuSeparator />
+          {expense.compra && (
+            <DropdownMenuItem onSelect={() => onVer(expense)}>
+              <ReceiptText className="mr-2 h-4 w-4" />
+              <span>Ver comprobante</span>
+            </DropdownMenuItem>
+          )}
+          {canVoid && (
+            <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => onAnular(expense)}>
+              <Ban className="mr-2 h-4 w-4" />
+              <span>Anular</span>
+            </DropdownMenuItem>
+          )}
           {canEdit && (
             <DropdownMenuItem onSelect={() => setEditOpen(true)}>
               <Pencil className="mr-2 h-4 w-4" />
