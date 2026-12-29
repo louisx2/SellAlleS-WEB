@@ -345,6 +345,8 @@ begin
     s3 := pg_temp.vende(pg_temp.con(pg_temp.motor()));
     perform pg_temp.debe_fallar(format('select pg_temp.motor_en_venta(%L, ''ch-b7 -2'')', s3), '%todavía se debe%');
     update sales set payment_status = 'paid', amount_paid = total where id = (select sale_id from vehicles where id = v);
+    -- Saldada a mano: la deuda del cliente se recalcula aquí, como haría un abono; si no, A4 parte de un balance falso.
+    perform recompute_customer_balance('00000000-0000-0000-0000-00000000b701');
     v2 := pg_temp.motor_en_venta(s3, 'ch-b7 -2');
     perform pg_temp.igual((select status || (sale_id is not null) from vehicles where id = v), 'bajatrue', 'ficha vieja');
     perform pg_temp.igual((select note from vehicle_events where vehicle_id = v and kind = 'baja'), 'Volvió como parte de pago de otra venta.', 'historial');
