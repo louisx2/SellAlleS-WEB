@@ -33,6 +33,7 @@ import { SupportDialog } from '@/components/support/support-dialog';
 import { useActualizacionDisponible, aplicarActualizacion, VERSION } from '@/lib/pwa-update';
 import { AvisoDeCuota, avisoDeCuota, type Tono } from '@/components/subscription/aviso-de-cuota';
 import { EcfProblemasBanner } from '@/components/ecf/ecf-problemas-banner';
+import { ComprasBanner } from '@/components/compras/compras-banner';
 import { EcfCupoBanner } from '@/components/ecf/ecf-cupo-banner';
 import { useMiCuenta } from '@/hooks/use-mi-cuenta';
 import { useComprobantesPendientes } from '@/hooks/use-comprobantes-pendientes';
@@ -331,6 +332,10 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
   // al pasar a permisos reales; sin este bypass se quedaba sin nav alguno.
   const hasExtra = (resource?: PermissionResource | PermissionResource[]) =>
     !!resource && (isSuperAdmin || [resource].flat().some((r) => hasPermission(effectivePermissions, r, 'view')));
+
+  // Comprobantes de compra por resolver: a quien puede resolverlos en Recibidos (bloqueada, esa pantalla no abre).
+  const verAvisoCompras = showOperationalMenus && !bloqueo && profile.isFormalized && isModuleEnabled('trade-in')
+    && (isSuperAdmin || hasPermission(effectivePermissions, 'trade-in', 'edit'));
 
   // 'caja' es el único módulo que además se decide por sucursal: la empresa lo
   // enciende y cada sucursal dice si lo usa. El resto se resuelve solo con el
@@ -1012,6 +1017,9 @@ export default function AppLayoutContent({ children }: { children: React.ReactNo
                   <EcfCupoBanner companyId={appUser.impersonatedCompanyId || appUser.companyId} />
                   <EcfProblemasBanner companyId={appUser.impersonatedCompanyId || appUser.companyId} />
                 </>
+              )}
+              {verAvisoCompras && !isPosPage && (
+                <ComprasBanner companyId={appUser.impersonatedCompanyId || appUser.companyId} branchId={appUser.activeBranchId} />
               )}
               {children}
             </>

@@ -89,12 +89,13 @@ const RPC_PUBLICAS = new Set([
 const RPC_DE_SUSCRIPCION = new Set(['reportar_pago_de_suscripcion', 'anular_reporte_de_pago']);
 
 /** Lo que sigue funcionando en bloqueo: vender, cobrar, la caja,
- *  reintentar o reemitir el e-CF de una venta (sin eso la factura no sale), y en un
+ *  reintentar o reemitir el e-CF de una venta (sin eso la factura no sale), resolver el
+ *  comprobante de lo que se recibió como parte de pago (hay que emitirlo en el mes), y en un
  *  hotel, abrir el cobro de una estadía y dar salida a quien ya pagó. */
 const RPC_DE_FACTURACION = new Set([
   'create_sale_with_items', 'redeem_coupon', 'register_sale_payment', 'register_customer_payment',
   'register_loan_payment', 'open_caja_session', 'close_caja_session', 'register_caja_movement',
-  'ecf_reintentar', 'reemitir_ecf',
+  'ecf_reintentar', 'reemitir_ecf', 'compra_resolver', 'compra_anotar', 'compra_reemitir',
   'hotel_preparar_cobro', 'hotel_dar_salida',
 ]);
 

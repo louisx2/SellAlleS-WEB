@@ -1,6 +1,6 @@
 'use client';
 
-import type { Sale } from '@/lib/types';
+import type { EcfDocumento, Sale } from '@/lib/types';
 import { useTicketProfile } from '@/hooks/use-ticket-profile';
 import { formatCurrency } from '@/lib/utils';
 import { formatLineQty } from '@/lib/line-format';
@@ -342,7 +342,12 @@ export function ReceiptBarcode({ sale, className }: ReceiptProps & { className?:
  *  Mientras el QR se dibuja, el bloque lleva `data-ecf-qr="cargando"`: el PDF y
  *  la impresión esperan con `esperarQrEcf` a que deje de estarlo. */
 export function ReceiptEcf({ sale, className }: ReceiptProps & { className?: string }) {
-  const qrUrl = sale.ecf?.qrUrl;
+  return esEcf(sale.ncf) ? <QrDeEcf ecf={sale.ecf} className={className} /> : null;
+}
+
+/** El pie fiscal de cualquier e-CF. `desde`: la pantalla donde se vuelve a imprimir. */
+export function QrDeEcf({ ecf, desde = 'Movimientos', className }: { ecf?: EcfDocumento; desde?: string; className?: string }) {
+  const qrUrl = ecf?.qrUrl;
   const [src, setSrc] = useState<string | null>(null);
   const [falloQr, setFalloQr] = useState(false);
 
@@ -367,8 +372,6 @@ export function ReceiptEcf({ sale, className }: ReceiptProps & { className?: str
     };
   }, [qrUrl]);
 
-  if (!esEcf(sale.ncf)) return null;
-
   if (!qrUrl) {
     // "En proceso" es lo que el servidor sigue intentando solo. Si el documento
     // quedó rechazado, con error o sin cupo, esperar no lo arregla: alguien
@@ -376,9 +379,9 @@ export function ReceiptEcf({ sale, className }: ReceiptProps & { className?: str
     return (
       <div className={cn('border-t border-dashed pt-3 text-center text-xs', className)}>
         <p>
-          {ecfConProblema(sale.ecf?.estado)
-            ? 'Comprobante electrónico pendiente de corrección. Reimprima desde Movimientos cuando se haya corregido.'
-            : 'Comprobante electrónico en proceso. Reimprima desde Movimientos para obtener el código QR.'}
+          {ecfConProblema(ecf?.estado)
+            ? `Comprobante electrónico pendiente de corrección. Reimprima desde ${desde} cuando se haya corregido.`
+            : `Comprobante electrónico en proceso. Reimprima desde ${desde} para obtener el código QR.`}
         </p>
       </div>
     );
@@ -390,8 +393,8 @@ export function ReceiptEcf({ sale, className }: ReceiptProps & { className?: str
       className={cn('flex flex-col items-center gap-1 border-t border-dashed pt-3 text-center text-xs', className)}
     >
       {src && <img src={src} alt="Código QR del comprobante electrónico" className="w-28 h-28" />}
-      {sale.ecf?.securityCode && <p>Código de seguridad: {sale.ecf.securityCode}</p>}
-      {sale.ecf?.signedAt && <p>Fecha de firma: {sale.ecf.signedAt}</p>}
+      {ecf?.securityCode && <p>Código de seguridad: {ecf.securityCode}</p>}
+      {ecf?.signedAt && <p>Fecha de firma: {ecf.signedAt}</p>}
     </div>
   );
 }

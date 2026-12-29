@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { useAuth } from '@/context/auth-provider';
 import { exigir, useLectura } from '@/hooks/use-lectura';
+import { comprasPorResolver, leerCompras } from '@/hooks/use-comprobantes-compra';
+import type { ComprobanteCompra } from '@/lib/comprobante-compra';
 import { rowToTradeInType } from '@/lib/supabase/mappers';
 import { fetchAllRows } from '@/lib/supabase/paginate';
 import { sigueDisponible, totalRecibido, type TradeInStatus, type TradeInType } from '@/lib/parte-de-pago';
@@ -35,7 +37,12 @@ export type Recibido = {
   identifier?: string;
   condition?: string;
   data: Record<string, string | number>;
+  /** Lo que se le reconoció al cliente. */
   value: number;
+  /** Lo que se acordó; más que `value` si se le descontó el ITBIS. */
+  agreedValue: number;
+  /** El comprobante de lo recibido en su venta, con su nota. Sin él, la empresa no los lleva. */
+  compra?: ComprobanteCompra;
   status: TradeInStatus;
   notes?: string;
   discardReason?: string;
@@ -54,7 +61,7 @@ export type Recibido = {
 const PAGINA = 50;
 const SELECT = '*, customers(name), products(stock, is_active, branch_id), vehicles(status, branch_id), trade_in_photos(path, created_at)';
 
-const aRecibido = (r: any, fotos: Map<string, string>): Recibido => ({
+const aRecibido = (r: any, fotos: Map<string, string>, compras: Map<string, ComprobanteCompra>): Recibido => ({
   id: r.id,
   branchId: r.branch_id,
   saleId: r.sale_id,
@@ -66,6 +73,8 @@ const aRecibido = (r: any, fotos: Map<string, string>): Recibido => ({
   condition: r.condition ?? undefined,
   data: r.data ?? {},
   value: Number(r.value),
+  agreedValue: Number(r.agreed_value ?? r.value),
+  compra: compras.get(r.purchase_receipt_id),
   status: r.status,
   notes: r.notes ?? undefined,
   discardReason: r.discard_reason ?? undefined,
@@ -91,10 +100,14 @@ const primeraFoto = (r: any): string | undefined =>
 // Lo escrito va entre comillas en el `or` de PostgREST: una coma o un paréntesis no rompe el filtro.
 const contiene = (t: string) => `"%${t.replace(/[\\%_]/g, '\\$&').replace(/["\\]/g, '\\$&')}%"`;
 
+/** `comprobante`: los de cualquier estado cuyo comprobante de compra hay que resolver. */
+export type FiltroDeRecibidos = TradeInStatus | 'todos' | 'comprobante';
+
 /** Los recibidos de la sucursal activa, de 50 en 50, lo más nuevo primero. */
-export function useRecibidos(filtro: { estado: TradeInStatus | 'todos'; texto: string }) {
+export function useRecibidos(filtro: { estado: FiltroDeRecibidos; texto: string }) {
   const { appUser } = useAuth();
   const branchId = appUser?.activeBranchId;
+  const companyId = appUser?.impersonatedCompanyId || appUser?.companyId;
   const texto = filtro.texto.trim();
   const base = branchId ? `${branchId}|${filtro.estado}|${texto}` : '';
   const [paginas, setPaginas] = useState({ base, n: 1 });
@@ -102,7 +115,10 @@ export function useRecibidos(filtro: { estado: TradeInStatus | 'todos'; texto: s
 
   const lista = useLectura(base, async () => {
     let q = supabase.from('trade_ins').select(SELECT, { count: 'exact' }).eq('branch_id', branchId!);
-    if (filtro.estado !== 'todos') q = q.eq('status', filtro.estado);
+    if (filtro.estado === 'comprobante') {
+      const porResolver = (await comprasPorResolver(companyId!)).filter((c) => c.sucursalId === branchId);
+      q = q.in('purchase_receipt_id', porResolver.map((c) => c.id));
+    } else if (filtro.estado !== 'todos') q = q.eq('status', filtro.estado);
     if (texto) {
       const clientes = exigir(await supabase.from('customers').select('id').ilike('name', `%${texto.replace(/[\\%_]/g, '\\$&')}%`).limit(100)) ?? [];
       const partes = [`name.ilike.${contiene(texto)}`, `identifier.ilike.${contiene(texto)}`];
@@ -114,7 +130,9 @@ export function useRecibidos(filtro: { estado: TradeInStatus | 'todos'; texto: s
     const rutas = filas.map(primeraFoto).filter((x): x is string => !!x);
     const urls = rutas.length ? (await supabase.storage.from('recibidos').createSignedUrls(rutas, 3600)).data ?? [] : [];
     const fotos = new Map(urls.flatMap((u) => (u.path && u.signedUrl ? [[u.path, u.signedUrl] as const] : [])));
-    return { items: filas.map((f) => aRecibido(f, fotos)), total: r.count ?? filas.length };
+    const ids = new Set(filas.map((f) => f.purchase_receipt_id).filter((x): x is string => !!x));
+    const compras = new Map((await leerCompras({ ids: [...ids] })).map((c) => [c.id, c] as const));
+    return { items: filas.map((f) => aRecibido(f, fotos, compras)), total: r.count ?? filas.length };
   });
 
   // Todo lo que está por revisar en la sucursal, sin importar el filtro.

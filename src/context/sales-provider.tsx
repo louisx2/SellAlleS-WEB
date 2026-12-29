@@ -166,7 +166,7 @@ export const resolveBranchId = async (branchName?: string): Promise<string | nul
 // (300) y nadie vería sus ventas. La nota de crédito (una por venta) trae su E34:
 // sin ella, una nota rechazada por la DGII contaba en el aviso pero no salía en
 // Movimientos, porque la venta ya está anulada.
-const ECF_EMBED = 'id, tipo_ecf, encf, estado, security_code, qr_url, signed_at, mensajes_dgii, reemplazado_por, created_at';
+export const ECF_EMBED = 'id, tipo_ecf, encf, estado, security_code, qr_url, signed_at, mensajes_dgii, reemplazado_por, created_at';
 export const SALE_SELECT =
   '*, sale_items(*), customers(*), branches(name), financing_installments(*), trade_ins(name, identifier, value, agreed_value, position), ' +
   `ecf_documentos!ecf_documentos_sale_id_fkey(${ECF_EMBED}), ` +
