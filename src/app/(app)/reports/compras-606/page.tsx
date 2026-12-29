@@ -36,8 +36,8 @@ const defaultPeriod = () => {
 const ORIGEN: Record<Dgii606Kind, string> = {
   invoice: 'Factura CxP',
   expense: 'Gasto',
-  purchase_receipt: 'Parte de pago',
-  purchase_note: 'Nota de parte de pago',
+  purchase_receipt: 'Comprobante de compra',
+  purchase_note: 'Nota de comprobante de compra',
 };
 
 export default function Compras606Page() {
@@ -62,7 +62,7 @@ export default function Compras606Page() {
     () => expenses.filter((e) => format(e.date, 'yyyy-MM') === period),
     [expenses, period]
   );
-  // Y los comprobantes de compra (E41) de lo recibido como parte de pago, emitidos en el período.
+  // Y los comprobantes de compra (E41) que emitió la empresa en el período.
   const { compras, error: errorCompras, loading: cargandoCompras } = useComprasDelMes(period);
   const { rows, excluded, repetidos } = useMemo(
     () => classify606(periodInvoices, periodExpenses, period, compras),
@@ -185,8 +185,8 @@ export default function Compras606Page() {
         <div className="mb-6 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 text-sm text-amber-800 dark:text-amber-300" role="alert">
           <p className="flex items-center gap-2 font-medium"><FileWarning className="h-4 w-4" /> Hay comprobantes anotados dos veces</p>
           <p className="mt-1">
-            {repetidos.join(', ')}. Se reportarían dos veces a la DGII: deja uno solo. El comprobante de lo que recibes como parte de
-            pago ya entra aquí por sí mismo, sin anotarlo en Gastos ni en Cuentas por Pagar.
+            {repetidos.join(', ')}. Se reportarían dos veces a la DGII: deja uno solo. Los comprobantes de compra que emite tu
+            empresa ya entran aquí por sí mismos, sin anotar su número en Gastos ni en Cuentas por Pagar.
           </p>
         </div>
       )}
@@ -251,13 +251,15 @@ export default function Compras606Page() {
         Valida el archivo TXT con la herramienta de pre-validación de la DGII antes de remitirlo por Oficina Virtual.
         Entran al 606 las facturas de Cuentas por Pagar y los gastos con NCF, siempre que el suplidor tenga
         RNC/cédula válido y tipo de bienes/servicios. Los gastos sin NCF no aplican. También entran solos los
-        comprobantes de compra (E41) de los artículos recibidos como parte de pago; uno pendiente no entra hasta emitirse.
+        comprobantes de compra (E41) que emite tu empresa: por artículos recibidos como parte de pago y por pagos a personas sin
+        RNC. Uno pendiente no entra hasta emitirse.
       </p>
       <p className="mt-2 text-xs text-muted-foreground">
         <span className="font-medium">Retenciones:</span> se reportan en el mes en que se <span className="font-medium">paga</span> la
         factura, no en el que se emite. Una factura pagada en un mes posterior aparece como
         <Badge variant="outline" className="mx-1 text-[10px] border-blue-400 text-blue-600 dark:text-blue-400">Solo retención</Badge>
-        en el 606 de ese mes; su base ya se reportó en el mes de emisión.
+        en el 606 de ese mes; su base ya se reportó en el mes de emisión. Las de un comprobante de compra van en el mes en que se emite,
+        aunque se pague después.
       </p>
     </div>
   );

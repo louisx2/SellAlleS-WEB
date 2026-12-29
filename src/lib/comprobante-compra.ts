@@ -52,14 +52,14 @@ export function reglaQueAplica(regla: ReglaItbis, situacion: SituacionDgii): Reg
 export type Concepto = 'bien' | 'matricula' | 'tecnico' | 'profesional' | 'alquiler';
 
 /** Qué se retiene de ISR según lo que se paga (Ley 30-26, art. 17; Reglamento 139-98, art. 70),
- *  y qué lleva el 606: el tipo de retención (casilla 17) y el tipo de gasto que se sugiere (3).
- *  La base repite las tasas en `compra_tasa_isr`. */
-export const CONCEPTOS: { valor: Concepto; nombre: string; ayuda: string; tasa: number; servicio: boolean; tipoIsr606: string; tipoGasto: string }[] = [
-  { valor: 'bien', nombre: 'Mercancía u otro bien', ayuda: 'No lleva retención de ISR.', tasa: 0, servicio: false, tipoIsr606: '', tipoGasto: '09' },
-  { valor: 'matricula', nombre: 'Vehículo, motor u otro bien con matrícula', ayuda: 'Lleva 3 % de ISR.', tasa: 3, servicio: false, tipoIsr606: '04', tipoGasto: '10' },
-  { valor: 'tecnico', nombre: 'Trabajo técnico o manual', ayuda: 'Plomería, transporte, limpieza, albañilería y otros parecidos. Lleva 3 % de ISR.', tasa: 3, servicio: true, tipoIsr606: '04', tipoGasto: '02' },
-  { valor: 'profesional', nombre: 'Servicio profesional o comisión', ayuda: 'Abogacía, diseño, asesoría, comisiones por ventas. Lleva 15 % de ISR.', tasa: 15, servicio: true, tipoIsr606: '02', tipoGasto: '02' },
-  { valor: 'alquiler', nombre: 'Alquiler', ayuda: 'Lleva 15 % de ISR. El de una vivienda está exento de ITBIS.', tasa: 15, servicio: true, tipoIsr606: '01', tipoGasto: '03' },
+ *  y el tipo de gasto del 606 que se sugiere (casilla 3). La base repite las tasas en
+ *  `compra_tasa_isr`; el tipo de retención del 606 está en dgii-606.ts. */
+export const CONCEPTOS: { valor: Concepto; nombre: string; ayuda: string; tasa: number; servicio: boolean; tipoGasto: string }[] = [
+  { valor: 'bien', nombre: 'Mercancía u otro bien', ayuda: 'No lleva retención de ISR.', tasa: 0, servicio: false, tipoGasto: '09' },
+  { valor: 'matricula', nombre: 'Vehículo, motor u otro bien con matrícula', ayuda: 'Lleva 3 % de ISR.', tasa: 3, servicio: false, tipoGasto: '10' },
+  { valor: 'tecnico', nombre: 'Trabajo técnico o manual', ayuda: 'Plomería, transporte, limpieza, albañilería y otros parecidos. Lleva 3 % de ISR.', tasa: 3, servicio: true, tipoGasto: '02' },
+  { valor: 'profesional', nombre: 'Servicio profesional o comisión', ayuda: 'Abogacía, diseño, asesoría, comisiones por ventas. Lleva 15 % de ISR.', tasa: 15, servicio: true, tipoGasto: '02' },
+  { valor: 'alquiler', nombre: 'Alquiler', ayuda: 'Lleva 15 % de ISR. El de una vivienda está exento de ITBIS.', tasa: 15, servicio: true, tipoGasto: '03' },
 ];
 export const conceptoDe = (c: Concepto) => CONCEPTOS.find((x) => x.valor === c) ?? CONCEPTOS[0];
 

@@ -51,13 +51,13 @@ test('con varios productos se redondea por línea, como en el comprobante', () =
   assert.deepEqual(pago([]), { base: 0, itbis: 0, isr: 0, total: 0, neto: 0, dgii: 0 });
 });
 
-test('los conceptos: qué se retiene y dónde va en el 606', () => {
-  assert.deepEqual(CONCEPTOS.map((c) => [c.valor, c.tasa, c.servicio, c.tipoIsr606, c.tipoGasto]), [
-    ['bien', 0, false, '', '09'],
-    ['matricula', 3, false, '04', '10'],
-    ['tecnico', 3, true, '04', '02'],
-    ['profesional', 15, true, '02', '02'],
-    ['alquiler', 15, true, '01', '03'],
+test('los conceptos: qué se retiene y el tipo de gasto que se sugiere', () => {
+  assert.deepEqual(CONCEPTOS.map((c) => [c.valor, c.tasa, c.servicio, c.tipoGasto]), [
+    ['bien', 0, false, '09'],
+    ['matricula', 3, false, '10'],
+    ['tecnico', 3, true, '02'],
+    ['profesional', 15, true, '02'],
+    ['alquiler', 15, true, '03'],
   ]);
   assert.equal(conceptoDe('tecnico').nombre, 'Trabajo técnico o manual');
   assert.equal(rotuloIsr(3), 'Retención de ISR (3 %)');

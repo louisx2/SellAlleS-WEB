@@ -19,7 +19,7 @@ import { classify606, totales606 } from '@/lib/dgii-606';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { formatCurrency } from '@/lib/utils';
+import { cn, formatCurrency } from '@/lib/utils';
 import { itbisQueRebajaLaNota } from '@/lib/motos-recuperacion';
 import { Receipt, DollarSign, Hash, ArrowUpCircle, ArrowDownCircle, Scale } from 'lucide-react';
 import { ExportButton } from '@/components/reports/export-button';
@@ -105,7 +105,7 @@ export default function TaxesReportPage() {
   // vendieron a la empresa (casilla 12), que se le paga a la DGII. Reutiliza classify606
   // para respetar el criterio "retención al pagar", los gastos y los comprobantes de compra.
   const { compras, error: errorCompras, loading: cargandoCompras } = useComprasDelMes(period);
-  const { adelantar: inputItbis, itbisRetenido: withheldItbis } = useMemo(() => {
+  const { adelantar: inputItbis, itbisRetenido: withheldItbis, isrRetenido } = useMemo(() => {
     if (!profile.isFormalized) return totales606([]);
     const periodInvoices = invoices.filter(
       (i) => i.issueDate?.startsWith(period) || i.paymentDate?.startsWith(period)
@@ -158,7 +158,7 @@ export default function TaxesReportPage() {
 
       {/* Estimado IT-1: solo aplica a empresas formalizadas (declaran ITBIS). */}
       {profile.isFormalized && (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-6">
+        <div className={cn('grid gap-4 sm:grid-cols-2 mb-6', Math.abs(isrRetenido) > 0.005 ? 'lg:grid-cols-3' : 'lg:grid-cols-4')}>
           <Card className="border-emerald-500/30 bg-emerald-500/5">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">ITBIS Cobrado en Ventas</CardTitle>
@@ -182,7 +182,7 @@ export default function TaxesReportPage() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold text-blue-600">{formatCurrency(inputItbis)}</div>
-              <p className="text-xs text-muted-foreground">ITBIS por adelantar del 606 (facturas, gastos y parte de pago)</p>
+              <p className="text-xs text-muted-foreground">ITBIS por adelantar del 606 (facturas, gastos y comprobantes de compra)</p>
             </CardContent>
           </Card>
           <Card>
@@ -207,6 +207,19 @@ export default function TaxesReportPage() {
               <p className="text-xs text-muted-foreground">Cobrado − adelantable + retenido del período</p>
             </CardContent>
           </Card>
+          {/* Aparte: el ISR no va en la IT-1. */}
+          {Math.abs(isrRetenido) > 0.005 && (
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">ISR Retenido por Pagar (IR-17)</CardTitle>
+                <ArrowUpCircle className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{formatCurrency(isrRetenido)}</div>
+                <p className="text-xs text-muted-foreground">Lo que retuviste al pagar servicios y otros. Va aparte del ITBIS, a más tardar el día 10</p>
+              </CardContent>
+            </Card>
+          )}
         </div>
       )}
 
