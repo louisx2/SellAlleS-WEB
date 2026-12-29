@@ -111,3 +111,16 @@ test('servicioValido: solo un uuid', () => {
   assert.equal(servicioValido(undefined), null);
   assert.equal(servicioValido(42), null);
 });
+
+// El comprobante de compra es el del artículo que el cliente entregó como parte de pago:
+// va aparte de la factura y no la pisa.
+test('comprobante de compra: su propia ruta, nombre, textos y 15 días', () => {
+  assert.equal(documentoValido('compra'), 'compra');
+  assert.equal(rutaDelDocumento('e', 'v', 'compra'), 'e/v-compra.pdf');
+  assert.equal(nombreDeDescarga('compra', 'E310000000001'), 'comprobante-de-compra.pdf');
+  assert.equal(diasDeValidez('compra', 'E310000000001'), 15);
+  // La factura ya se titula «Comprobante de Compra»: este dice qué compró el negocio.
+  assert.equal(tituloDelCorreo('compra'), 'Comprobante por el Artículo que Entregó');
+  assert.equal(asuntoDelCorreo('compra', 'Comercial GP', 'E310000000001'), 'Comprobante por el Artículo que Entregó - Comercial GP');
+  assert.equal(adjuntoDelCorreo('compra'), 'el comprobante en formato PDF');
+});

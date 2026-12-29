@@ -22,18 +22,21 @@ const EN_FRASE: Record<DocumentoVenta, string> = {
   factura: 'la factura',
   plan: 'el plan de pagos',
   estado: 'el estado del financiamiento',
+  compra: 'el comprobante de compra',
 };
 
 export const PREGUNTA_WHATSAPP: Record<DocumentoVenta, string> = {
   factura: '¿Cómo deseas compartir el comprobante de esta venta?',
   plan: 'Manda el plan de pagos al cliente por WhatsApp.',
   estado: 'Manda el estado del financiamiento al cliente por WhatsApp.',
+  compra: 'Manda el comprobante de compra a quien entregó el artículo por WhatsApp.',
 };
 
 export const DESCRIPCION_CORREO: Record<DocumentoVenta, string> = {
   factura: 'Se generará la factura en PDF y se enviará al correo del cliente.',
   plan: 'Se generará el plan de pagos en PDF y se enviará al correo del cliente.',
   estado: 'Se generará el estado del financiamiento en PDF y se enviará al correo del cliente.',
+  compra: 'Se generará el comprobante de compra en PDF y se enviará al correo de quien entregó el artículo.',
 };
 
 /** Botón del enlace de descarga y, ya generado, el enlace para copiarlo o

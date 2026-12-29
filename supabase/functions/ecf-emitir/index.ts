@@ -4,13 +4,15 @@
 // Cómo se llama:
 //   * { saleId }          el punto de venta, al guardar la venta;
 //   * { creditNoteId }    el punto de venta, al anular (nota de crédito E34);
+//   * { purchaseReceiptId }  el comprobante de compras (E41) del artículo recibido
+//                         como parte de pago, o su nota de crédito (E34);
 //   * { documentoIds }    el cron de la base (ecf_disparar_envios), solo con la
 //                         service role key. Reintenta lo que quedó sin enviar;
 //                         si MSeller deja de atender a una empresa (acceso
 //                         rechazado o error suyo), lo demás de ella espera a la
 //                         próxima vuelta (emitirLote).
 //
-// Qué hace: valida quién llama, busca el documento vigente de esa venta o nota,
+// Qué hace: valida quién llama, busca el documento vigente de ese origen,
 // y deja que `emitirDocumento` (módulo puro, con pruebas) lo reserve, lo arme
 // desde la base, lo envíe y registre el resultado. Aquí solo está lo que toca
 // Supabase y la red: leer las filas, las RPC del servidor y la respuesta HTTP.
@@ -22,6 +24,8 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { lineasDesdeItems } from '../_shared/ecf/armar.ts';
 import type { DatosEcf, PropinaDeLinea, TipoEcf } from '../_shared/ecf/armar.ts';
+import { datosDeCompra } from '../_shared/ecf/armar-compra.ts';
+import type { DatosCompra, FilaCompra } from '../_shared/ecf/armar-compra.ts';
 import { datosEcf, lineasDeNota, vencimientoDeSecuencia, ventaDesdeFila } from '../_shared/ecf/datos.ts';
 import type { EntradaDatos, FilaLineaDeNota, FilaSecuencia, FilaVenta } from '../_shared/ecf/datos.ts';
 import { completarDocumento, emitirDocumento, emitirLote, emitirUno, ErrorDatosEcf } from '../_shared/ecf/emitir.ts';
@@ -45,7 +49,7 @@ function json(status: number, obj: unknown) {
 type Cliente = SupabaseClient;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TIPOS_QUE_SE_EMITEN: number[] = [31, 32, 34, 44, 45];
+const TIPOS_QUE_SE_EMITEN: number[] = [31, 32, 34, 41, 44, 45];
 const ZONA_POR_DEFECTO = 'America/Santo_Domingo';
 // El cron manda hasta 50; el tope evita que una llamada tarde más que la función.
 const MAX_DOCUMENTOS = 100;
@@ -56,7 +60,7 @@ const POR_EMITIR = ['por_enviar', 'enviando'];
 
 // Todo menos `request_json`: es la copia de lo enviado, solo para soporte.
 const COLUMNAS_DOCUMENTO =
-  'id, company_id, branch_id, sale_id, credit_note_id, tipo_ecf, encf, ambiente, estado, ' +
+  'id, company_id, branch_id, sale_id, credit_note_id, purchase_receipt_id, tipo_ecf, encf, ambiente, estado, ' +
   'security_code, qr_url, signed_at, internal_track_id, mensajes_dgii, intentos, proximo_intento_at, ' +
   'ultimo_error, enviado_at, estado_at, ultima_consulta_at, reemplazado_por, created_at, updated_at';
 
@@ -93,10 +97,62 @@ async function una<T>(consulta: PromiseLike<Respuesta>, que: string): Promise<T 
 
 const numero = (v: unknown) => Number(v);
 
-/** Todo lo que `armarEcf` necesita, leído de la base (no de lo que mande el navegador). */
-async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf> {
-  const origen = await una<{ sale_id: string | null; credit_note_id: string | null; tipo_ecf: number | null }>(
-    admin.from('ecf_documentos').select('sale_id, credit_note_id, tipo_ecf').eq('id', doc.id).limit(1),
+/** Hasta cuándo vale el rango del que salió un e-NCF. */
+async function vencimientoDe(admin: Cliente, doc: DocReservado): Promise<string | undefined> {
+  const secuencias = await filas<FilaSecuencia>(
+    admin
+      .from('ncf_sequences')
+      .select('prefix, range_from, range_to, expires_at')
+      .eq('company_id', doc.companyId)
+      .eq('electronica', true)
+      .eq('prefix', doc.encf.slice(0, 3)),
+    'las secuencias',
+  );
+  return vencimientoDeSecuencia(doc.encf, secuencias);
+}
+
+/** Lo que necesita `armarCompra`: el comprobante de compras o su nota de crédito. */
+async function cargarCompra(
+  admin: Cliente,
+  doc: DocReservado,
+  reciboId: string,
+  emisor: DatosEcf['emisor'],
+): Promise<DatosCompra> {
+  const leer = (id: string) =>
+    una<FilaCompra & { modifies_id: string | null }>(
+      admin
+        .from('purchase_receipts')
+        .select('kind, ncf, document, customer_name, lines, itbis, total, issued_on, modifies_id')
+        .eq('id', id)
+        .limit(1),
+      'el comprobante de compras',
+    );
+  const fila = await leer(reciboId);
+  if (!fila) throw new ErrorDatosEcf('El comprobante de compras ya no existe.');
+  const original = fila.modifies_id ? (await leer(fila.modifies_id)) ?? undefined : undefined;
+  if (fila.kind === 'nota' && !original?.ncf) {
+    throw new ErrorDatosEcf('A la nota de crédito le falta el comprobante que modifica.');
+  }
+  return datosDeCompra({
+    fila,
+    original,
+    encf: doc.encf,
+    emisor,
+    vencimientoSecuencia: fila.kind === 'nota' ? undefined : await vencimientoDe(admin, doc),
+  });
+}
+
+/** Todo lo que hace falta para armar el e-CF, leído de la base (no de lo que mande el navegador). */
+async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf | DatosCompra> {
+  const origen = await una<{
+    sale_id: string | null;
+    credit_note_id: string | null;
+    purchase_receipt_id: string | null;
+    tipo_ecf: number | null;
+  }>(
+    // `purchase_receipt_id` llega con la migración 20270101100000_compra_base: esta función se
+    // despliega después de aplicarla, o no saldría ningún e-CF.
+    admin.from('ecf_documentos').select('sale_id, credit_note_id, purchase_receipt_id, tipo_ecf').eq('id', doc.id).limit(1),
     'el documento',
   );
   if (!origen) throw new ErrorDatosEcf('El documento ya no existe.');
@@ -122,6 +178,13 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
   ]);
   if (!config) throw new ErrorDatosEcf('La empresa no tiene configurada la facturación electrónica.');
   if (!config.rnc_emisor) throw new ErrorDatosEcf('Falta el RNC del emisor en la configuración de e-CF.');
+  const emisor: DatosEcf['emisor'] = {
+    rnc: config.rnc_emisor,
+    razonSocial: config.razon_social,
+    nombreComercial: config.nombre_comercial,
+    direccion: config.direccion,
+  };
+  if (origen.purchase_receipt_id) return cargarCompra(admin, doc, origen.purchase_receipt_id, emisor);
 
   // En una nota de crédito, las líneas, el cliente y la fecha de referencia son
   // los de la venta original; el e-NCF que modifica es el de su documento.
@@ -254,28 +317,14 @@ async function cargarDatos(admin: Cliente, doc: DocReservado): Promise<DatosEcf>
   // El E32 y el E34 no llevan vencimiento de la secuencia: no hace falta buscarla.
   let vencimientoSecuencia: string | undefined;
   if (tipo !== 32 && tipo !== 34) {
-    const secuencias = await filas<FilaSecuencia>(
-      admin
-        .from('ncf_sequences')
-        .select('prefix, range_from, range_to, expires_at')
-        .eq('company_id', doc.companyId)
-        .eq('electronica', true)
-        .eq('prefix', doc.encf.slice(0, 3)),
-      'las secuencias',
-    );
-    vencimientoSecuencia = vencimientoDeSecuencia(doc.encf, secuencias);
+    vencimientoSecuencia = await vencimientoDe(admin, doc);
   }
 
   return datosEcf({
     tipo: tipo as TipoEcf,
     encf: doc.encf,
     zona: empresa?.timezone || ZONA_POR_DEFECTO,
-    emisor: {
-      rnc: config.rnc_emisor,
-      razonSocial: config.razon_social,
-      nombreComercial: config.nombre_comercial,
-      direccion: config.direccion,
-    },
+    emisor,
     venta: ventaDesdeFila(venta),
     lineas,
     cliente,
@@ -373,7 +422,7 @@ Deno.serve(async (req) => {
     const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
 
     // Dos formas legítimas de llamar: el cron con la service role key, o un
-    // usuario con sesión que pueda ver la venta o la nota.
+    // usuario con sesión que pueda ver la venta, la nota o el comprobante de compras.
     const esServicio = token === serviceKey;
     if (!esServicio) {
       const { data: quien, error: quienErr } = await admin.auth.getUser(token);
@@ -383,11 +432,14 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => null);
     const saleId = typeof body?.saleId === 'string' ? body.saleId : null;
     const creditNoteId = typeof body?.creditNoteId === 'string' ? body.creditNoteId : null;
+    const purchaseReceiptId = typeof body?.purchaseReceiptId === 'string' ? body.purchaseReceiptId : null;
     const documentoIds: unknown[] | null = Array.isArray(body?.documentoIds) ? body.documentoIds : null;
 
-    const pedidos = [saleId, creditNoteId, documentoIds].filter((x) => x !== null).length;
+    const pedidos = [saleId, creditNoteId, purchaseReceiptId, documentoIds].filter((x) => x !== null).length;
     if (pedidos !== 1) {
-      return json(400, { error: 'Solicitud inválida. Envía saleId, creditNoteId o documentoIds (uno solo).' });
+      return json(400, {
+        error: 'Solicitud inválida. Envía saleId, creditNoteId, purchaseReceiptId o documentoIds (uno solo).',
+      });
     }
 
     const deps = crearDeps(admin);
@@ -427,30 +479,29 @@ Deno.serve(async (req) => {
       return json(200, r);
     }
 
-    // --- Una venta o una nota de crédito -----------------------------------
-    const origenId = saleId ?? creditNoteId!;
+    // --- Una venta, una nota de crédito o un comprobante de compras --------
+    const origenId = saleId ?? creditNoteId ?? purchaseReceiptId!;
+    const origen = saleId
+      ? { tabla: 'sales', columna: 'sale_id', falta: 'No se encontró la venta, o no tienes acceso a ella.' }
+      : creditNoteId
+        ? { tabla: 'credit_notes', columna: 'credit_note_id', falta: 'No se encontró la nota de crédito, o no tienes acceso a ella.' }
+        : { tabla: 'purchase_receipts', columna: 'purchase_receipt_id', falta: 'No se encontró el comprobante, o no tienes acceso a él.' };
     if (!UUID.test(origenId)) return json(400, { error: 'Identificador inválido.' });
 
     if (!esServicio) {
-      // La RLS decide quién ve qué: si el usuario no puede leer la venta o la
-      // nota, tampoco puede emitir su comprobante.
+      // La RLS decide quién ve qué: si el usuario no puede leer el origen,
+      // tampoco puede emitir su comprobante.
       const usuario = createClient(url, anonKey, {
         global: { headers: { Authorization: `Bearer ${token}` } },
         auth: { persistSession: false, autoRefreshToken: false },
       });
       const { data: visible, error: visibleErr } = await usuario
-        .from(saleId ? 'sales' : 'credit_notes')
+        .from(origen.tabla)
         .select('id')
         .eq('id', origenId)
         .maybeSingle();
       if (visibleErr) throw new Error(`No se pudo comprobar el acceso: ${visibleErr.message}`);
-      if (!visible) {
-        return json(404, {
-          error: saleId
-            ? 'No se encontró la venta, o no tienes acceso a ella.'
-            : 'No se encontró la nota de crédito, o no tienes acceso a ella.',
-        });
-      }
+      if (!visible) return json(404, { error: origen.falta });
     }
 
     // El documento vigente: el más reciente que nadie ha reemplazado.
@@ -459,7 +510,7 @@ Deno.serve(async (req) => {
         admin
           .from('ecf_documentos')
           .select(COLUMNAS_DOCUMENTO)
-          .eq(saleId ? 'sale_id' : 'credit_note_id', origenId)
+          .eq(origen.columna, origenId)
           .is('reemplazado_por', null)
           .order('created_at', { ascending: false })
           .limit(1),

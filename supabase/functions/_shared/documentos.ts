@@ -1,5 +1,6 @@
 // Qué documento de una venta se comparte: la factura de siempre, el plan de
-// pagos del financiamiento o el estado del financiamiento (cuotas y abonos).
+// pagos del financiamiento, el estado del financiamiento (cuotas y abonos) o el
+// comprobante de compra del artículo que el cliente entregó como parte de pago.
 //
 // La factura conserva su ruta, su nombre de descarga y sus textos tal como
 // eran: un front viejo que no manda `documento` y los enlaces ya enviados no
@@ -9,13 +10,13 @@
 // Lo prueban scripts/tests/documentos-edge.test.mjs con `node --test`: sin
 // imports y solo sintaxis TS borrable.
 
-export type DocumentoVenta = 'factura' | 'plan' | 'estado';
+export type DocumentoVenta = 'factura' | 'plan' | 'estado' | 'compra';
 
 export function documentoValido(x: unknown): DocumentoVenta {
-  return x === 'plan' || x === 'estado' ? x : 'factura';
+  return x === 'plan' || x === 'estado' || x === 'compra' ? x : 'factura';
 }
 
-const SUFIJO: Record<DocumentoVenta, string> = { factura: '', plan: '-plan', estado: '-estado' };
+const SUFIJO: Record<DocumentoVenta, string> = { factura: '', plan: '-plan', estado: '-estado', compra: '-compra' };
 
 /** Ruta por empresa en el bucket `comprobantes`. */
 export function rutaDelDocumento(companyId: string, saleId: string, doc: DocumentoVenta): string {
@@ -26,6 +27,7 @@ export function rutaDelDocumento(companyId: string, saleId: string, doc: Documen
 export function nombreDeDescarga(doc: DocumentoVenta, ncf?: string | null): string {
   if (doc === 'plan') return 'plan-de-pagos.pdf';
   if (doc === 'estado') return 'estado-de-financiamiento.pdf';
+  if (doc === 'compra') return 'comprobante-de-compra.pdf';
   return `comprobante${ncf ? `-${ncf}` : ''}.pdf`;
 }
 
@@ -33,6 +35,8 @@ const TITULO: Record<DocumentoVenta, string> = {
   factura: 'Comprobante de Compra',
   plan: 'Plan de Pagos',
   estado: 'Estado de su Financiamiento',
+  // La factura ya se titula «Comprobante de Compra»: este dice qué compró el negocio.
+  compra: 'Comprobante por el Artículo que Entregó',
 };
 
 export function tituloDelCorreo(doc: DocumentoVenta): string {
@@ -63,6 +67,7 @@ export function diasDeValidez(doc: DocumentoVenta, ncf?: string | null): number 
 export function adjuntoDelCorreo(doc: DocumentoVenta): string {
   if (doc === 'plan') return 'su plan de pagos en formato PDF';
   if (doc === 'estado') return 'el estado de su financiamiento en formato PDF';
+  if (doc === 'compra') return 'el comprobante en formato PDF';
   return 'su factura en formato PDF';
 }
 
