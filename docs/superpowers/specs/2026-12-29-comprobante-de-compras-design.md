@@ -57,7 +57,8 @@ comprobantes de gastos menores (E43).
 | Formalizada, sin e-CF activo | No registrada | Pendiente: se emite fuera y se anota el número. |
 
 La base decide con la última respuesta guardada en `dgii_contribuyentes`, no con lo que mande la
-pantalla. Si es de otro día, se vuelve a consultar.
+pantalla. Un «no registrado» vale un día y un «registrado», 30, como ya hace la consulta de RNC; pasado eso
+se vuelve a preguntar.
 
 ### Si falta algo, la venta se cobra igual (L)
 El comprobante queda **pendiente** con su motivo cuando la DGII no responde, no quedan números E41 o la
@@ -68,7 +69,8 @@ Se emite en el mes de la operación: hay un aviso con la cantidad de pendientes 
 mes se puede emitir, con la advertencia de consultarlo.
 
 ### ITBIS (L)
-Ajuste por empresa, en Perfil de Sucursal, solo para empresas formalizadas. Ejemplo con RD$8,000 acordados:
+Ajuste por empresa, en Ajustes de la Empresa (junto a la facturación fiscal), solo para empresas
+formalizadas. Ejemplo con RD$8,000 acordados:
 
 | Opción | Base | ITBIS (retenido 100%) | Comprobante | Se le reconoce al cliente |
 |---|---|---|---|---|
@@ -109,11 +111,12 @@ entrega 1.
 | Vuelven todos los artículos | Nota de crédito electrónica (E34) por el total. |
 | Vuelven algunos | E34 por los que vuelven. |
 | No vuelve ninguno (vendido, o «Sin devolución») | Sigue válido: la compra ocurrió. |
-| Todavía no se había enviado | Si vuelven todos, se cancela sin nota. Si vuelven algunos, sale por los que se quedan. |
-| Rechazado por la DGII | Mismo camino que una factura rechazada: se anula el número. |
+| Pendiente, todavía sin número | Si vuelven todos, se cancela sin nota. Si vuelven algunos, sale por los que se quedan. |
+| Rechazado por la DGII | Igual que el pendiente, y sin nota: una factura rechazada tampoco la lleva. |
 | Emitido fuera | Se avisa que hay que anularlo allá y se anota el número de la nota. |
 
-El E34 espera a que el E41 esté aceptado, como hoy con las facturas. No va al 608.
+La nota espera a que el E41 esté aceptado, como hoy con las facturas. Toma su número E34 en ese momento: si
+la DGII rechaza el E41, la nota se cancela y no queda un número gastado que anular. No va al 608.
 
 ### Reportes
 - **606:** una fila por comprobante (tipo 09, forma de pago 05 Permuta, Tipo Id 2, bienes = base, ITBIS
@@ -175,7 +178,7 @@ Los textos dicen «el proveedor de firmas», nunca el nombre del proveedor.
   parte de la definición viva. Si cambia una con huella, se actualizan `hotel.sql` y `restaurante.sql`.
 - **Permisos:** ver y emitir pendientes, con los de `trade-in` (`view` y `edit`); la regla, solo
   administradores. Grants explícitos y nada para `anon`.
-- **Orden de salida:** migración → `ecf-emitir` → web, seguidas. La exigencia de cédula empieza con la
+- **Orden de salida:** migración → `ecf-emitir`, `receipt-link` y `send-sale-receipt` → web, seguidas. La exigencia de cédula empieza con la
   migración; hasta que salga la web, el mensaje pide completar la ficha del cliente.
 
 ## Pruebas
