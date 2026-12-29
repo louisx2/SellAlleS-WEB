@@ -1,5 +1,5 @@
--- Pruebas de los candados de ventas y Restaurante (20261216090000 y 20261231100000, el de
--- agregar líneas). NO es una migración:
+-- Pruebas de los candados de ventas y Restaurante (20261216090000; 20261231100000, el de
+-- agregar líneas; y 20261231110000, el de crear la venta). NO es una migración:
 -- se corre contra producción dentro de una transacción que se revierte, después del SQL
 -- de la migración si todavía no está aplicada:
 --
@@ -9,7 +9,7 @@
 -- devolver y anular siguen igual; C3 empresa suspendida: ninguna de las 14 tablas del
 -- Restaurante deja escribir; C4 ni abrir un pedido; C5 los crons y el super admin sí;
 -- C6 al reactivarla todo vuelve; C7 a una venta no se le agregan líneas por fuera de la app
--- (corre después de C2, con la demo activa). Empresa demo (…00aa), sucursal Principal (…0b1).
+-- y C8 no se crea una venta por fuera de la app (corren después de C2, con la demo activa). Empresa demo (…00aa), sucursal Principal (…0b1).
 
 set local lock_timeout = '5s';
 
@@ -154,6 +154,31 @@ begin
   end;
 end $$;
 
+-- C8: una venta no se crea por la API, que quedaría sin artículos y con comprobante. El
+-- servidor (importar) sí puede, y vender desde la app sigue igual.
+do $$
+declare
+  v_sql constant text := $q$insert into sales (company_id, branch_id, subtotal, total, payment_method, payment_status, amount_paid, notes)
+    values ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 100, 100, 'cash', 'paid', 100, 'Prueba C8')$q$;
+  s uuid;
+begin
+  begin
+    s := pg_temp.vender();
+    set local role authenticated;
+    perform pg_temp.debe_fallar(v_sql, 'Una venta solo se crea al cobrar en la app.');
+    reset role;
+    perform pg_temp.igual((select count(*)::int from sales where notes = 'Prueba C8'), 0, 'ventas por fuera');
+
+    set local role service_role;
+    execute v_sql;
+    reset role;
+    perform pg_temp.igual((select count(*)::int from sales where notes = 'Prueba C8'), 1, 'el servidor sí crea');
+    insert into can_resultado values ('C8 crear ventas', null);
+  exception when others then
+    insert into can_resultado values ('C8 crear ventas', sqlerrm);
+  end;
+end $$;
+
 -- C3 a C6: la demo suspendida (solo dentro de esta transacción).
 select pg_temp.como(null);
 update companies set status = 'suspended' where id = '00000000-0000-0000-0000-0000000000aa';
@@ -244,5 +269,5 @@ declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from can_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from can_resultado) <> 7 then raise exception 'corrieron % casos de 7', (select count(*) from can_resultado); end if;
+  if (select count(*) from can_resultado) <> 8 then raise exception 'corrieron % casos de 8', (select count(*) from can_resultado); end if;
 end $$;
