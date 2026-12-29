@@ -26,6 +26,7 @@ export const TIPO_LABEL: Record<TipoSecuencia, string> = {
   gubernamental: 'Gubernamental (B15)',
   regimen_especial: 'Régimen Especial (B14)',
   nota_debito: 'Nota de Débito (B03)',
+  compras: 'Comprobante de Compras (B11)',
 };
 
 export const TIPO_LABEL_E: Record<TipoSecuencia, string> = {
@@ -35,6 +36,7 @@ export const TIPO_LABEL_E: Record<TipoSecuencia, string> = {
   gubernamental: 'Gubernamental (E45)',
   regimen_especial: 'Régimen Especial (E44)',
   nota_debito: 'Nota de Débito (E33)',
+  compras: 'Comprobante de Compras (E41)',
 };
 
 /** El nombre del tipo según la serie de la secuencia. */

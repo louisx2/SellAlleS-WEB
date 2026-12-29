@@ -25,7 +25,7 @@ import { Loader2, Plus } from 'lucide-react';
 
 // Los que más se usan primero: consumo, crédito fiscal y nota de crédito.
 const TIPOS_E: TipoSecuencia[] = [
-  'consumer', 'fiscal', 'nota_credito', 'gubernamental', 'regimen_especial', 'nota_debito',
+  'consumer', 'fiscal', 'nota_credito', 'compras', 'gubernamental', 'regimen_especial', 'nota_debito',
 ];
 
 interface EcfSecuenciasSectionProps {
@@ -57,7 +57,7 @@ export function EcfSecuenciasSection({ companyId, ambiente, secuencias, hoy, onC
   const [cambiandoId, setCambiandoId] = useState<string | null>(null);
 
   const prefijo = TIPO_PREFIX_E[tipo];
-  // E31, E33, E44 y E45 llevan el vencimiento en el comprobante: la base no las acepta sin él.
+  // E31, E33, E41, E44 y E45 llevan el vencimiento en el comprobante: la base no las acepta sin él.
   const vencimientoObligatorio = secuenciaExigeVencimiento(true, tipo);
 
   const agregar = async () => {

@@ -10,6 +10,7 @@ export const ECF_NOMBRE: Record<number, string> = {
   32: 'Factura de Consumo Electrónica',
   33: 'Nota de Débito Electrónica',
   34: 'Nota de Crédito Electrónica',
+  41: 'Comprobante de Compras Electrónico',
   44: 'Comprobante Electrónico para Regímenes Especiales',
   45: 'Comprobante Electrónico Gubernamental',
 };
@@ -273,8 +274,8 @@ export function puedeReemitir(d: EcfDocumento): boolean {
 // Perfil → Facturación fiscal: secuencias E, certificado y corte de la serie B
 // ---------------------------------------------------------------------------
 
-/** Los seis tipos de comprobante que acepta `ncf_sequences_tipo_check`. */
-export type TipoSecuencia = NcfType | 'nota_credito' | 'nota_debito';
+/** Los siete tipos de comprobante que acepta `ncf_sequences_tipo_check`. */
+export type TipoSecuencia = NcfType | 'nota_credito' | 'nota_debito' | 'compras';
 
 /**
  * Prefijo de cada tipo en la serie E. Espeja `ncf_sequences_prefijo_e_check`:
@@ -287,6 +288,7 @@ export const TIPO_PREFIX_E: Record<TipoSecuencia, string> = {
   nota_debito: 'E33',
   regimen_especial: 'E44',
   gubernamental: 'E45',
+  compras: 'E41',
 };
 
 /** Prefijo y número como los arma `assign_ncf`: 10 dígitos en la serie E, 8 en la B. */

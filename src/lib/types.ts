@@ -540,7 +540,7 @@ export type EcfMensajeDgii = { codigo: number; valor: string };
 // servidor (Edge Function `ecf-emitir`); la app lo lee junto a la venta.
 export type EcfDocumento = {
   id: string;
-  tipoEcf: number;            // 31, 32, 34, 44, 45 (nombres en src/lib/ecf.ts)
+  tipoEcf: number;            // 31, 32, 34, 41, 44, 45 (nombres en src/lib/ecf.ts)
   encf: string;               // E + tipo (2) + secuencia (10)
   estado: EcfEstado;
   securityCode?: string;

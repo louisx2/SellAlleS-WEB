@@ -10,6 +10,7 @@ import { BranchSharingCard } from '@/components/company-profile/branch-sharing-c
 import { PrintSettingsCard } from '@/components/company-profile/print-settings-card';
 import { CustomerInfoSettingsCard } from '@/components/company-profile/customer-info-settings-card';
 import { TaxSettingsCard } from '@/components/company-profile/tax-settings-card';
+import { ReglaItbisCard } from '@/components/compras/regla-itbis-card';
 import { useModules } from '@/context/modules-provider';
 
 export default function SettingsPage() {
@@ -27,6 +28,7 @@ export default function SettingsPage() {
         <div>
           <NcfSettingsCard />
         </div>
+        <ReglaItbisCard />
         {canConfigureTaxes && (
           <div>
             <TaxSettingsCard />
