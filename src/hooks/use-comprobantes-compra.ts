@@ -15,6 +15,7 @@ import { emitirEcf } from '@/lib/ecf-client';
 import { rowToComprobanteCompra } from '@/lib/supabase/mappers';
 import { consultarRncDgii } from '@/lib/dgii-client';
 import { supabase } from '@/lib/supabase/client';
+import { fetchAllByIds, fetchAllRows } from '@/lib/supabase/paginate';
 
 export type CambioDeRegla = { regla: ReglaItbis; quien?: string; cuando: Date };
 
@@ -85,13 +86,37 @@ export function useSituacionDgii(documento: string | null, activo: boolean): { s
 
 /** Los comprobantes de una venta, o los de estos ids, cada uno con su nota. */
 export async function leerCompras(de: { saleId: string } | { ids: string[] }): Promise<ComprobanteCompra[]> {
-  if ('ids' in de && de.ids.length === 0) return [];
-  const q = supabase.from('purchase_receipts').select(`*, ecf_documentos!ecf_documentos_purchase_receipt_id_fkey(${ECF_EMBED})`);
-  const filas = exigir(await ('saleId' in de
-    ? q.eq('sale_id', de.saleId)
-    : q.or(`id.in.(${de.ids.join(',')}),modifies_id.in.(${de.ids.join(',')})`)).order('created_at')) ?? [];
+  const filas = 'saleId' in de
+    ? exigir(await consultaDeCompras().eq('sale_id', de.saleId).order('created_at')) ?? []
+    : (await Promise.all(['id', 'modifies_id'].map((columna) => fetchAllByIds(de.ids, (lote, desde, hasta) =>
+      consultaDeCompras().in(columna, lote).order('created_at').order('id').range(desde, hasta))))).flat();
   return juntarNotas(filas.map(rowToComprobanteCompra));
 }
+
+const consultaDeCompras = () =>
+  supabase.from('purchase_receipts').select(`*, ecf_documentos!ecf_documentos_purchase_receipt_id_fkey(${ECF_EMBED})`);
+
+/** Los comprobantes de compra emitidos en un mes (AAAA-MM) en la sucursal activa, para el 606 y el IT-1.
+ *  Una nota de ese mes trae el comprobante que modifica, aunque sea de otro. */
+export function useComprasDelMes(periodo: string) {
+  const { appUser } = useAuth();
+  const { profile } = useCompanyProfile();
+  const branchId = appUser?.activeBranchId;
+  const { datos, error, loading } = useLectura<ComprobanteCompra[]>(profile.isFormalized && branchId && periodo ? `${branchId}|${periodo}` : '', async () => {
+    const [anio, mes] = periodo.split('-').map(Number);
+    const siguiente = `${mes === 12 ? anio + 1 : anio}-${String(mes === 12 ? 1 : mes + 1).padStart(2, '0')}-01`;
+    const delMes = (await fetchAllRows((desde, hasta) => consultaDeCompras()
+      .eq('branch_id', branchId!).in('status', ['emitido', 'externo']).gte('issued_on', `${periodo}-01`).lt('issued_on', siguiente)
+      .order('issued_on').order('id').range(desde, hasta))).map(rowToComprobanteCompra);
+    const tengo = new Set(delMes.map((c) => c.id));
+    const faltan = [...new Set(delMes.flatMap((c) => (c.modificaA && !tengo.has(c.modificaA) ? [c.modificaA] : [])))];
+    const originales = (await fetchAllByIds(faltan, (lote, desde, hasta) =>
+      consultaDeCompras().in('id', lote).order('id').range(desde, hasta))).map(rowToComprobanteCompra);
+    return juntarNotas([...delMes, ...originales]);
+  });
+  return { compras: datos ?? SIN_COMPRAS, error, loading };
+}
+const SIN_COMPRAS: ComprobanteCompra[] = [];
 
 /** El comprobante de lo recibido en una venta (una venta lleva uno). */
 export function useCompraDeVenta(saleId: string, activo: boolean) {

@@ -12,9 +12,10 @@ import { supabase } from '@/lib/supabase/client';
 import { fetchAllRows } from '@/lib/supabase/paginate';
 import { rowToCreditNote } from '@/lib/supabase/mappers';
 import { useVentasPeriodo } from '@/hooks/use-ventas-periodo';
+import { useComprasDelMes } from '@/hooks/use-comprobantes-compra';
 import { rangoDelMes } from '@/lib/periodo';
 import type { CreditNote, Sale } from '@/lib/types';
-import { classify606 } from '@/lib/dgii-606';
+import { classify606, totales606 } from '@/lib/dgii-606';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -100,19 +101,20 @@ export default function TaxesReportPage() {
     };
   }, [periodSales, periodNotes]);
 
-  // ITBIS adelantable en compras (casilla 15 del 606 del período). Reutiliza
-  // classify606 para respetar el criterio "retención al pagar" y los gastos.
-  const inputItbis = useMemo(() => {
-    if (!profile.isFormalized) return 0;
+  // Del 606 del período: el ITBIS adelantable (casilla 15) y el retenido a quienes le
+  // vendieron a la empresa (casilla 12), que se le paga a la DGII. Reutiliza classify606
+  // para respetar el criterio "retención al pagar", los gastos y los comprobantes de compra.
+  const { compras, error: errorCompras, loading: cargandoCompras } = useComprasDelMes(period);
+  const { adelantar: inputItbis, itbisRetenido: withheldItbis } = useMemo(() => {
+    if (!profile.isFormalized) return totales606([]);
     const periodInvoices = invoices.filter(
       (i) => i.issueDate?.startsWith(period) || i.paymentDate?.startsWith(period)
     );
     const periodExpenses = expenses.filter((e) => format(e.date, 'yyyy-MM') === period);
-    const { rows } = classify606(periodInvoices, periodExpenses, period);
-    return rows.reduce((a, r) => a + parseFloat(r.fields[14] || '0'), 0);
-  }, [invoices, expenses, period, profile.isFormalized]);
+    return totales606(classify606(periodInvoices, periodExpenses, period, compras).rows);
+  }, [invoices, expenses, period, compras, profile.isFormalized]);
 
-  const balance = stats.outputItbis - inputItbis;
+  const balance = stats.outputItbis - inputItbis + withheldItbis;
   const owed = balance > 0.005;
 
   const taxableSales = useMemo(() => periodSales.filter((s) => s.itbisAmount > 0), [periodSales]);
@@ -146,17 +148,17 @@ export default function TaxesReportPage() {
             className="w-[180px]"
           />
         </div>
-        {cargandoVentas && <p className="text-sm text-muted-foreground">Cargando las ventas del período…</p>}
-        {(errorVentas || errorNotas) && (
+        {(cargandoVentas || cargandoCompras) && <p className="text-sm text-muted-foreground">Cargando los comprobantes del período…</p>}
+        {(errorVentas || errorNotas || errorCompras) && (
           <p className="text-sm text-destructive">
-            No se pudo cargar todo el período ({errorVentas ?? errorNotas}): los montos no están completos. Recarga la página.
+            No se pudo cargar todo el período ({errorVentas ?? errorNotas ?? errorCompras}): los montos no están completos. Recarga la página.
           </p>
         )}
       </div>
 
       {/* Estimado IT-1: solo aplica a empresas formalizadas (declaran ITBIS). */}
       {profile.isFormalized && (
-        <div className="grid gap-4 sm:grid-cols-3 mb-6">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 mb-6">
           <Card className="border-emerald-500/30 bg-emerald-500/5">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">ITBIS Cobrado en Ventas</CardTitle>
@@ -180,7 +182,17 @@ export default function TaxesReportPage() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold text-blue-600">{formatCurrency(inputItbis)}</div>
-              <p className="text-xs text-muted-foreground">ITBIS por adelantar del 606 (facturas + gastos)</p>
+              <p className="text-xs text-muted-foreground">ITBIS por adelantar del 606 (facturas, gastos y parte de pago)</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">ITBIS Retenido por Pagar</CardTitle>
+              <ArrowUpCircle className="h-4 w-4 text-muted-foreground" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold">{formatCurrency(withheldItbis)}</div>
+              <p className="text-xs text-muted-foreground">Lo que retuviste en tus compras del mes</p>
             </CardContent>
           </Card>
           <Card className={owed ? 'border-amber-500/40 bg-amber-500/5' : 'border-emerald-500/40 bg-emerald-500/5'}>
@@ -192,7 +204,7 @@ export default function TaxesReportPage() {
               <div className={owed ? 'text-2xl font-bold text-amber-600' : 'text-2xl font-bold text-emerald-600'}>
                 {formatCurrency(Math.abs(balance))}
               </div>
-              <p className="text-xs text-muted-foreground">Cobrado − adelantable del período</p>
+              <p className="text-xs text-muted-foreground">Cobrado − adelantable + retenido del período</p>
             </CardContent>
           </Card>
         </div>
@@ -240,11 +252,11 @@ export default function TaxesReportPage() {
         {profile.isFormalized ? (
           <>
             <span className="font-medium">Estimado preparatorio:</span> no sustituye la declaración IT-1. El ITBIS
-            adelantable sale del 606 del período y no considera proporcionalidad especial, retenciones que te hicieron,
+            adelantable y el retenido salen del 606 del período y no consideran proporcionalidad especial, retenciones que te hicieron,
             ni arrastres de saldos a favor de meses anteriores. Confírmalo con tu contador antes de declarar.
           </>
         ) : (
-          <>Este resumen muestra el ITBIS de tus ventas por mes. El estimado IT-1 (cobrado − adelantable) aparece cuando la empresa está formalizada en DGII.</>
+          <>Este resumen muestra el ITBIS de tus ventas por mes. El estimado IT-1 (cobrado − adelantable + retenido) aparece cuando la empresa está formalizada en DGII.</>
         )}
       </p>
     </div>

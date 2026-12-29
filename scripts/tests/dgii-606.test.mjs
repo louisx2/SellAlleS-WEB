@@ -1,0 +1,122 @@
+// Pruebas del Formato 606: el comprobante de compras (E41) entra con su fila y su nota (E34)
+// con la suya, sin cambiar lo que ya salía de Cuentas por Pagar y Gastos.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { DGII_606_HEADERS, build606Txt, classify606, totales606 } from '../../src/lib/dgii-606.ts';
+import { classify607 } from '../../src/lib/dgii-607.ts';
+
+const CEDULA = '00100000017';
+const compra = (extra = {}) => ({
+  id: 'c1', kind: 'compra', status: 'emitido', ncf: 'E410000000001', saleId: 'v1', sucursalId: 's1',
+  documento: CEDULA, nombre: 'Persona de Prueba', lineas: [], base: 8000, itbis: 1440, itbisRetenido: 1440, total: 9440,
+  operadoEl: '2027-01-10', emitidoEl: '2027-01-10', ...extra,
+});
+const nota = (extra = {}) => compra({
+  id: 'n1', kind: 'nota', modificaA: 'c1', ncf: 'E340000000009', operadoEl: '2027-01-20', emitidoEl: '2027-01-20', ...extra,
+});
+const ecf = (estado) => ({ id: 'e1', tipoEcf: 41, encf: 'E410000000001', estado, mensajesDgii: [] });
+const factura = (extra = {}) => ({
+  id: 'f1', supplier: { name: 'Suplidor', rnc: '101000001' }, ncf: 'B0100000005', expenseType: '09', issueDate: '2027-01-05',
+  paymentDate: '2027-01-06', subtotalGoods: 1000, subtotalServices: 0, itbisFacturado: 180, itbisRetenido: 54,
+  itbisProporcionalidad: 0, itbisLlevadoCosto: 0, isrRetentionType: '03', isrRetentionAmount: 100, impuestoSelectivo: 0,
+  otrosImpuestos: 0, propinaLegal: 0, paymentForm: '02', total: 1180, ...extra,
+});
+const gasto = (extra = {}) => ({
+  id: 'g1', description: 'Combustible', amount: 118, itbisAmount: 18, date: new Date(2027, 0, 8), rnc: '101000001',
+  ncf: 'B0100000006', expenseType: '02', isGoods: true, paymentForm: '01', ...extra,
+});
+const enero = (compras, facturas = [], gastos = []) => classify606(facturas, gastos, '2027-01', compras);
+
+test('el E41 lleva los 23 campos en su orden', () => {
+  const { rows, excluded, repetidos } = enero([compra()]);
+  assert.deepEqual(rows.map((r) => r.fields), [[
+    '00100000017', '2', '09', 'E410000000001', '', '20270110', '20270110', '0.00', '8000.00', '8000.00', '1440.00', '1440.00',
+    '0.00', '0.00', '1440.00', '0.00', '', '0.00', '0.00', '0.00', '0.00', '0.00', '05',
+  ]]);
+  assert.equal(rows[0].fields.length, DGII_606_HEADERS.length);
+  assert.equal(rows[0].kind, 'purchase_receipt');
+  assert.deepEqual([excluded, repetidos], [[], []]);
+  assert.equal(build606Txt('130000001', '2027-01', rows).split('\r\n')[0], '606|130000001|202701|1');
+});
+
+test('sin ITBIS (opción C o exento): la fila va con el ITBIS en cero', () => {
+  const [r] = enero([compra({ itbis: 0, itbisRetenido: 0, total: 8000 })]).rows;
+  assert.deepEqual([r.fields[8], r.fields[10], r.fields[11], r.fields[14]], ['8000.00', '0.00', '0.00', '0.00']);
+});
+
+test('entra en el mes en que se emitió, con la fecha de pago de la venta', () => {
+  const c = compra({ operadoEl: '2027-01-28', emitidoEl: '2027-02-03' });
+  assert.equal(enero([c]).rows.length, 0);
+  const [r] = classify606([], [], '2027-02', [c]).rows;
+  assert.deepEqual(r.fields.slice(5, 7), ['20270203', '20270128']);
+});
+
+test('la nota lleva el E41 que modifica y resta en los totales', () => {
+  const { rows } = enero([compra({ nota: nota({ base: 3000, itbis: 540, itbisRetenido: 540, total: 3540 }) })]);
+  assert.deepEqual(rows.map((r) => r.kind), ['purchase_receipt', 'purchase_note']);
+  assert.deepEqual(rows[1].fields.slice(3, 7), ['E340000000009', 'E410000000001', '20270120', '20270120']);
+  assert.equal(rows[1].fields[9], '3000.00');
+  assert.deepEqual(totales606(rows), { compras: 5000, itbis: 900, retenido: 900, adelantar: 900, itbisRetenido: 900 });
+});
+
+test('una nota de un mes posterior sale sola en su mes', () => {
+  const c = compra({ nota: nota({ operadoEl: '2027-02-02', emitidoEl: '2027-02-02' }) });
+  assert.deepEqual(enero([c]).rows.map((r) => r.kind), ['purchase_receipt']);
+  const febrero = classify606([], [], '2027-02', [c]).rows;
+  assert.deepEqual(febrero.map((r) => r.fields[4]), ['E410000000001']);
+  assert.equal(totales606(febrero).itbisRetenido, -1440);
+});
+
+test('lo que no tiene un comprobante válido no entra', () => {
+  for (const status of ['pendiente', 'no_corresponde', 'cancelado']) {
+    const { rows, excluded } = enero([compra({ status, ncf: undefined, emitidoEl: undefined })]);
+    assert.deepEqual([rows, excluded], [[], []], status);
+  }
+});
+
+test('el emitido fuera entra con el número y la fecha que se anotaron', () => {
+  const [r] = enero([compra({ status: 'externo', ncf: 'E410000000077', emitidoEl: '2027-01-15' })]).rows;
+  assert.deepEqual([r.fields[3], r.fields[5]], ['E410000000077', '20270115']);
+});
+
+test('el que la DGII rechazó, o no ha salido, va a excluidos con su motivo', () => {
+  const de = (estado) => enero([compra({ ecf: ecf(estado) })]);
+  assert.equal(de('rechazado').rows.length, 0);
+  assert.match(de('rechazado').excluded[0].reason, /rechaz/i);
+  for (const estado of ['error_datos', 'sin_cupo']) {
+    assert.equal(de(estado).rows.length, 0, estado);
+    assert.match(de(estado).excluded[0].reason, /no ha salido/i, estado);
+  }
+  for (const estado of ['aceptado', 'aceptado_condicional', 'recibido', 'por_enviar']) assert.equal(de(estado).rows.length, 1, estado);
+});
+
+test('el mismo E41 anotado también en Gastos o en Cuentas por Pagar se avisa', () => {
+  const g = gasto({ ncf: ' e410000000001 ', rnc: '001-0000001-7' });
+  assert.deepEqual(enero([compra()], [], [g]).repetidos, ['E410000000001']);
+  const f = factura({ ncf: 'E410000000001', supplier: { name: 'Persona', rnc: CEDULA } });
+  assert.deepEqual(enero([compra()], [f]).repetidos, ['E410000000001']);
+  // El mismo número de otro emisor no es el mismo comprobante.
+  assert.deepEqual(enero([compra()], [], [gasto({ ncf: 'E410000000001' })]).repetidos, []);
+});
+
+test('sin comprobantes de compras, facturas y gastos salen como siempre', () => {
+  const { rows, repetidos } = classify606([factura()], [gasto()], '2027-01');
+  assert.deepEqual(rows.map((r) => r.fields), [
+    ['101000001', '1', '09', 'B0100000005', '', '20270105', '20270106', '0.00', '1000.00', '1000.00', '180.00', '54.00',
+      '0.00', '0.00', '180.00', '0.00', '03', '100.00', '0.00', '0.00', '0.00', '0.00', '02'],
+    ['101000001', '1', '02', 'B0100000006', '', '20270108', '20270108', '0.00', '100.00', '100.00', '18.00', '0.00',
+      '0.00', '0.00', '18.00', '0.00', '', '0.00', '0.00', '0.00', '0.00', '0.00', '01'],
+  ]);
+  assert.deepEqual(repetidos, []);
+  assert.deepEqual(totales606(rows), { compras: 1100, itbis: 198, retenido: 154, adelantar: 198, itbisRetenido: 54 });
+});
+
+test('607: con el ITBIS descontado, en Permuta va lo reconocido', () => {
+  const venta = {
+    id: 'v1', ncf: 'E320000000001', ncfType: 'consumer', createdAt: new Date(2027, 0, 10), subtotal: 16949.15, itbisAmount: 3050.85,
+    total: 20000, amountPaid: 20000, tradeInTotal: 6779.66, paymentMethod: 'cash', paymentStatus: 'paid', items: [],
+  };
+  const { fields } = classify607([venta], []).rows[0];
+  assert.deepEqual([fields[16], fields[21]], ['13220.34', '6779.66']);
+});

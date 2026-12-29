@@ -8,6 +8,7 @@ import { useExpenses } from '@/context/expense-provider';
 import { useCompanyProfile } from '@/context/company-profile-provider';
 import { useBranches } from '@/context/branch-provider';
 import { useAuth } from '@/context/auth-provider';
+import { useComprasDelMes } from '@/hooks/use-comprobantes-compra';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -19,8 +20,8 @@ import {
 import { formatCurrency } from '@/lib/utils';
 import { ExportButton } from '@/components/reports/export-button';
 import {
-  DGII_606_HEADERS, classify606, build606Txt, dgii606FileName, download606Txt,
-  type Dgii606Row,
+  DGII_606_HEADERS, classify606, build606Txt, dgii606FileName, download606Txt, totales606,
+  type Dgii606Kind, type Dgii606Row,
 } from '@/lib/dgii-606';
 import { FileDown, FileWarning, Hash, Receipt, ShoppingBag, ShieldAlert } from 'lucide-react';
 
@@ -30,6 +31,13 @@ const defaultPeriod = () => {
   d.setDate(1);
   d.setMonth(d.getMonth() - 1);
   return d.toISOString().slice(0, 7); // yyyy-mm
+};
+
+const ORIGEN: Record<Dgii606Kind, string> = {
+  invoice: 'Factura CxP',
+  expense: 'Gasto',
+  purchase_receipt: 'Parte de pago',
+  purchase_note: 'Nota de parte de pago',
 };
 
 export default function Compras606Page() {
@@ -54,20 +62,16 @@ export default function Compras606Page() {
     () => expenses.filter((e) => format(e.date, 'yyyy-MM') === period),
     [expenses, period]
   );
-  const { rows, excluded } = useMemo(
-    () => classify606(periodInvoices, periodExpenses, period),
-    [periodInvoices, periodExpenses, period]
+  // Y los comprobantes de compra (E41) de lo recibido como parte de pago, emitidos en el período.
+  const { compras, error: errorCompras, loading: cargandoCompras } = useComprasDelMes(period);
+  const { rows, excluded, repetidos } = useMemo(
+    () => classify606(periodInvoices, periodExpenses, period, compras),
+    [periodInvoices, periodExpenses, period, compras]
   );
+  // Sin ellos el archivo saldría incompleto: no se baja hasta tenerlos.
+  const incompleto = cargandoCompras || !!errorCompras;
 
-  const totals = useMemo(() => {
-    let compras = 0, itbis = 0, retenido = 0;
-    for (const r of rows) {
-      compras += r.subtotal;
-      itbis += r.itbis;
-      retenido += r.retenido;
-    }
-    return { compras, itbis, retenido };
-  }, [rows]);
+  const totals = useMemo(() => totales606(rows), [rows]);
 
   const activeBranch = branches.find((b) => b.id === appUser?.activeBranchId);
   const activeRnc = activeBranch?.rnc || profile.rnc || '';
@@ -83,7 +87,7 @@ export default function Compras606Page() {
           <p className="text-sm text-muted-foreground max-w-md">
             El Formato 606 es la remisión mensual de compras de bienes y servicios a la DGII.
             Cuando tu empresa esté formalizada (RNC y comprobantes fiscales), podrás generarlo aquí
-            a partir de las facturas de Cuentas por Pagar.
+            a partir de las facturas de Cuentas por Pagar, los gastos con NCF y los comprobantes de compra.
           </p>
         </div>
       </div>
@@ -96,13 +100,13 @@ export default function Compras606Page() {
   };
 
   const modeLabel = (r: Dgii606Row) =>
-    r.kind === 'expense' ? '' :
+    r.kind !== 'invoice' ? '' :
     r.mode === 'retention_only' ? 'Solo retención (pago)' :
     r.mode === 'base_only' ? 'Base (sin retención aún)' : '';
 
   const csvColumns = [
     { header: 'Suplidor', value: (r: Dgii606Row) => r.supplierName ?? '' },
-    { header: 'Origen', value: (r: Dgii606Row) => (r.kind === 'expense' ? 'Gasto' : 'Factura CxP') },
+    { header: 'Origen', value: (r: Dgii606Row) => ORIGEN[r.kind] },
     { header: 'Detalle', value: modeLabel },
     ...DGII_606_HEADERS.map((h, i) => ({ header: h, value: (r: Dgii606Row) => r.fields[i] })),
   ];
@@ -111,8 +115,8 @@ export default function Compras606Page() {
     <div>
       <PageHeader title="Compras (Formato 606)">
         <div className="flex items-center gap-2">
-          <ExportButton filename={`compras_606_${period.replace('-', '')}`} rows={rows} columns={csvColumns} />
-          <Button onClick={handleDownloadTxt} disabled={rows.length === 0 || !companyRnc}>
+          <ExportButton filename={`compras_606_${period.replace('-', '')}`} rows={incompleto ? [] : rows} columns={csvColumns} />
+          <Button onClick={handleDownloadTxt} disabled={rows.length === 0 || !companyRnc || incompleto}>
             <FileDown className="mr-2 h-4 w-4" />
             TXT DGII
           </Button>
@@ -133,6 +137,11 @@ export default function Compras606Page() {
         {!companyRnc && (
           <p className="text-sm text-amber-600 dark:text-amber-400">
             La sucursal actual no tiene RNC configurado (Perfil de Sucursal): se necesita para el archivo de envío.
+          </p>
+        )}
+        {errorCompras && (
+          <p className="text-sm text-destructive" role="alert">
+            No se pudieron cargar los comprobantes de compra ({errorCompras}): el 606 no está completo. Recarga la página.
           </p>
         )}
       </div>
@@ -172,16 +181,26 @@ export default function Compras606Page() {
         </Card>
       </div>
 
+      {repetidos.length > 0 && (
+        <div className="mb-6 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4 text-sm text-amber-800 dark:text-amber-300" role="alert">
+          <p className="flex items-center gap-2 font-medium"><FileWarning className="h-4 w-4" /> Hay comprobantes anotados dos veces</p>
+          <p className="mt-1">
+            {repetidos.join(', ')}. Se reportarían dos veces a la DGII: deja uno solo. El comprobante de lo que recibes como parte de
+            pago ya entra aquí por sí mismo, sin anotarlo en Gastos ni en Cuentas por Pagar.
+          </p>
+        </div>
+      )}
+
       {excluded.length > 0 && (
         <div className="mb-6 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4">
           <div className="flex items-center gap-2 font-medium text-amber-800 dark:text-amber-300 mb-2">
             <FileWarning className="h-4 w-4" />
-            {excluded.length} factura{excluded.length === 1 ? '' : 's'} del período excluida{excluded.length === 1 ? '' : 's'} del 606
+            {excluded.length} comprobante{excluded.length === 1 ? '' : 's'} del período excluido{excluded.length === 1 ? '' : 's'} del 606
           </div>
           <ul className="space-y-1 text-sm text-amber-800/90 dark:text-amber-300/90">
             {excluded.map((e) => (
               <li key={`${e.kind}-${e.id}`}>
-                {e.kind === 'expense' ? 'Gasto · ' : ''}
+                {e.kind === 'invoice' ? '' : `${ORIGEN[e.kind]} · `}
                 {e.supplierName ?? 'Suplidor'} · {formatCurrency(e.total)} — {e.reason}
               </li>
             ))}
@@ -204,8 +223,8 @@ export default function Compras606Page() {
               rows.map((r) => (
                 <TableRow key={`${r.kind}-${r.id}`}>
                   <TableCell className="whitespace-nowrap font-medium">
-                    {r.kind === 'expense' && (
-                      <Badge variant="secondary" className="mr-2 text-[10px]">Gasto</Badge>
+                    {r.kind !== 'invoice' && (
+                      <Badge variant="secondary" className="mr-2 text-[10px]">{ORIGEN[r.kind]}</Badge>
                     )}
                     {r.mode === 'retention_only' && (
                       <Badge variant="outline" className="mr-2 text-[10px] border-blue-400 text-blue-600 dark:text-blue-400">Solo retención</Badge>
@@ -231,7 +250,8 @@ export default function Compras606Page() {
       <p className="mt-4 text-xs text-muted-foreground">
         Valida el archivo TXT con la herramienta de pre-validación de la DGII antes de remitirlo por Oficina Virtual.
         Entran al 606 las facturas de Cuentas por Pagar y los gastos con NCF, siempre que el suplidor tenga
-        RNC/cédula válido y tipo de bienes/servicios. Los gastos sin NCF no aplican.
+        RNC/cédula válido y tipo de bienes/servicios. Los gastos sin NCF no aplican. También entran solos los
+        comprobantes de compra (E41) de los artículos recibidos como parte de pago; uno pendiente no entra hasta emitirse.
       </p>
       <p className="mt-2 text-xs text-muted-foreground">
         <span className="font-medium">Retenciones:</span> se reportan en el mes en que se <span className="font-medium">paga</span> la
