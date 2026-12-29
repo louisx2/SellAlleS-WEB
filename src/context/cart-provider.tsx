@@ -12,6 +12,7 @@ import { cuponAlCambiarCliente } from '@/lib/checkout-reinicio';
 import {
   ventaExentaDeItbis, totalesDelCarrito, totalesDeCobro, propinaSinDesglosar, type LineaDelCarrito,
 } from '@/lib/totales-venta';
+import { pagadoDeLaVenta, totalRecibido, type TradeInDraft } from '@/lib/parte-de-pago';
 import { dondeSeCorrigeElDiez } from '@/lib/hotel';
 import { useAuth } from '@/context/auth-provider';
 import { useBranches } from '@/context/branch-provider';
@@ -738,7 +739,9 @@ export const useCart = () => {
   const createSale = (options: {
     paymentMethod: 'cash' | 'card' | 'transfer' | 'credit' | 'financing';
     branchId: string;
+    /** Solo el dinero: aquí se le suma el valor de los artículos recibidos. */
     amountPaid: number;
+    tradeIns?: TradeInDraft[];
     paymentReference?: string;
     downPaymentMethod?: 'cash' | 'card' | 'transfer';
     downPaymentReference?: string;
@@ -758,7 +761,11 @@ export const useCart = () => {
     if (!activeCart) throw new Error("No active cart to create sale from");
     if (bloqueoDelCobro) throw new Error(bloqueoDelCobro);
 
-    const { paymentMethod, branchId, amountPaid, paymentReference, downPaymentMethod, downPaymentReference, financingDetails, notes } = options;
+    const { paymentMethod, branchId, paymentReference, downPaymentMethod, downPaymentReference, financingDetails, notes } = options;
+    // Lo pagado con la venta incluye los artículos recibidos; el inicial en dinero, no.
+    const tradeIns = options.tradeIns ?? [];
+    const dinero = options.amountPaid;
+    const amountPaid = tradeIns.length ? pagadoDeLaVenta(dinero, tradeIns) : dinero;
 
     // Régimen especial con comprobante (E44/B14): la venta va exenta de ITBIS.
     // El cobro (checkout-dialog) muestra lo mismo con la misma regla. Los totales
@@ -803,10 +810,15 @@ export const useCart = () => {
       paymentMethod,
       paymentStatus: paymentStatus,
       amountPaid,
+      ...(tradeIns.length ? {
+        tradeInTotal: totalRecibido(tradeIns),
+        tradeIns: tradeIns.map(({ name, identifier, value }) => ({ name, identifier, value })),
+        tradeInDrafts: tradeIns,
+      } : {}),
       paymentReference,
       // Solo relevante cuando hay abono inicial en venta a crédito/financiada.
-      downPaymentMethod: amountPaid > 0 && (paymentStatus === 'credit' || paymentStatus === 'in_financing') ? downPaymentMethod : undefined,
-      downPaymentReference: amountPaid > 0 && (paymentStatus === 'credit' || paymentStatus === 'in_financing') ? downPaymentReference : undefined,
+      downPaymentMethod: dinero > 0 && (paymentStatus === 'credit' || paymentStatus === 'in_financing') ? downPaymentMethod : undefined,
+      downPaymentReference: dinero > 0 && (paymentStatus === 'credit' || paymentStatus === 'in_financing') ? downPaymentReference : undefined,
       customer: activeCart.selectedCustomer,
       customerId: activeCart.selectedCustomer?.id,
       createdAt: new Date(),

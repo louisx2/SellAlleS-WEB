@@ -547,6 +547,35 @@ Al registrar el pago, el panel lo adjunta al correo `recibo-suscripcion` de
 
 La factura lleva numeración interna, no NCF.
 
+## Artículo como parte de pago (migraciones `20261230100000` a `20261230130000`)
+
+Módulo `trade-in`, apagado por defecto, con permiso propio (`view`, `create`, `edit`).
+
+**Regla del dinero:** `sales.amount_paid` INCLUYE el valor de los artículos y
+`sales.trade_in_total` lo separa. El dinero que entró es la resta. Quien sume
+`amount_paid` como dinero tiene que restar `trade_in_total`; quien lo use para
+calcular la deuda no toca nada. Al anular, `amount_paid` puede bajar a cero y
+`trade_in_total` se queda como estaba.
+
+- `trade_in_types`: tipos por empresa (identificador, datos extra, «Es vehículo»).
+- `trade_ins`: lo recibido, con su venta, valor y estado (`received`, `for_sale`,
+  `discarded`, `returned`). Solo lo escriben las funciones; el cliente lee.
+- `trade_in_photos` y el bucket privado `recibidos`.
+- `credit_payments.method = 'trade_in'`: solo el inicial (`kind = 'down_payment'`).
+- `credit_notes.trade_in_returned`: lo que volvió en artículos al anular.
+
+Los artículos se registran dentro de `create_sale_with_items` (`p_sale.trade_ins`).
+Después, `trade_in_editar`, `trade_in_poner_en_venta` y `trade_in_descartar`. Al
+anular vuelve el artículo si sigue aquí (`trade_in_disponible`); si no, su valor
+sale en dinero. Una venta con artículo no admite devolución parcial. Una moto que
+vendió la tienda y vuelve deja su ficha vieja de baja y entra con una nueva.
+
+`create_sale_with_items`, `after_sale_credit_effects`,
+`fn_require_open_caja_for_cash_sale`, `close_caja_session`, `annul_sale` y
+`devolver_articulos` se parcharon desde su definición viva: para cambiarlas, leer
+antes `pg_get_functiondef`, no el cuerpo de una migración vieja.
+Pruebas: `supabase/tests/trade_in.sql` (termina en `rollback`).
+
 ## Próximos pasos
 
 1. Retirar `src/lib/database.ts` (resto del modo demo, ya sin usos activos).

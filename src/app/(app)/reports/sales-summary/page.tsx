@@ -29,6 +29,7 @@ import { fetchAllRows } from '@/lib/supabase/paginate';
 import { lineBaseQty } from '@/lib/presentations';
 import type { Sale } from '@/lib/types';
 import { ventaNeta } from '@/lib/devolucion';
+import { dineroPorMetodo } from '@/lib/parte-de-pago';
 import { ExportButton } from '@/components/reports/export-button';
 
 const METHOD_LABEL: Record<string, string> = {
@@ -37,6 +38,8 @@ const METHOD_LABEL: Record<string, string> = {
   transfer: 'Transferencia',
   credit: 'Crédito',
   financing: 'Financiamiento',
+  // No es un método de la venta: es la parte pagada con artículos recibidos.
+  trade_in: 'Artículo recibido',
 };
 const METHODS = Object.keys(METHOD_LABEL);
 
@@ -234,9 +237,14 @@ export default function SalesSummaryReportPage() {
   const porMetodo = React.useMemo(() => {
     const map = new Map<string, { ventas: number; monto: number }>();
     ventasNetas.forEach((s) => {
-      const m = s.paymentMethod ?? '';
-      const acc = map.get(m) ?? { ventas: 0, monto: 0 };
-      map.set(m, { ventas: acc.ventas + 1, monto: acc.monto + s.total });
+      const p = dineroPorMetodo(s);
+      const sumar = (m: string, monto: number) => {
+        const acc = map.get(m) ?? { ventas: 0, monto: 0 };
+        map.set(m, { ventas: acc.ventas + 1, monto: acc.monto + monto });
+      };
+      // Pagada entera con el artículo: no va como venta en efectivo de RD$0.
+      if (p.dinero > 0 || p.articulo === 0) sumar(p.metodo ?? '', p.dinero);
+      if (p.articulo > 0) sumar('trade_in', p.articulo);
     });
     return METHODS
       .map((m) => ({ metodo: m, ...(map.get(m) ?? { ventas: 0, monto: 0 }) }))
@@ -335,6 +343,7 @@ export default function SalesSummaryReportPage() {
               ...(todas.some((s) => s.propinaLegal) ? [{ header: 'Propina legal', value: (s: Sale) => s.propinaLegal ?? 0 }] : []),
               { header: 'Total', value: (s) => s.total },
               { header: 'Metodo', value: (s) => METHOD_LABEL[s.paymentMethod] ?? s.paymentMethod },
+              ...(todas.some((s) => s.tradeInTotal) ? [{ header: 'Articulo recibido', value: (s: Sale) => s.tradeInTotal ?? 0 }] : []),
               { header: 'Estado', value: (s) => STATUS_LABEL[estadoDe(s)] ?? s.paymentStatus },
               { header: 'Anulada', value: (s) => (s.cancelledAt ? 'Si' : 'No') },
             ]}
@@ -445,6 +454,7 @@ export default function SalesSummaryReportPage() {
                 </CardTitle>
                 <CardDescription>
                   Crédito y financiamiento van por el total de la venta, no por lo abonado.
+                  {porMetodo.some((f) => f.metodo === 'trade_in') && ' Una venta con artículo recibido cuenta en las dos formas.'}
                 </CardDescription>
               </CardHeader>
               <CardContent>

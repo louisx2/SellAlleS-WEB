@@ -36,6 +36,7 @@ export const PERMISSION_RESOURCES: { key: PermissionResource; label: string; act
   { key: 'suscripcion', label: 'Mi Suscripción' },
   { key: 'service-types', label: 'Configuración de Servicios' },
   { key: 'quick-sales', label: 'Ventas rápidas (fuera de inventario)', actions: ['create'] },
+  { key: 'trade-in', label: 'Artículos recibidos como parte de pago', actions: ['view', 'create', 'edit'] },
   { key: 'motos', label: 'Motopréstamos: vehículos' },
   { key: 'motos-config', label: 'Motopréstamos: configuración', actions: ['view', 'edit'] },
   { key: 'cobranza', label: 'Motopréstamos: cobrar en la calle (su ruta)', actions: ['view', 'create'] },
@@ -79,6 +80,7 @@ export const RESOURCE_MODULE: Partial<Record<PermissionResource, ModuleKey>> = {
   'service-types': 'services',
   'services-all': 'services',
   'quick-sales': 'quick-sales',
+  'trade-in': 'trade-in',
   motos: 'motoprestamos',
   'motos-config': 'motoprestamos',
   cobranza: 'motoprestamos',
@@ -157,6 +159,8 @@ export const DEFAULT_CASHIER_PERMISSIONS: RolePermissions = {
   'services-all': ['view'],
   caja: ['view', 'create'],
   'quick-sales': ['create'],
+  // Recibe el artículo en el cobro; revisarlo y ponerlo en venta es del administrador.
+  'trade-in': ['view', 'create'],
 };
 
 // Mínimo intocable de los roles de SISTEMA (Administrador/Cajero). El admin de

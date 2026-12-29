@@ -13,7 +13,7 @@ import { propinaFueraDelPrecio } from '@/lib/totales-venta';
 import { FREQUENCY_LABEL } from '@/lib/frequency';
 import { lateFeeDue, lateFeeModeHelp, overdueDays } from '@/lib/late-fee';
 import { formatLineQty } from '@/lib/line-format';
-import type { CreditPayment, FinancingAmendment, PaymentMethod, Refinancing } from '@/lib/types';
+import type { CreditPayment, FinancingAmendment, CreditPaymentMethod, Refinancing } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -35,10 +35,11 @@ import { ventanaDeCuotas } from '@/lib/plan-largo';
 import { useVenta } from '@/hooks/use-venta';
 
 
-const METHOD_LABEL: Record<PaymentMethod, string> = {
+const METHOD_LABEL: Record<CreditPaymentMethod, string> = {
   cash: 'Efectivo',
   card: 'Tarjeta',
   transfer: 'Transferencia',
+  trade_in: 'Artículo recibido',
 };
 
 const INSTALLMENT_STATUS: Record<string, { label: string; variant: 'default' | 'secondary' | 'outline' | 'destructive' }> = {

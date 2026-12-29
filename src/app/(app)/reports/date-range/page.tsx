@@ -78,6 +78,7 @@ export default function DateRangeReportPage() {
               ...(totalPropina > 0 ? [{ header: 'Propina legal', value: (s: Sale) => s.propinaLegal ?? 0 }] : []),
               { header: 'Total', value: (s) => s.total },
               { header: 'Método', value: (s) => s.paymentMethod },
+              ...(ventasNetas.some((s) => s.tradeInTotal) ? [{ header: 'Artículo recibido', value: (s: Sale) => s.tradeInTotal ?? 0 }] : []),
               { header: 'Estado', value: (s) => s.paymentStatus },
             ]}
           />

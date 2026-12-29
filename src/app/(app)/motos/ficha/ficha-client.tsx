@@ -106,6 +106,7 @@ export default function FichaVehiculoClient() {
   const esAdmin = !!appUser?.isCompanyAdmin || !!appUser?.isSuperAdmin;
   const [cuenta, setCuenta] = useState<Cuenta>({});
   const [dialogo, setDialogo] = useState<'incautar' | 'devolver' | 'liquidar' | 'recuperar_venta' | null>(null);
+  const [ventaDeRecibida, setVentaDeRecibida] = useState<string | null>(null);
   const rec = useRecuperaciones(id || undefined, { enabled: !!id });
 
   useEffect(() => {
@@ -119,6 +120,9 @@ export default function FichaVehiculoClient() {
     setVehicle(v);
     setEventos(e);
     setCuenta(v ? await leerCuenta(v).catch(() => ({})) : {});
+    // Sin permiso de Recibidos no llega nada, y no sale el enlace.
+    const { data: recibida } = await supabase.from('trade_ins').select('sale_id').eq('vehicle_id', id).maybeSingle();
+    setVentaDeRecibida((recibida?.sale_id as string) ?? null);
     setCargando(false);
   }, [id]);
 
@@ -236,6 +240,8 @@ export default function FichaVehiculoClient() {
             {vehicle.origin === 'inventario' && dato('Costo', vehicle.cost != null ? formatCurrency(vehicle.cost) : undefined)}
             {vehicle.origin === 'inventario' && dato('Precio', formatCurrency(vehicle.price ?? vehicle.productPrice ?? 0))}
             {extra.map(([k, v]) => dato(tipo?.extraFields.find((f) => f.key === k)?.label ?? k, String(v)))}
+            {ventaDeRecibida && dato('Recibida como parte de pago',
+              <Link href={`/sales/detail?id=${ventaDeRecibida}`} className="underline underline-offset-2">Ver la venta</Link>)}
             {vehicle.notes && (
               <div className="col-span-full">
                 <p className="text-xs text-muted-foreground">Notas</p>
