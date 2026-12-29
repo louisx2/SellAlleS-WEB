@@ -8,6 +8,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Undo2 } from 'lucide-react';
+import { AnotarFactura } from '@/components/payables/anotar-factura';
 import { ComprobanteDeCompra } from '@/components/compras/comprobante-compra';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -46,8 +47,9 @@ const Row = ({ label, value }: { label: string; value: React.ReactNode }) => (
 export function PayableDetailDialog({ invoice, open, onOpenChange, onVoidPayment, onCambio }: PayableDetailDialogProps) {
   const { products } = useProducts();
   const retenciones = invoice.itbisRetenido + invoice.isrRetentionAmount;
-  // Con comprobante de compra, lo fiscal lo dice él.
-  const hasFiscal = !invoice.compra && (!!invoice.ncf || invoice.itbisFacturado > 0 || retenciones > 0);
+  // Con comprobante de compra, lo fiscal lo dice él. Si no correspondía, lo dice la factura del suplidor.
+  const leTocaAlSuplidor = invoice.compra?.status === 'no_corresponde';
+  const hasFiscal = (!invoice.compra || leTocaAlSuplidor) && (!!invoice.ncf || invoice.itbisFacturado > 0 || retenciones > 0);
 
   // La línea guardada no trae la unidad del producto, solo su id. Con presentación
   // hace falta ("2 Saco x125 lb"); el producto puede estar archivado o no cargado, y
@@ -90,7 +92,8 @@ export function PayableDetailDialog({ invoice, open, onOpenChange, onVoidPayment
         {invoice.compra && (
           <>
             <Separator />
-            <ComprobanteDeCompra compra={invoice.compra} onCambio={onCambio} />
+            {!(leTocaAlSuplidor && invoice.ncf) && <ComprobanteDeCompra compra={invoice.compra} onCambio={onCambio} />}
+            {leTocaAlSuplidor && <AnotarFactura key={`${invoice.ncf}-${invoice.total}`} invoice={invoice} onCambio={onCambio} />}
           </>
         )}
 

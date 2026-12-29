@@ -213,7 +213,7 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
   const conProductos = hasItems && !esServicio;
   const compra = useCompraAPersona({
     activo: open && aPersona && !!supplierId,
-    documento: persona.documento,
+    documento: persona.documento, fecha: issueDate,
     // Lo que costó cero (una regalía) entra al inventario pero no al comprobante.
     montos: conProductos ? items.map((it) => montoDeLinea(num(it.quantity), num(it.unitCost))).filter((m) => m > 0) : [num(acordado)],
     concepto: persona.concepto, exento: persona.exento, asumido: persona.asumido,
@@ -226,8 +226,9 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
   // ITBIS de una línea: 18 % de cantidad × costo si el producto lo lleva (solo en
   // empresas formalizadas). La línea no tiene campo para escribirlo a mano, así que se
   // rehace cada vez que cambia lo que lo determina: producto, presentación, cantidad o costo.
+  // Se calcula aunque la factura no sea la del suplidor: puede cambiarse después de poner las líneas.
   const lineItbis = (product: { itbis: boolean } | undefined, quantity: number | '', unitCost: number | '') =>
-    showFiscal && product?.itbis ? round2(num(quantity) * num(unitCost) * ITBIS_RATE) : 0;
+    formalizada && product?.itbis ? round2(num(quantity) * num(unitCost) * ITBIS_RATE) : 0;
 
   // Cambiar cantidad o costo: el ITBIS se calcula con los valores nuevos de la línea.
   // Sin esto, «producto → Caja → 20» dejaba el ITBIS de 1 caja en el ITBIS facturado,
@@ -562,7 +563,7 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
   );
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(v) => { if (!saving) setOpen(v); }}>
       <DialogTrigger asChild>{children}</DialogTrigger>
       <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
@@ -835,9 +836,12 @@ export function PayableInvoiceDialog({ children }: PayableInvoiceDialogProps) {
             </div>
           </div></>}
 
-          <DialogFooter>
+          <DialogFooter className="items-center gap-2 sm:gap-0">
+            {aPersona && supplierId && compra.falta && (
+              <p className="text-xs text-muted-foreground sm:mr-auto" role="status">{compra.falta}</p>
+            )}
             <DialogClose asChild>
-              <Button type="button" variant="outline">Cancelar</Button>
+              <Button type="button" variant="outline" disabled={saving}>Cancelar</Button>
             </DialogClose>
             <Button type="submit" disabled={saving || (aPersona && !compra.listo)}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

@@ -161,6 +161,11 @@ export async function anularCompra(id: string, motivo: string): Promise<void> {
   exigir(await supabase.rpc('compra_anular', { p_id: id, p_motivo: motivo }));
 }
 
+/** Anota en la factura la que dio el suplidor, que resultó contribuyente. */
+export async function anotarFacturaDeCompra(id: string, f: { ncf: string; total: number; itbis: number }): Promise<void> {
+  exigir(await supabase.rpc('compra_anotar_factura', { p_id: id, p_ncf: f.ncf, p_total: f.total, p_itbis: f.itbis }));
+}
+
 export type CompraPorResolver = { id: string; origen: OrigenCompra; sucursalId: string; operadoEl: string; pendiente: boolean };
 
 /** Lo que alguien tiene que resolver en la empresa: pendientes, y emitidos que la DGII devolvió o que

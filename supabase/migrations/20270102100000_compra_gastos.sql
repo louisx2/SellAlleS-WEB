@@ -316,13 +316,15 @@ end $$;
 -- -----------------------------------------------------------------------------
 -- 4. El candado: con un comprobante vigente no se cambia por detrás
 -- -----------------------------------------------------------------------------
--- Las funciones de la base sí pueden (abonar, anular, resolver). Lo anulado no cambia para nadie.
+-- Las funciones de la base sí pueden (abonar, anular, resolver). Lo anulado no cambia para nadie, y
+-- marcar algo como anulado solo lo hace compra_anular: no tiene vuelta atrás.
 create function public.compra_proteger_origen()
 returns trigger language plpgsql set search_path to 'public'
 as $$
 declare
   -- `balance` se calcula después de este trigger: aquí todavía viene vacío.
-  c_libres constant text[] := array['description', 'category', 'notes', 'amount_paid', 'status', 'payment_date', 'balance'];
+  c_libres constant text[] := array['description', 'category', 'notes', 'balance'];
+  c_anular constant text[] := array['voided_at', 'voided_by', 'voided_by_name', 'void_reason'];
 begin
   if tg_op = 'UPDATE' and old.voided_at is not null then
     if to_jsonb(new) - 'balance' is distinct from to_jsonb(old) - 'balance' then
@@ -332,7 +334,7 @@ begin
     return new;
   end if;
   if current_user in ('anon', 'authenticated')
-     and (tg_op = 'DELETE' or to_jsonb(new) - c_libres is distinct from to_jsonb(old) - c_libres) then
+     and (tg_op = 'DELETE' or (tg_op = 'UPDATE' and to_jsonb(new) - c_libres is distinct from to_jsonb(old) - c_libres)) then
     if old.voided_at is not null then
       raise exception 'Lo anulado queda como constancia: no se elimina.';
     end if;
@@ -342,11 +344,16 @@ begin
       raise exception 'Tiene un comprobante de compra vigente: no se edita ni se elimina. Anúlalo.';
     end if;
   end if;
+  if current_user in ('anon', 'authenticated') and tg_op <> 'DELETE' and exists (
+       select 1 from unnest(c_anular) k
+        where to_jsonb(new)->>k is distinct from case tg_op when 'UPDATE' then to_jsonb(old)->>k end) then
+    raise exception 'Se anula desde la aplicación, junto con su comprobante de compra.';
+  end if;
   return coalesce(new, old);
 end $$;
-create trigger trg_compra_proteger_origen before update or delete on public.expenses
+create trigger trg_compra_proteger_origen before insert or update or delete on public.expenses
   for each row execute function public.compra_proteger_origen();
-create trigger trg_compra_proteger_origen before update or delete on public.supplier_invoices
+create trigger trg_compra_proteger_origen before insert or update or delete on public.supplier_invoices
   for each row execute function public.compra_proteger_origen();
 
 -- -----------------------------------------------------------------------------

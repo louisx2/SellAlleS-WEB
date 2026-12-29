@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  CONCEPTOS, avisoAlAnularCompra, avisoDePersona, calcularPago, conceptoDe, estaVivo, estadoDeCompra, laQueVale, montoDeLinea, porResolver, porSeccion,
+  CONCEPTOS, avisoAlAnularCompra, avisoDePersona, calcularPago, conceptoDe, estaVivo, estadoDeCompra, laQueVale, montoDeLinea, loQueFalta, porResolver, porSeccion,
   retieneIsrDeFabrica, rotuloIsr,
 } from '../../src/lib/comprobante-compra.ts';
 
@@ -101,7 +101,7 @@ test('dónde se corrige lo que la DGII rechazó, según de dónde salió', () =>
   }
   const contribuyente = { status: 'no_corresponde', ncf: undefined };
   assert.match(estadoDeCompra(compra(contribuyente)).explicacion, /Pídesela y anótala editando el gasto/);
-  assert.match(estadoDeCompra(compra({ ...contribuyente, ...FACTURA })).explicacion, /Pídesela, elimina esta factura y regístrala con su NCF/);
+  assert.match(estadoDeCompra(compra({ ...contribuyente, ...FACTURA })).explicacion, /Pídesela y anótala aquí abajo/);
   assert.doesNotMatch(estadoDeCompra(compra({ status: 'cancelado' })).explicacion, /cliente/);
 });
 
@@ -156,4 +156,15 @@ test('por sección: cuántos hay en cada una, en el orden del menú', () => {
     { origen: 'factura', nombre: 'Cuentas por Pagar', permiso: 'payables', ruta: '/payables', cuantos: 2 },
   ]);
   assert.deepEqual(porSeccion([]), []);
+});
+
+test('lo que falta: se dice por qué el botón está apagado', () => {
+  const falta = (o = {}) => loQueFalta({ cedula: '00100000017', concepto: 'bien', fecha: '2026-12-29', hayMonto: true, situacion: 'no_registrado', ...o });
+  assert.equal(falta(), null);
+  assert.equal(falta({ situacion: 'sin_respuesta' }), null);
+  assert.equal(falta({ cedula: null }), 'Falta la cédula.');
+  assert.equal(falta({ cedula: null, concepto: undefined, hayMonto: false }), 'Falta la cédula, qué le pagas y el monto.');
+  assert.equal(falta({ fecha: '', hayMonto: false }), 'Falta la fecha y el monto.');
+  assert.equal(falta({ situacion: 'consultando' }), 'Esperando la respuesta de la DGII…');
+  assert.equal(falta({ situacion: 'contribuyente' }), 'Esta persona te da su factura: elige «Me dio su factura».');
 });

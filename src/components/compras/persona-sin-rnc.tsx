@@ -133,6 +133,7 @@ export function PersonaSinRnc({ valor, onCambio, compra, queda, suplidor, disabl
           <button type="button" className="underline underline-offset-2" onClick={refrescar}>Reintentar</button>
         </p>
       )}
+      {pago && compra.otroMes && <p className="text-xs text-amber-600 dark:text-amber-400" role="alert">{compra.otroMes}</p>}
       {pago && <Cuadro pago={pago} tasa={tasa} asumido={valor.asumido && seLeDescuenta} queda={queda} />}
     </div>
   );

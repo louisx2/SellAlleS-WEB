@@ -62,7 +62,7 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
   const withNcf = quien === 'factura';
   const aPersona = quien === 'persona';
   const compra = useCompraAPersona({
-    activo: open && aPersona, documento: persona.documento, montos: [Number(form.amount)],
+    activo: open && aPersona, documento: persona.documento, fecha: form.date, montos: [Number(form.amount)],
     concepto: persona.concepto, exento: persona.exento, asumido: persona.asumido,
   });
 
@@ -353,7 +353,8 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
           )}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="items-center gap-2 sm:gap-0">
+          {aPersona && compra.falta && <p className="text-xs text-muted-foreground sm:mr-auto" role="status">{compra.falta}</p>}
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Cancelar
           </Button>

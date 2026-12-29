@@ -101,6 +101,19 @@ export const montoDeLinea = (cantidad: number, costo: number) =>
 /** Retienen ISR las sociedades y los negocios de único dueño, no las personas físicas. */
 export const retieneIsrDeFabrica = (rnc: string | undefined) => (rnc ?? '').replace(/\D/g, '').length === 9;
 
+/** Por qué todavía no se puede guardar, para decirlo junto al botón apagado. */
+export function loQueFalta(o: {
+  cedula: string | null; concepto: Concepto | undefined; fecha: string; hayMonto: boolean; situacion: SituacionDgii;
+}): string | null {
+  if (o.situacion === 'contribuyente') return 'Esta persona te da su factura: elige «Me dio su factura».';
+  const faltan = [!o.cedula && 'la cédula', !o.fecha && 'la fecha', !o.concepto && 'qué le pagas', !o.hayMonto && 'el monto'].filter(Boolean);
+  if (faltan.length > 0) {
+    const ultimo = faltan.pop();
+    return `Falta ${faltan.length > 0 ? `${faltan.join(', ')} y ` : ''}${ultimo}.`;
+  }
+  return o.situacion === 'consultando' ? 'Esperando la respuesta de la DGII…' : null;
+}
+
 /** Lo que se le dice a quien registra el gasto o la factura. `hayNumeros` null: todavía no se sabe. */
 export function avisoDePersona(
   situacion: SituacionDgii,
@@ -284,7 +297,7 @@ const DONDE_CORREGIR: Record<OrigenCompra, string> = {
 const LE_TOCA_A_ELLA: Record<OrigenCompra, string> = {
   venta: 'Pídesela.',
   gasto: 'Pídesela y anótala editando el gasto.',
-  factura: 'Pídesela, elimina esta factura y regístrala con su NCF.',
+  factura: 'Pídesela y anótala aquí abajo.',
 };
 
 /** Cómo está un comprobante (o su nota). `ecfActiva`: uno que quedó pendiente por no tener

@@ -40,7 +40,9 @@ export function ExpenseActions({ expense, onVer, onAnular }: {
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  if (!canEdit && !canDelete && !canVoid && !expense.compra) return null;
+  // Con la factura del suplidor ya anotada, el comprobante que no correspondía no dice nada.
+  const canVer = !!expense.compra && !expense.ncf;
+  if (!canEdit && !canDelete && !canVoid && !canVer) return null;
 
   const handleDelete = async () => {
     try {
@@ -63,7 +65,7 @@ export function ExpenseActions({ expense, onVer, onAnular }: {
         <DropdownMenuContent align="end">
           <DropdownMenuLabel>Acciones</DropdownMenuLabel>
           <DropdownMenuSeparator />
-          {expense.compra && (
+          {canVer && (
             <DropdownMenuItem onSelect={() => onVer(expense)}>
               <ReceiptText className="mr-2 h-4 w-4" />
               <span>Ver comprobante</span>

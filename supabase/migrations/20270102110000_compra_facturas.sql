@@ -319,6 +319,50 @@ begin
   return (select status from public.purchase_receipts where id = p_id);
 end $$;
 
+-- La persona resultó contribuyente y dio su factura: se anota en la que ya está, sin tocar los
+-- productos ni los pagos. Un gasto se edita; una factura no, y con pagos tampoco se elimina.
+create function public.compra_anotar_factura(p_id uuid, p_ncf text, p_total numeric, p_itbis numeric)
+returns void language plpgsql security definer set search_path to 'public'
+as $$
+declare
+  v         public.purchase_receipts%rowtype;
+  f         public.supplier_invoices%rowtype;
+  v_ncf     text := upper(btrim(coalesce(p_ncf, '')));
+  v_total   numeric := round(p_total, 2);
+  v_itbis   numeric := round(coalesce(p_itbis, 0), 2);
+begin
+  select * into v from public.purchase_receipts where id = p_id and kind = 'compra';
+  if not found or (v.company_id is distinct from public.current_company_id() and not public.is_super_admin()) then
+    raise exception 'Comprobante no encontrado.';
+  end if;
+  if v.supplier_invoice_id is null or v.status <> 'no_corresponde' then
+    raise exception 'Solo se anota la factura de un suplidor que está registrado en la DGII.';
+  end if;
+  if not public._compra_permiso(v.branch_id, 'payables', 'edit') then
+    raise exception 'Tu rol no permite editar facturas en esta sucursal.';
+  end if;
+  select * into f from public.supplier_invoices where id = v.supplier_invoice_id for update;
+  if v_ncf !~ '^[BE][0-9]{10,12}$' then
+    raise exception 'El NCF no tiene un formato válido (ej. B0100000001).';
+  end if;
+  if v_total is null or v_itbis < 0 or v_total <= v_itbis then
+    raise exception 'Revisa el total y el ITBIS de la factura.';
+  end if;
+  if v_total < f.amount_paid then
+    raise exception 'Ya le pagaste %: el total de la factura no puede ser menor.', to_char(f.amount_paid, 'FM999,999,999,990.00');
+  end if;
+  if exists (select 1 from public.supplier_invoices
+              where company_id = f.company_id and supplier_id = f.supplier_id and ncf = v_ncf and id <> f.id) then
+    raise exception 'Ya existe una factura con ese NCF para este suplidor.';
+  end if;
+  update public.supplier_invoices
+     set ncf = v_ncf, total = v_total, itbis_facturado = v_itbis,
+         subtotal_goods = case when f.subtotal_goods > 0 then v_total - v_itbis else 0 end,
+         subtotal_services = case when f.subtotal_goods > 0 then 0 else v_total - v_itbis end,
+         status = case when v_total - f.amount_paid <= 0.01 then 'paid' when f.amount_paid > 0 then 'partial' else 'pending' end
+   where id = f.id;
+end $$;
+
 -- Antes de volver a mandarlo toma el nombre y la cédula que tenga ahora la ficha, del cliente o del
 -- suplidor: es donde se corrigen. Un gasto no tiene ficha. Una cédula distinta tiene que haberla
 -- mirado la DGII. Si la ficha pasó a un RNC, o ya no está, sigue a nombre de quien era. La nota
@@ -359,10 +403,11 @@ end $$;
 -- -----------------------------------------------------------------------------
 revoke all on function public._compra_modulo(public.purchase_receipts),
   public.compra_registrar_factura(uuid, uuid, date, text, date, text, text, text, text, text, text, numeric, jsonb, boolean, boolean, numeric, numeric, boolean, text, text),
-  public._compra_lineas(jsonb, uuid[], boolean), public._compra_devolver_uno(uuid, uuid[]), public.compra_anular(uuid, text)
+  public._compra_lineas(jsonb, uuid[], boolean), public._compra_devolver_uno(uuid, uuid[]), public.compra_anular(uuid, text),
+  public.compra_anotar_factura(uuid, text, numeric, numeric)
   from public, anon, authenticated;
 grant execute on function public._compra_modulo(public.purchase_receipts), public._compra_lineas(jsonb, uuid[], boolean),
   public._compra_devolver_uno(uuid, uuid[]) to service_role;
 grant execute on function
   public.compra_registrar_factura(uuid, uuid, date, text, date, text, text, text, text, text, text, numeric, jsonb, boolean, boolean, numeric, numeric, boolean, text, text),
-  public.compra_anular(uuid, text) to authenticated, service_role;
+  public.compra_anular(uuid, text), public.compra_anotar_factura(uuid, text, numeric, numeric) to authenticated, service_role;

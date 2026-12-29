@@ -355,6 +355,10 @@ begin
     begin update expenses set voided_at = now() where id = c.expense_id; e := e || 'anulado'::text; exception when raise_exception then e := e || sqlerrm; end;
     begin delete from expenses where id = c.expense_id; e := e || 'borrado'::text; exception when raise_exception then e := e || sqlerrm; end;
     update expenses set description = 'Otra', category = 'Otros' where id = c.expense_id;
+    -- Anular es de compra_anular: a mano no, ni sin comprobante, ni al crearlo.
+    perform pg_temp.debe_fallar(format('update expenses set voided_at = now() where id = %L', l), 'Se anula desde%');
+    perform pg_temp.debe_fallar(format('update expenses set void_reason = ''x'' where id = %L', l), 'Se anula desde%');
+    perform pg_temp.debe_fallar(format('insert into expenses (company_id, branch_id, description, amount, voided_at) values (%L, %L, ''x'', 1, now())', c.company_id, c.branch_id), 'Se anula desde%');
     update expenses set amount = 200 where id = l;
     delete from expenses where id = l;
     reset role;
@@ -789,6 +793,68 @@ begin
   end;
 end $$;
 
+-- R4. La factura que dio el contribuyente se anota en la misma, con sus pagos y sus productos.
+do $$
+declare c purchase_receipts; otra uuid;
+begin
+  begin
+    perform pg_temp.empezar(); perform pg_temp.dgii('nada');
+    c := pg_temp.factura('{"contado":true,"metodo":"transfer","forma":"02"}');
+    perform pg_temp.debe_fallar(format('select compra_anotar_factura(%L, ''B0100000951'', 5900, 900)', c.id), 'Solo se anota%');
+    perform pg_temp.dgii('si');
+    perform compra_resolver(c.id);
+    perform pg_temp.debe_fallar(format('select compra_anotar_factura(%L, ''123'', 5900, 900)', c.id), 'El NCF no tiene un formato válido%');
+    perform pg_temp.debe_fallar(format('select compra_anotar_factura(%L, null, 5900, 900)', c.id), 'El NCF no tiene un formato válido%');
+    perform pg_temp.debe_fallar(format('select compra_anotar_factura(%L, ''B0100000951'', 4800, 0)', c.id), 'Ya le pagaste%');
+    perform pg_temp.debe_fallar(format('select compra_anotar_factura(%L, ''B0100000951'', 5900, 5900)', c.id), 'Revisa el total%');
+    perform pg_temp.debe_fallar(format('select compra_anotar_factura(%L, ''B0100000951'', 5900, -1)', c.id), 'Revisa el total%');
+    perform pg_temp.debe_fallar(format('select compra_anotar_factura(%L, ''B0100000951'', null, 0)', c.id), 'Revisa el total%');
+    perform compra_anotar_factura(c.id, ' b0100000951 ', 5900, 900);
+    perform pg_temp.igual(pg_temp.dice_factura(c.supplier_invoice_id), 'partial 0+5000+900=5900 ret 0/0(-) pagado 4850 balance 1050', 'con su factura');
+    perform pg_temp.igual((select ncf from supplier_invoices where id = c.supplier_invoice_id), 'B0100000951', 'NCF');
+    -- Se corrige, y la que ya estaba pagada queda pagada.
+    perform compra_anotar_factura(c.id, 'B0100000952', 4850, 0);
+    perform pg_temp.igual(pg_temp.dice_factura(c.supplier_invoice_id), 'paid 0+4850+0=4850 ret 0/0(-) pagado 4850 balance 0', 'corregida');
+    -- El mismo NCF dos veces, no; y los bienes siguen siendo bienes.
+    perform pg_temp.dgii('nada');
+    c := pg_temp.factura('{"concepto":"bien","tipo":"09","isr":0}');
+    perform pg_temp.dgii('si'); perform compra_resolver(c.id);
+    perform pg_temp.debe_fallar(format('select compra_anotar_factura(%L, ''B0100000952'', 5900, 900)', c.id), 'Ya existe una factura con ese NCF%');
+    perform compra_anotar_factura(c.id, 'B0100000953', 5900, 900);
+    perform pg_temp.igual(pg_temp.dice_factura(c.supplier_invoice_id), 'pending 5000+0+900=5900 ret 0/0(-) pagado 0 balance 5900', 'bienes');
+    perform pg_temp.permisos('{"payables":["view","create"]}'); perform pg_temp.cajero();
+    perform pg_temp.debe_fallar(format('select compra_anotar_factura(%L, ''B0100000954'', 5900, 900)', c.id), 'Tu rol no permite%');
+    perform pg_temp.admin();
+    -- Un gasto se edita: por aquí no.
+    perform pg_temp.dgii('nada'); c := pg_temp.gasto(); perform pg_temp.dgii('si'); perform compra_resolver(c.id);
+    perform pg_temp.debe_fallar(format('select compra_anotar_factura(%L, ''B0100000955'', 5900, 900)', c.id), 'Solo se anota%');
+    insert into cg_resultado values ('R4 anotar su factura', null);
+  exception when others then
+    perform pg_temp.admin();
+    insert into cg_resultado values ('R4 anotar su factura', sqlerrm);
+  end;
+end $$;
+
+-- R5. Con un comprobante vigente, a mano tampoco se toca lo pagado: así no se salta «anula primero sus pagos».
+do $$
+declare c purchase_receipts;
+begin
+  begin
+    perform pg_temp.empezar();
+    c := pg_temp.factura('{"contado":true,"metodo":"transfer","forma":"02"}');
+    set local role authenticated;
+    perform pg_temp.debe_fallar(format('update supplier_invoices set amount_paid = 0 where id = %L', c.supplier_invoice_id), 'Tiene un comprobante de compra%');
+    perform pg_temp.debe_fallar(format('update supplier_invoices set status = ''pending'' where id = %L', c.supplier_invoice_id), 'Tiene un comprobante de compra%');
+    update supplier_invoices set notes = 'Otra nota' where id = c.supplier_invoice_id;
+    reset role;
+    perform pg_temp.igual((select notes from supplier_invoices where id = c.supplier_invoice_id), 'Otra nota', 'las notas sí');
+    insert into cg_resultado values ('R5 lo pagado', null);
+  exception when others then
+    reset role;
+    insert into cg_resultado values ('R5 lo pagado', sqlerrm);
+  end;
+end $$;
+
 -- R2. Al reemitir, la factura toma la ficha del suplidor. El gasto no tiene ficha: no cambia.
 do $$
 declare c purchase_receipts; s uuid := '00000000-0000-0000-0000-00000000c501';
@@ -839,7 +905,7 @@ declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from cg_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from cg_resultado) <> 25 then raise exception 'corrieron % casos de 25', (select count(*) from cg_resultado); end if;
+  if (select count(*) from cg_resultado) <> 27 then raise exception 'corrieron % casos de 27', (select count(*) from cg_resultado); end if;
 end $$;
 
 select 'ok';

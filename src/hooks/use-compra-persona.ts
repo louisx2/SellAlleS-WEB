@@ -7,10 +7,11 @@ import { useReglaDeCompra, useSituacionDgii } from '@/hooks/use-comprobantes-com
 import { exigir, useLectura } from '@/hooks/use-lectura';
 import { useNcfAvailability } from '@/hooks/use-ncf-availability';
 import {
-  avisoDePersona, calcularPago, conceptoDe, reglaQueAplica,
+  avisoDeOtroMes, avisoDePersona, calcularPago, conceptoDe, loQueFalta, reglaQueAplica,
   type Concepto,
 } from '@/lib/comprobante-compra';
 import { documentoDeEntrega } from '@/lib/rnc';
+import { hoyLocal } from '@/lib/subscription-status';
 import { supabase } from '@/lib/supabase/client';
 
 /**
@@ -18,8 +19,10 @@ import { supabase } from '@/lib/supabase/client';
  * dice la DGII de su cédula, cuánto se le retiene y si se puede guardar. `montos`: uno por línea
  * del comprobante. Con `activo: false` no lee ni consulta nada.
  */
-export function useCompraAPersona({ activo, documento, montos, concepto, exento, asumido }: {
+export function useCompraAPersona({ activo, documento, fecha, montos, concepto, exento, asumido }: {
   activo: boolean;
+  /** AAAA-MM-DD, la del pago. */
+  fecha: string;
   documento: string;
   montos: number[];
   /** undefined: todavía no lo eligió. */
@@ -38,7 +41,8 @@ export function useCompraAPersona({ activo, documento, montos, concepto, exento,
   const regla = reglaQueAplica(reglaDeLaEmpresa, situacion);
   const tasa = retieneIsr && concepto ? conceptoDe(concepto).tasa : 0;
   // Sin saber los ajustes o qué dice la DGII, cualquier cuenta sería una suposición.
-  const pago = activo && concepto && regla && !loading && !sinLeer && montos.length > 0 && montos.every((m) => m > 0)
+  const hayMonto = montos.length > 0 && montos.every((m) => m > 0);
+  const pago = activo && concepto && regla && !loading && !sinLeer && hayMonto
     ? calcularPago(montos, { regla, exento, tasa, asumido })
     : null;
 
@@ -59,7 +63,10 @@ export function useCompraAPersona({ activo, documento, montos, concepto, exento,
     /** No se pudieron leer los ajustes: no se puede guardar. */
     sinLeer,
     nombreConocido: nombreConocido ?? undefined,
-    listo: !!pago,
+    listo: !!pago && !!cedula && !!fecha,
+    /** Por qué no está listo. Se dice junto al botón. */
+    falta: activo ? loQueFalta({ cedula, concepto, fecha, hayMonto, situacion }) : null,
+    otroMes: activo && fecha ? avisoDeOtroMes(fecha, hoyLocal()) : null,
   };
 }
 
