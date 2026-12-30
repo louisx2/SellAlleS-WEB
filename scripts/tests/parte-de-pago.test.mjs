@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  totalRecibido, aCobrar, dineroDeLaVenta, errorDeRecibidos, pagadoDeLaVenta, errorDePlazo, filasDeRecibidos, armarRecibido, sigueDisponible, dineroPorMetodo, devolucionAlAnular, datoParecido, pagadoEnDinero,
+  totalRecibido, aCobrar, dineroDeLaVenta, errorDeRecibidos, pagadoDeLaVenta, errorDePlazo, filasDeRecibidos, armarRecibido, sigueDisponible, dineroPorMetodo, devolucionAlAnular, datoParecido, descuentosDeRecibido, pagadoEnDinero,
 } from '../../src/lib/parte-de-pago.ts';
 
 test('suma en centavos', () => assert.equal(totalRecibido([{ value: 0.1 }, { value: 0.2 }]), 0.3));
@@ -124,4 +124,12 @@ test('pagado en dinero: con la devuelta, y nunca negativo en una venta anulada',
   assert.equal(pagadoEnDinero({ amountPaid: 25500, tradeInTotal: 8000 }), 17500);
   assert.equal(pagadoEnDinero({ amountPaid: 500 }), 500);
   assert.equal(pagadoEnDinero({ amountPaid: 0, tradeInTotal: 8000 }), 0);
+});
+
+test('de lo descontado, qué es ITBIS y qué es ISR', () => {
+  assert.equal(descuentosDeRecibido({ value: 8000, agreedValue: 8000, isrDescontado: 0 }), null);
+  assert.equal(descuentosDeRecibido({ value: 8000 }), null); // el recibo sin permiso para ver Recibidos
+  assert.deepEqual(descuentosDeRecibido({ value: 6779.66, agreedValue: 8000 }), { acordado: 8000, itbis: 1220.34, isr: 0 });
+  assert.deepEqual(descuentosDeRecibido({ value: 9700, agreedValue: 10000, isrDescontado: 300 }), { acordado: 10000, itbis: 0, isr: 300 });
+  assert.deepEqual(descuentosDeRecibido({ value: 8220.34, agreedValue: 10000, isrDescontado: 254.24 }), { acordado: 10000, itbis: 1525.42, isr: 254.24 });
 });

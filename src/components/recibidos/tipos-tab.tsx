@@ -15,6 +15,7 @@ import { ArrowDown, ArrowUp, Pencil, Plus, Trash } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/context/auth-provider';
 import { useCompanyProfile } from '@/context/company-profile-provider';
+import { useReglaDeCompra } from '@/hooks/use-comprobantes-compra';
 import { useTiposDeRecibido } from '@/hooks/use-recibidos';
 import { supabase } from '@/lib/supabase/client';
 import { fieldKey } from '@/lib/taller';
@@ -38,6 +39,7 @@ export function TiposTab({ canEdit }: { canEdit: boolean }) {
   const companyId = appUser?.impersonatedCompanyId || appUser?.companyId;
   const { profile } = useCompanyProfile();
   const { tipos, error, loading, reload } = useTiposDeRecibido();
+  const { aplica, retieneIsr, isrRecibido } = useReglaDeCompra();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -167,7 +169,10 @@ export function TiposTab({ canEdit }: { canEdit: boolean }) {
               <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
                 <div>
                   <Label htmlFor="ti-vehiculo">Es vehículo</Label>
-                  <p className="text-xs text-muted-foreground">Con Motopréstamos encendido, entra a Vehículos con su chasis.</p>
+                  <p className="text-xs text-muted-foreground">
+                    Con Motopréstamos encendido, entra a Vehículos con su chasis.
+                    {aplica && retieneIsr && isrRecibido !== 'no_retener' && ' Si quien lo entrega no tiene RNC, su comprobante lleva 3 % de ISR. De dónde sale se elige en Ajustes.'}
+                  </p>
                 </div>
                 <Switch id="ti-vehiculo" checked={draft.isVehicle} onCheckedChange={(v) => setDraft({ ...draft, isVehicle: v })} />
               </div>

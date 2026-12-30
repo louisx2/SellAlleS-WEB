@@ -27,16 +27,27 @@ export type TradeInDraft = {
   data: Record<string, string | number>;
   /** Lo que se le reconoce al cliente. Es lo que cuenta para el cobro. */
   value: number;
-  /** Lo acordado, cuando se le descontó el ITBIS (ver `aplicarRegla`). */
+  /** Lo acordado: más que `value` si se le descontó el ITBIS o el ISR (ver `aplicarRegla`). */
   agreedValue?: number;
+  /** De lo descontado, lo que es ISR. */
+  isrDescontado?: number;
   notes?: string;
   photos: File[];
 };
 
 /** Un artículo recibido, como lo muestra el recibo. */
-export type TradeInLine = { name: string; identifier?: string; value: number; agreedValue?: number };
+export type TradeInLine = { name: string; identifier?: string; value: number; agreedValue?: number; isrDescontado?: number };
 
 const centavos = (n: number) => Math.round(n * 100);
+
+/** De lo acordado, lo que se le descontó al cliente para la DGII; null = se le reconoció completo. */
+export function descuentosDeRecibido(i: { value: number; agreedValue?: number; isrDescontado?: number }) {
+  const acordado = i.agreedValue ?? i.value;
+  const total = centavos(acordado) - centavos(i.value);
+  if (total <= 0) return null;
+  const isr = centavos(i.isrDescontado ?? 0);
+  return { acordado, itbis: (total - isr) / 100, isr: isr / 100 };
+}
 
 export function totalRecibido(items: { value: number }[]): number {
   return items.reduce((s, i) => s + centavos(i.value), 0) / 100;

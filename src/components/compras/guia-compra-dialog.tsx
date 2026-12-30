@@ -4,7 +4,8 @@ import { useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useReglaDeCompra } from '@/hooks/use-comprobantes-compra';
-import { calcularPago, conceptoDe } from '@/lib/comprobante-compra';
+import { useRecibeVehiculos } from '@/hooks/use-recibidos';
+import { calcularPago, calcularRecibido, conceptoDe } from '@/lib/comprobante-compra';
 import { formatCurrency } from '@/lib/utils';
 
 type Punto = { titulo: string; texto: ReactNode };
@@ -78,10 +79,42 @@ function CuantoSeRetiene() {
   );
 }
 
+const VEHICULO = 100000;
+
+/** Los puntos de lo recibido, con el del ISR si la empresa recibe vehículos y lo retiene. */
+function PuntosDeVenta() {
+  const { aplica, regla, retieneIsr, isrRecibido, loading, sinLeer } = useReglaDeCompra();
+  const recibeVehiculos = useRecibeVehiculos(aplica && retieneIsr);
+  if (loading || sinLeer || !aplica || !retieneIsr || !recibeVehiculos || isrRecibido === 'no_retener') return <Lista puntos={DE_UNA_VENTA} />;
+  const p = calcularRecibido(VEHICULO, { regla, exento: false, tasa: conceptoDe('matricula').tasa, isr: isrRecibido });
+  const isr: Punto = {
+    titulo: 'Si recibes un vehículo',
+    texto: `Su comprobante lleva además ${conceptoDe('matricula').tasa} % de ISR. Por uno acordado en ${formatCurrency(VEHICULO)}, ` +
+      `le reconoces ${formatCurrency(p.neto)} al cliente y le pagas ${formatCurrency(p.dgii)} a la DGII, ` +
+      `${p.itbis > 0 ? `${formatCurrency(p.isr)} de ISR y ${formatCurrency(p.itbis)} de ITBIS` : 'todo de ISR'}.`,
+  };
+  return <Lista puntos={[...DE_UNA_VENTA.slice(0, 2), isr, ...DE_UNA_VENTA.slice(2)]} />;
+}
+
+function Lista({ puntos }: { puntos: Punto[] }) {
+  return (
+    <ol className="space-y-3">
+      {puntos.map((p, i) => (
+        <li key={p.titulo} className="flex gap-3">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">{i + 1}</span>
+          <div>
+            <p className="text-sm font-medium">{p.titulo}</p>
+            <p className="text-sm text-muted-foreground">{p.texto}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** «¿Qué es esto?»: el comprobante de compra explicado a quien lo usa. */
 export function GuiaCompraDialog({ de = 'venta' }: { de?: 'venta' | 'pago' }) {
   const [abierta, setAbierta] = useState(false);
-  const puntos = de === 'venta' ? DE_UNA_VENTA : DE_UN_PAGO;
   return (
     <>
       <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setAbierta(true)}>
@@ -97,17 +130,7 @@ export function GuiaCompraDialog({ de = 'venta' }: { de?: 'venta' | 'pago' }) {
                 : 'Lo emite tu empresa cuando le compra o le paga a una persona que no es contribuyente.'}
             </DialogDescription>
           </DialogHeader>
-          <ol className="space-y-3">
-            {puntos.map((p, i) => (
-              <li key={p.titulo} className="flex gap-3">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">{i + 1}</span>
-                <div>
-                  <p className="text-sm font-medium">{p.titulo}</p>
-                  <p className="text-sm text-muted-foreground">{p.texto}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
+          {de === 'venta' ? <PuntosDeVenta /> : <Lista puntos={DE_UN_PAGO} />}
         </DialogContent>
       </Dialog>
     </>

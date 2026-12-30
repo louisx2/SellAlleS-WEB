@@ -812,7 +812,7 @@ export const useCart = () => {
       amountPaid,
       ...(tradeIns.length ? {
         tradeInTotal: totalRecibido(tradeIns),
-        tradeIns: tradeIns.map(({ name, identifier, value, agreedValue }) => ({ name, identifier, value, agreedValue })),
+        tradeIns: tradeIns.map(({ name, identifier, value, agreedValue, isrDescontado }) => ({ name, identifier, value, agreedValue, isrDescontado })),
         tradeInDrafts: tradeIns,
       } : {}),
       paymentReference,

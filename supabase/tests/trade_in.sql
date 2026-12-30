@@ -303,7 +303,9 @@ begin
   end;
 end $$;
 
--- R5. Vehículo, con Motopréstamos encendido y apagado.
+-- R5. Vehículo, con Motopréstamos encendido y apagado. Sin retener ISR: el costo con ISR está en
+-- comprobante_compra.sql (I6).
+insert into purchase_tax_rules (company_id, retiene_isr) values ('00000000-0000-0000-0000-0000000000aa', false);
 insert into trade_in_types (id, company_id, name, identifier_label, is_vehicle) values
   ('00000000-0000-0000-0000-00000000b706', '00000000-0000-0000-0000-0000000000aa', 'Motor', 'Chasis', true);
 insert into products (id, company_id, branch_id, name, price, stock, is_vehicle) values

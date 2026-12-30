@@ -66,6 +66,23 @@ consulta de octubre de 2025 decía lo contrario y es anterior.
 - La tasa queda guardada en cada comprobante: si cambia, los hechos no se tocan.
 - Los vehículos no estaban en el diseño que vio Louis: la DGII los obliga y se le avisó.
 
+### Vehículos recibidos como parte de pago
+
+Lleva el mismo 3 % cuando la empresa retiene ISR y el tipo del artículo está marcado «Es vehículo». Cada
+empresa elige en Ajustes de dónde sale (pedido de Louis: «añádelo configurable»), aparte de lo que haga con
+el ITBIS:
+
+| Vehículo acordado en 10,000, la empresa asume el ITBIS | Base | ITBIS | ISR | Se le reconoce |
+|---|---|---|---|---|
+| Lo asume la empresa (de fábrica) | 10,309.28 | 1,855.67 | 309.28 | 10,000.00 |
+| Se descuenta de lo acordado | 10,000.00 | 1,800.00 | 300.00 | 9,700.00 |
+| No retener (pide confirmar que se consultó con el contador) | 10,000.00 | 1,800.00 | 0.00 | 10,000.00 |
+
+- Si la DGII no responde no se le descuenta: lo pone la empresa. A un contribuyente no se le retiene.
+- El comprobante entero va como `matricula` si hay un vehículo entre lo recibido; el ISR es solo el suyo.
+- Al ponerlo en venta, el costo es la base del comprobante: incluye el ISR, lo ponga quien lo ponga. Si
+  después resulta contribuyente, el costo de lo que ya estaba en venta no se corrige solo.
+
 ## Cuentas
 
 ITBIS: la regla A/B/C que ya eligió la empresa. El ISR sale de la base, sin ITBIS.

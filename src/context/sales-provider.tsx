@@ -170,7 +170,7 @@ export const ECF_EMBED = 'id, tipo_ecf, encf, estado, security_code, qr_url, sig
 /** Un comprobante de compra (o su nota) con su e-CF, para `rowToComprobanteCompra`. */
 export const COMPRA_SELECT = `*, ecf_documentos!ecf_documentos_purchase_receipt_id_fkey(${ECF_EMBED}, ultimo_error)`;
 export const SALE_SELECT =
-  '*, sale_items(*), customers(*), branches(name), financing_installments(*), trade_ins(name, identifier, value, agreed_value, position), ' +
+  '*, sale_items(*), customers(*), branches(name), financing_installments(*), trade_ins(name, identifier, value, agreed_value, isr_descontado, position), ' +
   `ecf_documentos!ecf_documentos_sale_id_fkey(${ECF_EMBED}), ` +
   `credit_notes!credit_notes_sale_id_fkey(id, ncf, total, kind, created_at, reason, refund_method, items, ecf_documentos!ecf_documentos_credit_note_id_fkey(${ECF_EMBED}))`;
 
