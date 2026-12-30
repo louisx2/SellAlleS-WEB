@@ -3,6 +3,10 @@
 import { useState, type ReactNode } from 'react';
 import { Loader2, Receipt } from 'lucide-react';
 import { GuiaCompraDialog } from '@/components/compras/guia-compra-dialog';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -21,7 +25,8 @@ const EJEMPLO = 8000;
 const ASUME = calcularCompra(EJEMPLO, 'empresa', false);
 const DESCUENTA = calcularCompra(EJEMPLO, 'descuento', false);
 
-type Opcion<R extends string> = { valor: R; titulo: string; texto: string; aviso?: string };
+/** `confirmar`: antes de guardarla hay que decir que se consultó con el contador. */
+type Opcion<R extends string> = { valor: R; titulo: string; texto: string; aviso?: string; confirmar?: boolean };
 
 const DEL_ITBIS: Opcion<ReglaItbis>[] = [
   {
@@ -40,6 +45,7 @@ const DEL_ITBIS: Opcion<ReglaItbis>[] = [
     titulo: 'No aplicar ITBIS',
     texto: `La persona recibe ${formatCurrency(EJEMPLO)} y el comprobante sale sin ITBIS. Es la que corresponde en el Régimen Simplificado (RST).`,
     aviso: 'En los demás casos, la DGII podría reclamarte ese ITBIS más adelante.',
+    confirmar: true,
   },
 ];
 
@@ -49,6 +55,7 @@ const conVehiculo = (isr: ReglaIsr) => calcularRecibido(VEHICULO, { regla: 'sin_
 const ISR_ASUME = conVehiculo('empresa');
 const ISR_DESCUENTA = conVehiculo('descuento');
 
+/** De dónde sale, si se retiene. No retenerlo es el interruptor apagado. */
 const DEL_ISR: Opcion<ReglaIsr>[] = [
   {
     valor: 'empresa',
@@ -61,26 +68,20 @@ const DEL_ISR: Opcion<ReglaIsr>[] = [
     texto: `La persona recibe ${formatCurrency(ISR_DESCUENTA.neto)}. Los otros ${formatCurrency(ISR_DESCUENTA.isr)} son el ISR que la empresa le paga a la DGII.`,
     aviso: 'Díselo antes de cerrar el trato.',
   },
-  {
-    valor: 'no_retener',
-    titulo: 'No retener',
-    texto: `La persona recibe ${formatCurrency(VEHICULO)} y el comprobante sale sin retención de ISR.`,
-    aviso: 'La DGII podría reclamarte ese ISR más adelante.',
-  },
 ];
 
 const tituloDe = <R extends string>(opciones: Opcion<R>[], valor: R) => opciones.find((o) => o.valor === valor)?.titulo ?? valor;
 
 const nombreDelCambio = (h: CambioDeRegla) => {
   if (h.regla) return `ITBIS: ${tituloDe(DEL_ITBIS, h.regla).toLowerCase()}`;
-  if (h.isrRecibido) return `ISR de los vehículos recibidos: ${tituloDe(DEL_ISR, h.isrRecibido).toLowerCase()}`;
+  if (h.isrRecibido === 'no_retener') return 'Retener ISR de los vehículos recibidos: no';
+  if (h.isrRecibido) return `Retener ISR de los vehículos recibidos: sí, ${tituloDe(DEL_ISR, h.isrRecibido).toLowerCase()}`;
   return h.retieneIsr ? 'Retener ISR: sí' : 'Retener ISR: no';
 };
 
 const fecha = (d: Date) => d.toLocaleDateString('es-DO', { day: 'numeric', month: 'long', year: 'numeric' });
 
-/** Las opciones de un ajuste, con su botón. La última es no retener nada, y pide confirmar que se
- *  consultó con el contador. */
+/** Las opciones de un ajuste, con su botón. */
 function Eleccion<R extends string>({ id, guardada, opciones, puede, guardando, onGuardar, children }: {
   id: string;
   guardada: R;
@@ -94,7 +95,7 @@ function Eleccion<R extends string>({ id, guardada, opciones, puede, guardando, 
   const [confirmado, setConfirmado] = useState(false);
   const actual = elegida ?? guardada;
   const cambio = actual !== guardada;
-  const pideConfirmar = cambio && actual === opciones[opciones.length - 1].valor;
+  const pideConfirmar = cambio && !!opciones.find((o) => o.valor === actual)?.confirmar;
 
   const guardar = async () => {
     if (!(await onGuardar(actual, confirmado))) return;
@@ -138,7 +139,7 @@ function Eleccion<R extends string>({ id, guardada, opciones, puede, guardando, 
   );
 }
 
-/** Quién pone el ITBIS del comprobante de compra, si la empresa retiene ISR y de dónde sale el de los
+/** Quién pone el ITBIS del comprobante de compra, si la empresa retiene ISR y si también lo hace con los
  *  vehículos que recibe. La base solo se lo deja cambiar a un administrador. */
 export function ReglaItbisCard() {
   const { toast } = useToast();
@@ -147,6 +148,7 @@ export function ReglaItbisCard() {
   const { isModuleEnabled } = useModules();
   const { aplica, regla, retieneIsr, isrRecibido, historial, error, loading, guardar, guardarIsr, guardarIsrRecibido } = useReglaDeCompra();
   const [guardando, setGuardando] = useState(false);
+  const [apagando, setApagando] = useState(false);
   const recibe = isModuleEnabled('trade-in');
   const recibeVehiculos = useRecibeVehiculos(aplica && recibe && retieneIsr);
   if (!aplica) return null;
@@ -164,6 +166,15 @@ export function ReglaItbisCard() {
       setGuardando(false);
     }
   };
+
+  const retieneDeVehiculos = isrRecibido !== 'no_retener';
+  const retenerDeVehiculos = () => {
+    // Al volver a encenderlo, vuelve a salir de donde salía.
+    const quien = historial.find((h) => h.isrRecibido && h.isrRecibido !== 'no_retener')?.isrRecibido ?? 'empresa';
+    return cambiar(() => guardarIsrRecibido(quien, false), `Se retiene el ISR de los vehículos recibidos: ${tituloDe(DEL_ISR, quien).toLowerCase()}.`);
+  };
+  const noRetenerDeVehiculos = () =>
+    cambiar(() => guardarIsrRecibido('no_retener', true), 'No se retiene el ISR de los vehículos recibidos.');
 
   return (
     <Card>
@@ -210,14 +221,44 @@ export function ReglaItbisCard() {
             </div>
             {retieneIsr && recibeVehiculos && (
               <div className="space-y-4 border-t pt-4">
-                <p className="text-sm font-medium">
-                  De dónde sale el ISR de un vehículo que recibes como parte de pago ({TASA} %). Ejemplo con uno acordado
-                  en {formatCurrency(VEHICULO)}, sin contar el ITBIS:
-                </p>
-                <Eleccion
-                  id="isr-recibido" guardada={isrRecibido} opciones={DEL_ISR} puede={esAdmin} guardando={guardando}
-                  onGuardar={(v, confirmado) => cambiar(() => guardarIsrRecibido(v, confirmado), `ISR de los vehículos recibidos: ${tituloDe(DEL_ISR, v).toLowerCase()}.`)}
-                />
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="retener-isr-vehiculos" className="text-sm font-medium">Retener ISR de los vehículos que recibes</Label>
+                    <p className="text-sm leading-snug text-muted-foreground">
+                      Cuando una persona sin RNC te entrega un vehículo como parte de pago, su comprobante lleva {TASA} % de ISR.
+                    </p>
+                  </div>
+                  <Switch
+                    id="retener-isr-vehiculos" checked={retieneDeVehiculos} disabled={!esAdmin || guardando}
+                    onCheckedChange={(v) => { if (v) void retenerDeVehiculos(); else setApagando(true); }}
+                  />
+                </div>
+                {retieneDeVehiculos && (
+                  <>
+                    <p className="text-sm font-medium">
+                      De dónde sale. Ejemplo con un vehículo acordado en {formatCurrency(VEHICULO)}, sin contar el ITBIS:
+                    </p>
+                    <Eleccion
+                      id="isr-recibido" guardada={isrRecibido} opciones={DEL_ISR} puede={esAdmin} guardando={guardando}
+                      onGuardar={(v) => cambiar(() => guardarIsrRecibido(v, false), `ISR de los vehículos recibidos: ${tituloDe(DEL_ISR, v).toLowerCase()}.`)}
+                    />
+                  </>
+                )}
+                <AlertDialog open={apagando} onOpenChange={setApagando}>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>¿No retener el ISR de los vehículos que recibes?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        El comprobante saldrá sin esa retención y a la persona se le reconoce lo acordado. La DGII podría
+                        reclamarte ese ISR más adelante: consúltalo antes con tu contador.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Seguir reteniendo</AlertDialogCancel>
+                      <AlertDialogAction onClick={() => void noRetenerDeVehiculos()}>Ya lo consulté, no retener</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </div>
             )}
             {!esAdmin && <p className="text-xs text-muted-foreground">Solo un administrador puede cambiar estos ajustes.</p>}
