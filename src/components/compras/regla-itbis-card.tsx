@@ -93,7 +93,7 @@ export function ReglaItbisCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {error && <p className="text-sm text-destructive" role="alert">No se pudieron leer los ajustes: {error}</p>}
+        {error && <p className="text-sm text-red-700 dark:text-red-400" role="alert">No se pudieron leer los ajustes: {error}</p>}
         {loading && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
         {!loading && !error && (
           <>

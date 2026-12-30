@@ -72,7 +72,7 @@ export function ExpenseActions({ expense, onVer, onAnular }: {
             </DropdownMenuItem>
           )}
           {canVoid && (
-            <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => onAnular(expense)}>
+            <DropdownMenuItem className="text-red-700 focus:text-red-700 dark:text-red-400 dark:focus:text-red-400" onSelect={() => onAnular(expense)}>
               <Ban className="mr-2 h-4 w-4" />
               <span>Anular</span>
             </DropdownMenuItem>

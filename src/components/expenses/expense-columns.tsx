@@ -28,7 +28,7 @@ export const buildExpenseColumns = (o: {
         {e.description}
         {e.compra && <p className="text-xs text-muted-foreground">{e.compra.nombre}</p>}
         {e.anulado && (
-          <p className="text-xs text-destructive">Anulado{e.anulado.quien ? ` por ${e.anulado.quien}` : ''}: {e.anulado.motivo}</p>
+          <p className="text-xs text-red-700 dark:text-red-400">Anulado{e.anulado.quien ? ` por ${e.anulado.quien}` : ''}: {e.anulado.motivo}</p>
         )}
       </div>
     ),

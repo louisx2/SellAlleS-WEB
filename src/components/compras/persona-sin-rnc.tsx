@@ -128,7 +128,7 @@ export function PersonaSinRnc({ valor, onCambio, compra, queda, suplidor, disabl
       )}
 
       {sinLeer && (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="text-sm text-red-700 dark:text-red-400" role="alert">
           No se pudieron leer los ajustes de tu empresa.{' '}
           <button type="button" className="underline underline-offset-2" onClick={refrescar}>Reintentar</button>
         </p>

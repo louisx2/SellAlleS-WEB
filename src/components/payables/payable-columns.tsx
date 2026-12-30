@@ -59,7 +59,7 @@ export const buildPayableColumns = (o: {
           <div className="text-xs text-muted-foreground">No. {row.original.invoiceNumber}</div>
         )}
         {row.original.anulado && (
-          <div className="text-xs text-destructive">
+          <div className="text-xs text-red-700 dark:text-red-400">
             Anulada{row.original.anulado.quien ? ` por ${row.original.anulado.quien}` : ''}: {row.original.anulado.motivo}
           </div>
         )}

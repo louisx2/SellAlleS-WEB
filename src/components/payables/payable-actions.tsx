@@ -78,7 +78,7 @@ export function PayableActions({ invoice, onVer, onAnular }: PayableActionsProps
             <span>Registrar abono</span>
           </DropdownMenuItem>
           {canVoid && (
-            <DropdownMenuItem onClick={() => onAnular(invoice)} disabled={invoice.amountPaid > 0} className="text-destructive">
+            <DropdownMenuItem onClick={() => onAnular(invoice)} disabled={invoice.amountPaid > 0} className="text-red-700 focus:text-red-700 dark:text-red-400 dark:focus:text-red-400">
               <Ban className="mr-2 h-4 w-4 shrink-0" />
               <span>
                 Anular

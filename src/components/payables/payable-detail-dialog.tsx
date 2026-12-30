@@ -83,7 +83,7 @@ export function PayableDetailDialog({ invoice, open, onOpenChange, onVoidPayment
           {invoice.userName && <Row label="Registrada por" value={invoice.userName} />}
           {invoice.notes && <Row label="Notas" value={invoice.notes} />}
           {invoice.anulado && (
-            <p className="text-sm text-destructive">
+            <p className="text-sm text-red-700 dark:text-red-400">
               Anulada{invoice.anulado.quien ? ` por ${invoice.anulado.quien}` : ''}: {invoice.anulado.motivo}
             </p>
           )}
@@ -169,7 +169,7 @@ export function PayableDetailDialog({ invoice, open, onOpenChange, onVoidPayment
                     {p.date.toLocaleDateString('es-DO')} · {p.method === 'cash' ? 'Efectivo' : p.method === 'card' ? 'Tarjeta' : 'Transferencia'}
                     {p.userName ? ` · ${p.userName}` : ''}
                     {p.voidedAt && (
-                      <span className="block text-destructive">
+                      <span className="block text-red-700 dark:text-red-400">
                         Anulado{p.voidedByName ? ` por ${p.voidedByName}` : ''}: {p.voidReason}
                       </span>
                     )}
