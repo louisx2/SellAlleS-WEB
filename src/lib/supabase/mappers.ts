@@ -1,6 +1,7 @@
 import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelBlock, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
 import { filasDeRecibidos, type TradeInType } from '@/lib/parte-de-pago';
+import type { ComprobanteCompra } from '@/lib/comprobante-compra';
 import { ventasDelPedido, PEDIDO_CON_VENTAS, LINEAS_DE_LA_HABITACION } from '@/lib/restaurante-dividir';
 import { separarNotas, propinaDeLaNota } from '@/lib/devolucion';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
@@ -564,8 +565,33 @@ export const rowToEcfDocumento = (r: any): EcfDocumento => ({
   mensajesDgii: Array.isArray(r.mensajes_dgii)
     ? r.mensajes_dgii.map((m: any) => ({ codigo: Number(m.codigo), valor: sinNombreDelProveedor(String(m.valor ?? '')) }))
     : [],
+  ultimoError: r.ultimo_error ? sinNombreDelProveedor(r.ultimo_error) : undefined,
   reemplazadoPor: r.reemplazado_por ?? undefined,
   createdAt: new Date(r.created_at),
+});
+
+// `ecf_documentos`: los de este comprobante, también los que reemplazó una reemisión.
+export const rowToComprobanteCompra = (r: any): ComprobanteCompra => ({
+  id: r.id,
+  kind: r.kind,
+  status: r.status,
+  motivo: r.motivo ?? undefined,
+  ncf: r.ncf ?? undefined,
+  saleId: r.sale_id,
+  sucursalId: r.branch_id,
+  documento: r.document,
+  nombre: r.customer_name,
+  lineas: (r.lines ?? []).map((l: any) => ({
+    tradeInId: l.trade_in_id, nombre: l.nombre, acordado: Number(l.acordado), base: Number(l.base), itbis: Number(l.itbis),
+  })),
+  base: Number(r.base),
+  itbis: Number(r.itbis),
+  itbisRetenido: Number(r.itbis_retenido),
+  total: Number(r.total),
+  operadoEl: r.operated_on,
+  emitidoEl: r.issued_on ?? undefined,
+  ecf: documentoVigente((r.ecf_documentos ?? []).map(rowToEcfDocumento)),
+  modificaA: r.modifies_id ?? undefined,
 });
 
 export const rowToSale = (r: any): Sale => ({
@@ -578,7 +604,7 @@ export const rowToSale = (r: any): Sale => ({
   tradeInTotal: Number(r.trade_in_total ?? 0),
   tradeIns: Array.isArray(r.trade_ins) && r.trade_ins.length > 0
     ? [...r.trade_ins].sort((a: any, b: any) => a.position - b.position)
-        .map((t: any) => ({ name: t.name, identifier: t.identifier ?? undefined, value: Number(t.value) }))
+        .map((t: any) => ({ name: t.name, identifier: t.identifier ?? undefined, value: Number(t.value), agreedValue: Number(t.agreed_value ?? t.value) }))
     : undefined,
   paymentReference: r.payment_reference ?? undefined,
   customer: r.customers ? rowToCustomer(r.customers) : undefined,
@@ -1166,6 +1192,7 @@ export const rowToTradeInType = (r: any): TradeInType => ({
   identifierLabel: r.identifier_label || 'Serie',
   extraFields: Array.isArray(r.extra_fields) ? r.extra_fields : [],
   isVehicle: !!r.is_vehicle,
+  itbisExempt: !!r.itbis_exempt,
   position: Number(r.position ?? 0),
   isActive: r.is_active ?? true,
 });

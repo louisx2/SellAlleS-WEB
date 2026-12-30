@@ -2,8 +2,10 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { ComprobanteDeCompra } from '@/components/compras/comprobante-compra';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import type { ComprobanteCompra } from '@/lib/comprobante-compra';
 import { datosDelTipo, type TextosDeRecibido, type TradeInType } from '@/lib/parte-de-pago';
 import { parseMonto } from '@/lib/motos';
 import { formatCurrency } from '@/lib/utils';
@@ -13,7 +15,7 @@ import { FotosDeRecibido } from './fotos-recibido';
 import { EstadoDeRecibido } from './estado-recibido';
 
 /** Un artículo recibido: sus datos y fotos, y lo que se puede hacer con él. */
-export function DetalleRecibidoDialog({ item, tipos, canEdit, canAdd, open, onOpenChange, onEditar, onPonerEnVenta, onDescartar }: {
+export function DetalleRecibidoDialog({ item, tipos, canEdit, canAdd, open, onOpenChange, onEditar, onPonerEnVenta, onDescartar, onCambioDeCompra }: {
   item: Recibido;
   tipos: TradeInType[];
   canEdit: boolean;
@@ -23,6 +25,7 @@ export function DetalleRecibidoDialog({ item, tipos, canEdit, canAdd, open, onOp
   onEditar: (datos: Record<string, unknown>) => Promise<unknown>;
   onPonerEnVenta: () => void;
   onDescartar: () => void;
+  onCambioDeCompra: (nueva?: ComprobanteCompra) => unknown;
 }) {
   const [textos, setTextos] = useState<TextosDeRecibido | null>(null); // null = solo lectura
   const [tipoId, setTipoId] = useState(GENERAL);
@@ -68,7 +71,10 @@ export function DetalleRecibidoDialog({ item, tipos, canEdit, canAdd, open, onOp
       <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2 pr-6">{item.name} <EstadoDeRecibido item={item} /></DialogTitle>
-          <DialogDescription>Valor acordado: {formatCurrency(item.value)}</DialogDescription>
+          <DialogDescription>
+            Valor acordado: {formatCurrency(item.agreedValue)}
+            {item.agreedValue > item.value && <> · ITBIS: −{formatCurrency(item.agreedValue - item.value)} · Se le reconoció: {formatCurrency(item.value)}</>}
+          </DialogDescription>
         </DialogHeader>
 
         {textos ? (
@@ -103,6 +109,7 @@ export function DetalleRecibidoDialog({ item, tipos, canEdit, canAdd, open, onOp
                 </div>
               )}
             </dl>
+            {item.compra && <ComprobanteDeCompra compra={item.compra} onCambio={onCambioDeCompra} />}
             <FotosDeRecibido tradeInId={item.id} canAdd={canAdd || canEdit} canDelete={canEdit} />
             {canEdit && porRevisar && (
               <div className="flex flex-wrap justify-end gap-2 border-t pt-4">

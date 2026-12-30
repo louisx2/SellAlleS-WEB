@@ -1468,3 +1468,24 @@ test('uno de punta a punta: el login rechazado de emitirDocumento pospone su emp
   assert.equal(r.estado, 'por_enviar');
   assert.deepEqual(reg.pospuestos, [[EMPRESA, 'TesteCF']]);
 });
+
+test('un comprobante de compras (E41) se arma con lo suyo y sale por la misma cola', async () => {
+  const compra = {
+    tipo: 41,
+    encf: 'E410000000001',
+    fechaEmision: '2026-10-30',
+    vencimientoSecuencia: '2028-12-31',
+    emisor: datos().emisor,
+    vendedor: { documento: '00100000017', nombre: 'Persona Inventada' },
+    lineas: [{ nombre: 'Artículo usado', base: 100, itbis: 18 }],
+    itbisGuardado: 18,
+    totalGuardado: 118,
+  };
+  const { deps, f } = armar({ datos: compra, respuestas: [res(200, { ...RESPUESTA_ENVIO, ecf: 'E410000000001' })] });
+  const r = await emitirDocumento(DOC_ID, deps);
+  assert.equal(r.estado, 'recibido');
+  const { ECF } = f.envios()[0].cuerpo;
+  assert.equal(ECF.Encabezado.IdDoc.TipoeCF, 41);
+  assert.equal(ECF.Encabezado.Comprador.RNCComprador, '00100000017');
+  assert.equal(ECF.Encabezado.Totales.TotalITBISRetenido, 18);
+});

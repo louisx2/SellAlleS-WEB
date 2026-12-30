@@ -105,6 +105,7 @@ test('nombreDeEncf: el nombre del tipo; uno genérico si no se conoce, nunca "un
   assert.equal(nombreDeEncf('E310000000001'), 'Factura de Crédito Fiscal Electrónica');
   assert.equal(nombreDeEncf('E340000000001'), 'Nota de Crédito Electrónica');
   assert.equal(nombreDeEncf('E450000000001'), 'Comprobante Electrónico Gubernamental');
+  assert.equal(nombreDeEncf('E410000000001'), 'Comprobante de Compras Electrónico');
   // Tipo que no está en ECF_NOMBRE (E00, E99): título genérico.
   assert.equal(nombreDeEncf('E000000000001'), 'Comprobante Fiscal Electrónico');
   assert.equal(nombreDeEncf('E990000000001'), 'Comprobante Fiscal Electrónico');
@@ -253,7 +254,7 @@ test('resultadoDeEcf: lo que se le dice a quien reintenta, reemite o reimprime',
   assert.equal(resultadoDeEcf(doc({ estado: 'aceptado' })), 'desconocido');
 });
 
-test('TIPO_PREFIX_E: los seis prefijos que acepta ncf_sequences_prefijo_e_check, y ninguno más', () => {
+test('TIPO_PREFIX_E: los siete prefijos que acepta ncf_sequences_prefijo_e_check, y ninguno más', () => {
   assert.deepEqual(TIPO_PREFIX_E, {
     consumer: 'E32',
     fiscal: 'E31',
@@ -261,6 +262,7 @@ test('TIPO_PREFIX_E: los seis prefijos que acepta ncf_sequences_prefijo_e_check,
     nota_debito: 'E33',
     regimen_especial: 'E44',
     gubernamental: 'E45',
+    compras: 'E41',
   });
   // Cada prefijo es E + el tipo de ECF_NOMBRE: si uno se sale del catálogo, aquí se nota.
   for (const prefijo of Object.values(TIPO_PREFIX_E)) {
@@ -338,7 +340,7 @@ test('avisoSerieB con e-CF activo: solo que las secuencias nuevas son E (I2)', (
 });
 
 test('secuenciaExigeVencimiento: en la serie E todos menos E32 y E34; en la B ninguno (I4)', () => {
-  for (const tipo of ['fiscal', 'nota_debito', 'regimen_especial', 'gubernamental']) {
+  for (const tipo of ['fiscal', 'nota_debito', 'regimen_especial', 'gubernamental', 'compras']) {
     assert.equal(secuenciaExigeVencimiento(true, tipo), true, tipo);
     assert.equal(secuenciaExigeVencimiento(false, tipo), false, `${tipo} en B`);
   }

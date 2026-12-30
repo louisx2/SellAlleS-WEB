@@ -83,7 +83,19 @@ test('sin fecha (servidor viejo) dice los días', () => {
 
 test('el navegador y el servidor calculan los mismos días', () => {
   const casos = ['B0100000012', 'B0200000012', 'B1400000001', 'B1500000001', 'E310000000001', 'E320000000001', 'E450000000001', null, ''];
-  for (const doc of ['factura', 'plan', 'estado']) {
+  for (const doc of ['factura', 'plan', 'estado', 'compra']) {
     for (const ncf of casos) assert.equal(diasDeValidez(doc, ncf), diasDelServidor(doc, ncf), `${doc} ${ncf}`);
   }
+});
+
+test('comprobante de compra: archivo, mensaje y ruta propios', () => {
+  assert.equal(nombreArchivoPdf('compra', venta), 'comprobante_de_compra_abcdef12.pdf');
+  assert.equal(
+    mensajeWhatsApp('compra', URL, { dias: 15 }, 'Comercial GP'),
+    'Le compartimos el comprobante de compra del artículo que entregó en Comercial GP.\n\n' +
+      `Aquí puede descargarlo en PDF:\n${URL}\n\n` +
+      'El enlace estará disponible por 15 días.',
+  );
+  assert.equal(rutaCorrespondeAlDocumento('emp/vta-compra.pdf', 'compra'), true);
+  assert.equal(rutaCorrespondeAlDocumento('emp/vta.pdf', 'compra'), false);
 });

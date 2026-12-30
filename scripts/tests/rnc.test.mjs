@@ -16,6 +16,7 @@ import {
   respuestaAplicable,
   accionDeCampo,
   esDocumentoExtranjero,
+  documentoDeEntrega,
   faltanDatosCliente,
   destinoDelComprador,
   nombresParecidos,
@@ -191,4 +192,14 @@ test('nombresParecidos: sin palabras que comparar no avisa', () => {
   assert.equal(nombresParecidos('JP', 'FERRETERIA XYZ SRL'), true);
   assert.equal(nombresParecidos('', 'FERRETERIA XYZ SRL'), true);
   assert.equal(nombresParecidos('Juan Pérez', ''), true);
+});
+
+test('el documento de quien entrega un artículo: cédula o RNC que cuadre, nunca un pasaporte', () => {
+  assert.equal(documentoDeEntrega('001-0000001-7'), '00100000017');
+  assert.equal(documentoDeEntrega('130-00000-1'), '130000001');
+  assert.equal(documentoDeEntrega('00100000018'), null); // el verificador no da
+  assert.equal(documentoDeEntrega('AB123456'), null);
+  assert.equal(documentoDeEntrega('P00100000017'), null); // con letras, aunque sus dígitos cuadren
+  assert.equal(documentoDeEntrega(''), null);
+  assert.equal(documentoDeEntrega(undefined), null);
 });

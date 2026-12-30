@@ -15,17 +15,25 @@ test('crédito: solo el dinero del inicial', () =>
   assert.equal(dineroDeLaVenta({ total: 25000, amountPaid: 10000, tradeInTotal: 8000 }), 2000));
 test('sin artículo', () => assert.equal(dineroDeLaVenta({ total: 100, amountPaid: 100 }), 100));
 
+const CEDULA = '00100000017'; // inventada, con su dígito verificador
 const a = { name: 'iPhone 11', value: 8000, data: {}, photos: [] };
 test('validación', () => {
   assert.equal(errorDeRecibidos([], 100), null);
-  assert.equal(errorDeRecibidos([a], 25000, 'c1'), null);
-  assert.equal(errorDeRecibidos([a], 8000, 'c1'), null);
+  assert.equal(errorDeRecibidos([a], 25000, 'c1', CEDULA), null);
+  assert.equal(errorDeRecibidos([a], 8000, 'c1', CEDULA), null);
   assert.match(errorDeRecibidos([a], 25000), /cliente/);
   assert.match(errorDeRecibidos([a], 25000, '0'), /cliente/);
-  assert.match(errorDeRecibidos([a], 7999.99, 'c1'), /no puede pasar del total/);
-  assert.match(errorDeRecibidos([{ ...a, value: 0 }], 25000, 'c1'), /mayor que cero/);
-  assert.match(errorDeRecibidos([{ ...a, value: NaN }], 25000, 'c1'), /mayor que cero/);
-  assert.match(errorDeRecibidos([{ ...a, name: ' ' }], 25000, 'c1'), /descripción/);
+  assert.match(errorDeRecibidos([a], 7999.99, 'c1', CEDULA), /no puede pasar del total/);
+  assert.match(errorDeRecibidos([{ ...a, value: 0 }], 25000, 'c1', CEDULA), /mayor que cero/);
+  assert.match(errorDeRecibidos([{ ...a, value: NaN }], 25000, 'c1', CEDULA), /mayor que cero/);
+  assert.match(errorDeRecibidos([{ ...a, name: ' ' }], 25000, 'c1', CEDULA), /descripción/);
+});
+
+test('sin cédula no se recibe', () => {
+  const falta = 'Sin la cédula no se puede recibir el artículo. Es la constancia de quién lo entregó.';
+  assert.equal(errorDeRecibidos([a], 20000, 'c1', null), falta);
+  assert.equal(errorDeRecibidos([a], 20000, 'c1'), falta);
+  assert.equal(errorDeRecibidos([], 20000, 'c1', null), null); // sin artículos no se pide
 });
 
 test('lo pagado de la venta: el dinero más los artículos, en centavos', () => {
@@ -44,13 +52,15 @@ test('el inicial de una venta a plazos no puede cubrir el total', () => {
 test('lo que viaja a la base', () => {
   assert.deepEqual(
     filasDeRecibidos([{ ...a, name: ' iPhone 11 ', typeId: 't1', identifier: ' 356 ', condition: '', notes: ' ', data: { color: 'Negro' } }]),
-    [{ type_id: 't1', name: 'iPhone 11', identifier: '356', condition: null, data: { color: 'Negro' }, value: 8000, notes: null }],
+    [{ type_id: 't1', name: 'iPhone 11', identifier: '356', condition: null, data: { color: 'Negro' }, value: 8000, agreed_value: 8000, notes: null }],
   );
+  const [conDescuento] = filasDeRecibidos([{ ...a, value: 6779.66, agreedValue: 8000 }]);
+  assert.deepEqual([conDescuento.value, conDescuento.agreed_value], [6779.66, 8000]);
 });
 
 const parsear = (s) => (s.trim() === '' ? undefined : Number(s.replace(/,/g, '')));
 const tipo = {
-  id: 't1', name: 'Teléfono', identifierLabel: 'IMEI', isVehicle: false, position: 0, isActive: true,
+  id: 't1', name: 'Teléfono', identifierLabel: 'IMEI', isVehicle: false, itbisExempt: false, position: 0, isActive: true,
   extraFields: [{ key: 'color', label: 'Color', type: 'text' }, { key: 'gb', label: 'Capacidad', type: 'number' }],
 };
 const textos = { name: 'iPhone 11', identifier: '356', condition: 'Usado', value: '8,000', notes: '', data: { color: 'Negro', gb: '64', viejo: 'x' } };

@@ -40,7 +40,7 @@ import { supabase } from '@/lib/supabase/client';
 import { esEcf, ecfFaltaRncCliente, cantidadExcedeDecimalesEcf, redondearCantidadEcf } from '@/lib/ecf';
 import { ventaExentaDeItbis } from '@/lib/totales-venta';
 import { RncDelComprador } from './rnc-del-comprador';
-import { reinicioAlCambiarCliente, montoAlCambiarTotal } from '@/lib/checkout-reinicio';
+import { debeVaciarRecibidos, reinicioAlCambiarCliente, montoAlCambiarTotal } from '@/lib/checkout-reinicio';
 import { Loader2 } from 'lucide-react';
 import { useVendedores } from '@/hooks/use-vendedores';
 import { vaPorRecetas } from '@/lib/recetas';
@@ -48,9 +48,14 @@ import { useRecetasDelPos } from './vender-igual-carrito';
 import { SelectorVendedor } from './selector-vendedor';
 import { usePermission } from '@/hooks/use-permission';
 import { idsDeRecibidos, useTiposDeRecibido } from '@/hooks/use-recibidos';
-import { aCobrar, errorDePlazo, errorDeRecibidos, totalRecibido, type TradeInDraft } from '@/lib/parte-de-pago';
+import { aCobrar, errorDePlazo, errorDeRecibidos, FALTA_CEDULA, totalRecibido, type TradeInDraft } from '@/lib/parte-de-pago';
+import { aplicarRegla, CAMBIO_DE_CALCULO } from '@/lib/comprobante-compra';
+import { documentoDeEntrega } from '@/lib/rnc';
+import { useReglaDeCompra, useSituacionDgii } from '@/hooks/use-comprobantes-compra';
+import { CedulaDeQuienEntrega } from '@/components/compras/cedula-de-quien-entrega';
 import { RecibirArticuloDialog } from '@/components/recibidos/recibir-articulo-dialog';
 import { subirFotoDeRecibido } from '@/components/recibidos/fotos-recibido';
+import { DescuentoDeItbis } from '@/components/compras/descuento-de-itbis';
 
 interface CheckoutDialogProps {
   isOpen: boolean;
@@ -104,8 +109,9 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   const [downPaymentReference, setDownPaymentReference] = useState('');
   // Artículos recibidos como parte de pago (módulo `trade-in`). `amountPaid` sigue siendo solo dinero.
   const puedeRecibir = usePermission('trade-in', 'create') && isModuleEnabled('trade-in');
-  const { tipos: tiposDeRecibido } = useTiposDeRecibido(puedeRecibir && isOpen);
-  const [recibidos, setRecibidos] = useState<TradeInDraft[]>([]);
+  const { tipos: tiposDeRecibido, reload: reloadTipos } = useTiposDeRecibido(puedeRecibir && isOpen);
+  // Como se escribieron, con el valor acordado. Lo que se cobra sale de `recibidos`.
+  const [escritos, setEscritos] = useState<TradeInDraft[]>([]);
   const [recibirAbierto, setRecibirAbierto] = useState(false);
   const [saleNotes, setSaleNotes] = useState('');
   const [incluirDatosCliente, setIncluirDatosCliente] = useState(false);
@@ -161,7 +167,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   // Solo se ofrecen los tipos que tienen secuencia utilizable: ofrecer uno sin
   // rango autorizado sería mandar al cajero a un error al confirmar. Con e-CF
   // cuentan las secuencias E; sin él, las B.
-  const { tiposDisponibles } = useNcfAvailability(ncfEmitible && isOpen, ecfActiva);
+  const { tiposDisponibles, hayCompras } = useNcfAvailability(ncfEmitible && isOpen, ecfActiva);
   const hayComprobantes = (tiposDisponibles?.length ?? 0) > 0;
   // B01/B15/B14 identifican al comprador ante DGII: sin RNC o cédula válida la
   // venta queda fuera del 607 (misma regla que classify607 en dgii-607.ts).
@@ -179,6 +185,20 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   // ya incluye la propina legal si el carrito (el pedido o alguna de sus líneas) la lleva.
   const ventaExenta = ventaExentaDeItbis(conComprobante, ncfType);
   const { total, subtotal, itbisAmount, propinaLegal } = calcularCobro(ventaExenta);
+  // Quién entrega los artículos: su cédula sale de la ficha al día, no de la copia del carrito.
+  const quienEntrega = clienteVigente(customers, activeCart?.selectedCustomer);
+  const documento = documentoDeEntrega(quienEntrega?.rnc);
+  const formalizada = !!companyProfile?.isFormalized;
+  const reglaDeCompra = useReglaDeCompra(puedeRecibir && isOpen);
+  const { situacion, consultar: consultarDgii } = useSituacionDgii(documento, isOpen && formalizada && escritos.length > 0);
+  // Lo que se le reconoce por cada uno: con la regla «se descuenta», lo acordado menos su ITBIS.
+  // La base hace la misma cuenta y rechaza la venta si no coincide.
+  const recibidos = aplicarRegla(escritos, {
+    regla: reglaDeCompra.regla, situacion, tiposExentos: new Set(tiposDeRecibido.filter((t) => t.itbisExempt).map((t) => t.id)),
+  });
+  const calculandoRecibidos = recibidos.length > 0 && !!documento && (situacion === 'consultando' || reglaDeCompra.loading);
+  // Sin saber qué hace la empresa con el ITBIS no se cobra: el monto saldría de una suposición.
+  const reglaSinLeer = recibidos.length > 0 && reglaDeCompra.sinLeer;
   // Lo que se cobra en dinero (o a plazos) después de los artículos recibidos; sin ellos es `total`.
   const recibido = totalRecibido(recibidos);
   const porCobrar = aCobrar(total, recibidos);
@@ -221,10 +241,22 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
 
 
   // Los artículos son de quien los entrega: con otro cliente, o al cerrar, se vacían.
+  const clienteDeLaCedula = useRef<string | null>(null);
   useEffect(() => {
-    setRecibidos([]);
+    const vaciar = debeVaciarRecibidos({
+      abierto: isOpen, clienteNuevo: activeCart?.selectedCustomer?.id, clienteDeLaCedula: clienteDeLaCedula.current,
+    });
+    clienteDeLaCedula.current = null;
+    if (!vaciar) return;
+    setEscritos([]);
     setRecibirAbierto(false);
   }, [isOpen, activeCart?.selectedCustomer?.id]);
+  // La cédula de quien entrega: se guardó en el cliente del carrito, o es de otro que ya la tenía.
+  const usarClienteDeLaCedula = (cliente: Customer) => {
+    if (cliente.id === activeCart?.selectedCustomer?.id) { setSelectedCustomer(cliente); return; }
+    if (abierto.current) clienteDeLaCedula.current = cliente.id;
+    usarComprador(cliente);
+  };
 
   useEffect(() => {
     const reinicio = reinicioAlCambiarCliente(isOpen, marcaComprador.current, activeCart?.selectedCustomer?.id);
@@ -356,7 +388,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
     try {
       // Dentro del try: createSale rechaza un cobro bloqueado (bloqueoDelCobro) y el
       // candado de arriba tiene que soltarse.
-      const errorRecibidos = errorDeRecibidos(recibidos, total, activeCart.selectedCustomer?.id);
+      const errorRecibidos = errorDeRecibidos(recibidos, total, activeCart.selectedCustomer?.id, documento);
       if (errorRecibidos) throw new Error(errorRecibidos);
       const sale = createSale({
         paymentMethod: finalPaymentMethod,
@@ -434,6 +466,19 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
       });
     } catch (e: any) {
       console.error('Error al registrar la venta:', e);
+      // La DGII respondió, o cambiaron la regla, con el cobro abierto: se calcula de nuevo sin
+      // perder los artículos.
+      if (e?.message?.startsWith(CAMBIO_DE_CALCULO)) {
+        void reglaDeCompra.reload();
+        void reloadTipos();
+        consultarDgii();
+        toast({
+          title: 'La venta no se registró',
+          description: 'Cambió el ITBIS del artículo recibido y se está calculando de nuevo. Revisa cuánto falta por cobrar y confirma otra vez.',
+          variant: 'destructive',
+        });
+        return;
+      }
       toast({
         title: 'No se pudo registrar la venta',
         description: e?.message ?? 'Error de conexión con el servidor. El carrito no se perdió.',
@@ -504,11 +549,11 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   const isOverCreditLimit = !cubreTodo && paymentMethod === 'credit' && availableCredit !== null
     && (porCobrar - Number(amountPaid || 0)) > availableCredit;
 
-  const errorDeLosRecibidos = errorDeRecibidos(recibidos, total, activeCart?.selectedCustomer?.id)
+  const errorDeLosRecibidos = errorDeRecibidos(recibidos, total, activeCart?.selectedCustomer?.id, documento)
     ?? (!cubreTodo && paymentMethod === 'credit' ? errorDePlazo(recibidos, total, Number(amountPaid) || 0) : null);
 
   const confirmButtonAction = () => {
-    if (errorDeLosRecibidos) return;
+    if (errorDeLosRecibidos || calculandoRecibidos || reglaSinLeer) return;
     if (ecfSinRncCliente || lineasConDecimalesDeMas.length > 0) return;
     if (paymentMethod === 'financing' && !cubreTodo) {
       handleOpenFinancing();
@@ -533,7 +578,8 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid md:grid-cols-2 gap-8 md:overflow-hidden overflow-y-auto py-4">
+        {/* En el teléfono se desplaza todo junto: sin auto-rows-max, el pago quedaba en una rendija. */}
+        <div className="grid md:grid-cols-2 gap-8 md:overflow-hidden overflow-y-auto py-4 max-md:auto-rows-max">
             <ScrollArea className='pr-4 -mr-4'>
             <div className="flex flex-col gap-6">
                 {puedeRecibir && (
@@ -544,11 +590,12 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
                         <span className="min-w-0 break-words">
                           {item.name}
                           {item.identifier && <span className="text-muted-foreground"> · {item.identifier}</span>}
+                          <DescuentoDeItbis item={item} />
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
                           −{formatCurrency(item.value)}
                           <Button type="button" variant="ghost" size="sm" className="h-7 px-2" disabled={guardandoVenta}
-                            onClick={() => setRecibidos((x) => x.filter((_, j) => j !== i))}>Quitar</Button>
+                            onClick={() => setEscritos((x) => x.filter((_, j) => j !== i))}>Quitar</Button>
                         </span>
                       </div>
                     ))}
@@ -559,7 +606,23 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
                     {!isUuid(activeCart.selectedCustomer?.id) && (
                       <p className="text-xs text-muted-foreground">Elige el cliente para recibir un artículo.</p>
                     )}
-                    {errorDeLosRecibidos && <p className="text-xs text-destructive" role="alert">{errorDeLosRecibidos}</p>}
+                    {recibidos.length > 0 && quienEntrega && isUuid(quienEntrega.id) && (
+                      <CedulaDeQuienEntrega
+                        key={quienEntrega.id}
+                        cliente={quienEntrega} formalizada={formalizada} situacion={situacion}
+                        ecfActiva={ecfActiva} hayNumeros={hayCompras} disabled={guardandoVenta}
+                        onReintentar={consultarDgii} onCliente={usarClienteDeLaCedula}
+                      />
+                    )}
+                    {reglaSinLeer && (
+                      <p className="text-xs text-red-700 dark:text-red-400" role="alert">
+                        No se pudo leer el ajuste del ITBIS de tu empresa.{' '}
+                        <button type="button" className="underline underline-offset-2" onClick={() => void reglaDeCompra.reload()}>Reintentar</button>
+                      </p>
+                    )}
+                    {errorDeLosRecibidos && errorDeLosRecibidos !== FALTA_CEDULA && (
+                      <p className="text-xs text-red-700 dark:text-red-400" role="alert">{errorDeLosRecibidos}</p>
+                    )}
                     {cubreTodo && !errorDeLosRecibidos && (
                       <p className="text-xs text-muted-foreground">El artículo cubre el total: no hay nada más que cobrar.</p>
                     )}
@@ -986,7 +1049,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
           <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={guardandoVenta}>
             Cancelar
           </Button>
-          <Button type="button" onClick={confirmButtonAction} disabled={guardandoVenta || !!bloqueoDelCobro || !!errorDeLosRecibidos || isCashPaymentInvalid || isCashBlocked || isRefPaymentInvalid || isCreditPaymentInvalid || isCreditAmountInvalid || isOverCreditLimit || isDownPaymentCashBlocked || isDownPaymentRefInvalid || ecfSinRncCliente || lineasConDecimalesDeMas.length > 0}>
+          <Button type="button" onClick={confirmButtonAction} disabled={guardandoVenta || !!bloqueoDelCobro || !!errorDeLosRecibidos || calculandoRecibidos || reglaSinLeer || isCashPaymentInvalid || isCashBlocked || isRefPaymentInvalid || isCreditPaymentInvalid || isCreditAmountInvalid || isOverCreditLimit || isDownPaymentCashBlocked || isDownPaymentRefInvalid || ecfSinRncCliente || lineasConDecimalesDeMas.length > 0}>
             {guardandoVenta ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -1011,7 +1074,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
         open={recibirAbierto}
         onOpenChange={setRecibirAbierto}
         tipos={tiposDeRecibido}
-        onRecibir={(item) => setRecibidos((x) => [...x, item])}
+        onRecibir={(item) => setEscritos((x) => [...x, item])}
       />
     )}
     </>

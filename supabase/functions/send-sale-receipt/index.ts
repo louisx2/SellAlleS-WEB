@@ -214,7 +214,11 @@ Deno.serve(async (req) => {
       ? `Le hacemos llegar el plan de pagos de su compra en <strong>${lugar}</strong>, del ${fechaVenta}.`
       : documento === 'estado'
         ? `Le hacemos llegar el estado de su financiamiento con <strong>${lugar}</strong>, por su compra del ${fechaVenta}: las cuotas, los pagos realizados y el balance pendiente.`
-        : (branch?.receipt_email_message ?? '').trim() || textoPorDefecto;
+        : documento === 'compra'
+          ? `Le hacemos llegar el comprobante del artículo que entregó en <strong>${lugar}</strong> como parte de pago, en fecha ${fechaVenta}.`
+          : (branch?.receipt_email_message ?? '').trim() || textoPorDefecto;
+    // El NCF y el total de esta tabla son los de la venta, no los de lo que entregó.
+    const conDatosDeLaVenta = documento !== 'compra';
     const emailSubject = asuntoDelCorreo(documento, companyName, sale.ncf);
     const emailHtml = `
       <div style="font-family: sans-serif; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 5px;">
@@ -226,8 +230,8 @@ Deno.serve(async (req) => {
           <table style="width: 100%; border-collapse: collapse;">
             ${mostrarSucursal ? `<tr><td style="padding: 5px 0; font-weight: bold;">Sucursal:</td><td style="padding: 5px 0;">${branchName}</td></tr>` : ''}
             <tr><td style="padding: 5px 0; font-weight: bold;">Fecha:</td><td style="padding: 5px 0;">${fechaVenta}</td></tr>
-            ${sale.ncf ? `<tr><td style="padding: 5px 0; font-weight: bold;">NCF:</td><td style="padding: 5px 0;">${sale.ncf}</td></tr>` : ''}
-            ${mostrarMonto ? `<tr><td style="padding: 5px 0; font-weight: bold;">Total facturado:</td><td style="padding: 5px 0; color: #10B981; font-weight: bold;">RD$ ${Number(sale.total).toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>` : ''}
+            ${conDatosDeLaVenta && sale.ncf ? `<tr><td style="padding: 5px 0; font-weight: bold;">NCF:</td><td style="padding: 5px 0;">${sale.ncf}</td></tr>` : ''}
+            ${conDatosDeLaVenta && mostrarMonto ? `<tr><td style="padding: 5px 0; font-weight: bold;">Total facturado:</td><td style="padding: 5px 0; color: #10B981; font-weight: bold;">RD$ ${Number(sale.total).toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>` : ''}
           </table>
         </div>
         <p style="font-size: 12px; color: #9CA3AF; text-align: center; margin-top: 30px;">

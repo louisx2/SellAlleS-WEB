@@ -44,3 +44,12 @@ export function montoAlCambiarTotal(
 export function cuponAlCambiarCliente<T>(idAnterior: string | undefined, idNuevo: string, cupon: T | undefined): T | undefined {
   return idAnterior === idNuevo ? cupon : undefined;
 }
+
+/**
+ * ¿Se vacían los artículos recibidos? Son de quien los entrega: con otro cliente, o al
+ * cerrar el cobro, sí. No cuando el cliente salió de la cédula que se escribió para esos
+ * mismos artículos («Usar ese cliente»): sigue siendo la misma persona.
+ */
+export function debeVaciarRecibidos(o: { abierto: boolean; clienteNuevo?: string; clienteDeLaCedula: string | null }): boolean {
+  return !o.abierto || !o.clienteDeLaCedula || o.clienteNuevo !== o.clienteDeLaCedula;
+}

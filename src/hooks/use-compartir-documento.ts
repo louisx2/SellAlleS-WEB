@@ -23,6 +23,7 @@ const NOMBRE: Record<DocumentoVenta, string> = {
   factura: 'La factura',
   plan: 'El plan de pagos',
   estado: 'El estado del financiamiento',
+  compra: 'El comprobante de compra',
 };
 
 export interface CompartirDocumento {
@@ -45,7 +46,7 @@ export interface CompartirDocumento {
 }
 
 /** Todo lo que hace falta para mandar un documento de la venta (factura, plan de
- *  pagos o estado del financiamiento) por WhatsApp o correo, o descargarlo.
+ *  pagos, estado del financiamiento o comprobante de compra) por WhatsApp o correo, o descargarlo.
  *
  *  `pdfRef` es el elemento fuera de pantalla, a 100 mm, del que se saca el PDF:
  *  sin barras ni botones (ver la nota en receipt-dialog). */

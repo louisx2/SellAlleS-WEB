@@ -24,6 +24,8 @@
 
 import { armarEcf } from './armar.ts';
 import type { DatosEcf } from './armar.ts';
+import { armarCompra } from './armar-compra.ts';
+import type { DatosCompra } from './armar-compra.ts';
 import { consultar, enviar, MsellerError, proximoIntento, sesionVigente } from './mseller.ts';
 import type { Ambiente, Credenciales, EstadoRemoto, Sesion, TipoFallo } from './mseller.ts';
 
@@ -56,7 +58,7 @@ export interface CambioDocumento {
 
 export interface DepsEmision {
   reservar(id: string): Promise<DocReservado | null>;
-  cargarDatos(doc: DocReservado): Promise<DatosEcf>;
+  cargarDatos(doc: DocReservado): Promise<DatosEcf | DatosCompra>;
   leerCredenciales(companyId: string, a: Ambiente): Promise<Credenciales>;
   guardarSesion(companyId: string, a: Ambiente, s: Sesion): Promise<void>;
   /**
@@ -331,7 +333,8 @@ export async function emitirDocumento(id: string, deps: DepsEmision): Promise<Re
       }
     }
 
-    const armado = armarEcf(await deps.cargarDatos(doc));
+    const datos = await deps.cargarDatos(doc);
+    const armado = 'vendedor' in datos ? armarCompra(datos) : armarEcf(datos);
     if (!armado.ok) {
       return await cerrar(
         { estado: 'error_datos', ultimo_error: armado.error },

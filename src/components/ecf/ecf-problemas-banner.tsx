@@ -24,6 +24,22 @@ export function avisarCambioDeEcf() {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(EVENTO));
 }
 
+/** Vuelve a contar al montar, al volver a la pestaña, cada pocos minutos y cuando se resuelve un comprobante. */
+export function useAlDia(contar: () => void) {
+  useEffect(() => {
+    contar();
+    const intervalo = window.setInterval(contar, CADA_MS);
+    const alVolver = () => { if (document.visibilityState === 'visible') contar(); };
+    document.addEventListener('visibilitychange', alVolver);
+    window.addEventListener(EVENTO, contar);
+    return () => {
+      window.clearInterval(intervalo);
+      document.removeEventListener('visibilitychange', alVolver);
+      window.removeEventListener(EVENTO, contar);
+    };
+  }, [contar]);
+}
+
 export function EcfProblemasBanner({ companyId }: { companyId?: string }) {
   const [n, setN] = useState(0);
 
@@ -39,23 +55,14 @@ export function EcfProblemasBanner({ companyId }: { companyId?: string }) {
       .select('id, estado, sales!ecf_documentos_sale_id_fkey(cancelled_at)')
       .eq('company_id', companyId)
       .is('reemplazado_por', null)
+      // Los comprobantes de compra tienen su propio aviso (ComprasBanner): se resuelven en Recibidos.
+      .is('purchase_receipt_id', null)
       .in('estado', ECF_ESTADOS_CON_PROBLEMA);
     if (!error) setN(contarProblemasEcf(data ?? []));
   }, [companyId]);
 
-  useEffect(() => {
-    setN(0);
-    contar();
-    const intervalo = window.setInterval(contar, CADA_MS);
-    const alVolver = () => { if (document.visibilityState === 'visible') contar(); };
-    document.addEventListener('visibilitychange', alVolver);
-    window.addEventListener(EVENTO, contar);
-    return () => {
-      window.clearInterval(intervalo);
-      document.removeEventListener('visibilitychange', alVolver);
-      window.removeEventListener(EVENTO, contar);
-    };
-  }, [contar]);
+  useEffect(() => { setN(0); }, [companyId]);
+  useAlDia(contar);
 
   if (n === 0) return null;
 

@@ -12,6 +12,8 @@ export type TradeInType = {
   identifierLabel: string;
   extraFields: VehicleExtraField[];
   isVehicle: boolean;
+  /** Exento de ITBIS: su comprobante de compra va sin ITBIS con cualquier regla. */
+  itbisExempt: boolean;
   position: number;
   isActive: boolean;
 };
@@ -23,13 +25,16 @@ export type TradeInDraft = {
   identifier?: string;
   condition?: string;
   data: Record<string, string | number>;
+  /** Lo que se le reconoce al cliente. Es lo que cuenta para el cobro. */
   value: number;
+  /** Lo acordado, cuando se le descontó el ITBIS (ver `aplicarRegla`). */
+  agreedValue?: number;
   notes?: string;
   photos: File[];
 };
 
 /** Un artículo recibido, como lo muestra el recibo. */
-export type TradeInLine = { name: string; identifier?: string; value: number };
+export type TradeInLine = { name: string; identifier?: string; value: number; agreedValue?: number };
 
 const centavos = (n: number) => Math.round(n * 100);
 
@@ -48,11 +53,15 @@ export function dineroDeLaVenta(s: { total: number; amountPaid: number; tradeInT
   return Math.max(0, pagado - centavos(s.tradeInTotal ?? 0)) / 100;
 }
 
-/** Por qué no se puede cobrar con estos artículos; null = se puede. */
-export function errorDeRecibidos(items: TradeInDraft[], total: number, clienteId?: string): string | null {
+export const FALTA_CEDULA = 'Sin la cédula no se puede recibir el artículo. Es la constancia de quién lo entregó.';
+
+/** Por qué no se puede cobrar con estos artículos; null = se puede. `documento`: el de quien
+ *  entrega, ya validado (`documentoDeEntrega`). */
+export function errorDeRecibidos(items: TradeInDraft[], total: number, clienteId?: string, documento?: string | null): string | null {
   if (items.length === 0) return null;
   // '0' es el Cliente Genérico: no deja constancia de quién entregó el artículo.
   if (!clienteId || clienteId === '0') return 'Elige el cliente que entrega el artículo.';
+  if (!documento) return FALTA_CEDULA;
   if (items.some((i) => !i.name.trim())) return 'Escribe la descripción del artículo recibido.';
   if (items.some((i) => !(i.value > 0))) return 'El valor del artículo debe ser mayor que cero.';
   if (centavos(totalRecibido(items)) > centavos(total)) {
@@ -83,6 +92,7 @@ export function filasDeRecibidos(items: TradeInDraft[]) {
     condition: limpio(i.condition),
     data: i.data,
     value: i.value,
+    agreed_value: i.agreedValue ?? i.value,
     notes: limpio(i.notes),
   }));
 }

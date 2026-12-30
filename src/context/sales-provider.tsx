@@ -9,7 +9,7 @@ import { rowToSale, saleToRow, rowToPaymentResult } from '@/lib/supabase/mappers
 import { useAuth } from '@/context/auth-provider';
 import { useSharing } from '@/context/sharing-provider';
 import { fetchAllRows } from '@/lib/supabase/paginate';
-import { emitirEcf } from '@/lib/ecf-client';
+import { emitirCompraDeVenta, emitirEcf } from '@/lib/ecf-client';
 import { esEcf, tipoDeEncf } from '@/lib/ecf';
 
 interface SalesContextType {
@@ -166,9 +166,9 @@ export const resolveBranchId = async (branchName?: string): Promise<string | nul
 // (300) y nadie vería sus ventas. La nota de crédito (una por venta) trae su E34:
 // sin ella, una nota rechazada por la DGII contaba en el aviso pero no salía en
 // Movimientos, porque la venta ya está anulada.
-const ECF_EMBED = 'id, tipo_ecf, encf, estado, security_code, qr_url, signed_at, mensajes_dgii, reemplazado_por, created_at';
+export const ECF_EMBED = 'id, tipo_ecf, encf, estado, security_code, qr_url, signed_at, mensajes_dgii, reemplazado_por, created_at';
 export const SALE_SELECT =
-  '*, sale_items(*), customers(*), branches(name), financing_installments(*), trade_ins(name, identifier, value, position), ' +
+  '*, sale_items(*), customers(*), branches(name), financing_installments(*), trade_ins(name, identifier, value, agreed_value, position), ' +
   `ecf_documentos!ecf_documentos_sale_id_fkey(${ECF_EMBED}), ` +
   `credit_notes!credit_notes_sale_id_fkey(id, ncf, total, kind, created_at, reason, refund_method, items, ecf_documentos!ecf_documentos_credit_note_id_fkey(${ECF_EMBED}))`;
 
@@ -328,6 +328,8 @@ export function SalesProvider({ children }: { children: ReactNode }) {
     // emitirEcf no lanza y se rinde a los 10 s: si devuelve null la venta sigue
     // y el ticket dice "en proceso" (el servidor lo reintenta solo).
     let ecf: EcfDocumento | undefined;
+    // El comprobante de compras de lo recibido va aparte y sin esperarlo: no sale en este ticket.
+    if (saleData.tradeInDrafts?.length) void emitirCompraDeVenta(sale.id);
     if (esEcf(sale.ncf)) ecf = (await emitirEcf({ saleId: sale.id })) ?? undefined;
     await load();
     // Venta tal como quedó en la base (id y NCF reales) para el recibo.

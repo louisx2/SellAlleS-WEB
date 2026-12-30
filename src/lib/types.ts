@@ -540,7 +540,7 @@ export type EcfMensajeDgii = { codigo: number; valor: string };
 // servidor (Edge Function `ecf-emitir`); la app lo lee junto a la venta.
 export type EcfDocumento = {
   id: string;
-  tipoEcf: number;            // 31, 32, 34, 44, 45 (nombres en src/lib/ecf.ts)
+  tipoEcf: number;            // 31, 32, 34, 41, 44, 45 (nombres en src/lib/ecf.ts)
   encf: string;               // E + tipo (2) + secuencia (10)
   estado: EcfEstado;
   securityCode?: string;
@@ -549,6 +549,8 @@ export type EcfDocumento = {
   // imprime igual en el ticket, así que no se convierte a Date.
   signedAt?: string;
   mensajesDgii: EcfMensajeDgii[];
+  // Por qué no salió, si quien lo lee lo pide (los comprobantes de compra).
+  ultimoError?: string;
   // El documento nuevo, si este se rechazó y se volvió a emitir.
   reemplazadoPor?: string;
   createdAt: Date;

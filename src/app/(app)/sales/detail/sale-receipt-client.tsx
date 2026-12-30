@@ -22,6 +22,8 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { EcfEstadoBadge } from '@/components/ecf/ecf-estado-badge';
+import { ComprobanteDeCompra } from '@/components/compras/comprobante-compra';
+import { useCompraDeVenta } from '@/hooks/use-comprobantes-compra';
 import { NotaCreditoEcf } from '@/components/ecf/nota-credito-ecf';
 import { avisarCambioDeEcf } from '@/components/ecf/ecf-problemas-banner';
 import { supabase } from '@/lib/supabase/client';
@@ -73,6 +75,7 @@ export default function SaleReceiptClient() {
   const { appUser } = useAuth();
   // Del provider si la tiene; si es más vieja que las 1,000 recientes, de la base.
   const { sale: baseSale, buscando } = useVenta(saleId);
+  const { compra, reload: reloadCompra } = useCompraDeVenta(saleId, !!baseSale?.tradeInTotal);
   const receiptRef = useRef<HTMLDivElement>(null);
   const pdfContentRef = useRef<HTMLDivElement>(null);
   
@@ -433,6 +436,7 @@ export default function SaleReceiptClient() {
           )}
         </div>
       )}
+      {compra && <div className="mb-4"><ComprobanteDeCompra compra={compra} onCambio={reloadCompra} /></div>}
       {devoluciones.length > 0 && (
         <div className="mb-4 space-y-3 print:hidden">
           <h2 className="text-sm font-semibold">Devoluciones</h2>

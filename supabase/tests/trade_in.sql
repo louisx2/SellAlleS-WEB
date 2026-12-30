@@ -48,8 +48,8 @@ on conflict (company_id, module_key) do update set enabled = true;
 update branches set caja_enabled = true where id = '00000000-0000-0000-0000-0000000000b1';
 update caja_sessions set status = 'closed' where branch_id = '00000000-0000-0000-0000-0000000000b1' and status = 'open';
 
-insert into customers (id, company_id, name) values
-  ('00000000-0000-0000-0000-00000000b701', '00000000-0000-0000-0000-0000000000aa', 'Prueba parte de pago');
+insert into customers (id, company_id, name, rnc) values
+  ('00000000-0000-0000-0000-00000000b701', '00000000-0000-0000-0000-0000000000aa', 'Prueba parte de pago', '00100000017');
 insert into products (id, company_id, branch_id, name, price, cost, stock) values
   ('00000000-0000-0000-0000-00000000b702', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 'Prueba teléfono nuevo', 25000, 18000, 500);
 insert into trade_in_types (id, company_id, name, identifier_label) values

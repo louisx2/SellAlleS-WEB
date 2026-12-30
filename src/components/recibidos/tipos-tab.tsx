@@ -14,16 +14,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/context/auth-provider';
+import { useCompanyProfile } from '@/context/company-profile-provider';
 import { useTiposDeRecibido } from '@/hooks/use-recibidos';
 import { supabase } from '@/lib/supabase/client';
 import { fieldKey } from '@/lib/taller';
 import type { TradeInType } from '@/lib/parte-de-pago';
 import type { VehicleExtraField } from '@/lib/types';
 
-type Draft = { id?: string; name: string; identifierLabel: string; extraFields: VehicleExtraField[]; isVehicle: boolean; isActive: boolean };
+type Draft = { id?: string; name: string; identifierLabel: string; extraFields: VehicleExtraField[]; isVehicle: boolean; itbisExempt: boolean; isActive: boolean };
 
 const textos = (...labels: string[]): VehicleExtraField[] => labels.map((label) => ({ key: fieldKey(label), label, type: 'text' }));
-const NUEVO: Draft = { name: '', identifierLabel: 'Serie', extraFields: [], isVehicle: false, isActive: true };
+const NUEVO: Draft = { name: '', identifierLabel: 'Serie', extraFields: [], isVehicle: false, itbisExempt: false, isActive: true };
 const EJEMPLOS: Draft[] = [
   { ...NUEVO, name: 'Teléfono', identifierLabel: 'IMEI', extraFields: textos('Capacidad', 'Color') },
   { ...NUEVO, name: 'Electrodoméstico', extraFields: textos('Marca', 'Modelo') },
@@ -35,6 +36,7 @@ export function TiposTab({ canEdit }: { canEdit: boolean }) {
   const { toast } = useToast();
   const { appUser } = useAuth();
   const companyId = appUser?.impersonatedCompanyId || appUser?.companyId;
+  const { profile } = useCompanyProfile();
   const { tipos, error, loading, reload } = useTiposDeRecibido();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -48,7 +50,7 @@ export function TiposTab({ canEdit }: { canEdit: boolean }) {
     if (new Set(extra_fields.map((f) => f.key)).size !== extra_fields.length) { avisar('Hay dos datos con el mismo nombre.'); return; }
     const fila = {
       name: draft.name.trim(), identifier_label: draft.identifierLabel.trim() || 'Serie', extra_fields,
-      is_vehicle: draft.isVehicle, is_active: draft.isActive,
+      is_vehicle: draft.isVehicle, itbis_exempt: draft.itbisExempt, is_active: draft.isActive,
     };
     setSaving(true);
     const { error: e } = draft.id
@@ -74,7 +76,8 @@ export function TiposTab({ canEdit }: { canEdit: boolean }) {
   };
 
   const abrir = (t: TradeInType) => setDraft({
-    id: t.id, name: t.name, identifierLabel: t.identifierLabel, extraFields: t.extraFields, isVehicle: t.isVehicle, isActive: t.isActive,
+    id: t.id, name: t.name, identifierLabel: t.identifierLabel, extraFields: t.extraFields, isVehicle: t.isVehicle, itbisExempt: t.itbisExempt,
+    isActive: t.isActive,
   });
   const cambiarDato = (i: number, cambio: Partial<VehicleExtraField>) => setDraft((d) => d && ({
     ...d, extraFields: d.extraFields.map((f, j) => (j === i ? { ...f, ...cambio } : f)),
@@ -108,6 +111,7 @@ export function TiposTab({ canEdit }: { canEdit: boolean }) {
               <p className="flex flex-wrap items-center gap-1 font-medium">
                 {t.name}
                 {t.isVehicle && <Badge variant="outline">Es vehículo</Badge>}
+                {t.itbisExempt && profile.isFormalized && <Badge variant="outline">Exento de ITBIS</Badge>}
                 {!t.isActive && <Badge variant="secondary">Inactivo</Badge>}
               </p>
               <p className="text-xs text-muted-foreground">{[t.identifierLabel, ...t.extraFields.map((f) => f.label)].join(', ')}</p>
@@ -167,6 +171,15 @@ export function TiposTab({ canEdit }: { canEdit: boolean }) {
                 </div>
                 <Switch id="ti-vehiculo" checked={draft.isVehicle} onCheckedChange={(v) => setDraft({ ...draft, isVehicle: v })} />
               </div>
+              {profile.isFormalized && (
+                <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+                  <div>
+                    <Label htmlFor="ti-exento">Exento de ITBIS</Label>
+                    <p className="text-xs text-muted-foreground">Su comprobante de compra sale sin ITBIS. Si dudas, pregúntale a tu contador.</p>
+                  </div>
+                  <Switch id="ti-exento" checked={draft.itbisExempt} onCheckedChange={(v) => setDraft({ ...draft, itbisExempt: v })} />
+                </div>
+              )}
               <div className="flex items-center justify-between rounded-lg border p-3">
                 <Label htmlFor="ti-activo">Activo</Label>
                 <Switch id="ti-activo" checked={draft.isActive} onCheckedChange={(v) => setDraft({ ...draft, isActive: v })} />

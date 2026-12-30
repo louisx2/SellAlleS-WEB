@@ -43,7 +43,7 @@ interface EcfConfigRow {
 
 const TIPO_PREFIX: Record<NcfTipo, string> = {
   consumer: 'B02', fiscal: 'B01', nota_credito: 'B04',
-  gubernamental: 'B15', regimen_especial: 'B14', nota_debito: 'B03',
+  gubernamental: 'B15', regimen_especial: 'B14', nota_debito: 'B03', compras: 'B11',
 };
 
 const ECF_ESTADO: Record<EcfConfigRow['estado'], { label: string; variant: 'default' | 'secondary' | 'destructive' }> = {
@@ -56,7 +56,8 @@ const ECF_AMBIENTE: Record<EcfConfigRow['ambiente'], string> = {
   CerteCF: 'Certificación',
   eCF: 'Producción',
 };
-// Los seis tipos que acepta ncf_sequences_tipo_check. Antes el formulario solo
+// Los tipos que acepta ncf_sequences_tipo_check, menos «compras», que solo sale
+// electrónico (E41). Antes el formulario solo
 // ofrecía tres, así que un cliente marcado B15/B14 no tenía secuencia posible y
 // su venta moría en assign_ncf.
 const TIPOS: NcfTipo[] = [
@@ -122,7 +123,10 @@ export function NcfSettingsCard() {
       return [`A ${label} le quedan ${estado.disponibles} comprobante${estado.disponibles === 1 ? '' : 's'}: pide el próximo rango a DGII.`];
     }
     if (seq.active && !estado.usable) {
-      return [`${label}: secuencia ${estado.label.toLowerCase()}. Las ventas que pidan este comprobante serán rechazadas.`];
+      // Sin números de compras la venta se cobra igual (ver _compra_emitir).
+      return [`${label}: secuencia ${estado.label.toLowerCase()}. ${seq.tipo === 'compras'
+        ? 'Los comprobantes de compra quedarán pendientes en Recibidos.'
+        : 'Las ventas que pidan este comprobante serán rechazadas.'}`];
     }
     return [];
   });

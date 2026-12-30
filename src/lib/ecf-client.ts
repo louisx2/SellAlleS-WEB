@@ -4,8 +4,8 @@ import { supabase, cabeceraImpersonacionHorneada } from '@/lib/supabase/client';
 import { rowToEcfDocumento } from '@/lib/supabase/mappers';
 
 /**
- * Pide a la Edge Function `ecf-emitir` que emita el e-CF de una venta o de una
- * nota de crédito, y devuelve el documento como quedó.
+ * Pide a la Edge Function `ecf-emitir` que emita el e-CF de una venta, de una nota
+ * de crédito o de un comprobante de compras, y devuelve el documento como quedó.
  *
  * Nunca lanza ni deja a la caja esperando: ante cualquier error, o si no
  * responde en `timeoutMs`, devuelve null. null no significa que falló: el
@@ -13,7 +13,7 @@ import { rowToEcfDocumento } from '@/lib/supabase/mappers';
  * llama muestra el comprobante "por enviar" y sigue.
  */
 export async function emitirEcf(
-  target: { saleId: string } | { creditNoteId: string },
+  target: { saleId: string } | { creditNoteId: string } | { purchaseReceiptId: string },
   timeoutMs = 10000,
 ): Promise<EcfDocumento | null> {
   let temporizador: ReturnType<typeof setTimeout> | undefined;
@@ -31,6 +31,20 @@ export async function emitirEcf(
     return null;
   } finally {
     clearTimeout(temporizador);
+  }
+}
+
+/**
+ * Manda el comprobante de compras de los artículos de una venta recién hecha, si lo lleva.
+ * Nunca lanza: si algo falla, el servidor lo reintenta solo.
+ */
+export async function emitirCompraDeVenta(saleId: string): Promise<void> {
+  try {
+    const { data } = await supabase.from('purchase_receipts').select('id')
+      .eq('sale_id', saleId).eq('kind', 'compra').eq('status', 'emitido').maybeSingle();
+    if (data) await emitirEcf({ purchaseReceiptId: data.id });
+  } catch (e) {
+    console.error('No se pudo mandar el comprobante de compras:', e);
   }
 }
 

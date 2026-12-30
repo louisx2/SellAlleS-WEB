@@ -22,10 +22,13 @@ const TIPOS_DE_VENTA: NcfType[] = ['consumer', 'fiscal', 'gubernamental', 'regim
 export const useNcfAvailability = (enabled: boolean, electronica = false) => {
   // null mientras no se ha consultado; [] es "consultado y no hay ninguna".
   const [tiposDisponibles, setTiposDisponibles] = useState<NcfType[] | null>(null);
+  // ¿Quedan números para el comprobante de compra (E41)? Va aparte: no es un tipo de venta.
+  const [hayCompras, setHayCompras] = useState<boolean | null>(null);
 
   const load = useCallback(async () => {
     if (!enabled) {
       setTiposDisponibles(null);
+      setHayCompras(null);
       return;
     }
     const hoy = new Date().toLocaleDateString('en-CA');
@@ -37,18 +40,19 @@ export const useNcfAvailability = (enabled: boolean, electronica = false) => {
 
     if (error || !data) {
       setTiposDisponibles([]);
+      setHayCompras(null);
       return;
     }
 
     const usables = data
       .filter((s) => s.current_val <= s.range_to && (!s.expires_at || s.expires_at >= hoy))
-      .map((s) => s.tipo as NcfType)
-      .filter((t) => TIPOS_DE_VENTA.includes(t));
+      .map((s) => s.tipo as NcfType | 'compras');
 
-    setTiposDisponibles(Array.from(new Set(usables)));
+    setTiposDisponibles(TIPOS_DE_VENTA.filter((t) => usables.includes(t)));
+    setHayCompras(usables.includes('compras'));
   }, [enabled, electronica]);
 
   useEffect(() => { load(); }, [load]);
 
-  return { tiposDisponibles, recargarNcf: load };
+  return { tiposDisponibles, hayCompras, recargarNcf: load };
 };

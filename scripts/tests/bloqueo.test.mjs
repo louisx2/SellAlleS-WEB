@@ -84,6 +84,11 @@ test('en bloqueo el checkout puede leer el NCF y el e-CF, y reintentar el envío
   }
 });
 
+test('en bloqueo se resuelve el comprobante de compra de lo recibido en una venta', () => {
+  for (const fn of ['compra_resolver', 'compra_anotar', 'compra_reintentar', 'compra_reemitir']) assert.equal(rpcBloqueada('cuotas', fn), null, fn);
+  assert.equal(rpcBloqueada('cuotas', 'compra_guardar_regla'), MENSAJE_BLOQUEO.cuotas);
+});
+
 test('en bloqueo no se anula ni se hacen otras operaciones', () => {
   assert.equal(rpcBloqueada('prueba_vencida', 'annul_sale'), MENSAJE_BLOQUEO.prueba_vencida);
   assert.equal(rpcBloqueada('cuotas', 'transfer_products'), MENSAJE_BLOQUEO.cuotas);

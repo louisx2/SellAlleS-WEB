@@ -17,6 +17,8 @@ import { useProducts } from '@/context/product-provider';
 import { formatCurrency } from '@/lib/utils';
 import { exigir, useLectura } from '@/hooks/use-lectura';
 import { devolucionAlAnular, dineroDeLaVenta } from '@/lib/parte-de-pago';
+import { avisoCompraAlAnular } from '@/lib/comprobante-compra';
+import { useCompraDeVenta } from '@/hooks/use-comprobantes-compra';
 import { supabase } from '@/lib/supabase/client';
 import { avisoNotaAlAnular, notaEsperaFactura, tipoDeEncf } from '@/lib/ecf';
 import type { RefundMethod, Sale } from '@/lib/types';
@@ -73,6 +75,11 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
   const dineroCobrado = conRecibidos ? dineroDeLaVenta(sale) : 0;
   const devolucion = vista.datos ? devolucionAlAnular(vista.datos, dineroCobrado, formatCurrency) : null;
   const sinDevolver = isCredit ? creditRefund === 'none' : refundMethod === 'none';
+  // Y qué pasa con el comprobante de compra que se emitió por ellos.
+  const { compra, error: errorCompra } = useCompraDeVenta(sale.id, open && conRecibidos);
+  const cuantosVuelven = sinDevolver ? 0 : (vista.datos ?? []).filter((i: { vuelveArticulo: boolean }) => i.vuelveArticulo).length;
+  const avisoCompra = !vista.datos ? null : errorCompra ? 'No se pudo leer el comprobante de compra de lo recibido: revísalo después en Recibidos.'
+    : avisoCompraAlAnular(compra, cuantosVuelven === 0 ? 'ninguno' : cuantosVuelven === vista.datos.length ? 'todos' : 'algunos');
   // Inicial pagado solo con artículos que ya no están: su valor sale en dinero, y hay que decir cómo.
   const eligeMetodo = isCredit && creditRefund === 'return' && dineroCobrado === 0 && (devolucion?.dinero ?? 0) > 0;
   const metodoElegido: RefundMethod = refundMethod === 'none' ? 'cash' : refundMethod;
@@ -172,6 +179,7 @@ export function AnnulSaleDialog({ sale, open, onOpenChange }: AnnulSaleDialogPro
                 : !devolucion ? 'Revisando el artículo recibido…'
                 : sinDevolver ? 'No se devuelve nada: el artículo recibido y el dinero se quedan en el negocio.'
                 : devolucion.texto}
+              {avisoCompra && <p className="mt-1 text-muted-foreground">{avisoCompra}</p>}
               {vista.error && <Button type="button" variant="link" size="sm" onClick={() => void vista.reload()}>Reintentar</Button>}
             </div>
           )}
