@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { format } from 'date-fns';
 import { PageHeader } from '@/components/page-header';
 import { useCompanyProfile } from '@/context/company-profile-provider';
 import { useBranches } from '@/context/branch-provider';
@@ -24,7 +25,7 @@ import { useToast } from '@/hooks/use-toast';
 import { ExportButton } from '@/components/reports/export-button';
 import {
   VOID_REASONS_608, DGII_608_HEADERS, buildDetailFields, build608Txt,
-  dgii608FileName, download608Txt, isValidNcfFormat,
+  dgii608FileName, download608Txt, problemaDelNcf608,
 } from '@/lib/dgii-608';
 import { FileDown, Hash, Loader2, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 
@@ -36,7 +37,8 @@ const defaultPeriod = () => {
   return d.toISOString().slice(0, 7); // yyyy-mm
 };
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+// La fecha de aquí, no la UTC: después de las 8 de la noche ya sería la de mañana.
+const todayIso = () => format(new Date(), 'yyyy-MM-dd');
 
 export default function Anulados608Page() {
   const { profile } = useCompanyProfile();
@@ -93,10 +95,15 @@ export default function Anulados608Page() {
 
   const handleAdd = async () => {
     const cleaned = ncf.trim().toUpperCase();
-    if (!isValidNcfFormat(cleaned)) {
+    const problema = problemaDelNcf608(cleaned);
+    if (problema) {
+      toast({ title: 'Ese NCF no va en el 608', description: problema, variant: 'destructive' });
+      return;
+    }
+    if (voidedDate > todayIso()) {
       toast({
-        title: 'NCF inválido',
-        description: 'El NCF debe tener el formato B0100000001 (o e-CF).',
+        title: 'Revisa la fecha',
+        description: 'La fecha del comprobante no puede ser posterior a hoy.',
         variant: 'destructive',
       });
       return;
@@ -121,6 +128,7 @@ export default function Anulados608Page() {
       return;
     }
     toast({ title: 'NCF anulado registrado', description: cleaned });
+    setPeriod(voidedDate.slice(0, 7)); // al mes en que quedó: el que se está viendo suele ser otro
     setNcf('');
     setNotes('');
     load();
@@ -193,8 +201,9 @@ export default function Anulados608Page() {
         <Card className="sm:col-span-1">
           <CardContent className="pt-6 text-sm text-muted-foreground">
             Aquí van los NCF <span className="font-medium text-foreground">quemados sin efecto</span> (deterioro,
-            error de impresión o digitación, cese). Las ventas anuladas con Nota de Crédito B04
-            <span className="font-medium text-foreground"> no se registran aquí</span>: van en el 607 junto a su NC.
+            error de impresión o digitación, talonario perdido, cese). Las ventas anuladas con Nota de Crédito B04
+            <span className="font-medium text-foreground"> no se registran aquí</span>: van en el 607 junto a su NC. Los
+            comprobantes electrónicos tampoco: si todo lo que facturaste en el mes fue electrónico, no tienes que enviar el 608.
           </CardContent>
         </Card>
       </div>
@@ -215,10 +224,11 @@ export default function Anulados608Page() {
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="fecha-608" className="text-xs">Fecha de anulación</Label>
+              <Label htmlFor="fecha-608" className="text-xs">Fecha del comprobante</Label>
               <Input
                 id="fecha-608"
                 type="date"
+                max={todayIso()}
                 value={voidedDate}
                 onChange={(e) => e.target.value && setVoidedDate(e.target.value)}
               />
@@ -235,6 +245,10 @@ export default function Anulados608Page() {
               </Select>
             </div>
           </div>
+          <p className="text-xs text-muted-foreground">
+            La DGII pide la fecha en que se emitió la factura, no la del día en que la anulas, y el comprobante va en el 608 de
+            ese mes. Si nunca llegó a usarse, pon el día en que se dañó o se perdió.
+          </p>
           <div className="flex items-end gap-3 flex-wrap">
             <div className="space-y-1 flex-1 min-w-[240px]">
               <Label htmlFor="notas-608" className="text-xs">Notas (opcional, no van a DGII)</Label>
@@ -259,7 +273,7 @@ export default function Anulados608Page() {
           <TableHeader>
             <TableRow>
               <TableHead>NCF</TableHead>
-              <TableHead>Fecha Anulación</TableHead>
+              <TableHead>Fecha del Comprobante</TableHead>
               <TableHead>Motivo</TableHead>
               <TableHead>Notas</TableHead>
               <TableHead>Registrado por</TableHead>
@@ -304,7 +318,7 @@ export default function Anulados608Page() {
 
       <p className="mt-4 text-xs text-muted-foreground">
         Valida el archivo TXT con la herramienta de pre-validación de la DGII antes de remitirlo por Oficina Virtual.
-        Si un período no tiene NCF anulados, el 608 no se remite (o se remite en cero, según indique tu contador).
+        Si en el mes no hay NCF anulados, el 608 se envía en la Oficina Virtual como informativo, sin archivo.
       </p>
     </div>
   );

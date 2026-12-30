@@ -6,6 +6,16 @@
 // El 607 reporta las ventas con NCF Y las notas de crédito (B04) del período,
 // ambas con montos en positivo: DGII las neta por el tipo de comprobante.
 // Por eso las ventas anuladas NO se excluyen — van junto a su nota de crédito.
+//
+// Lo que NO va en el archivo:
+//  - los comprobantes electrónicos (serie E): la DGII ya los recibe al emitirse
+//    (Norma 01-20 y Ley 32-23) y el pre-validador los rechaza en cualquier mes;
+//  - las facturas de consumo (B02) de menos de RD$250,000 sin ITBIS: se declaran
+//    sumadas en el «Resumen General de Facturas de Consumo» de la Oficina Virtual,
+//    que lleva TODAS las de consumo, también las grandes que sí van en el archivo.
+//
+// Lo que aquí se da por aceptado o rechazado se comprobó con la Herramienta de
+// Pre-Validación de la DGII (4.0.0.9, julio de 2026).
 
 import { format } from 'date-fns';
 import type { CreditNote, Sale } from '@/lib/types';
@@ -20,6 +30,12 @@ export const INCOME_TYPES_607: { code: string; label: string }[] = [
   { code: '05', label: '05 - Ingresos por venta de activo depreciable' },
   { code: '06', label: '06 - Otros ingresos' },
 ];
+
+/** Desde este monto sin ITBIS una factura de consumo va en el archivo, y con la cédula del cliente. */
+export const TOPE_CONSUMO_607 = 250000;
+
+/** ¿La DGII pide identificar al cliente de esta factura de consumo? El monto es sin ITBIS ni propina. */
+export const consumoPideCedula = (subtotal: number): boolean => subtotal >= TOPE_CONSUMO_607;
 
 const digitsOnly = (s?: string) => (s ?? '').replace(/\D/g, '');
 const fmtAmount = (n: number) => (Number.isFinite(n) ? n : 0).toFixed(2);
@@ -46,6 +62,19 @@ export type Dgii607Excluded = {
   reason: string;
 };
 
+/** Lo que pide el «Resumen General de Facturas de Consumo» de la Oficina Virtual. */
+export type ResumenConsumo607 = {
+  cantidad: number;
+  facturado: number;
+  itbis: number;
+  propina: number;
+  efectivo: number;
+  transferencia: number;
+  tarjeta: number;
+  credito: number;
+  permuta: number;
+};
+
 // Encabezados de las 23 columnas, para el preview y el CSV de revisión.
 export const DGII_607_HEADERS = [
   'RNC/Cédula', 'Tipo Id', 'NCF', 'NCF Modificado', 'Tipo de Ingreso',
@@ -56,11 +85,17 @@ export const DGII_607_HEADERS = [
   'Bonos/Certificados', 'Permuta', 'Otras Formas',
 ];
 
-// Identificación del cliente (casillas 1-2): vacías en ventas de consumo sin documento.
-const idFields = (rnc: string): [string, string] => {
-  const hasId = rnc.length === 9 || rnc.length === 11;
-  return hasId ? [rnc, rnc.length === 9 ? '1' : '2'] : ['', ''];
-};
+const esIdentificacion = (rnc: string) => rnc.length === 9 || rnc.length === 11;
+
+// Identificación del cliente (casillas 1-2): vacías solo en la nota de una factura de consumo pequeña.
+const idFields = (rnc: string): [string, string] =>
+  esIdentificacion(rnc) ? [rnc, rnc.length === 9 ? '1' : '2'] : ['', ''];
+
+const esElectronico = (ncf: string) => /^E/i.test(ncf);
+const esDeConsumo = (ncf: string) => /^B02/i.test(ncf);
+// Un solo número que la DGII no reconozca hace rechazar el archivo entero.
+const esNcfDeVenta = (ncf: string) => /^B(01|02|12|14|15|16)\d{8}$/i.test(ncf);
+const esNcfDeNota = (ncf: string) => /^B04\d{8}$/i.test(ncf);
 
 // Desglose de cómo se cobró la venta (casillas 17-23). La suma de las 7
 // casillas debe dar el total con ITBIS y propina: en ventas a crédito/financiadas el
@@ -104,9 +139,9 @@ const buildSaleFields = (sale: Sale): string[] => {
     fmtAmount(sale.subtotal),                       // 8  Monto facturado (sin ITBIS)
     fmtAmount(sale.itbisAmount),                    // 9  ITBIS facturado
     '0.00',                                         // 10 ITBIS retenido por terceros
-    '0.00',                                         // 11 ITBIS percibido (régimen no vigente)
+    '',                                             // 11 ITBIS percibido (régimen no vigente: ni en cero)
     '0.00',                                         // 12 Retención renta por terceros
-    '0.00',                                         // 13 ISR percibido (régimen no vigente)
+    '',                                             // 13 ISR percibido (régimen no vigente: ni en cero)
     '0.00',                                         // 14 Impuesto selectivo al consumo
     '0.00',                                         // 15 Otros impuestos/tasas
     fmtAmount(sale.propinaLegal ?? 0),              // 16 Monto propina legal
@@ -143,7 +178,7 @@ const buildCreditNoteFields = (note: CreditNote): string[] => {
     '',                                             // 7  Fecha retención
     fmtAmount(note.subtotal),                       // 8  Monto facturado (sin ITBIS)
     fmtAmount(note.itbisAmount),                    // 9  ITBIS facturado
-    '0.00', '0.00', '0.00', '0.00', '0.00', '0.00', // 10-15
+    '0.00', '', '0.00', '', '0.00', '0.00',         // 10-15 (11 y 13, percibidos: vacías)
     fmtAmount(note.propinaLegal ?? 0),              // 16 Monto propina legal
     fmtAmount(cash),                                // 17 Efectivo
     fmtAmount(transfer),                            // 18 Cheque / Transferencia / Depósito
@@ -155,29 +190,103 @@ const buildCreditNoteFields = (note: CreditNote): string[] => {
   ];
 };
 
-/** Separa ventas y notas de crédito del período en filas válidas para el 607
- *  y excluidas (con motivo, para el preview en vez de omitirlas en silencio). */
-export const classify607 = (
-  sales: Sale[],
-  creditNotes: CreditNote[] = []
-): { rows: Dgii607Row[]; excluded: Dgii607Excluded[] } => {
+const NUMERO_MAL = 'El número de comprobante no tiene la forma que pide la DGII (por ejemplo, B0100000012). Revísalo con tu contador.';
+const MONTO_CERO = 'El monto está en cero y la DGII no lo acepta.';
+
+const comoArreglarlo = (tieneCliente: boolean) =>
+  tieneCliente ? 'Escríbelo en su ficha.' : 'La venta salió sin cliente: revísala con tu contador.';
+
+// Por qué una venta con NCF no puede ir en el archivo; null si va.
+const problemaDeVenta = (sale: Sale, ncf: string): string | null => {
+  if (!esNcfDeVenta(ncf)) return NUMERO_MAL;
+  if (!(sale.subtotal > 0)) return MONTO_CERO;
+  if (!esIdentificacion(digitsOnly(sale.customer?.rnc))) {
+    const que = esDeConsumo(ncf)
+      ? 'Es una factura de consumo de RD$250,000 o más sin ITBIS: la DGII pide el RNC (9 dígitos) o la cédula (11 dígitos) del cliente.'
+      : 'Este tipo de comprobante exige el RNC (9 dígitos) o la cédula (11 dígitos) del cliente.';
+    return `${que} ${comoArreglarlo(!!sale.customer)}`;
+  }
+  return null;
+};
+
+// Igual para las notas de crédito. La de una factura de consumo va sin importar el monto, y solo
+// pide la cédula si la nota misma llega al tope.
+const problemaDeNota = (note: CreditNote, ncf: string): string | null => {
+  const modifica = note.ncfModified?.trim() ?? '';
+  if (!esNcfDeNota(ncf)) return NUMERO_MAL;
+  if (!modifica) return 'La nota no dice qué comprobante modifica y la DGII lo exige.';
+  if (!esNcfDeVenta(modifica)) return `La nota modifica el comprobante ${modifica}, que la DGII no acepta en una nota B04.`;
+  if (!(note.subtotal > 0)) return MONTO_CERO;
+  const pideId = !esDeConsumo(modifica) || consumoPideCedula(note.subtotal);
+  if (pideId && !esIdentificacion(digitsOnly(note.customerRnc))) {
+    return `La nota exige el RNC (9 dígitos) o la cédula (11 dígitos) del cliente. ${comoArreglarlo(!!note.customerName)}`;
+  }
+  return null;
+};
+
+const centavos = (n: number) => Math.round(n * 100) / 100;
+
+export type Clasificacion607 = {
+  /** Las líneas del archivo. */
+  rows: Dgii607Row[];
+  /** Lo que debería ir en el archivo y no puede, con el motivo. */
+  excluded: Dgii607Excluded[];
+  /** Todas las facturas de consumo (B02) del mes, sumadas como las pide la Oficina Virtual. */
+  consumo: ResumenConsumo607;
+  /** Comprobantes electrónicos del mes: no van en el 607. */
+  electronicos: { ventas: number; notas: number };
+  /** Archivo y resumen juntos (sin contar dos veces el consumo grande), menos las notas de crédito. */
+  neto: { facturado: number; itbis: number };
+};
+
+/** Reparte las ventas y notas de crédito del período: las que van en el archivo del 607, las de
+ *  consumo que van sumadas en el resumen, las electrónicas, y las excluidas (con motivo, para
+ *  mostrarlas en vez de omitirlas en silencio). */
+export const classify607 = (sales: Sale[], creditNotes: CreditNote[] = []): Clasificacion607 => {
   const rows: Dgii607Row[] = [];
   const excluded: Dgii607Excluded[] = [];
+  const consumo: ResumenConsumo607 = {
+    cantidad: 0, facturado: 0, itbis: 0, propina: 0, efectivo: 0, transferencia: 0, tarjeta: 0, credito: 0, permuta: 0,
+  };
+  const electronicos = { ventas: 0, notas: 0 };
+  const neto = { facturado: 0, itbis: 0 };
 
   for (const sale of sales) {
     const base = {
       id: sale.id, kind: 'sale' as const, customerName: sale.customer?.name,
       total: sale.total, date: sale.createdAt,
     };
-    const rnc = digitsOnly(sale.customer?.rnc);
-    // B01, B15 y B14 identifican al comprador: exigen RNC/cédula válido.
-    const requiresId = sale.ncfType === 'fiscal' || sale.ncfType === 'gubernamental' || sale.ncfType === 'regimen_especial';
-    if (!sale.ncf?.trim()) {
+    const ncf = sale.ncf?.trim() ?? '';
+    if (!ncf) {
       excluded.push({ ...base, reason: 'Sin NCF: no se reporta en el 607.' });
-    } else if (requiresId && rnc.length !== 9 && rnc.length !== 11) {
-      excluded.push({ ...base, reason: 'El tipo de comprobante (B01/B15/B14) exige RNC (9 dígitos) o cédula (11 dígitos) válido del cliente.' });
-    } else {
-      rows.push({ ...base, subtotal: sale.subtotal, itbis: sale.itbisAmount, fields: buildSaleFields(sale) });
+      continue;
+    }
+    if (esElectronico(ncf)) {
+      electronicos.ventas += 1;
+      continue;
+    }
+    if (esDeConsumo(ncf)) {
+      const pay = paymentBreakdown(sale);
+      consumo.cantidad += 1;
+      consumo.facturado += sale.subtotal;
+      consumo.itbis += sale.itbisAmount;
+      consumo.propina += sale.propinaLegal ?? 0;
+      consumo.efectivo += pay.cash;
+      consumo.transferencia += pay.transfer;
+      consumo.tarjeta += pay.card;
+      consumo.credito += pay.credit;
+      consumo.permuta += pay.barter;
+      if (!consumoPideCedula(sale.subtotal)) continue;
+    }
+    const problema = problemaDeVenta(sale, ncf);
+    if (problema) {
+      excluded.push({ ...base, reason: problema });
+      continue;
+    }
+    rows.push({ ...base, subtotal: sale.subtotal, itbis: sale.itbisAmount, fields: buildSaleFields(sale) });
+    if (!esDeConsumo(ncf)) {
+      neto.facturado += sale.subtotal;
+      neto.itbis += sale.itbisAmount;
     }
   }
 
@@ -186,14 +295,30 @@ export const classify607 = (
       id: note.id, kind: 'credit_note' as const, customerName: note.customerName,
       total: note.total, date: note.createdAt,
     };
-    if (!note.ncf?.trim()) {
+    const ncf = note.ncf?.trim() ?? '';
+    if (!ncf) {
       excluded.push({ ...base, reason: 'Nota de crédito sin NCF (la venta original no llevaba comprobante): no se reporta.' });
-    } else {
-      rows.push({ ...base, subtotal: note.subtotal, itbis: note.itbisAmount, fields: buildCreditNoteFields(note) });
+      continue;
     }
+    if (esElectronico(ncf)) {
+      electronicos.notas += 1;
+      continue;
+    }
+    const problema = problemaDeNota(note, ncf);
+    if (problema) {
+      excluded.push({ ...base, reason: problema });
+      continue;
+    }
+    rows.push({ ...base, subtotal: note.subtotal, itbis: note.itbisAmount, fields: buildCreditNoteFields(note) });
+    neto.facturado -= note.subtotal;
+    neto.itbis -= note.itbisAmount;
   }
 
-  return { rows, excluded };
+  for (const k of Object.keys(consumo) as (keyof ResumenConsumo607)[]) consumo[k] = centavos(consumo[k]);
+  neto.facturado = centavos(neto.facturado + consumo.facturado);
+  neto.itbis = centavos(neto.itbis + consumo.itbis);
+
+  return { rows, excluded, consumo, electronicos, neto };
 };
 
 /** TXT de envío: cabecera `607|RNC|AAAAMM|cantidad` + un detalle por línea,

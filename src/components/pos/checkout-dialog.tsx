@@ -38,6 +38,7 @@ import { clienteVigente } from '@/lib/datos-cliente';
 import { useNcfAvailability } from '@/hooks/use-ncf-availability';
 import { supabase } from '@/lib/supabase/client';
 import { esEcf, ecfFaltaRncCliente, cantidadExcedeDecimalesEcf, redondearCantidadEcf } from '@/lib/ecf';
+import { consumoPideCedula } from '@/lib/dgii-607';
 import { ventaExentaDeItbis } from '@/lib/totales-venta';
 import { RncDelComprador } from './rnc-del-comprador';
 import { debeVaciarRecibidos, reinicioAlCambiarCliente, montoAlCambiarTotal } from '@/lib/checkout-reinicio';
@@ -185,6 +186,8 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   // ya incluye la propina legal si el carrito (el pedido o alguna de sus líneas) la lleva.
   const ventaExenta = ventaExentaDeItbis(conComprobante, ncfType);
   const { total, subtotal, itbisAmount, propinaLegal } = calcularCobro(ventaExenta);
+  // Un B02 de RD$250,000 o más va en el archivo del 607, y ahí la DGII pide la cédula. Solo se advierte.
+  const consumoGrande = conComprobante && !ecfActiva && ncfType === 'consumer' && consumoPideCedula(subtotal);
   // Quién entrega los artículos: su cédula sale de la ficha al día, no de la copia del carrito.
   const quienEntrega = clienteVigente(customers, activeCart?.selectedCustomer);
   const documento = documentoDeEntrega(quienEntrega?.rnc);
@@ -887,10 +890,12 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
                                         ))}
                                     </SelectContent>
                                 </Select>
-                                {ncfNeedsCustomerId && !customerIdIsValid && (
+                                {(ncfNeedsCustomerId || consumoGrande) && !customerIdIsValid && (
                                     <>
                                         <p className="text-xs text-destructive">
-                                            Este tipo exige RNC (9 dígitos) o cédula (11) del cliente.{' '}
+                                            {consumoGrande
+                                                ? 'En una factura de consumo de RD$250,000 o más sin ITBIS, la DGII pide la cédula (11 dígitos) o el RNC (9) del cliente.'
+                                                : 'Este tipo exige RNC (9 dígitos) o cédula (11) del cliente.'}{' '}
                                             {ecfActiva
                                                 ? 'Escríbelo abajo, o elige otro tipo.'
                                                 : 'Sin eso el comprobante se emite, pero la venta no se podrá reportar en el 607.'}

@@ -5,7 +5,8 @@
 //
 // Aquí van los NCF quemados SIN efecto (deterioro, errores de impresión o
 // digitación, cese...). Las ventas anuladas con Nota de Crédito B04 NO se
-// reportan en el 608: van en el 607 junto a su nota de crédito.
+// reportan en el 608: van en el 607 junto a su nota de crédito. Los electrónicos
+// (serie E) tampoco: el pre-validador los rechaza (4.0.0.9, julio de 2026).
 
 import type { VoidedNcf } from '@/lib/types';
 
@@ -20,18 +21,19 @@ export const VOID_REASONS_608: { code: string; label: string }[] = [
   { code: '07', label: '07 - Omisión de productos' },
   { code: '08', label: '08 - Errores en secuencias de NCF' },
   { code: '09', label: '09 - Por cese de operaciones' },
+  { code: '10', label: '10 - Pérdida o hurto de talonarios' },
 ];
 
 const digitsOnly = (s?: string) => (s ?? '').replace(/\D/g, '');
 const fmtDate = (iso?: string) => (iso ? iso.replaceAll('-', '') : ''); // yyyy-mm-dd → AAAAMMDD
 
 // Encabezados de las 3 columnas, para el preview y el CSV de revisión.
-export const DGII_608_HEADERS = ['NCF', 'Fecha Anulación', 'Tipo de Anulación'];
+export const DGII_608_HEADERS = ['NCF', 'Fecha del Comprobante', 'Tipo de Anulación'];
 
 export const buildDetailFields = (row: VoidedNcf): string[] => [
   row.ncf.trim(),             // 1  NCF anulado
-  fmtDate(row.voidedDate),    // 2  Fecha de anulación AAAAMMDD
-  row.reasonCode,             // 3  Tipo de anulación (01-09)
+  fmtDate(row.voidedDate),    // 2  Fecha del comprobante AAAAMMDD: tiene que ser del período
+  row.reasonCode,             // 3  Tipo de anulación (01-10)
 ];
 
 /** TXT de envío: cabecera `608|RNC|AAAAMM|cantidad` + un detalle por línea,
@@ -56,7 +58,14 @@ export const download608Txt = (filename: string, content: string) => {
   URL.revokeObjectURL(url);
 };
 
-// Validación ligera del NCF a registrar: serie B/E + tipo (2 dígitos) +
-// secuencia. La palabra final la tiene el pre-validador de DGII.
-export const isValidNcfFormat = (ncf: string): boolean =>
-  /^[BE]\d{2}\d{8,10}$/i.test(ncf.trim());
+/** Por qué este número no puede ir en el 608, o null si puede. Uno solo que la DGII no
+ *  reconozca hace rechazar el archivo entero. */
+export const problemaDelNcf608 = (ncf: string): string | null => {
+  const limpio = ncf.trim();
+  if (/^E/i.test(limpio)) {
+    return 'Los comprobantes electrónicos (los que empiezan con E) no van en el 608: se anulan con una nota de crédito, al anular la venta.';
+  }
+  return /^B(0[1-4]|1[1-7])\d{8}$/i.test(limpio)
+    ? null
+    : 'El número debe tener el formato B0100000012: la B, el tipo de comprobante (2 dígitos) y la secuencia (8 dígitos).';
+};

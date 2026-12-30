@@ -650,8 +650,8 @@ export type NotaCreditoDeVenta = {
 export type VoidedNcf = {
   id: string;
   ncf: string;
-  voidedDate: string;   // yyyy-mm-dd
-  reasonCode: string;   // '01'..'09' (catálogo en src/lib/dgii-608.ts)
+  voidedDate: string;   // yyyy-mm-dd: la fecha del comprobante, que es la que pide el 608
+  reasonCode: string;   // '01'..'10' (catálogo en src/lib/dgii-608.ts)
   notes?: string;
   userName?: string;
   createdAt: Date;
