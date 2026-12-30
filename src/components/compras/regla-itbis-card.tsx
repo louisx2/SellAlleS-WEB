@@ -70,12 +70,16 @@ const DEL_ISR: Opcion<ReglaIsr>[] = [
   },
 ];
 
-const tituloDe = <R extends string>(opciones: Opcion<R>[], valor: R) => opciones.find((o) => o.valor === valor)?.titulo ?? valor;
+/** El título de una opción dentro de una frase: solo baja la primera letra, para no tocar «ITBIS». */
+const enFrase = <R extends string>(opciones: Opcion<R>[], valor: R) => {
+  const titulo: string = opciones.find((o) => o.valor === valor)?.titulo ?? valor;
+  return titulo.charAt(0).toLowerCase() + titulo.slice(1);
+};
 
 const nombreDelCambio = (h: CambioDeRegla) => {
-  if (h.regla) return `ITBIS: ${tituloDe(DEL_ITBIS, h.regla).toLowerCase()}`;
+  if (h.regla) return `ITBIS: ${enFrase(DEL_ITBIS, h.regla)}`;
   if (h.isrRecibido === 'no_retener') return 'Retener ISR de los vehículos recibidos: no';
-  if (h.isrRecibido) return `Retener ISR de los vehículos recibidos: sí, ${tituloDe(DEL_ISR, h.isrRecibido).toLowerCase()}`;
+  if (h.isrRecibido) return `Retener ISR de los vehículos recibidos: sí, ${enFrase(DEL_ISR, h.isrRecibido)}`;
   return h.retieneIsr ? 'Retener ISR: sí' : 'Retener ISR: no';
 };
 
@@ -171,7 +175,7 @@ export function ReglaItbisCard() {
   const retenerDeVehiculos = () => {
     // Al volver a encenderlo, vuelve a salir de donde salía.
     const quien = historial.find((h) => h.isrRecibido && h.isrRecibido !== 'no_retener')?.isrRecibido ?? 'empresa';
-    return cambiar(() => guardarIsrRecibido(quien, false), `Se retiene el ISR de los vehículos recibidos: ${tituloDe(DEL_ISR, quien).toLowerCase()}.`);
+    return cambiar(() => guardarIsrRecibido(quien, false), `Se retiene el ISR de los vehículos recibidos: ${enFrase(DEL_ISR, quien)}.`);
   };
   const noRetenerDeVehiculos = () =>
     cambiar(() => guardarIsrRecibido('no_retener', true), 'No se retiene el ISR de los vehículos recibidos.');
@@ -196,7 +200,7 @@ export function ReglaItbisCard() {
             <p className="text-sm font-medium">De dónde sale el ITBIS. Ejemplo con algo acordado en {formatCurrency(EJEMPLO)}:</p>
             <Eleccion
               id="regla" guardada={regla} opciones={DEL_ITBIS} puede={esAdmin} guardando={guardando}
-              onGuardar={(v, confirmado) => cambiar(() => guardar(v, confirmado), `ITBIS: ${tituloDe(DEL_ITBIS, v).toLowerCase()}.`)}
+              onGuardar={(v, confirmado) => cambiar(() => guardar(v, confirmado), `ITBIS: ${enFrase(DEL_ITBIS, v)}.`)}
             >
               {recibe && (
                 <p className="text-xs text-muted-foreground">
@@ -240,7 +244,7 @@ export function ReglaItbisCard() {
                     </p>
                     <Eleccion
                       id="isr-recibido" guardada={isrRecibido} opciones={DEL_ISR} puede={esAdmin} guardando={guardando}
-                      onGuardar={(v) => cambiar(() => guardarIsrRecibido(v, false), `ISR de los vehículos recibidos: ${tituloDe(DEL_ISR, v).toLowerCase()}.`)}
+                      onGuardar={(v) => cambiar(() => guardarIsrRecibido(v, false), `ISR de los vehículos recibidos: ${enFrase(DEL_ISR, v)}.`)}
                     />
                   </>
                 )}

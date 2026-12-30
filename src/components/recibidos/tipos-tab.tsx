@@ -171,7 +171,7 @@ export function TiposTab({ canEdit }: { canEdit: boolean }) {
                   <Label htmlFor="ti-vehiculo">Es vehículo</Label>
                   <p className="text-xs text-muted-foreground">
                     Con Motopréstamos encendido, entra a Vehículos con su chasis.
-                    {aplica && retieneIsr && isrRecibido !== 'no_retener' && ' Si quien lo entrega no tiene RNC, su comprobante lleva 3 % de ISR. De dónde sale se elige en Ajustes.'}
+                    {aplica && retieneIsr && isrRecibido !== 'no_retener' && ' Si quien lo entrega no tiene RNC, su comprobante lleva 3 % de ISR. Se cambia en Ajustes.'}
                   </p>
                 </div>
                 <Switch id="ti-vehiculo" checked={draft.isVehicle} onCheckedChange={(v) => setDraft({ ...draft, isVehicle: v })} />
