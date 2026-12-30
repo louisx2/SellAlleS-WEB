@@ -33,7 +33,7 @@ test('607: la venta a crédito recuperada reporta lo cobrado por su método y el
     id: 's2', items: [], subtotal: 95000, itbisAmount: 0, total: 95000,
     paymentMethod: 'credit', paymentStatus: 'paid', amountPaid: 20000, downPaymentMethod: 'transfer',
     createdAt: new Date('2026-01-01'), branchId: 'Principal', payments: [],
-    ncf: 'B0200000001', ncfType: 'consumo', recoveredAt: new Date('2026-05-01'), writtenOffAmount: 75000,
+    ncf: 'B0100000001', ncfType: 'fiscal', customer: { name: 'Cliente', rnc: '00100000017' }, recoveredAt: new Date('2026-05-01'), writtenOffAmount: 75000,
   };
   const { rows } = classify607([venta]);
   assert.equal(rows.length, 1);

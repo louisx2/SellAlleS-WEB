@@ -255,7 +255,7 @@ test('una factura de consumo no va en el 606, y se dice', () => {
 
 test('607: con el ITBIS descontado, en Permuta va lo reconocido', () => {
   const venta = {
-    id: 'v1', ncf: 'E320000000001', ncfType: 'consumer', createdAt: new Date(2027, 0, 10), subtotal: 16949.15, itbisAmount: 3050.85,
+    id: 'v1', ncf: 'B0100000001', ncfType: 'fiscal', customer: { name: 'Cliente', rnc: '00100000017' }, createdAt: new Date(2027, 0, 10), subtotal: 16949.15, itbisAmount: 3050.85,
     total: 20000, amountPaid: 20000, tradeInTotal: 6779.66, paymentMethod: 'cash', paymentStatus: 'paid', items: [],
   };
   const { fields } = classify607([venta], []).rows[0];

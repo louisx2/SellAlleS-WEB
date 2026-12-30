@@ -27,7 +27,7 @@ import {
   DGII_607_HEADERS, classify607, build607Txt, dgii607FileName, download607Txt,
   type Dgii607Row,
 } from '@/lib/dgii-607';
-import { FileDown, FileWarning, Hash, Receipt, TrendingUp, ShieldAlert } from 'lucide-react';
+import { FileDown, FileWarning, Hash, Info, Receipt, TrendingUp, ShieldAlert } from 'lucide-react';
 
 // Período por defecto: el mes anterior (el 607 se remite el mes siguiente).
 const defaultPeriod = () => {
@@ -86,22 +86,25 @@ export default function Ventas607Page() {
     () => creditNotes.filter((n) => format(n.createdAt, 'yyyy-MM') === period),
     [creditNotes, period]
   );
-  const { rows, excluded } = useMemo(
+  const { rows, excluded, consumo, electronicos, neto } = useMemo(
     () => classify607(periodSales, periodNotes),
     [periodSales, periodNotes]
   );
+  const notasEnArchivo = rows.filter((r) => r.kind === 'credit_note').length;
+  const totalElectronicos = electronicos.ventas + electronicos.notas;
 
-  // Totales netos del período: ventas menos notas de crédito (así cuadra con
-  // lo que DGII neta por tipo de comprobante).
-  const totals = useMemo(() => {
-    let facturado = 0, itbis = 0;
-    for (const r of rows) {
-      const sign = r.kind === 'credit_note' ? -1 : 1;
-      facturado += sign * r.subtotal;
-      itbis += sign * r.itbis;
-    }
-    return { facturado, itbis };
-  }, [rows]);
+  // En el orden en que los pide el «Resumen General de Facturas de Consumo» de la Oficina Virtual.
+  const resumenConsumo: { etiqueta: string; valor: string }[] = [
+    { etiqueta: 'Cantidad de NCF emitidos', valor: String(consumo.cantidad) },
+    { etiqueta: 'Total monto facturado (sin ITBIS)', valor: formatCurrency(consumo.facturado) },
+    { etiqueta: 'Total ITBIS facturado', valor: formatCurrency(consumo.itbis) },
+    { etiqueta: 'Total propina legal', valor: formatCurrency(consumo.propina) },
+    { etiqueta: 'Efectivo', valor: formatCurrency(consumo.efectivo) },
+    { etiqueta: 'Cheque, transferencia o depósito', valor: formatCurrency(consumo.transferencia) },
+    { etiqueta: 'Tarjeta de débito o crédito', valor: formatCurrency(consumo.tarjeta) },
+    { etiqueta: 'Venta a crédito', valor: formatCurrency(consumo.credito) },
+    { etiqueta: 'Permuta', valor: formatCurrency(consumo.permuta) },
+  ];
 
   const activeBranch = branches.find((b) => b.id === appUser?.activeBranchId);
   const activeRnc = activeBranch?.rnc || profile.rnc || '';
@@ -174,14 +177,14 @@ export default function Ventas607Page() {
       <div className="grid gap-4 sm:grid-cols-3 mb-6">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Registros del 607</CardTitle>
+            <CardTitle className="text-sm font-medium">Líneas del archivo</CardTitle>
             <Hash className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">{rows.length}</div>
             <p className="text-xs text-muted-foreground">
               Comprobantes del período {period}
-              {periodNotes.length > 0 ? ` (incluye ${periodNotes.length} nota${periodNotes.length === 1 ? '' : 's'} de crédito)` : ''}
+              {notasEnArchivo > 0 ? ` (incluye ${notasEnArchivo} nota${notasEnArchivo === 1 ? '' : 's'} de crédito)` : ''}
             </p>
           </CardContent>
         </Card>
@@ -191,8 +194,8 @@ export default function Ventas607Page() {
             <TrendingUp className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{formatCurrency(totals.facturado)}</div>
-            <p className="text-xs text-muted-foreground">Ventas sin ITBIS, menos notas de crédito</p>
+            <div className="text-2xl font-bold">{formatCurrency(neto.facturado)}</div>
+            <p className="text-xs text-muted-foreground">Archivo y resumen de consumo, sin ITBIS, menos notas de crédito</p>
           </CardContent>
         </Card>
         <Card>
@@ -201,11 +204,54 @@ export default function Ventas607Page() {
             <Receipt className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{formatCurrency(totals.itbis)}</div>
-            <p className="text-xs text-muted-foreground">ITBIS de ventas con NCF, menos devoluciones</p>
+            <div className="text-2xl font-bold">{formatCurrency(neto.itbis)}</div>
+            <p className="text-xs text-muted-foreground">Archivo y resumen de consumo, menos notas de crédito</p>
           </CardContent>
         </Card>
       </div>
+
+      {totalElectronicos > 0 && (
+        <div className="mb-6 flex gap-2 rounded-md border bg-muted/50 p-4 text-sm">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <p>
+            <span className="font-medium">
+              {totalElectronicos} comprobante{totalElectronicos === 1 ? '' : 's'} electrónico{totalElectronicos === 1 ? '' : 's'} del
+              período no va{totalElectronicos === 1 ? '' : 'n'} en el 607.
+            </span>{' '}
+            <span className="text-muted-foreground">
+              La DGII recibe las facturas y notas electrónicas al emitirlas, y rechaza el archivo si trae una. Si todo lo que
+              facturaste en el mes fue electrónico, no tienes que enviar el 607 ni el 608.
+            </span>
+          </p>
+        </div>
+      )}
+
+      {consumo.cantidad > 0 && (
+        <Card className="mb-6">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">Resumen de facturas de consumo (B02)</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Las de menos de RD$250,000 sin ITBIS no van en el archivo. Al enviar el 607 en la Oficina Virtual, copia estos
+              totales en «Resumen General de Facturas de Consumo»; lo que no está aquí va en cero.
+            </p>
+          </CardHeader>
+          <CardContent>
+            <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+              {resumenConsumo.map(({ etiqueta, valor }) => (
+                <div key={etiqueta} className="flex items-baseline justify-between gap-4 border-b pb-1">
+                  <dt className="text-muted-foreground">{etiqueta}</dt>
+                  <dd className="font-medium tabular-nums">{valor}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-3 text-xs text-muted-foreground">
+              Aquí están todas las de consumo del mes, también las de RD$250,000 o más, que además van una por una en el
+              archivo. Las notas de crédito no se restan: van en el archivo. Si el archivo no lleva ninguna línea, no hay que
+              adjuntarlo: marca la opción «Marcar sólo si remitirá Factura(s) de Consumo menores de RD$250,000.00».
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       {excluded.length > 0 && (
         <div className="mb-6 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4">
@@ -252,7 +298,7 @@ export default function Ventas607Page() {
             ) : (
               <TableRow>
                 <TableCell colSpan={DGII_607_HEADERS.length + 1} className="h-24 text-center">
-                  No hay ventas con NCF en este período.
+                  No hay comprobantes que vayan en el archivo en este período.
                 </TableCell>
               </TableRow>
             )}
@@ -262,8 +308,10 @@ export default function Ventas607Page() {
 
       <p className="mt-4 text-xs text-muted-foreground">
         Valida el archivo TXT con la herramienta de pre-validación de la DGII antes de remitirlo por Oficina Virtual.
-        Solo entran al 607 las ventas con NCF y las notas de crédito (B04) con NCF; los comprobantes de Crédito
-        Fiscal (B01) requieren RNC/cédula válido del cliente. Las ventas anuladas se reportan junto a su nota de crédito.
+        En el archivo van los comprobantes con valor fiscal (B01, B14 y B15), las facturas de consumo (B02) de RD$250,000 o
+        más sin ITBIS y las notas de crédito (B04); todos con el RNC o la cédula del cliente, menos las notas de facturas de
+        consumo pequeñas. Las ventas anuladas se reportan junto a su nota de crédito. Si en el mes no hubo ninguna venta con
+        NCF, el 607 se envía en la Oficina Virtual como informativo, sin archivo.
       </p>
     </div>
   );
