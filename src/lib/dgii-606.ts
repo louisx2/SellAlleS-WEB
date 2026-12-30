@@ -6,9 +6,14 @@
 // Al 606 entran las facturas de Cuentas por Pagar Y los gastos con datos
 // fiscales (NCF + RNC del suplidor): combustible, dieta, compras menores, etc.
 // Y los comprobantes de compra (E41) que emite la empresa (lo recibido como parte de pago, y los
-// gastos y facturas de personas sin RNC), con sus notas.
+// gastos y facturas de personas sin RNC). Sus notas (E34) no van: la DGII pide reportar el E41 por lo
+// que quedó de él, o no reportarlo si se anuló completo.
+//
+// Lo que aquí se da por aceptado o rechazado se comprobó con la Herramienta de Pre-Validación de la
+// DGII (4.0.0.9, julio de 2026).
 
 import { format } from 'date-fns';
+import { es } from 'date-fns/locale';
 import type { ComprobanteCompra, Concepto, OrigenCompra } from '@/lib/comprobante-compra';
 import type { Expense, PaymentMethod, SupplierInvoice } from '@/lib/types';
 
@@ -69,21 +74,27 @@ const fmtDate = (d?: Date) => (d ? format(d, 'yyyyMMdd') : '');
 // Cómo entra una factura al 606 de un período (criterio "retención al pagar"):
 //  - full: emitida Y pagada en el período → fila completa (base + retención).
 //  - base_only: emitida en el período pero aún no pagada (o pagada en otro mes)
-//    → base sin retención; la retención esperará al mes del pago.
-//  - retention_only: pagada en este período pero emitida en otro → solo la
-//    retención; la base ya se reportó en el mes de emisión.
+//    → base sin fecha de pago ni retención, que esperan al mes del pago.
+//  - retention_only: pagada en este período pero emitida en otro → se remite por
+//    segunda vez, completa y con su fecha original, como pide el instructivo. La
+//    base ya contó en el mes de emisión: en los totales solo suma la retención.
 export type InvoiceMode = 'full' | 'base_only' | 'retention_only';
 
-/** purchase_receipt: un E41 que emitió la empresa; purchase_note: la E34 que lo anula. */
+/** purchase_receipt: un E41 que emitió la empresa; purchase_note: la E34 que lo corrige (solo sale en excluidos). */
 export type Dgii606Kind = 'invoice' | 'expense' | 'purchase_receipt' | 'purchase_note';
 
 export type Dgii606Row = {
   id: string;
   kind: Dgii606Kind;
   supplierName?: string;
+  // Lo que la fila suma en los totales del período, que no siempre es lo que dicen sus casillas.
   /** Base sin ITBIS (bienes + servicios). */
   subtotal: number;
   itbis: number;
+  /** ITBIS por adelantar. */
+  adelantar: number;
+  isr: number;
+  /** ITBIS e ISR retenidos. */
   retenido: number;
   total: number;
   /** Presente en facturas: cómo entra al 606 del período. */
@@ -109,17 +120,21 @@ export const DGII_606_HEADERS = [
   'ISR Percibido', 'Impuesto Selectivo', 'Otros Impuestos', 'Propina Legal', 'Forma de Pago',
 ];
 
-// Criterio "retención al pagar": la base (casillas 8-11, 13-15, 20-22) va en
-// el período de emisión; las retenciones (12 ITBIS, 17/18 ISR) en el período
-// del pago. Según el modo, se ponen en cero las casillas que no correspondan.
+const itbisPorAdelantar = (inv: SupplierInvoice) => Math.max(inv.itbisFacturado - inv.itbisLlevadoCosto, 0);
+
+// La factura se considera pagada, como pronto, el día en que se emitió: la DGII
+// no acepta una fecha de pago anterior a la del comprobante.
+const fechaDePago = (inv: SupplierInvoice): string | undefined =>
+  inv.paymentDate && inv.issueDate && inv.paymentDate < inv.issueDate ? inv.issueDate : inv.paymentDate;
+
+// Criterio "retención al pagar": la fecha de pago y las retenciones (casillas 7,
+// 12, 17 y 18) solo van en el período del pago. Los montos van siempre: la DGII
+// no acepta una retención sin el monto del que sale.
 const buildInvoiceFields = (inv: SupplierInvoice, mode: InvoiceMode): string[] => {
   const rnc = digitsOnly(inv.supplier?.rnc);
   const tipoId = rnc.length === 9 ? '1' : '2';
-  const withBase = mode === 'full' || mode === 'base_only';
-  const withRet = mode === 'full' || mode === 'retention_only';
-  const base = (n: number) => fmtAmount(withBase ? n : 0);
+  const withRet = mode !== 'base_only';
   const ret = (n: number) => fmtAmount(withRet ? n : 0);
-  const itbisPorAdelantar = Math.max(inv.itbisFacturado - inv.itbisLlevadoCosto, 0);
   return [
     rnc,                                            // 1  RNC o Cédula del suplidor
     tipoId,                                         // 2  1=RNC, 2=Cédula
@@ -127,22 +142,22 @@ const buildInvoiceFields = (inv: SupplierInvoice, mode: InvoiceMode): string[] =
     digitsOnly(inv.ncf) ? inv.ncf!.trim() : '',     // 4  NCF
     inv.ncfModified?.trim() ?? '',                  // 5  NCF o documento modificado
     fmtDateIso(inv.issueDate),                      // 6  Fecha comprobante AAAAMMDD
-    fmtDateIso(inv.paymentDate),                    // 7  Fecha pago (vacío si impaga)
-    base(inv.subtotalServices),                     // 8  Monto facturado servicios
-    base(inv.subtotalGoods),                        // 9  Monto facturado bienes
-    base(inv.subtotalServices + inv.subtotalGoods), // 10 Total facturado
-    base(inv.itbisFacturado),                       // 11 ITBIS facturado
+    withRet ? fmtDateIso(fechaDePago(inv)) : '',    // 7  Fecha pago (vacío si no se pagó en el período)
+    fmtAmount(inv.subtotalServices),                // 8  Monto facturado servicios
+    fmtAmount(inv.subtotalGoods),                   // 9  Monto facturado bienes
+    fmtAmount(inv.subtotalServices + inv.subtotalGoods), // 10 Total facturado
+    fmtAmount(inv.itbisFacturado),                  // 11 ITBIS facturado
     ret(inv.itbisRetenido),                         // 12 ITBIS retenido (período del pago)
-    base(inv.itbisProporcionalidad),                // 13 ITBIS sujeto a proporcionalidad (Art. 349)
-    base(inv.itbisLlevadoCosto),                    // 14 ITBIS llevado al costo
-    base(itbisPorAdelantar),                        // 15 ITBIS por adelantar
+    fmtAmount(inv.itbisProporcionalidad),           // 13 ITBIS sujeto a proporcionalidad (Art. 349)
+    fmtAmount(inv.itbisLlevadoCosto),               // 14 ITBIS llevado al costo
+    fmtAmount(itbisPorAdelantar(inv)),              // 15 ITBIS por adelantar
     '0.00',                                         // 16 ITBIS percibido en compras (régimen no vigente)
     withRet ? (inv.isrRetentionType ?? '') : '',    // 17 Tipo retención ISR (01-08, período del pago)
     ret(inv.isrRetentionAmount),                    // 18 Monto retención renta (período del pago)
     '0.00',                                         // 19 ISR percibido en compras (régimen no vigente)
-    base(inv.impuestoSelectivo),                    // 20 Impuesto selectivo al consumo
-    base(inv.otrosImpuestos),                       // 21 Otros impuestos/tasas
-    base(inv.propinaLegal),                         // 22 Monto propina legal
+    fmtAmount(inv.impuestoSelectivo),               // 20 Impuesto selectivo al consumo
+    fmtAmount(inv.otrosImpuestos),                  // 21 Otros impuestos/tasas
+    fmtAmount(inv.propinaLegal),                    // 22 Monto propina legal
     inv.paymentForm ?? '04',                        // 23 Forma de pago (01-07)
   ];
 };
@@ -182,30 +197,54 @@ const buildExpenseFields = (e: Expense): string[] => {
 
 // Casilla 17 de lo que se le paga a una persona sin RNC. La mercancía no lleva retención.
 const TIPO_ISR: Record<Concepto, string> = { bien: '', matricula: '04', tecnico: '04', profesional: '02', alquiler: '01' };
-const ES_BIEN: Concepto[] = ['bien', 'matricula'];
+
+const redondear = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/** La parte de la base que va en «servicios» (casilla 8). Un vehículo es un bien, pero la DGII solo
+ *  acepta retención de renta sobre esa casilla: si se le retuvo, va ahí, y lo recibido con él no. */
+const baseEnServicios = (c: ComprobanteCompra): number => {
+  if (c.concepto === 'bien' || (c.concepto === 'matricula' && c.isr <= 0)) return 0;
+  const conIsr = c.lineas.filter((l) => l.isr > 0);
+  return c.concepto === 'matricula' && conIsr.length ? conIsr.reduce((a, l) => a + l.base, 0) : c.base;
+};
+
+/** Lo que queda de un comprobante después de su nota de crédito. */
+const montosDeCompra = (c: ComprobanteCompra, nota?: ComprobanteCompra) => {
+  const queda = (monto: (d: ComprobanteCompra) => number) => redondear(monto(c) - (nota ? monto(nota) : 0));
+  return {
+    servicios: queda(baseEnServicios), base: queda((d) => d.base), itbis: queda((d) => d.itbis),
+    itbisRetenido: queda((d) => d.itbisRetenido), isr: queda((d) => d.isr), total: queda((d) => d.total),
+  };
+};
+
+/** El ISR que admite la casilla 18. La DGII no acepta un centavo por encima del porcentaje y en el
+ *  medio centavo no siempre redondea hacia arriba, así que ahí se reporta el de abajo. */
+const isrReportado = (isr: number, servicios: number, tasa: number): number =>
+  tasa > 0 ? Math.min(isr, Math.ceil((Math.round(servicios * 100) * Math.round(tasa * 100)) / 10000 - 0.5) / 100) : isr;
 
 // Siempre es una persona, con su cédula. El ITBIS que la empresa le retiene es el mismo que puede
 // adelantar. Aunque sea a crédito, las retenciones van en el mes del comprobante: el ITBIS se debe
-// desde que se factura, y el e-CF ya las declara ese mes.
-const buildPurchaseFields = (c: ComprobanteCompra, modificado: string): string[] => [
+// desde que se factura, y el e-CF ya las declara ese mes. Por eso la fecha de pago es la del
+// comprobante: la DGII no acepta una anterior, ni una de otro mes, ni retenciones sin ella.
+const buildPurchaseFields = (c: ComprobanteCompra, m: ReturnType<typeof montosDeCompra>): string[] => [
   digitsOnly(c.documento),                        // 1  Cédula de la persona
   '2',                                            // 2  1=RNC, 2=Cédula
   c.tipoGasto,                                    // 3  Tipo bienes/servicios (01-11)
   c.ncf ?? '',                                    // 4  NCF
-  modificado,                                     // 5  En la nota, el E41 que modifica
+  '',                                             // 5  NCF o documento modificado
   fmtDateIso(c.emitidoEl),                        // 6  Fecha comprobante AAAAMMDD
-  fmtDateIso(c.operadoEl),                        // 7  Fecha pago: la de la operación (o la anulación)
-  fmtAmount(ES_BIEN.includes(c.concepto) ? 0 : c.base), // 8  Monto facturado servicios
-  fmtAmount(ES_BIEN.includes(c.concepto) ? c.base : 0), // 9  Monto facturado bienes
-  fmtAmount(c.base),                              // 10 Total facturado
-  fmtAmount(c.itbis),                             // 11 ITBIS facturado
-  fmtAmount(c.itbisRetenido),                     // 12 ITBIS retenido
+  fmtDateIso(c.emitidoEl),                        // 7  Fecha pago
+  fmtAmount(m.servicios),                         // 8  Monto facturado servicios
+  fmtAmount(redondear(m.base - m.servicios)),     // 9  Monto facturado bienes
+  fmtAmount(m.base),                              // 10 Total facturado
+  fmtAmount(m.itbis),                             // 11 ITBIS facturado
+  fmtAmount(m.itbisRetenido),                     // 12 ITBIS retenido
   '0.00',                                         // 13 ITBIS proporcionalidad
   '0.00',                                         // 14 ITBIS llevado al costo
-  fmtAmount(c.itbis),                             // 15 ITBIS por adelantar
+  fmtAmount(m.itbis),                             // 15 ITBIS por adelantar
   '0.00',                                         // 16 ITBIS percibido
-  c.isr > 0 ? TIPO_ISR[c.concepto] : '',          // 17 Tipo retención ISR
-  fmtAmount(c.isr),                               // 18 Retención renta
+  m.isr > 0 ? TIPO_ISR[c.concepto] : '',          // 17 Tipo retención ISR
+  fmtAmount(isrReportado(m.isr, m.servicios, c.tasaIsr)), // 18 Retención renta
   '0.00',                                         // 19 ISR percibido
   '0.00',                                         // 20 Impuesto selectivo
   '0.00',                                         // 21 Otros impuestos
@@ -225,6 +264,15 @@ const motivoFuera = (c: ComprobanteCompra): string | null => {
   }
 };
 
+/** Tiene número: se emitió aquí o fuera. */
+const conNumero = (c: ComprobanteCompra) => c.status === 'emitido' || c.status === 'externo';
+
+const mesEnLetras = (iso?: string) => (iso ? format(new Date(`${iso}T00:00:00`), "MMMM 'de' yyyy", { locale: es }) : 'otro mes');
+
+// La DGII rechaza el archivo entero si trae una.
+const esDeConsumo = (ncf: string) => /^(B02|E32)/i.test(ncf.trim());
+const DE_CONSUMO = 'Es una factura de consumo (B02 o E32) y la DGII no las acepta en el 606. Pide una con valor fiscal (B01 o E31) para reportarla.';
+
 /** Separa facturas y gastos fiscales en filas válidas para el 606 del período
  *  y excluidas (con motivo). Los gastos SIN NCF ni se muestran: son gastos
  *  informales que no aplican al 606.
@@ -235,8 +283,9 @@ const motivoFuera = (c: ComprobanteCompra): string | null => {
  *  período). Sin `period` (''), toda factura entra completa (compat).
  *
  *  `compras`: los comprobantes de compra con su nota dentro; cada uno entra en el
- *  mes en que se emitió. `repetidos`: números que el mismo emisor tiene en dos
- *  sitios (el E41 anotado además a mano en Gastos): se reportarían dos veces. */
+ *  mes en que se emitió, por lo que le dejó la nota, aunque la nota sea de otro mes.
+ *  `repetidos`: números que el mismo emisor tiene en dos sitios (el E41 anotado
+ *  además a mano en Gastos): se reportarían dos veces. */
 export const classify606 = (
   invoices: SupplierInvoice[],
   expenses: Expense[] = [],
@@ -258,6 +307,10 @@ export const classify606 = (
       excluded.push({ ...base, reason: 'Sin NCF: no se reporta en el 606.' });
       continue;
     }
+    if (esDeConsumo(inv.ncf)) {
+      excluded.push({ ...base, reason: DE_CONSUMO });
+      continue;
+    }
     if (rnc.length !== 9 && rnc.length !== 11) {
       excluded.push({ ...base, reason: 'El suplidor no tiene un RNC (9 dígitos) o cédula (11 dígitos) válido.' });
       continue;
@@ -269,7 +322,7 @@ export const classify606 = (
 
     // ¿En qué modo entra esta factura al 606 del período?
     const issuedInPeriod = !period || (inv.issueDate ?? '').startsWith(period);
-    const paidInPeriod = !!inv.paymentDate && inv.paymentDate.startsWith(period);
+    const paidInPeriod = !!fechaDePago(inv)?.startsWith(period);
     let mode: InvoiceMode;
     if (!period || (issuedInPeriod && paidInPeriod)) {
       mode = 'full';
@@ -281,13 +334,15 @@ export const classify606 = (
       continue;                 // pagada este mes pero sin retención: nada que reportar aquí
     }
 
-    const withBase = mode === 'full' || mode === 'base_only';
-    const withRet = mode === 'full' || mode === 'retention_only';
+    const withBase = mode !== 'retention_only';
+    const withRet = mode !== 'base_only';
     rows.push({
       ...base,
       mode,
       subtotal: withBase ? inv.subtotalGoods + inv.subtotalServices : 0,
       itbis: withBase ? inv.itbisFacturado : 0,
+      adelantar: withBase ? itbisPorAdelantar(inv) : 0,
+      isr: withRet ? inv.isrRetentionAmount : 0,
       retenido: withRet ? retencion : 0,
       fields: buildInvoiceFields(inv, mode),
     });
@@ -299,7 +354,9 @@ export const classify606 = (
       id: e.id, kind: 'expense' as const, supplierName: e.description, total: e.amount,
     };
     const rnc = digitsOnly(e.rnc);
-    if (rnc.length !== 9 && rnc.length !== 11) {
+    if (esDeConsumo(e.ncf)) {
+      excluded.push({ ...base, reason: DE_CONSUMO });
+    } else if (rnc.length !== 9 && rnc.length !== 11) {
       excluded.push({ ...base, reason: 'El gasto tiene NCF pero le falta un RNC (9 dígitos) o cédula (11 dígitos) válido.' });
     } else if (!e.expenseType) {
       excluded.push({ ...base, reason: 'Falta el tipo de bienes/servicios (casilla 3).' });
@@ -308,6 +365,8 @@ export const classify606 = (
         ...base,
         subtotal: Math.max(e.amount - e.itbisAmount, 0),
         itbis: e.itbisAmount,
+        adelantar: e.itbisAmount,
+        isr: 0,
         retenido: 0,
         fields: buildExpenseFields(e),
       });
@@ -315,21 +374,44 @@ export const classify606 = (
   }
 
   for (const c of compras) {
-    for (const d of c.nota ? [c, c.nota] : [c]) {
-      if ((d.status !== 'emitido' && d.status !== 'externo') || !d.emitidoEl?.startsWith(period)) continue;
-      const nota = d.kind === 'nota';
-      const base = {
-        id: d.id, kind: nota ? 'purchase_note' as const : 'purchase_receipt' as const, supplierName: d.nombre, total: d.total,
-      };
-      const reason = motivoFuera(d);
-      if (reason) excluded.push({ ...base, reason });
-      else {
-        rows.push({
-          ...base, subtotal: d.base, itbis: d.itbis, retenido: d.itbisRetenido + d.isr,
-          fields: buildPurchaseFields(d, nota ? c.ncf ?? '' : ''),
+    const deCompra = { id: c.id, kind: 'purchase_receipt' as const, supplierName: c.nombre, total: c.total };
+    const { nota } = c;
+    const deNota = nota && { id: nota.id, kind: 'purchase_note' as const, supplierName: nota.nombre, total: nota.total };
+    const enElMes = (d: ComprobanteCompra) => conNumero(d) && !!d.emitidoEl?.startsWith(period);
+    const reasonNota = nota && enElMes(nota) ? motivoFuera(nota) : null;
+    if (deNota && reasonNota) excluded.push({ ...deNota, reason: reasonNota });
+
+    const vale = nota && conNumero(nota) && !motivoFuera(nota) ? nota : undefined;
+    if (!enElMes(c)) {
+      if (deNota && vale && enElMes(vale)) {
+        excluded.push({
+          ...deNota,
+          reason: `Las notas de un comprobante de compra no van en el 606. Esta corrige el ${c.ncf ?? 'comprobante'}, de ${mesEnLetras(c.emitidoEl)}: `
+            + `si ya enviaste el 606 de ese mes, bájalo otra vez y envíalo de nuevo.`,
         });
       }
+      continue;
     }
+
+    const reason = motivoFuera(c);
+    if (reason) { excluded.push({ ...deCompra, reason }); continue; }
+    const montos = montosDeCompra(c, vale);
+    const reenviar = vale && !enElMes(vale)
+      ? ` La nota es de ${mesEnLetras(vale.emitidoEl)}. Si ya enviaste el 606 de este mes, envíalo de nuevo.` : '';
+    if (vale && montos.base < 0.005) {
+      excluded.push({ ...deCompra, reason: `Lo anuló la nota ${vale.ncf ?? 'de crédito'}: no va ninguno de los dos.${reenviar}` });
+      continue;
+    }
+    if (deNota && vale) {
+      excluded.push({
+        ...deNota,
+        reason: `Las notas de un comprobante de compra no van en el 606: el ${c.ncf ?? 'comprobante'} ya sale con el monto rebajado.${reenviar}`,
+      });
+    }
+    rows.push({
+      ...deCompra, total: montos.total, subtotal: montos.base, itbis: montos.itbis, adelantar: montos.itbis,
+      isr: montos.isr, retenido: montos.itbisRetenido + montos.isr, fields: buildPurchaseFields(c, montos),
+    });
   }
 
   const vistos = new Map<string, Dgii606Kind>();
@@ -344,17 +426,16 @@ export const classify606 = (
   return { rows, excluded, repetidos: [...repetidos] };
 };
 
-/** Lo que suman las filas; la nota de un comprobante de compra resta. */
+/** Lo que suman las filas en el período. */
 export const totales606 = (rows: Dgii606Row[]) => {
   const t = { compras: 0, itbis: 0, retenido: 0, adelantar: 0, itbisRetenido: 0, isrRetenido: 0 };
   for (const r of rows) {
-    const signo = r.kind === 'purchase_note' ? -1 : 1;
-    t.compras += signo * r.subtotal;
-    t.itbis += signo * r.itbis;
-    t.retenido += signo * r.retenido;
-    t.adelantar += signo * Number(r.fields[14]);     // casilla 15
-    t.itbisRetenido += signo * Number(r.fields[11]); // casilla 12
-    t.isrRetenido += signo * Number(r.fields[17]);   // casilla 18
+    t.compras += r.subtotal;
+    t.itbis += r.itbis;
+    t.retenido += r.retenido;
+    t.adelantar += r.adelantar;
+    t.itbisRetenido += Number(r.fields[11]); // casilla 12
+    t.isrRetenido += r.isr;
   }
   return t;
 };

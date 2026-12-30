@@ -140,6 +140,14 @@ y reemitir, un administrador, como en la entrega 1.
 
 - **606:** los comprobantes entran siempre por su propia fila, con tipo de gasto, bienes o servicios, retención
   de ISR y forma de pago. La factura o el gasto que los originó no entra ni sale en «excluidos».
+- **Lo que exige el prevalidador de la DGII** (comprobado el 30-dic-2026 con la versión 4.0.0.9):
+  - La retención de renta solo se acepta sobre el monto de servicios. Un vehículo con ISR retenido va en esa
+    casilla; sin retención, en bienes. La DGII no lo explica por escrito.
+  - El ISR no puede pasar ni un centavo del porcentaje del monto, y en el medio centavo se reporta el de abajo.
+  - La fecha de pago no puede ser anterior a la del comprobante ni de un mes posterior al del archivo.
+  - Una factura pagada en otro mes se remite dos veces con todos sus montos: la primera sin fecha de pago ni
+    retención, la segunda con ellas y la fecha original del comprobante.
+  - Las facturas de consumo (B02 y E32) no se aceptan: salen como excluidas, con el motivo.
 - **Retenciones a crédito:** van en el mes del comprobante, no en el del pago. El ITBIS se debe desde que se
   factura (P5) y el e-CF ya las declara ese mes.
 - **Impuestos:** tarjeta nueva «ISR retenido por pagar (IR-17)».

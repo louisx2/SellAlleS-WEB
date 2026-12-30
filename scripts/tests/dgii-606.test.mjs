@@ -1,5 +1,5 @@
-// Pruebas del Formato 606: el comprobante de compras (E41) entra con su fila y su nota (E34)
-// con la suya, sin cambiar lo que ya salía de Cuentas por Pagar y Gastos.
+// Pruebas del Formato 606. Lo que se espera de cada fila es lo que acepta la Herramienta de
+// Pre-Validación de la DGII (4.0.0.9, julio de 2026), comprobado pasándole un archivo con cada caso.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -52,27 +52,57 @@ test('sin ITBIS (opción C o exento): la fila va con el ITBIS en cero', () => {
   assert.deepEqual([r.fields[8], r.fields[10], r.fields[11], r.fields[14]], ['8000.00', '0.00', '0.00', '0.00']);
 });
 
-test('entra en el mes en que se emitió, con la fecha de pago de la venta', () => {
+test('entra en el mes en que se emitió; el pago no puede ir con una fecha anterior', () => {
   const c = compra({ operadoEl: '2027-01-28', emitidoEl: '2027-02-03' });
   assert.equal(enero([c]).rows.length, 0);
   const [r] = classify606([], [], '2027-02', [c]).rows;
-  assert.deepEqual(r.fields.slice(5, 7), ['20270203', '20270128']);
+  assert.deepEqual(r.fields.slice(5, 7), ['20270203', '20270203']);
 });
 
-test('la nota lleva el E41 que modifica y resta en los totales', () => {
-  const { rows } = enero([compra({ nota: nota({ base: 3000, itbis: 540, itbisRetenido: 540, total: 3540 }) })]);
-  assert.deepEqual(rows.map((r) => r.kind), ['purchase_receipt', 'purchase_note']);
-  assert.deepEqual(rows[1].fields.slice(3, 7), ['E340000000009', 'E410000000001', '20270120', '20270120']);
-  assert.equal(rows[1].fields[9], '3000.00');
+// La DGII no lleva al 606 la nota de un comprobante de compra: el E41 sale con lo que quedó de él.
+test('una nota por una parte: el E41 sale rebajado y la nota no va', () => {
+  const { rows, excluded } = enero([compra({ nota: nota({ base: 3000, itbis: 540, itbisRetenido: 540, total: 3540 }) })]);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].fields.slice(3, 5), ['E410000000001', '']);
+  assert.deepEqual(rows[0].fields.slice(7, 12), ['0.00', '5000.00', '5000.00', '900.00', '900.00']);
   assert.deepEqual(totales606(rows), { compras: 5000, itbis: 900, retenido: 900, adelantar: 900, itbisRetenido: 900, isrRetenido: 0 });
+  assert.deepEqual(excluded.map((e) => e.kind), ['purchase_note']);
+  assert.match(excluded[0].reason, /E410000000001 ya sale con el monto rebajado/);
 });
 
-test('una nota de un mes posterior sale sola en su mes', () => {
-  const c = compra({ nota: nota({ operadoEl: '2027-02-02', emitidoEl: '2027-02-02' }) });
-  assert.deepEqual(enero([c]).rows.map((r) => r.kind), ['purchase_receipt']);
-  const febrero = classify606([], [], '2027-02', [c]).rows;
-  assert.deepEqual(febrero.map((r) => r.fields[4]), ['E410000000001']);
-  assert.equal(totales606(febrero).itbisRetenido, -1440);
+test('una nota por todo: no va ninguno de los dos, y se dice una vez', () => {
+  const { rows, excluded } = enero([compra({ nota: nota() })]);
+  assert.deepEqual(rows, []);
+  assert.deepEqual(excluded.map((e) => e.kind), ['purchase_receipt']);
+  assert.match(excluded[0].reason, /Lo anuló la nota E340000000009/);
+  assert.doesNotMatch(excluded[0].reason, /envíalo de nuevo/);
+});
+
+test('una nota de un mes posterior corrige el 606 del mes del comprobante', () => {
+  const deFebrero = { operadoEl: '2027-02-02', emitidoEl: '2027-02-02' };
+  const total = compra({ nota: nota(deFebrero) });
+  const parcial = compra({ nota: nota({ ...deFebrero, base: 3000, itbis: 540, itbisRetenido: 540, total: 3540 }) });
+  assert.deepEqual(enero([total]).rows, []);
+  assert.match(enero([total]).excluded[0].reason, /Si ya enviaste el 606 de este mes, envíalo de nuevo/);
+  assert.equal(enero([parcial]).rows[0].fields[9], '5000.00');
+  for (const c of [total, parcial]) {
+    const { rows, excluded } = classify606([], [], '2027-02', [c]);
+    assert.deepEqual([rows, excluded.map((e) => e.kind)], [[], ['purchase_note']]);
+    assert.match(excluded[0].reason, /enero de 2027/);
+  }
+});
+
+test('una nota que la DGII rechazó, o que no ha salido, no rebaja nada', () => {
+  for (const extra of [{ ecf: ecf('rechazado') }, { ecf: ecf('sin_cupo') }, { status: 'pendiente', ncf: undefined, emitidoEl: undefined }]) {
+    assert.equal(enero([compra({ nota: nota(extra) })]).rows[0].fields[9], '8000.00');
+  }
+  assert.match(enero([compra({ nota: nota({ ecf: ecf('rechazado') }) })]).excluded[0].reason, /rechaz/i);
+});
+
+// Uno emitido fuera puede tener fecha del mes anterior al de la operación.
+test('el pago tampoco puede ir en un mes posterior al del comprobante', () => {
+  const c = compra({ status: 'externo', operadoEl: '2027-02-02', emitidoEl: '2027-01-30' });
+  assert.deepEqual(enero([c]).rows[0].fields.slice(5, 7), ['20270130', '20270130']);
 });
 
 test('lo que no tiene un comprobante válido no entra', () => {
@@ -119,8 +149,8 @@ test('un servicio: va en su casilla, con el tipo y el monto del ISR y su forma d
 
 test('cada concepto va a su casilla (servicios o bienes) y con su tipo de ISR', () => {
   const casillas = Object.fromEntries(CONCEPTOS.map((c) => {
-    const f = enero([servicio({ concepto: c.valor, isr: c.tasa ? 150 : 0 })]).rows[0].fields;
-    assert.deepEqual([f[7], f[8]], c.servicio ? ['5000.00', '0.00'] : ['0.00', '5000.00'], c.valor);
+    const f = enero([servicio({ concepto: c.valor, tasaIsr: c.tasa, isr: 50 * c.tasa })]).rows[0].fields;
+    assert.deepEqual([f[7], f[8]], c.valor === 'bien' ? ['0.00', '5000.00'] : ['5000.00', '0.00'], c.valor);
     return [c.valor, f[16]];
   }));
   assert.deepEqual(casillas, { bien: '', matricula: '04', tecnico: '04', profesional: '02', alquiler: '01' });
@@ -128,10 +158,40 @@ test('cada concepto va a su casilla (servicios o bienes) y con su tipo de ISR', 
   assert.deepEqual(enero([servicio({ isr: 0 })]).rows[0].fields.slice(16, 18), ['', '0.00']);
 });
 
+// La DGII solo acepta retención de renta sobre el monto de servicios, y un vehículo la lleva.
+test('un vehículo va en servicios solo si se le retuvo ISR', () => {
+  const vehiculo = (extra) => enero([compra({ concepto: 'matricula', tasaIsr: 3, isr: 240, ...extra })]).rows[0].fields;
+  assert.deepEqual(vehiculo().slice(7, 10), ['8000.00', '0.00', '8000.00']);
+  assert.deepEqual(vehiculo().slice(16, 18), ['04', '240.00']);
+  assert.deepEqual(vehiculo({ isr: 0, tasaIsr: 0 }).slice(7, 10), ['0.00', '8000.00', '8000.00']);
+});
+
+test('un vehículo recibido junto a otro artículo: en servicios va solo el vehículo', () => {
+  const linea = (tradeInId, base, isr) => ({ tradeInId, nombre: tradeInId, acordado: base, base, itbis: 0, isr });
+  const moto = linea('moto', 5000, 150);
+  const juntos = { concepto: 'matricula', tasaIsr: 3, isr: 150, itbis: 0, itbisRetenido: 0, total: 8000, lineas: [moto, linea('reloj', 3000, 0)] };
+  assert.deepEqual(enero([compra(juntos)]).rows[0].fields.slice(7, 10), ['5000.00', '3000.00', '8000.00']);
+  // El reloj volvió a su dueño: queda la moto. Y al revés, queda un artículo sin retención.
+  const sinReloj = nota({ ...juntos, isr: 0, base: 3000, total: 3000, lineas: [linea('reloj', 3000, 0)] });
+  assert.deepEqual(enero([compra({ ...juntos, nota: sinReloj })]).rows[0].fields.slice(7, 10), ['5000.00', '0.00', '5000.00']);
+  const sinMoto = nota({ ...juntos, base: 5000, total: 5000, lineas: [moto] });
+  const [r] = enero([compra({ ...juntos, nota: sinMoto })]).rows;
+  assert.deepEqual([...r.fields.slice(7, 10), ...r.fields.slice(16, 18)], ['0.00', '3000.00', '3000.00', '', '0.00']);
+});
+
 test('la nota de un servicio también devuelve el ISR', () => {
-  const { rows } = enero([servicio({ nota: nota({ ...servicio(), id: 'n1', kind: 'nota', ncf: 'E340000000009' }) })]);
-  assert.deepEqual(rows[1].fields.slice(16, 18), ['04', '150.00']);
-  assert.deepEqual(totales606(rows), { compras: 0, itbis: 0, retenido: 0, adelantar: 0, itbisRetenido: 0, isrRetenido: 0 });
+  const parte = nota({ ...servicio({ base: 2000, itbis: 360, itbisRetenido: 360, isr: 60, total: 2360 }), id: 'n1', kind: 'nota', ncf: 'E340000000009' });
+  const { rows } = enero([servicio({ nota: parte })]);
+  assert.deepEqual(rows[0].fields.slice(16, 18), ['04', '90.00']);
+  assert.deepEqual(totales606(rows), { compras: 3000, itbis: 540, retenido: 630, adelantar: 540, itbisRetenido: 540, isrRetenido: 90 });
+});
+
+// La DGII no acepta un centavo por encima del porcentaje, y en el medio centavo no siempre redondea hacia arriba.
+test('el ISR nunca pasa del porcentaje del monto, pero en los totales va el que se retuvo', () => {
+  const isr = (base, tasa, retenido, concepto = 'tecnico') => enero([servicio({ concepto, base, tasaIsr: tasa, isr: retenido })]).rows[0].fields[17];
+  assert.deepEqual([isr(100.5, 3, 3.02), isr(5000.5, 3, 150.02), isr(100.1, 15, 15.02, 'profesional')], ['3.01', '150.01', '15.01']);
+  assert.deepEqual([isr(10309.28, 3, 309.28), isr(1234.57, 15, 185.19, 'profesional'), isr(5000, 3, 150)], ['309.28', '185.19', '150.00']);
+  assert.equal(totales606(enero([servicio({ base: 100.5, isr: 3.02 })]).rows).isrRetenido, 3.02);
 });
 
 test('la factura con su comprobante de compra no entra dos veces, ni sale como excluida', () => {
@@ -161,6 +221,36 @@ test('sin comprobantes de compras, facturas y gastos salen como siempre', () => 
   ]);
   assert.deepEqual(repetidos, []);
   assert.deepEqual(totales606(rows), { compras: 1100, itbis: 198, retenido: 154, adelantar: 198, itbisRetenido: 54, isrRetenido: 100 });
+});
+
+test('una factura que se paga otro mes: en el suyo va sin fecha de pago ni retención', () => {
+  const [r] = classify606([factura({ paymentDate: '2027-02-05' })], [], '2027-01').rows;
+  assert.equal(r.mode, 'base_only');
+  assert.deepEqual([r.fields[5], r.fields[6], r.fields[9], r.fields[11], r.fields[16], r.fields[17]], ['20270105', '', '1000.00', '0.00', '', '0.00']);
+});
+
+test('y en el mes en que se paga vuelve con todos sus montos, sin sumar dos veces', () => {
+  const [r] = classify606([factura({ paymentDate: '2027-02-05' })], [], '2027-02').rows;
+  assert.equal(r.mode, 'retention_only');
+  assert.deepEqual(r.fields.slice(5, 12), ['20270105', '20270205', '0.00', '1000.00', '1000.00', '180.00', '54.00']);
+  assert.deepEqual(r.fields.slice(14, 18), ['180.00', '0.00', '03', '100.00']);
+  assert.deepEqual(totales606([r]), { compras: 0, itbis: 0, retenido: 154, adelantar: 0, itbisRetenido: 54, isrRetenido: 100 });
+});
+
+test('una factura pagada antes de emitirse entra completa en su mes', () => {
+  const f = factura({ paymentDate: '2026-12-28' });
+  assert.deepEqual(classify606([f], [], '2026-12').rows, []);
+  const [r] = classify606([f], [], '2027-01').rows;
+  assert.deepEqual([r.mode, r.fields[5], r.fields[6], r.fields[11]], ['full', '20270105', '20270105', '54.00']);
+});
+
+test('una factura de consumo no va en el 606, y se dice', () => {
+  for (const ncf of ['B0200000001', ' e320000000001 ']) {
+    const { rows, excluded } = classify606([factura({ ncf })], [gasto({ ncf })], '2027-01');
+    assert.deepEqual(rows, [], ncf);
+    assert.deepEqual(excluded.map((e) => e.kind), ['invoice', 'expense']);
+    for (const e of excluded) assert.match(e.reason, /factura de consumo/i);
+  }
 });
 
 test('607: con el ITBIS descontado, en Permuta va lo reconocido', () => {
