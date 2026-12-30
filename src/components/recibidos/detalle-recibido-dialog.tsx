@@ -6,7 +6,7 @@ import { ComprobanteDeCompra } from '@/components/compras/comprobante-compra';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import type { ComprobanteCompra } from '@/lib/comprobante-compra';
-import { datosDelTipo, type TextosDeRecibido, type TradeInType } from '@/lib/parte-de-pago';
+import { datosDelTipo, descuentosDeRecibido, type TextosDeRecibido, type TradeInType } from '@/lib/parte-de-pago';
 import { parseMonto } from '@/lib/motos';
 import { formatCurrency } from '@/lib/utils';
 import type { Recibido } from '@/hooks/use-recibidos';
@@ -27,6 +27,7 @@ export function DetalleRecibidoDialog({ item, tipos, canEdit, canAdd, open, onOp
   onDescartar: () => void;
   onCambioDeCompra: (nueva?: ComprobanteCompra) => unknown;
 }) {
+  const descuento = descuentosDeRecibido(item);
   const [textos, setTextos] = useState<TextosDeRecibido | null>(null); // null = solo lectura
   const [tipoId, setTipoId] = useState(GENERAL);
   const [guardando, setGuardando] = useState(false);
@@ -73,7 +74,9 @@ export function DetalleRecibidoDialog({ item, tipos, canEdit, canAdd, open, onOp
           <DialogTitle className="flex flex-wrap items-center gap-2 pr-6">{item.name} <EstadoDeRecibido item={item} /></DialogTitle>
           <DialogDescription>
             Valor acordado: {formatCurrency(item.agreedValue)}
-            {item.agreedValue > item.value && <> · ITBIS: −{formatCurrency(item.agreedValue - item.value)} · Se le reconoció: {formatCurrency(item.value)}</>}
+            {descuento && descuento.itbis > 0 && <> · ITBIS: −{formatCurrency(descuento.itbis)}</>}
+            {descuento && descuento.isr > 0 && <> · ISR: −{formatCurrency(descuento.isr)}</>}
+            {descuento && <> · Se le reconoció: {formatCurrency(item.value)}</>}
           </DialogDescription>
         </DialogHeader>
 

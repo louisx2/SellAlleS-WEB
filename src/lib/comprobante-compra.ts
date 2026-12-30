@@ -2,8 +2,8 @@
 // persona que no es contribuyente. Aquí está lo puro: cuánto ITBIS e ISR lleva, a quién
 // le toca y cuándo se avisa de los pendientes.
 //
-// La base repite las cuentas (`compra_calcular`, `compra_calcular_pago`, `compra_situacion`) y
-// no guarda si no coinciden: si cambias algo aquí, cámbialo allá. Node carga este archivo quitando
+// La base repite las cuentas (`compra_calcular`, `compra_calcular_pago`, `compra_calcular_recibido`,
+// `compra_situacion`) y no guarda si no coinciden: si cambias algo aquí, cámbialo allá. Node carga este archivo quitando
 // los tipos: solo puede tener `import type`.
 
 import type { TradeInDraft } from './parte-de-pago';
@@ -15,6 +15,9 @@ import type { EcfDocumento, EcfEstado } from './types';
  *  - `descuento`: sale de lo acordado, y al cliente se le reconoce el resto;
  *  - `sin_itbis`: no lo aplica. */
 export type ReglaItbis = 'empresa' | 'descuento' | 'sin_itbis';
+
+/** De dónde sale el ISR de un vehículo que se recibe como parte de pago. De fábrica, `empresa`. */
+export type ReglaIsr = 'empresa' | 'descuento' | 'no_retener';
 
 /** Qué se sabe de quien entrega. `no_aplica`: la empresa no emite comprobantes. */
 export type SituacionDgii = 'no_aplica' | 'consultando' | 'contribuyente' | 'no_registrado' | 'sin_respuesta';
@@ -39,7 +42,7 @@ export function calcularCompra(acordado: number, regla: ReglaItbis, exento: bool
 
 /** La regla para esta persona; null = no lleva comprobante, y no se le descuenta nada.
  *  Sin respuesta de la DGII no se descuenta: podría resultar que no correspondía. */
-export function reglaQueAplica(regla: ReglaItbis, situacion: SituacionDgii): ReglaItbis | null {
+export function reglaQueAplica<R extends ReglaItbis | ReglaIsr>(regla: R, situacion: SituacionDgii): R | 'empresa' | null {
   if (situacion === 'no_registrado') return regla;
   if (situacion === 'sin_respuesta') return regla === 'descuento' ? 'empresa' : regla;
   return null;
@@ -136,18 +139,35 @@ export function avisoDePersona(
   }
 }
 
+/** Un artículo recibido como parte de pago: `neto` es lo que se le reconoce al cliente. Si el ISR
+ *  lo pone la empresa, el cliente recibe lo mismo que sin él, y la base sube. */
+export function calcularRecibido(acordado: number, o: { regla: ReglaItbis; exento: boolean; tasa: number; isr: ReglaIsr }): Pago {
+  const tasa = o.isr === 'no_retener' ? 0 : o.tasa;
+  const asumido = o.isr === 'empresa' && tasa > 0;
+  const monto = asumido ? calcularCompra(acordado, o.regla, o.exento).reconocido : acordado;
+  return calcularPago([monto], { regla: o.regla, exento: o.exento, tasa, asumido });
+}
+
 /** Los artículos como se cobran: `value` es lo reconocido y `agreedValue`, lo que se escribió. */
 export function aplicarRegla(
   items: TradeInDraft[],
-  o: { regla: ReglaItbis; situacion: SituacionDgii; tiposExentos: Set<string> },
+  o: { regla: ReglaItbis; isr: ReglaIsr; situacion: SituacionDgii; tiposExentos: Set<string>; tiposVehiculo: Set<string> },
 ): TradeInDraft[] {
   const regla = reglaQueAplica(o.regla, o.situacion);
-  return items.map((i) => ({
-    ...i,
-    agreedValue: i.value,
-    value: regla ? calcularCompra(i.value, regla, !!i.typeId && o.tiposExentos.has(i.typeId)).reconocido : i.value,
-  }));
+  const isr = reglaQueAplica(o.isr, o.situacion) ?? 'no_retener';
+  const es = (tipos: Set<string>, i: TradeInDraft) => !!i.typeId && tipos.has(i.typeId);
+  return items.map((i) => {
+    const p = regla && calcularRecibido(i.value, {
+      regla, isr, exento: es(o.tiposExentos, i), tasa: conceptoDe(es(o.tiposVehiculo, i) ? 'matricula' : 'bien').tasa,
+    });
+    return { ...i, agreedValue: i.value, value: p ? p.neto : i.value, isrDescontado: p && isr === 'descuento' ? p.isr : 0 };
+  });
 }
+
+/** Lo que le costó a la empresa un artículo recibido: la base de su comprobante, que incluye el
+ *  ISR lo ponga quien lo ponga. Con este costo entra al inventario (`trade_in_poner_en_venta`). */
+export const costoDelRecibido = (r: { id: string; value: number; compra?: ComprobanteCompra }): number =>
+  r.compra?.lineas.find((l) => l.tradeInId === r.id)?.base ?? r.value;
 
 /** Lo que se espera a la DGII en el cobro antes de seguir sin ella. */
 export const ESPERA_DGII_MS = 8000;

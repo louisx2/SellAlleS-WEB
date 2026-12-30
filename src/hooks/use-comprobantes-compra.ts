@@ -6,7 +6,7 @@ import { useCompanyProfile } from '@/context/company-profile-provider';
 import { exigir, useLectura } from '@/hooks/use-lectura';
 import {
   juntarNotas, retieneIsrDeFabrica, situacionDeDgii,
-  type AccionCompra, type ComprobanteCompra, type OrigenCompra, type ReglaItbis, type SituacionDgii,
+  type AccionCompra, type ComprobanteCompra, type OrigenCompra, type ReglaIsr, type ReglaItbis, type SituacionDgii,
 } from '@/lib/comprobante-compra';
 import { COMPRA_SELECT } from '@/context/sales-provider';
 import { ECF_ESTADOS_CON_PROBLEMA } from '@/lib/ecf';
@@ -17,12 +17,14 @@ import { supabase } from '@/lib/supabase/client';
 import { fetchAllByIds, fetchAllRows } from '@/lib/supabase/paginate';
 
 /** Un cambio de uno de los dos ajustes. */
-export type CambioDeRegla = { regla?: ReglaItbis; retieneIsr?: boolean; quien?: string; cuando: Date };
+/** Un cambio de uno de los tres ajustes. */
+export type CambioDeRegla = { regla?: ReglaItbis; retieneIsr?: boolean; isrRecibido?: ReglaIsr; quien?: string; cuando: Date };
 
 /**
- * Qué hace la empresa con el ITBIS de lo que le compra a una persona sin RNC, si retiene ISR, y
- * quién lo cambió. Solo se lee donde aplica: empresa formalizada. Sin cambios guardados, la regla
- * es `empresa` y el ISR depende del RNC, igual que en la base (`compra_regla`, `compra_retiene_isr`).
+ * Qué hace la empresa con el ITBIS de lo que le compra a una persona sin RNC, si retiene ISR, de
+ * dónde sale el de los vehículos que recibe, y quién lo cambió. Solo se lee donde aplica: empresa
+ * formalizada. Sin cambios guardados todo lo pone la empresa, y retener ISR depende del RNC, igual
+ * que en la base (`compra_regla`, `compra_retiene_isr`, `compra_isr_recibido`).
  * `activo: false` no lee nada; al volver a activarse lee de nuevo.
  */
 export function useReglaDeCompra(activo = true) {
@@ -33,12 +35,13 @@ export function useReglaDeCompra(activo = true) {
 
   const { datos, error, loading, reload } = useLectura<CambioDeRegla[]>(activo && aplica && companyId ? companyId : '', async () => {
     // Cada ajuste por su lado: muchos cambios de uno no pueden tapar el último del otro.
-    const cambiosDe = async (columna: 'rule' | 'retiene_isr') =>
-      exigir(await supabase.from('purchase_tax_rules').select('rule, retiene_isr, created_by_name, created_at')
+    const cambiosDe = async (columna: 'rule' | 'retiene_isr' | 'isr_recibido') =>
+      exigir(await supabase.from('purchase_tax_rules').select('rule, retiene_isr, isr_recibido, created_by_name, created_at')
         .eq('company_id', companyId!).not(columna, 'is', null).order('created_at', { ascending: false }).limit(10)) ?? [];
-    return (await Promise.all([cambiosDe('rule'), cambiosDe('retiene_isr')])).flat()
+    return (await Promise.all([cambiosDe('rule'), cambiosDe('retiene_isr'), cambiosDe('isr_recibido')])).flat()
       .map((r) => ({
         regla: (r.rule as ReglaItbis | null) ?? undefined, retieneIsr: r.retiene_isr ?? undefined,
+        isrRecibido: (r.isr_recibido as ReglaIsr | null) ?? undefined,
         quien: r.created_by_name ?? undefined, cuando: new Date(r.created_at),
       }))
       .sort((a, b) => b.cuando.getTime() - a.cuando.getTime());
@@ -53,11 +56,17 @@ export function useReglaDeCompra(activo = true) {
     await reload();
   };
 
+  const guardarIsrRecibido = async (quien: ReglaIsr, confirmado: boolean) => {
+    exigir(await supabase.rpc('compra_guardar_isr_recibido', { p_quien: quien, p_confirmado: confirmado }));
+    await reload();
+  };
+
   return {
     aplica,
     regla: datos?.find((d) => d.regla)?.regla ?? 'empresa',
     retieneIsr: datos?.find((d) => d.retieneIsr !== undefined)?.retieneIsr ?? retieneIsrDeFabrica(profile.rnc),
-    historial: datos ?? [], error, loading, reload, guardar, guardarIsr,
+    isrRecibido: datos?.find((d) => d.isrRecibido)?.isrRecibido ?? 'empresa',
+    historial: datos ?? [], error, loading, reload, guardar, guardarIsr, guardarIsrRecibido,
     /** Falló y no hay nada leído: los ajustes son una suposición y no se puede cobrar ni guardar con ellos. */
     sinLeer: !!error && !datos,
   };

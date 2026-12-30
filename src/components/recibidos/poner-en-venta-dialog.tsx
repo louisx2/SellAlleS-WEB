@@ -13,6 +13,7 @@ import { useCategories } from '@/context/category-provider';
 import { useProducts } from '@/context/product-provider';
 import { useBranches } from '@/context/branch-provider';
 import type { Recibido } from '@/hooks/use-recibidos';
+import { costoDelRecibido } from '@/lib/comprobante-compra';
 import { datoParecido } from '@/lib/parte-de-pago';
 import { parseMonto } from '@/lib/motos';
 import { formatCurrency } from '@/lib/utils';
@@ -34,6 +35,7 @@ export function PonerEnVentaDialog({ item, comoVehiculo, open, onOpenChange, onG
   const { branches } = useBranches();
   const itbisIncluded = !!branches.find((b) => b.id === item.branchId)?.itbisIncluded;
   const modelos = useMemo(() => products.filter((p) => p.isVehicle && (!p.branchId || p.branchId === item.branchId)), [products, item.branchId]);
+  const costo = costoDelRecibido(item);
   const [t, setT] = useState<Textos>({} as Textos);
   const [itbis, setItbis] = useState(false);
   const [categoria, setCategoria] = useState(SIN_CATEGORIA);
@@ -85,7 +87,7 @@ export function PonerEnVentaDialog({ item, comoVehiculo, open, onOpenChange, onG
         <DialogHeader>
           <DialogTitle>Poner en venta</DialogTitle>
           <DialogDescription>
-            {comoVehiculo ? 'Entra a Vehículos como unidad usada.' : 'Entra al inventario con una existencia.'} Costo: {formatCurrency(item.value)}, el valor acordado.
+            {comoVehiculo ? 'Entra a Vehículos como unidad usada.' : 'Entra al inventario con una existencia.'} Costo: {formatCurrency(costo)}{costo > item.value ? ', con el ISR que se le paga a la DGII' : ''}.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 sm:grid-cols-2">

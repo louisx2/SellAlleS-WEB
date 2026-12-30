@@ -10,6 +10,7 @@
 --
 -- D: tablas, regla del ITBIS y permisos. V: recibir, emitir y resolver los pendientes.
 -- N: anular la venta, las notas de crédito y reemitir lo que rechazó la DGII.
+-- I: el ISR de los vehículos que se reciben.
 
 -- Un comprobante de otra empresa, para probar que no se ve. Va antes de entrar como usuario.
 insert into purchase_receipts (id, company_id, branch_id, kind, sale_id, document, customer_name, rule, lines, base, itbis, itbis_retenido, total, status, operated_on)
@@ -314,7 +315,7 @@ begin
     perform pg_temp.igual(row(c.ncf, c.itbis_retenido, c.document, c.customer_name, c.issued_on, c.operated_on)::text,
       row(pg_temp.numero(1), 1440.00, '00100000017', 'Persona Inventada', company_today(c.company_id), company_today(c.company_id))::text, 'datos');
     perform pg_temp.igual(c.lines - 0, '[]'::jsonb, 'una línea');
-    perform pg_temp.igual((c.lines->0) - 'trade_in_id', '{"nombre":"iPhone 11 - IMEI-C4","acordado":8000.00,"base":8000.00,"itbis":1440.00}'::jsonb, 'línea');
+    perform pg_temp.igual((c.lines->0) - 'trade_in_id', '{"nombre":"iPhone 11 - IMEI-C4","acordado":8000.00,"base":8000.00,"itbis":1440.00,"isr":0}'::jsonb, 'línea');
     perform pg_temp.igual((select row(tipo_ecf, encf, estado, branch_id, ambiente)::text from ecf_documentos where purchase_receipt_id = c.id),
       row(41, pg_temp.numero(1), 'por_enviar', c.branch_id, 'TesteCF')::text, 'a la cola');
     perform pg_temp.igual((select row(trade_in_total, amount_paid)::text from sales where id = s), '(8000,25000.00)', 'la venta');
@@ -812,13 +813,198 @@ begin
   end;
 end $$;
 
+-- Un vehículo recibido: quién pone el ISR que se retiene.
+insert into trade_in_types (id, company_id, name, identifier_label, is_vehicle) values
+  ('00000000-0000-0000-0000-00000000c406', '00000000-0000-0000-0000-0000000000aa', 'Prueba motor', 'Chasis', true);
+-- Después de `regla`, que deja los ajustes de fábrica.
+create function pg_temp.isr(p_retiene boolean, p_quien text) returns void language sql as $$
+  insert into purchase_tax_rules (company_id, retiene_isr) values ('00000000-0000-0000-0000-0000000000aa', p_retiene);
+  insert into purchase_tax_rules (company_id, isr_recibido) select '00000000-0000-0000-0000-0000000000aa', p_quien where p_quien is not null;
+$$;
+create function pg_temp.motor(p_valor numeric, p_acordado numeric default null) returns jsonb language sql as $$
+  select pg_temp.usado(p_valor, p_acordado, '{"name":"Motor","type_id":"00000000-0000-0000-0000-00000000c406"}')
+$$;
+-- «… isr retenido (tasa) concepto | lo reconocido − lo descontado de ISR»
+create function pg_temp.dice_isr(p_sale uuid) returns text language sql as $$
+  select pg_temp.dice(c) || format(' isr %s (%s) %s | ', c.isr_retenido, c.isr_rate, c.concept)
+         || (select string_agg(format('%s -%s', value, isr_descontado), ', ' order by position) from trade_ins where sale_id = p_sale)
+    from pg_temp.cc(p_sale) c
+$$;
+
+-- I1. Las cuentas: las mismas de scripts/tests/comprobante-compra.test.mjs.
+do $$
+declare c record; r text; a numeric; x record; y record;
+begin
+  begin
+    for c in select * from (values
+      ('empresa',   'empresa',   3, false, 10309.28, 1855.67, 309.28, 10000),
+      ('empresa',   'descuento', 3, false, 10000,    1800,    300,    9700),
+      ('descuento', 'descuento', 3, false, 8474.58,  1525.42, 254.24, 8220.34),
+      ('descuento', 'empresa',   3, false, 8736.68,  1572.60, 262.10, 8474.58),
+      ('empresa',   'descuento', 3, true,  10000,    0,       300,    9700)
+    ) v(regla, isr_de, tasa, exento, base, itbis, isr, reconocido) loop
+      perform pg_temp.igual((select row(k.base, k.itbis, k.isr, k.reconocido) = row(c.base, c.itbis, c.isr, c.reconocido)
+                               from compra_calcular_recibido(10000, c.regla, c.exento, c.tasa, c.isr_de) k), true, c::text);
+    end loop;
+    -- Sin retención es la cuenta de cualquier artículo.
+    foreach r in array array['empresa', 'descuento', 'sin_itbis'] loop
+      foreach a in array array[0.01, 33.33, 7999.99, 10000] loop
+        select * into x from compra_calcular(a, r, false);
+        select * into y from compra_calcular_recibido(a, r, false, 3, 'no_retener');
+        perform pg_temp.igual((y.base, y.itbis, y.isr, y.reconocido) = (x.base, x.itbis, 0, x.reconocido), true, 'no retener, ' || r);
+        select * into y from compra_calcular_recibido(a, r, false, 0, 'empresa');
+        perform pg_temp.igual((y.base, y.itbis, y.isr, y.reconocido) = (x.base, x.itbis, 0, x.reconocido), true, 'tasa 0, ' || r);
+      end loop;
+    end loop;
+    insert into cc_resultado values ('I1 cuentas del ISR', null);
+  exception when others then insert into cc_resultado values ('I1 cuentas del ISR', sqlerrm);
+  end;
+end $$;
+
+-- I2. El ajuste: de fábrica lo asume la empresa, y solo lo cambia un administrador.
+do $$
+declare v_demo uuid := '00000000-0000-0000-0000-0000000000aa';
+begin
+  begin
+    delete from purchase_tax_rules where company_id = v_demo;
+    perform pg_temp.igual(compra_isr_recibido(v_demo), 'empresa', 'de fábrica');
+    perform pg_temp.cajero();
+    perform pg_temp.debe_fallar('select compra_guardar_isr_recibido(''descuento'', false)', 'Solo un administrador%');
+    perform pg_temp.admin();
+    perform pg_temp.debe_fallar('select compra_guardar_isr_recibido(''otra'', false)', '%no es válido%');
+    perform pg_temp.debe_fallar('select compra_guardar_isr_recibido(null, false)', '%no es válido%');
+    perform pg_temp.debe_fallar('select compra_guardar_isr_recibido(''no_retener'', false)', 'Confirma que lo consultaste%');
+    perform compra_guardar_isr_recibido('descuento', false);
+    perform compra_guardar_isr_recibido('descuento', false); -- repetirlo no ensucia el historial
+    perform compra_guardar_regla('descuento', false);
+    perform compra_guardar_isr_recibido('no_retener', true);
+    perform pg_temp.igual(row(compra_regla(v_demo), compra_isr_recibido(v_demo))::text, '(descuento,no_retener)', 'cada uno por su lado');
+    perform pg_temp.igual((select string_agg(coalesce(rule, isr_recibido), ',' order by created_at) from purchase_tax_rules where company_id = v_demo),
+      'descuento,descuento,no_retener', 'historial');
+    perform pg_temp.igual((select count(*)::int from purchase_tax_rules where company_id = v_demo and created_by_name is null), 0, 'quién');
+    perform pg_temp.debe_fallar(format('insert into purchase_tax_rules (company_id, rule, isr_recibido) values (%L, ''empresa'', ''empresa'')', v_demo), '%un_ajuste_check%');
+    perform pg_temp.igual(has_function_privilege('authenticated', 'public.compra_guardar_isr_recibido(text, boolean)', 'execute'), true, 'la app lo guarda');
+    delete from purchase_tax_rules where company_id = v_demo;
+    insert into cc_resultado values ('I2 ajuste del ISR', null);
+  exception when others then
+    perform pg_temp.admin();
+    insert into cc_resultado values ('I2 ajuste del ISR', sqlerrm);
+  end;
+end $$;
+
+-- I3. La venta: el comprobante lleva el ISR, y al cliente se le reconoce lo que diga el ajuste.
+do $$
+declare s uuid;
+begin
+  begin
+    perform pg_temp.empezar(); perform pg_temp.isr(true, null);
+    s := pg_temp.vende(pg_temp.motor(10000));
+    perform pg_temp.igual(pg_temp.dice_isr(s), 'emitido/empresa 10309.28+1855.67=12164.95 isr 309.28 (3.00) matricula | 10000.00 -0.00', 'lo asume');
+    perform pg_temp.igual(((pg_temp.cc(s)).lines->0) - 'trade_in_id',
+      '{"nombre":"Motor - IMEI-C4","acordado":10000,"base":10309.28,"itbis":1855.67,"isr":309.28}'::jsonb, 'línea');
+    perform pg_temp.igual((select row(expense_type, payment_form, itbis_retenido)::text from pg_temp.cc(s)), '(09,05,1855.67)', '606');
+    -- Un artículo que no es vehículo no lleva ISR.
+    s := pg_temp.vende(pg_temp.usado(8000));
+    perform pg_temp.igual(pg_temp.dice_isr(s), 'emitido/empresa 8000.00+1440.00=9440.00 isr 0.00 (0.00) bien | 8000.00 -0.00', 'sin vehículo');
+    -- Se descuenta. Con el cálculo viejo no se guarda nada.
+    perform pg_temp.isr(true, 'descuento');
+    perform pg_temp.debe_fallar('select pg_temp.vende(pg_temp.motor(10000, 10000))', 'El cálculo del ITBIS cambió%');
+    s := pg_temp.vende(pg_temp.motor(9700, 10000));
+    perform pg_temp.igual(pg_temp.dice_isr(s), 'emitido/empresa 10000.00+1800.00=11800.00 isr 300.00 (3.00) matricula | 9700.00 -300.00', 'se descuenta');
+    perform pg_temp.igual((select trade_in_total from sales where id = s), 9700::numeric, 'lo que cuenta en la venta');
+    perform pg_temp.regla('descuento'); perform pg_temp.isr(true, 'descuento');
+    s := pg_temp.vende(pg_temp.motor(8220.34, 10000));
+    perform pg_temp.igual(pg_temp.dice_isr(s), 'emitido/descuento 8474.58+1525.42=10000.00 isr 254.24 (3.00) matricula | 8220.34 -254.24', 'los dos');
+    -- No retener, por este ajuste o porque la empresa no retiene ISR.
+    perform pg_temp.regla('empresa'); perform pg_temp.isr(true, 'no_retener');
+    s := pg_temp.vende(pg_temp.motor(10000));
+    perform pg_temp.igual(pg_temp.dice_isr(s), 'emitido/empresa 10000.00+1800.00=11800.00 isr 0.00 (0.00) bien | 10000.00 -0.00', 'no retener');
+    perform pg_temp.isr(false, 'descuento');
+    s := pg_temp.vende(pg_temp.motor(10000));
+    perform pg_temp.igual(pg_temp.dice_isr(s), 'emitido/empresa 10000.00+1800.00=11800.00 isr 0.00 (0.00) bien | 10000.00 -0.00', 'la empresa no retiene');
+    insert into cc_resultado values ('I3 venta con ISR', null);
+  exception when others then insert into cc_resultado values ('I3 venta con ISR', sqlerrm);
+  end;
+end $$;
+
+-- I4. Según la DGII: sin respuesta no se le descuenta; a un contribuyente no se le retiene.
+do $$
+declare s uuid; c purchase_receipts;
+begin
+  begin
+    perform pg_temp.empezar(); perform pg_temp.isr(true, 'descuento');
+    perform pg_temp.dgii('si');
+    perform pg_temp.igual(pg_temp.dice_isr(pg_temp.vende(pg_temp.motor(10000))),
+      'no_corresponde 10000.00+0.00=10000.00 isr 0.00 (0.00) bien | 10000.00 -0.00', 'contribuyente');
+    perform pg_temp.dgii('nada');
+    s := pg_temp.vende(pg_temp.motor(10000));
+    perform pg_temp.igual(pg_temp.dice_isr(s), 'pendiente/dgii/empresa 10309.28+1855.67=12164.95 isr 309.28 (3.00) matricula | 10000.00 -0.00', 'sin respuesta');
+    perform pg_temp.dgii('si');
+    perform compra_resolver((pg_temp.cc(s)).id);
+    perform pg_temp.igual(pg_temp.dice_isr(s), 'no_corresponde 10000.00+0.00=10000.00 isr 0.00 (0.00) matricula | 10000.00 -0.00', 'resultó contribuyente');
+    update companies set is_formalized = false where id = '00000000-0000-0000-0000-0000000000aa';
+    s := pg_temp.vende(pg_temp.motor(10000));
+    perform pg_temp.igual((select row(value, isr_descontado, purchase_receipt_id)::text from trade_ins where sale_id = s), '(10000.00,0.00,)', 'no formalizada');
+    update companies set is_formalized = true where id = '00000000-0000-0000-0000-0000000000aa';
+    insert into cc_resultado values ('I4 ISR y la DGII', null);
+  exception when others then insert into cc_resultado values ('I4 ISR y la DGII', sqlerrm);
+  end;
+end $$;
+
+-- I5. Un vehículo y otro artículo: el ISR es solo del vehículo. Al anular, la nota lleva lo que vuelve.
+do $$
+declare s uuid; n purchase_receipts;
+begin
+  begin
+    perform pg_temp.empezar(); perform pg_temp.isr(true, 'descuento');
+    s := pg_temp.vende(pg_temp.motor(9700, 10000), pg_temp.usado(500, 500, '{"name":"Casco"}'));
+    perform pg_temp.igual(pg_temp.dice_isr(s), 'emitido/empresa 10500.00+1890.00=12390.00 isr 300.00 (3.00) matricula | 9700.00 -300.00, 500.00 -0.00', 'los dos');
+    perform pg_temp.dgii_dice((pg_temp.cc(s)).id, 'aceptado');
+    perform trade_in_descartar((select id from trade_ins where sale_id = s and name = 'Casco'), 'prueba');
+    perform annul_sale(s, 'prueba');
+    n := pg_temp.nota(s);
+    perform pg_temp.igual(pg_temp.dice(n) || ' isr ' || n.isr_retenido, 'emitido/empresa 10000.00+1800.00=11800.00 isr 300.00', 'la nota');
+    insert into cc_resultado values ('I5 vehículo y otro', null);
+  exception when others then insert into cc_resultado values ('I5 vehículo y otro', sqlerrm);
+  end;
+end $$;
+
+-- I6. Al ponerlo en venta, el costo es lo que le costó a la empresa: con el ISR, lo asuma o lo descuente.
+do $$
+declare s uuid; t uuid; n uuid;
+begin
+  begin
+    perform pg_temp.empezar();
+    insert into company_modules (company_id, module_key, enabled) values ('00000000-0000-0000-0000-0000000000aa', 'motoprestamos', true)
+      on conflict (company_id, module_key) do update set enabled = true;
+    insert into products (id, company_id, branch_id, name, price, stock, is_vehicle) values
+      ('00000000-0000-0000-0000-00000000c407', '00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000b1', 'Prueba motor', 60000, 0, true);
+    perform pg_temp.isr(true, 'empresa');
+    s := pg_temp.vende(pg_temp.motor(10000)); select id into t from trade_ins where sale_id = s;
+    n := (trade_in_poner_en_venta(t, '{"product_id":"00000000-0000-0000-0000-00000000c407","chassis":"CH-C4-1","price":15000}')->>'vehicle_id')::uuid;
+    perform pg_temp.igual((select cost from vehicles where id = n), 10309.28, 'lo asumió');
+    perform pg_temp.isr(true, 'descuento');
+    update company_modules set enabled = false where company_id = '00000000-0000-0000-0000-0000000000aa' and module_key = 'motoprestamos';
+    s := pg_temp.vende(pg_temp.motor(9700, 10000)); select id into t from trade_ins where sale_id = s;
+    n := (trade_in_poner_en_venta(t, '{"name":"Motor usado","code":"C4-USADO","price":15000}')->>'product_id')::uuid;
+    perform pg_temp.igual((select cost from products where id = n), 10000::numeric, 'lo descontó');
+    -- Con el ITBIS descontado el costo sigue siendo la base, como antes.
+    perform pg_temp.regla('descuento');
+    s := pg_temp.vende(pg_temp.usado(6779.66, 8000)); select id into t from trade_ins where sale_id = s;
+    n := (trade_in_poner_en_venta(t, '{"name":"Teléfono usado","code":"C4-USADO-2","price":9000}')->>'product_id')::uuid;
+    perform pg_temp.igual((select cost from products where id = n), 6779.66, 'otro artículo');
+    insert into cc_resultado values ('I6 costo', null);
+  exception when others then insert into cc_resultado values ('I6 costo', sqlerrm);
+  end;
+end $$;
+
 -- FIN: el conteo cambia al agregar casos.
 do $$
 declare f text;
 begin
   select string_agg(caso || ': ' || error, ' | ' order by caso) into f from cc_resultado where error is not null;
   if f is not null then raise exception 'FALLAN: %', f; end if;
-  if (select count(*) from cc_resultado) <> 26 then raise exception 'corrieron % casos de 26', (select count(*) from cc_resultado); end if;
+  if (select count(*) from cc_resultado) <> 32 then raise exception 'corrieron % casos de 32', (select count(*) from cc_resultado); end if;
 end $$;
 
 select 'ok';

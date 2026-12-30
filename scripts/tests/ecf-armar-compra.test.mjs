@@ -218,7 +218,8 @@ test('la nota de un servicio a crédito devuelve el mismo ISR y va al contado', 
   igual(ecf.Encabezado.IdDoc, { TipoeCF: 34, eNCF: 'E340000000009', IndicadorNotaCredito: 0, IndicadorMontoGravado: 0, TipoPago: 1 });
   assert.equal(ecf.Encabezado.Totales.TotalISRRetencion, 150);
   assert.deepEqual(ecf.DetallesItems.Item[0].Retencion, { IndicadorAgenteRetencionoPercepcion: 1, MontoITBISRetenido: 900, MontoISRRetenido: 150 });
-  // Sin ITBIS, la línea de la nota lleva solo el ISR (el cero la DGII lo observa), pero el total de
+  // Sin ITBIS, la línea de la nota lleva solo el ISR (con el cero o sin él, la DGII la acepta con la
+  // observación 263: E340000000058 y 59 en TesteCF, 30-dic-2026; no se puede evitar), pero el total de
   // ITBIS retenido va: con una retención y sin él la DGII la rechaza (código 11160, TesteCF, 29-dic-2026).
   const exenta = servicio({ lines: [{ nombre: 'Alquiler', base: 5000, itbis: 0, isr: 750 }], concept: 'alquiler', itbis: 0, total: 5000 });
   const sinItbis = armarFila({ ...exenta, kind: 'nota' }, exenta);

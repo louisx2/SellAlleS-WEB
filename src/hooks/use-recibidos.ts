@@ -20,6 +20,11 @@ export function useTiposDeRecibido(activo = true) {
   return { tipos: datos ?? [], error, loading, reload };
 }
 
+/** Si la empresa recibe vehículos: tiene activo un tipo de artículo marcado así. */
+export function useRecibeVehiculos(activo = true): boolean {
+  return useTiposDeRecibido(activo).tipos.some((t) => t.isVehicle && t.isActive);
+}
+
 /** Los artículos de una venta recién hecha, en el orden en que se escribieron en el cobro. */
 export async function idsDeRecibidos(saleId: string): Promise<string[]> {
   const filas = exigir(await supabase.from('trade_ins').select('id').eq('sale_id', saleId).order('position'));
@@ -39,8 +44,10 @@ export type Recibido = {
   data: Record<string, string | number>;
   /** Lo que se le reconoció al cliente. */
   value: number;
-  /** Lo que se acordó; más que `value` si se le descontó el ITBIS. */
+  /** Lo que se acordó; más que `value` si se le descontó el ITBIS o el ISR. */
   agreedValue: number;
+  /** De lo descontado, lo que es ISR. */
+  isrDescontado: number;
   /** El comprobante de lo recibido en su venta, con su nota. Sin él, la empresa no los lleva. */
   compra?: ComprobanteCompra;
   status: TradeInStatus;
@@ -74,6 +81,7 @@ const aRecibido = (r: any, fotos: Map<string, string>, compras: Map<string, Comp
   data: r.data ?? {},
   value: Number(r.value),
   agreedValue: Number(r.agreed_value ?? r.value),
+  isrDescontado: Number(r.isr_descontado ?? 0),
   compra: compras.get(r.purchase_receipt_id),
   status: r.status,
   notes: r.notes ?? undefined,

@@ -55,7 +55,7 @@ import { useReglaDeCompra, useSituacionDgii } from '@/hooks/use-comprobantes-com
 import { CedulaDeQuienEntrega } from '@/components/compras/cedula-de-quien-entrega';
 import { RecibirArticuloDialog } from '@/components/recibidos/recibir-articulo-dialog';
 import { subirFotoDeRecibido } from '@/components/recibidos/fotos-recibido';
-import { DescuentoDeItbis } from '@/components/compras/descuento-de-itbis';
+import { DescuentoDeRecibido } from '@/components/compras/descuento-de-recibido';
 
 interface CheckoutDialogProps {
   isOpen: boolean;
@@ -191,13 +191,15 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
   const formalizada = !!companyProfile?.isFormalized;
   const reglaDeCompra = useReglaDeCompra(puedeRecibir && isOpen);
   const { situacion, consultar: consultarDgii } = useSituacionDgii(documento, isOpen && formalizada && escritos.length > 0);
-  // Lo que se le reconoce por cada uno: con la regla «se descuenta», lo acordado menos su ITBIS.
+  // Lo que se le reconoce por cada uno: lo acordado, menos el ITBIS y el ISR que la empresa descuente.
   // La base hace la misma cuenta y rechaza la venta si no coincide.
   const recibidos = aplicarRegla(escritos, {
-    regla: reglaDeCompra.regla, situacion, tiposExentos: new Set(tiposDeRecibido.filter((t) => t.itbisExempt).map((t) => t.id)),
+    regla: reglaDeCompra.regla, isr: reglaDeCompra.retieneIsr ? reglaDeCompra.isrRecibido : 'no_retener', situacion,
+    tiposExentos: new Set(tiposDeRecibido.filter((t) => t.itbisExempt).map((t) => t.id)),
+    tiposVehiculo: new Set(tiposDeRecibido.filter((t) => t.isVehicle).map((t) => t.id)),
   });
   const calculandoRecibidos = recibidos.length > 0 && !!documento && (situacion === 'consultando' || reglaDeCompra.loading);
-  // Sin saber qué hace la empresa con el ITBIS no se cobra: el monto saldría de una suposición.
+  // Sin saber qué hace la empresa con el ITBIS y el ISR no se cobra: el monto saldría de una suposición.
   const reglaSinLeer = recibidos.length > 0 && reglaDeCompra.sinLeer;
   // Lo que se cobra en dinero (o a plazos) después de los artículos recibidos; sin ellos es `total`.
   const recibido = totalRecibido(recibidos);
@@ -474,7 +476,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
         consultarDgii();
         toast({
           title: 'La venta no se registró',
-          description: 'Cambió el ITBIS del artículo recibido y se está calculando de nuevo. Revisa cuánto falta por cobrar y confirma otra vez.',
+          description: 'Cambió lo que se retiene por el artículo recibido y se está calculando de nuevo. Revisa cuánto falta por cobrar y confirma otra vez.',
           variant: 'destructive',
         });
         return;
@@ -590,7 +592,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
                         <span className="min-w-0 break-words">
                           {item.name}
                           {item.identifier && <span className="text-muted-foreground"> · {item.identifier}</span>}
-                          <DescuentoDeItbis item={item} />
+                          <DescuentoDeRecibido item={item} />
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
                           −{formatCurrency(item.value)}
@@ -616,7 +618,7 @@ export function CheckoutDialog({ isOpen, onOpenChange, onSaleComplete }: Checkou
                     )}
                     {reglaSinLeer && (
                       <p className="text-xs text-red-700 dark:text-red-400" role="alert">
-                        No se pudo leer el ajuste del ITBIS de tu empresa.{' '}
+                        No se pudieron leer los ajustes de tu empresa para lo que recibes.{' '}
                         <button type="button" className="underline underline-offset-2" onClick={() => void reglaDeCompra.reload()}>Reintentar</button>
                       </p>
                     )}

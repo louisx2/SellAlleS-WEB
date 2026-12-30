@@ -126,8 +126,8 @@ function Uno({ compra, onCambio }: { compra: ComprobanteCompra; onCambio: OnCamb
           <Renglon label="ITBIS que retiene la empresa" valor={formatCurrency(compra.itbisRetenido)} />
           {compra.isr > 0 && <Renglon label={rotuloIsr(compra.tasaIsr)} valor={formatCurrency(compra.isr)} />}
           <Renglon label="Total del comprobante" valor={formatCurrency(compra.total)} />
-          {compra.origen !== 'venta' && compra.kind === 'compra' && (
-            <Renglon label="Le pagas a la persona" valor={formatCurrency(loQueRecibe(compra))} />
+          {compra.kind === 'compra' && (compra.origen !== 'venta' || compra.isr > 0) && (
+            <Renglon label={compra.origen === 'venta' ? 'Se le reconoció a la persona' : 'Le pagas a la persona'} valor={formatCurrency(loQueRecibe(compra))} />
           )}
         </dl>
       )}

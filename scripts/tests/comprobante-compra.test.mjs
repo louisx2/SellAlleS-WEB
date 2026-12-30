@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  aplicarRegla, avisoCompraAlAnular, avisoDeEntrega, avisoDeOtroMes, avisoDePendientes, calcularCompra, compraDelArticulo, estadoDeCompra, juntarNotas, reglaQueAplica, situacionDeDgii,
+  aplicarRegla, avisoCompraAlAnular, avisoDeEntrega, avisoDeOtroMes, avisoDePendientes, calcularCompra, calcularRecibido, compraDelArticulo, costoDelRecibido, estadoDeCompra, juntarNotas, reglaQueAplica, situacionDeDgii,
 } from '../../src/lib/comprobante-compra.ts';
 
 test('las tres opciones con 8,000', () => {
@@ -43,13 +43,53 @@ const articulo = (value, typeId) => ({ name: 'Usado', value, typeId, data: {}, p
 test('los artículos del cobro: lo reconocido en `value` y lo acordado aparte', () => {
   const items = [articulo(8000), articulo(500, 'exento')];
   const con = (situacion, regla = 'descuento') =>
-    aplicarRegla(items, { regla, situacion, tiposExentos: new Set(['exento']) }).map((i) => [i.agreedValue, i.value]);
+    aplicarRegla(items, { regla, isr: 'empresa', situacion, tiposExentos: new Set(['exento']), tiposVehiculo: new Set() }).map((i) => [i.agreedValue, i.value]);
   assert.deepEqual(con('no_registrado'), [[8000, 6779.66], [500, 500]]);
   assert.deepEqual(con('no_registrado', 'empresa'), [[8000, 8000], [500, 500]]);
   for (const s of ['no_aplica', 'consultando', 'contribuyente', 'sin_respuesta']) {
     assert.deepEqual(con(s), [[8000, 8000], [500, 500]], s);
   }
   assert.equal(items[0].value, 8000); // no toca los originales
+});
+
+// Los mismos números de R1 en supabase/tests/comprobante_compra.sql.
+test('un vehículo recibido: quién pone el ITBIS y quién el ISR', () => {
+  const con = (regla, isr, tasa = 3, exento = false) => {
+    const p = calcularRecibido(10000, { regla, isr, tasa, exento });
+    return [p.base, p.itbis, p.isr, p.neto];
+  };
+  assert.deepEqual(con('empresa', 'empresa'), [10309.28, 1855.67, 309.28, 10000]);
+  assert.deepEqual(con('empresa', 'descuento'), [10000, 1800, 300, 9700]);
+  assert.deepEqual(con('descuento', 'descuento'), [8474.58, 1525.42, 254.24, 8220.34]);
+  assert.deepEqual(con('descuento', 'empresa'), [8736.68, 1572.6, 262.1, 8474.58]);
+  assert.deepEqual(con('empresa', 'descuento', 3, true), [10000, 0, 300, 9700]);
+  // Sin retención es la cuenta de cualquier artículo.
+  for (const regla of ['empresa', 'descuento', 'sin_itbis']) {
+    const c = calcularCompra(10000, regla, false);
+    assert.deepEqual(con(regla, 'no_retener'), [c.base, c.itbis, 0, c.reconocido], regla);
+    assert.deepEqual(con(regla, 'empresa', 0), [c.base, c.itbis, 0, c.reconocido], `${regla}, sin tasa`);
+  }
+});
+
+test('el ISR solo se le descuenta a quien entrega un vehículo y no está en la DGII', () => {
+  const items = [articulo(10000, 'moto'), articulo(8000)];
+  const con = (situacion, isr, regla = 'empresa') =>
+    aplicarRegla(items, { regla, isr, situacion, tiposExentos: new Set(), tiposVehiculo: new Set(['moto']) }).map((i) => [i.agreedValue, i.value, i.isrDescontado]);
+  assert.deepEqual(con('no_registrado', 'descuento'), [[10000, 9700, 300], [8000, 8000, 0]]);
+  assert.deepEqual(con('no_registrado', 'descuento', 'descuento'), [[10000, 8220.34, 254.24], [8000, 6779.66, 0]]);
+  // Si lo asume la empresa, a quien entrega no le falta nada.
+  assert.deepEqual(con('no_registrado', 'empresa'), [[10000, 10000, 0], [8000, 8000, 0]]);
+  for (const s of ['no_aplica', 'consultando', 'contribuyente', 'sin_respuesta']) {
+    assert.deepEqual(con(s, 'descuento'), [[10000, 10000, 0], [8000, 8000, 0]], s);
+  }
+});
+
+test('el costo de lo recibido es lo que le costó a la empresa', () => {
+  const linea = (base) => ({ lineas: [{ tradeInId: 't1', nombre: 'Moto', acordado: 10000, base, itbis: 0, isr: 0 }] });
+  assert.equal(costoDelRecibido({ id: 't1', value: 9700, compra: linea(10000) }), 10000); // le descontó el ISR y lo paga
+  assert.equal(costoDelRecibido({ id: 't1', value: 10000, compra: linea(10309.28) }), 10309.28); // lo asumió
+  assert.equal(costoDelRecibido({ id: 't1', value: 10000, compra: undefined }), 10000);
+  assert.equal(costoDelRecibido({ id: 'otro', value: 500, compra: linea(10000) }), 500);
 });
 
 test('una DGII lenta no tranca el cobro', async () => {
