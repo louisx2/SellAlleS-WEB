@@ -1,7 +1,7 @@
-import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelBlock, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
+import type { VehicleRecovery, Cobrador, AsignacionDeCartera, VisitaDeCobro, AbonoDeCobrador, EntregaDeCobrador, Vehicle, VehicleEvent, VehicleType, CustomerGuarantor, CustomerReference, MotosSettings, Product, ProductPresentation, LinePresentation, Customer, Branch, Supplier, Expense, Sale, CartItem, CompanyProfile, CreditNote, CreditPayment, FinancingInstallment, FinancingAmendment, PaymentResult, Quote, ProductCategory, ProductLocation, Loan, LoanInstallment, LoanPayment, LoanPaymentResult, Coupon, CajaSession, CajaMovement, CajaCloseResult, SubscriptionPayment, Role, SupplierInvoice, SupplierInvoiceItem, SupplierPayment, SupplierPaymentResult, VoidedNcf, RefinanceQuote, Refinancing, EcfDocumento, NotaCreditoDeVenta, Anulacion, RestaurantSettings, RestaurantZone, RestaurantPlace, RestaurantStation, RestaurantStaff, RestaurantOrder, RestaurantOrderItem, KitchenTicket, OptionGroup, ProductOption, RestaurantQrRequest, HotelSettings, HotelRoomType, HotelRoom, HotelRate, HotelGuest, HotelBlock, SaldoDeEstadia, HotelLogEntry } from '@/lib/types';
 import { isUuid } from '@/lib/utils';
 import { filasDeRecibidos, type TradeInType } from '@/lib/parte-de-pago';
-import type { ComprobanteCompra } from '@/lib/comprobante-compra';
+import { laQueVale, type ComprobanteCompra, type OrigenCompra } from '@/lib/comprobante-compra';
 import { ventasDelPedido, PEDIDO_CON_VENTAS, LINEAS_DE_LA_HABITACION } from '@/lib/restaurante-dividir';
 import { separarNotas, propinaDeLaNota } from '@/lib/devolucion';
 import { documentoVigente, sinNombreDelProveedor } from '@/lib/ecf';
@@ -333,7 +333,15 @@ export const rowToSupplierInvoice = (r: any): SupplierInvoice => ({
   payments: (r.supplier_payments ?? [])
     .map(rowToSupplierPayment)
     .sort((a: SupplierPayment, b: SupplierPayment) => a.date.getTime() - b.date.getTime()),
+  compra: compraDe(r),
+  anulado: anulacionDe(r),
 });
+
+// Un gasto o una factura trae los comprobantes que se le han hecho, con sus notas.
+const compraDe = (r: any): ComprobanteCompra | undefined =>
+  laQueVale([...(r.purchase_receipts ?? [])].sort((a: any, b: any) => (a.created_at < b.created_at ? -1 : 1)).map(rowToComprobanteCompra));
+const anulacionDe = (r: any): Anulacion | undefined =>
+  (r.voided_at ? { cuando: new Date(r.voided_at), quien: r.voided_by_name ?? undefined, motivo: r.void_reason ?? '' } : undefined);
 
 // jsonb devuelto por register_supplier_payment.
 export const rowToSupplierPaymentResult = (r: any): SupplierPaymentResult => ({
@@ -354,6 +362,8 @@ export const rowToExpense = (r: any): Expense => ({
   isGoods: !!r.is_goods,
   paymentForm: r.payment_form ?? undefined,
   userName: r.user_name ?? undefined,
+  compra: compraDe(r),
+  anulado: anulacionDe(r),
 });
 
 // branchUuid ya resuelto por el provider (nombre → uuid).
@@ -570,6 +580,8 @@ export const rowToEcfDocumento = (r: any): EcfDocumento => ({
   createdAt: new Date(r.created_at),
 });
 
+export const origenDeCompra = (r: any): OrigenCompra => (r.expense_id ? 'gasto' : r.supplier_invoice_id ? 'factura' : 'venta');
+
 // `ecf_documentos`: los de este comprobante, también los que reemplazó una reemisión.
 export const rowToComprobanteCompra = (r: any): ComprobanteCompra => ({
   id: r.id,
@@ -577,17 +589,26 @@ export const rowToComprobanteCompra = (r: any): ComprobanteCompra => ({
   status: r.status,
   motivo: r.motivo ?? undefined,
   ncf: r.ncf ?? undefined,
-  saleId: r.sale_id,
+  origen: origenDeCompra(r),
+  saleId: r.sale_id ?? undefined,
+  expenseId: r.expense_id ?? undefined,
+  supplierInvoiceId: r.supplier_invoice_id ?? undefined,
   sucursalId: r.branch_id,
   documento: r.document,
   nombre: r.customer_name,
   lineas: (r.lines ?? []).map((l: any) => ({
-    tradeInId: l.trade_in_id, nombre: l.nombre, acordado: Number(l.acordado), base: Number(l.base), itbis: Number(l.itbis),
+    tradeInId: l.trade_in_id ?? undefined, nombre: l.nombre, acordado: Number(l.acordado), base: Number(l.base), itbis: Number(l.itbis),
+    isr: Number(l.isr ?? 0),
   })),
+  concepto: r.concept ?? 'bien',
   base: Number(r.base),
   itbis: Number(r.itbis),
   itbisRetenido: Number(r.itbis_retenido),
+  isr: Number(r.isr_retenido ?? 0),
+  tasaIsr: Number(r.isr_rate ?? 0),
   total: Number(r.total),
+  tipoGasto: r.expense_type ?? '09',
+  formaPago: r.payment_form ?? '05',
   operadoEl: r.operated_on,
   emitidoEl: r.issued_on ?? undefined,
   ecf: documentoVigente((r.ecf_documentos ?? []).map(rowToEcfDocumento)),

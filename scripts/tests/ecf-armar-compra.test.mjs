@@ -151,7 +151,79 @@ test('la nota: una línea exenta va sin retención, y sin líneas gravadas no ha
 test('un comprobante cancelado no se envía, aunque siga en la cola', () => {
   const r = armarCompra(datosDeCompra({ fila: fila({ status: 'cancelado' }), encf: 'E410000000001', emisor, vencimientoSecuencia: '2028-12-31' }));
   assert.equal(r.ok, false);
-  assert.match(r.error, /volvieron al cliente/);
+  assert.match(r.error, /Se anuló antes de enviarse/);
+});
+
+// Lo que sale de un gasto o de una factura de suplidor: trae el concepto, la forma de pago y el ISR.
+const servicio = (over = {}) => fila({
+  concept: 'tecnico', payment_form: '01', due_on: null,
+  lines: [{ nombre: 'Reparación', base: '5000.00', itbis: '900.00', isr: '150.00' }], itbis: '900.00', total: '5900.00', ...over,
+});
+const armarFila = (f, original) => armarCompra(datosDeCompra({
+  fila: f, original, encf: f.kind === 'nota' ? 'E340000000009' : 'E410000000001', emisor,
+  ...(f.kind !== 'nota' && { vencimientoSecuencia: '2028-12-31' }),
+})).json.ECF;
+
+test('un servicio lleva el ISR retenido, en la línea y en los totales', () => {
+  const ecf = armarFila(servicio());
+  igual(ecf.Encabezado.Totales, {
+    MontoGravadoTotal: 5000, MontoGravadoI1: 5000, ITBIS1: 18, TotalITBIS: 900, TotalITBIS1: 900, MontoTotal: 5900,
+    TotalITBISRetenido: 900, TotalISRRetencion: 150,
+  });
+  igual(ecf.DetallesItems.Item, [{
+    NumeroLinea: 1, IndicadorFacturacion: 1,
+    Retencion: { IndicadorAgenteRetencionoPercepcion: 1, MontoITBISRetenido: 900, MontoISRRetenido: 150 },
+    NombreItem: 'Reparación', IndicadorBienoServicio: 2, CantidadItem: 1, PrecioUnitarioItem: 5000, MontoItem: 5000,
+  }]);
+});
+
+test('un bien no lleva ISR en el e-CF, aunque se haya retenido: el formato solo lo admite en servicios', () => {
+  const ecf = armarFila(servicio({ concept: 'matricula' }));
+  assert.equal(ecf.DetallesItems.Item[0].IndicadorBienoServicio, 1);
+  assert.doesNotMatch(JSON.stringify(ecf), /ISRRet/);
+});
+
+test('un servicio al que no se le retuvo ISR no lo menciona', () => {
+  const ecf = armarFila(servicio({ lines: [{ nombre: 'Reparación', base: 5000, itbis: 900, isr: 0 }] }));
+  assert.equal(ecf.DetallesItems.Item[0].IndicadorBienoServicio, 2);
+  assert.doesNotMatch(JSON.stringify(ecf), /ISRRet/);
+});
+
+test('un servicio exento con ISR: retención de ITBIS en cero y su ISR', () => {
+  const ecf = armarFila(servicio({ lines: [{ nombre: 'Alquiler', base: 5000, itbis: 0, isr: 750 }], concept: 'alquiler', itbis: 0, total: 5000 }));
+  igual(ecf.Encabezado.Totales, { MontoExento: 5000, MontoTotal: 5000, TotalITBISRetenido: 0, TotalISRRetencion: 750 });
+});
+
+test('la forma de pago del 606 pasa a la del e-CF', () => {
+  const formas = { '01': 1, '02': 2, '03': 3, '05': 6, '06': 7, '07': 8 };
+  for (const [de606, esperada] of Object.entries(formas)) {
+    const { IdDoc } = armarFila(servicio({ payment_form: de606 })).Encabezado;
+    assert.equal(IdDoc.TipoPago, 1, de606);
+    assert.deepEqual(IdDoc.TablaFormasPago, { FormaDePago: [{ FormaPago: esperada, MontoPago: 5900 }] }, de606);
+  }
+});
+
+test('a crédito: tipo 2 con su fecha límite', () => {
+  const idDoc = (over) => armarFila(servicio({ payment_form: '04', ...over })).Encabezado.IdDoc;
+  igual(idDoc({ due_on: '2027-01-25' }), {
+    TipoeCF: 41, eNCF: 'E410000000001', FechaVencimientoSecuencia: '31-12-2028', IndicadorMontoGravado: 0, TipoPago: 2, FechaLimitePago: '25-01-2027',
+  });
+  // Sin vencimiento, o ya vencida al emitirse: 30 días, como una venta fiada.
+  assert.equal(idDoc({ due_on: null }).FechaLimitePago, '09-02-2027');
+  assert.equal(idDoc({ due_on: '2027-01-09' }).FechaLimitePago, '09-02-2027');
+});
+
+test('la nota de un servicio a crédito devuelve el mismo ISR y va al contado', () => {
+  const ecf = armarFila(servicio({ kind: 'nota', payment_form: '04', due_on: '2027-01-25' }), servicio());
+  igual(ecf.Encabezado.IdDoc, { TipoeCF: 34, eNCF: 'E340000000009', IndicadorNotaCredito: 0, IndicadorMontoGravado: 0, TipoPago: 1 });
+  assert.equal(ecf.Encabezado.Totales.TotalISRRetencion, 150);
+  assert.deepEqual(ecf.DetallesItems.Item[0].Retencion, { IndicadorAgenteRetencionoPercepcion: 1, MontoITBISRetenido: 900, MontoISRRetenido: 150 });
+  // Sin ITBIS, la línea de la nota lleva solo el ISR (el cero la DGII lo observa), pero el total de
+  // ITBIS retenido va: con una retención y sin él la DGII la rechaza (código 11160, TesteCF, 29-dic-2026).
+  const exenta = servicio({ lines: [{ nombre: 'Alquiler', base: 5000, itbis: 0, isr: 750 }], concept: 'alquiler', itbis: 0, total: 5000 });
+  const sinItbis = armarFila({ ...exenta, kind: 'nota' }, exenta);
+  assert.deepEqual(sinItbis.DetallesItems.Item[0].Retencion, { IndicadorAgenteRetencionoPercepcion: 1, MontoISRRetenido: 750 });
+  igual(sinItbis.Encabezado.Totales, { MontoExento: 5000, MontoTotal: 5000, TotalITBISRetenido: 0, TotalISRRetencion: 750 });
 });
 
 test('la nota sin su original lanza', () => {

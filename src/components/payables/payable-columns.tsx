@@ -1,5 +1,6 @@
 import type { ColumnDef } from '@tanstack/react-table';
 import type { SupplierInvoice, SupplierInvoiceStatus } from '@/lib/types';
+import { ComprobanteEnLista } from '@/components/compras/comprobante-en-lista';
 import { Badge } from '@/components/ui/badge';
 import { cn, formatCurrency } from '@/lib/utils';
 import { PayableActions } from './payable-actions';
@@ -24,7 +25,7 @@ const STATUS_CLASS: Record<SupplierInvoiceStatus, string> = {
 
 // Antigüedad del saldo respecto al vencimiento (solo facturas con balance).
 const AgingBadge = ({ invoice }: { invoice: SupplierInvoice }) => {
-  if (invoice.balance <= 0 || !invoice.dueDate) return null;
+  if (invoice.anulado || invoice.balance <= 0 || !invoice.dueDate) return null;
   const due = new Date(invoice.dueDate + 'T00:00:00');
   const days = Math.floor((Date.now() - due.getTime()) / 86400000);
   if (days <= 0) return <span className="text-xs text-muted-foreground">Al día</span>;
@@ -36,7 +37,12 @@ const AgingBadge = ({ invoice }: { invoice: SupplierInvoice }) => {
   return <Badge variant="outline" className={cn('border-transparent', cls)}>{bucket} días</Badge>;
 };
 
-export const buildPayableColumns = (showFiscal: boolean): ColumnDef<SupplierInvoice>[] => [
+export const buildPayableColumns = (o: {
+  showFiscal: boolean;
+  ecfActiva: boolean;
+  onVer: (i: SupplierInvoice) => void;
+  onAnular: (i: SupplierInvoice) => void;
+}): ColumnDef<SupplierInvoice>[] => [
   {
     accessorKey: 'issueDate',
     header: 'Fecha',
@@ -52,15 +58,21 @@ export const buildPayableColumns = (showFiscal: boolean): ColumnDef<SupplierInvo
         {row.original.invoiceNumber && (
           <div className="text-xs text-muted-foreground">No. {row.original.invoiceNumber}</div>
         )}
+        {row.original.anulado && (
+          <div className="text-xs text-red-700 dark:text-red-400">
+            Anulada{row.original.anulado.quien ? ` por ${row.original.anulado.quien}` : ''}: {row.original.anulado.motivo}
+          </div>
+        )}
       </div>
     ),
   },
-  ...(showFiscal
+  ...(o.showFiscal
     ? [{
-        accessorKey: 'ncf',
         id: 'ncf',
+        // El que dio el suplidor y el que emitió la empresa: se busca por cualquiera de los dos.
+        accessorFn: (row) => [row.ncf, row.compra?.ncf, row.compra?.nota?.ncf].filter(Boolean).join(' '),
         header: 'NCF',
-        cell: ({ row }) => row.original.ncf ?? <span className="text-muted-foreground">—</span>,
+        cell: ({ row: { original: i } }) => <ComprobanteEnLista ncf={i.ncf} compra={i.compra} ecfActiva={o.ecfActiva} />,
       } as ColumnDef<SupplierInvoice>]
     : []),
   {
@@ -76,7 +88,9 @@ export const buildPayableColumns = (showFiscal: boolean): ColumnDef<SupplierInvo
   {
     accessorKey: 'total',
     header: () => <div className="text-right">Total</div>,
-    cell: ({ row }) => <div className="text-right">{formatCurrency(row.original.total)}</div>,
+    cell: ({ row }) => (
+      <div className={cn('text-right', row.original.anulado && 'text-muted-foreground line-through')}>{formatCurrency(row.original.total)}</div>
+    ),
   },
   {
     accessorKey: 'amountPaid',
@@ -87,15 +101,15 @@ export const buildPayableColumns = (showFiscal: boolean): ColumnDef<SupplierInvo
     accessorKey: 'balance',
     header: () => <div className="text-right">Balance</div>,
     cell: ({ row }) => (
-      <div className={cn('text-right font-semibold', row.original.balance > 0 && 'text-destructive')}>
-        {formatCurrency(Math.max(row.original.balance, 0))}
+      <div className={cn('text-right font-semibold', !row.original.anulado && row.original.balance > 0 && 'text-destructive')}>
+        {formatCurrency(row.original.anulado ? 0 : Math.max(row.original.balance, 0))}
       </div>
     ),
   },
   {
     accessorKey: 'status',
     header: 'Estado',
-    cell: ({ row }) => (
+    cell: ({ row }) => row.original.anulado ? <Badge variant="outline">Anulada</Badge> : (
       <Badge variant="outline" className={cn('border-transparent', STATUS_CLASS[row.original.status])}>
         {STATUS_LABEL[row.original.status]}
       </Badge>
@@ -103,6 +117,6 @@ export const buildPayableColumns = (showFiscal: boolean): ColumnDef<SupplierInvo
   },
   {
     id: 'actions',
-    cell: ({ row }) => <PayableActions invoice={row.original} />,
+    cell: ({ row }) => <PayableActions invoice={row.original} onVer={o.onVer} onAnular={o.onAnular} />,
   },
 ];

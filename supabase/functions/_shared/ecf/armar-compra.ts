@@ -1,6 +1,6 @@
 // Armado del Comprobante de Compras (e-CF 41) y de la nota de crédito que lo modifica
 // (e-CF 34). Es el único comprobante en que la empresa compra: ella es el emisor, la
-// persona que entregó el artículo va como comprador, y el ITBIS se retiene completo.
+// persona a quien le compra o le paga va como comprador, y el ITBIS se retiene completo.
 //
 // Módulo puro, como armar.ts: lo cargan la Edge Function (Deno) y `npm test` (Node),
 // que quita los tipos. Solo sintaxis borrable, sin APIs de Node ni de Deno y con
@@ -8,13 +8,15 @@
 
 import { aFechaDgii, bloqueEmisor, ITBIS_TASA, MAX_NOMBRE_ITEM } from './armar.ts';
 import type { DatosEcf, ResultadoArmado } from './armar.ts';
-import { DIAS_NOTA_SIN_INDICADOR, diasEntre } from './datos.ts';
+import { DIAS_LIMITE_PAGO_FIADO, DIAS_NOTA_SIN_INDICADOR, diasEntre, sumarDias } from './datos.ts';
 
-/** Un artículo recibido. `itbis` 0 = exento. */
+/** Un artículo recibido, un producto o un servicio. `itbis` 0 = exento. */
 export interface LineaCompra {
   nombre: string;
   base: number;
   itbis: number;
+  /** Solo en servicios: es donde el formato admite el ISR retenido. */
+  isr?: number;
 }
 
 export interface DatosCompra {
@@ -27,7 +29,13 @@ export interface DatosCompra {
   lineas: LineaCompra[];
   itbisGuardado: number;
   totalGuardado: number;
-  /** Los artículos volvieron al cliente antes de enviarlo. */
+  /** Lo que se paga es un servicio; sin esto, un bien. */
+  servicio?: boolean;
+  /** Código del e-CF; sin él, Permuta. */
+  formaPago?: number;
+  /** 'YYYY-MM-DD'; presente = a crédito. */
+  fechaLimitePago?: string;
+  /** Se anuló antes de enviarse. */
   cancelado?: boolean;
   // codigoModificacion: 1 anula el comprobante; 3 corrige montos (volvió una parte).
   referencia?: { encf: string; fechaEmision: string; masDe30Dias: boolean; codigoModificacion: 1 | 3 };
@@ -40,14 +48,20 @@ export interface FilaCompra {
   ncf: string | null;
   document: string;
   customer_name: string;
-  lines: Array<{ nombre: string; base: number | string; itbis: number | string }>;
+  lines: Array<{ nombre: string; base: number | string; itbis: number | string; isr?: number | string }>;
   itbis: number | string;
   total: number | string;
   issued_on: string | null;
+  concept?: string;
+  payment_form?: string;
+  due_on?: string | null;
 }
 
 /** Forma de pago 6, «Permuta»: el artículo se recibe como parte de una venta. */
 const PERMUTA = 6;
+/** Del código del 606 (casilla 23) al del e-CF. A crédito (04) no lleva tabla de formas de pago. */
+const FORMA_DE_PAGO: Record<string, number> = { '01': 1, '02': 2, '03': 3, '05': PERMUTA, '06': 7, '07': 8 };
+const SERVICIOS = ['tecnico', 'profesional', 'alquiler'];
 
 const aCentavos = (n: number) => Math.round(n * 100);
 const sumar = (ns: number[]) => ns.reduce((s, n) => s + aCentavos(n), 0) / 100;
@@ -63,16 +77,24 @@ export function datosDeCompra(e: {
 }): DatosCompra {
   const { fila, original } = e;
   const fechaEmision = fila.issued_on ?? '';
+  const servicio = SERVICIOS.includes(fila.concept ?? '');
   const d: DatosCompra = {
     tipo: fila.kind === 'nota' ? 34 : 41,
     encf: e.encf,
     fechaEmision,
     emisor: e.emisor,
     vendedor: { documento: fila.document, nombre: fila.customer_name },
-    lineas: fila.lines.map((l) => ({ nombre: l.nombre, base: Number(l.base), itbis: Number(l.itbis) })),
+    lineas: fila.lines.map((l) => ({
+      nombre: l.nombre, base: Number(l.base), itbis: Number(l.itbis), ...(servicio && Number(l.isr) > 0 && { isr: Number(l.isr) }),
+    })),
     itbisGuardado: Number(fila.itbis),
     totalGuardado: Number(fila.total),
   };
+  if (servicio) d.servicio = true;
+  if (fila.kind === 'compra' && fila.payment_form === '04') {
+    const vence = fila.due_on ?? '';
+    d.fechaLimitePago = vence >= fechaEmision ? vence : sumarDias(fechaEmision, DIAS_LIMITE_PAGO_FIADO);
+  } else if (fila.payment_form && fila.payment_form in FORMA_DE_PAGO) d.formaPago = FORMA_DE_PAGO[fila.payment_form];
   if (fila.status === 'cancelado') d.cancelado = true;
   if (e.vencimientoSecuencia) d.vencimientoSecuencia = e.vencimientoSecuencia;
   if (fila.kind === 'nota') {
@@ -94,7 +116,7 @@ export function datosDeCompra(e: {
  * (así lo guarda el comprobante), no el 18 % del total.
  */
 export function armarCompra(d: DatosCompra): ResultadoArmado {
-  if (d.cancelado) return { ok: false, error: 'Los artículos volvieron al cliente: este comprobante ya no se envía.' };
+  if (d.cancelado) return { ok: false, error: 'Se anuló antes de enviarse: este comprobante ya no se envía.' };
   const falla = (error: string): ResultadoArmado => ({ ok: false, error });
   const esNota = d.tipo === 34;
   const { referencia, vencimientoSecuencia: vencimiento } = d;
@@ -105,18 +127,20 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
   let emision: string;
   let vence = '';
   let modificado = '';
+  let limite = '';
   try {
     emision = aFechaDgii(d.fechaEmision);
     if (!esNota && vencimiento) vence = aFechaDgii(vencimiento);
     if (referencia) modificado = aFechaDgii(referencia.fechaEmision);
+    if (d.fechaLimitePago) limite = aFechaDgii(d.fechaLimitePago);
   } catch (e) {
     return falla((e as Error).message);
   }
 
   const documento = d.vendedor.documento.replace(/\D/g, '');
-  if (documento.length !== 11) return falla('Falta la cédula de quien entregó el artículo.');
+  if (documento.length !== 11) return falla('Falta la cédula de la persona.');
   const nombre = d.vendedor.nombre.trim();
-  if (!nombre) return falla('Falta el nombre de quien entregó el artículo.');
+  if (!nombre) return falla('Falta el nombre de la persona.');
 
   if (d.lineas.length === 0) return falla('El comprobante no tiene líneas.');
   for (const l of d.lineas) {
@@ -130,6 +154,7 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
   const gravado = sumar(gravadas.map((l) => l.base));
   const exento = sumar(exentas.map((l) => l.base));
   const total = sumar([gravado, exento, itbis]);
+  const isr = sumar(d.lineas.map((l) => l.isr ?? 0));
 
   const cuadra = (armado: number, guardado: number) => Math.abs(aCentavos(armado) - aCentavos(guardado)) <= 1;
   if (!cuadra(itbis, d.itbisGuardado)) {
@@ -145,11 +170,13 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
   if (!esNota) idDoc.FechaVencimientoSecuencia = vence;
   if (referencia && esNota) idDoc.IndicadorNotaCredito = referencia.masDe30Dias ? 1 : 0;
   idDoc.IndicadorMontoGravado = 0; // las líneas van sin el ITBIS dentro
-  idDoc.TipoPago = 1;
-  if (!esNota) idDoc.TablaFormasPago = { FormaDePago: [{ FormaPago: PERMUTA, MontoPago: total }] };
+  idDoc.TipoPago = limite ? 2 : 1;
+  if (limite) idDoc.FechaLimitePago = limite;
+  else if (!esNota) idDoc.TablaFormasPago = { FormaDePago: [{ FormaPago: d.formaPago ?? PERMUTA, MontoPago: total }] };
 
   // El 41 lleva la retención en todas las líneas, aunque sea cero (sin ella la DGII lo rechaza).
-  // En el 34 va solo donde existe: el cero lo observa.
+  // En el 34 va solo donde existe: el cero lo observa. El total sí va en cuanto se retiene algo,
+  // aunque sea solo ISR: sin él lo rechaza.
   const llevaRetencion = (itbisRetenido: number) => !esNota || itbisRetenido > 0;
 
   const totales: Record<string, unknown> = {};
@@ -164,7 +191,8 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
     totales.TotalITBIS1 = itbis;
   }
   totales.MontoTotal = total;
-  if (llevaRetencion(itbis)) totales.TotalITBISRetenido = itbis;
+  if (llevaRetencion(itbis) || isr > 0) totales.TotalITBISRetenido = itbis;
+  if (isr > 0) totales.TotalISRRetencion = isr;
 
   const ecf: Record<string, unknown> = {
     Encabezado: {
@@ -178,12 +206,16 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
       Item: d.lineas.map((l, i) => ({
         NumeroLinea: i + 1,
         IndicadorFacturacion: l.itbis > 0 ? 1 : 4,
-        // Se retiene el ITBIS completo.
-        ...(llevaRetencion(l.itbis) && {
-          Retencion: { IndicadorAgenteRetencionoPercepcion: 1, MontoITBISRetenido: l.itbis },
+        // Se retiene el ITBIS completo, y el ISR que le toque.
+        ...((llevaRetencion(l.itbis) || !!l.isr) && {
+          Retencion: {
+            IndicadorAgenteRetencionoPercepcion: 1,
+            ...(llevaRetencion(l.itbis) && { MontoITBISRetenido: l.itbis }),
+            ...(!!l.isr && { MontoISRRetenido: l.isr }),
+          },
         }),
-        NombreItem: (l.nombre.trim() || 'Artículo').slice(0, MAX_NOMBRE_ITEM),
-        IndicadorBienoServicio: 1,
+        NombreItem: (l.nombre.trim() || (d.servicio ? 'Servicio' : 'Artículo')).slice(0, MAX_NOMBRE_ITEM),
+        IndicadorBienoServicio: d.servicio ? 2 : 1,
         CantidadItem: 1,
         PrecioUnitarioItem: l.base,
         MontoItem: l.base,

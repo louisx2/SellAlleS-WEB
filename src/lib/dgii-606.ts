@@ -5,10 +5,11 @@
 //
 // Al 606 entran las facturas de Cuentas por Pagar Y los gastos con datos
 // fiscales (NCF + RNC del suplidor): combustible, dieta, compras menores, etc.
-// Y los comprobantes de compra (E41) de lo recibido como parte de pago, con sus notas.
+// Y los comprobantes de compra (E41) que emite la empresa (lo recibido como parte de pago, y los
+// gastos y facturas de personas sin RNC), con sus notas.
 
 import { format } from 'date-fns';
-import type { ComprobanteCompra } from '@/lib/comprobante-compra';
+import type { ComprobanteCompra, Concepto, OrigenCompra } from '@/lib/comprobante-compra';
 import type { Expense, PaymentMethod, SupplierInvoice } from '@/lib/types';
 
 // Casilla 3: tipo de bienes/servicios comprados.
@@ -73,7 +74,7 @@ const fmtDate = (d?: Date) => (d ? format(d, 'yyyyMMdd') : '');
 //    retención; la base ya se reportó en el mes de emisión.
 export type InvoiceMode = 'full' | 'base_only' | 'retention_only';
 
-/** purchase_receipt: el E41 de lo recibido en una venta; purchase_note: la E34 que lo anula. */
+/** purchase_receipt: un E41 que emitió la empresa; purchase_note: la E34 que lo anula. */
 export type Dgii606Kind = 'invoice' | 'expense' | 'purchase_receipt' | 'purchase_note';
 
 export type Dgii606Row = {
@@ -179,18 +180,23 @@ const buildExpenseFields = (e: Expense): string[] => {
   ];
 };
 
-// Quien entrega es una persona, siempre con cédula. Se paga con la propia venta (Permuta), y el
-// ITBIS que la empresa le retiene es el mismo que puede adelantar.
+// Casilla 17 de lo que se le paga a una persona sin RNC. La mercancía no lleva retención.
+const TIPO_ISR: Record<Concepto, string> = { bien: '', matricula: '04', tecnico: '04', profesional: '02', alquiler: '01' };
+const ES_BIEN: Concepto[] = ['bien', 'matricula'];
+
+// Siempre es una persona, con su cédula. El ITBIS que la empresa le retiene es el mismo que puede
+// adelantar. Aunque sea a crédito, las retenciones van en el mes del comprobante: el ITBIS se debe
+// desde que se factura, y el e-CF ya las declara ese mes.
 const buildPurchaseFields = (c: ComprobanteCompra, modificado: string): string[] => [
-  digitsOnly(c.documento),                        // 1  Cédula de quien entregó
+  digitsOnly(c.documento),                        // 1  Cédula de la persona
   '2',                                            // 2  1=RNC, 2=Cédula
-  '09',                                           // 3  Parte del costo de venta
+  c.tipoGasto,                                    // 3  Tipo bienes/servicios (01-11)
   c.ncf ?? '',                                    // 4  NCF
   modificado,                                     // 5  En la nota, el E41 que modifica
   fmtDateIso(c.emitidoEl),                        // 6  Fecha comprobante AAAAMMDD
-  fmtDateIso(c.operadoEl),                        // 7  Fecha pago: la de la venta (o la anulación)
-  '0.00',                                         // 8  Monto facturado servicios
-  fmtAmount(c.base),                              // 9  Monto facturado bienes
+  fmtDateIso(c.operadoEl),                        // 7  Fecha pago: la de la operación (o la anulación)
+  fmtAmount(ES_BIEN.includes(c.concepto) ? 0 : c.base), // 8  Monto facturado servicios
+  fmtAmount(ES_BIEN.includes(c.concepto) ? c.base : 0), // 9  Monto facturado bienes
   fmtAmount(c.base),                              // 10 Total facturado
   fmtAmount(c.itbis),                             // 11 ITBIS facturado
   fmtAmount(c.itbisRetenido),                     // 12 ITBIS retenido
@@ -198,21 +204,23 @@ const buildPurchaseFields = (c: ComprobanteCompra, modificado: string): string[]
   '0.00',                                         // 14 ITBIS llevado al costo
   fmtAmount(c.itbis),                             // 15 ITBIS por adelantar
   '0.00',                                         // 16 ITBIS percibido
-  '',                                             // 17 Tipo retención ISR (no aplica en bienes)
-  '0.00',                                         // 18 Retención renta
+  c.isr > 0 ? TIPO_ISR[c.concepto] : '',          // 17 Tipo retención ISR
+  fmtAmount(c.isr),                               // 18 Retención renta
   '0.00',                                         // 19 ISR percibido
   '0.00',                                         // 20 Impuesto selectivo
   '0.00',                                         // 21 Otros impuestos
   '0.00',                                         // 22 Propina legal
-  '05',                                           // 23 Permuta
+  c.formaPago,                                    // 23 Forma de pago (01-07)
 ];
+
+const SECCION: Record<OrigenCompra, string> = { venta: 'Recibidos', gasto: 'Gastos', factura: 'Cuentas por Pagar' };
 
 /** Por qué un comprobante con número todavía no se puede reportar. */
 const motivoFuera = (c: ComprobanteCompra): string | null => {
   switch (c.ecf?.estado) {
-    case 'rechazado': return 'La DGII lo rechazó: reemítelo desde Recibidos.';
+    case 'rechazado': return `La DGII lo rechazó: reemítelo desde ${SECCION[c.origen]}.`;
     case 'error_datos':
-    case 'sin_cupo': return 'Todavía no ha salido hacia la DGII: resuélvelo desde Recibidos.';
+    case 'sin_cupo': return `Todavía no ha salido hacia la DGII: resuélvelo desde ${SECCION[c.origen]}.`;
     default: return null;
   }
 };
@@ -239,6 +247,8 @@ export const classify606 = (
   const excluded: Dgii606Excluded[] = [];
 
   for (const inv of invoices) {
+    // Con su comprobante de compra (E41) vigente entra por él, no por aquí.
+    if (inv.compra && ['pendiente', 'emitido', 'externo'].includes(inv.compra.status)) continue;
     const base = {
       id: inv.id, kind: 'invoice' as const, supplierName: inv.supplier?.name, total: inv.total,
     };
@@ -315,7 +325,7 @@ export const classify606 = (
       if (reason) excluded.push({ ...base, reason });
       else {
         rows.push({
-          ...base, subtotal: d.base, itbis: d.itbis, retenido: d.itbisRetenido,
+          ...base, subtotal: d.base, itbis: d.itbis, retenido: d.itbisRetenido + d.isr,
           fields: buildPurchaseFields(d, nota ? c.ncf ?? '' : ''),
         });
       }
@@ -336,7 +346,7 @@ export const classify606 = (
 
 /** Lo que suman las filas; la nota de un comprobante de compra resta. */
 export const totales606 = (rows: Dgii606Row[]) => {
-  const t = { compras: 0, itbis: 0, retenido: 0, adelantar: 0, itbisRetenido: 0 };
+  const t = { compras: 0, itbis: 0, retenido: 0, adelantar: 0, itbisRetenido: 0, isrRetenido: 0 };
   for (const r of rows) {
     const signo = r.kind === 'purchase_note' ? -1 : 1;
     t.compras += signo * r.subtotal;
@@ -344,6 +354,7 @@ export const totales606 = (rows: Dgii606Row[]) => {
     t.retenido += signo * r.retenido;
     t.adelantar += signo * Number(r.fields[14]);     // casilla 15
     t.itbisRetenido += signo * Number(r.fields[11]); // casilla 12
+    t.isrRetenido += signo * Number(r.fields[17]);   // casilla 18
   }
   return t;
 };

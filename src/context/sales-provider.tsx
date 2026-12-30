@@ -167,6 +167,8 @@ export const resolveBranchId = async (branchName?: string): Promise<string | nul
 // sin ella, una nota rechazada por la DGII contaba en el aviso pero no salía en
 // Movimientos, porque la venta ya está anulada.
 export const ECF_EMBED = 'id, tipo_ecf, encf, estado, security_code, qr_url, signed_at, mensajes_dgii, reemplazado_por, created_at';
+/** Un comprobante de compra (o su nota) con su e-CF, para `rowToComprobanteCompra`. */
+export const COMPRA_SELECT = `*, ecf_documentos!ecf_documentos_purchase_receipt_id_fkey(${ECF_EMBED}, ultimo_error)`;
 export const SALE_SELECT =
   '*, sale_items(*), customers(*), branches(name), financing_installments(*), trade_ins(name, identifier, value, agreed_value, position), ' +
   `ecf_documentos!ecf_documentos_sale_id_fkey(${ECF_EMBED}), ` +

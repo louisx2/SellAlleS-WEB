@@ -1,6 +1,7 @@
 import type { RegistrationStatus, VehicleCondition, VehicleOrigin, VehicleStatus } from '@/lib/motos';
 import type { ResultadoVisita } from '@/lib/cobranza';
 import type { EstadoDeRecuperacion } from '@/lib/motos-recuperacion';
+import type { ComprobanteCompra } from '@/lib/comprobante-compra';
 import type { TradeInDraft, TradeInLine } from '@/lib/parte-de-pago';
 import type { UnitCode } from './units';
 import type { InterestMode, PaymentFrequency } from './frequency';
@@ -1031,6 +1032,9 @@ export type Supplier = {
 
 // Gasto del negocio. Los campos fiscales son opcionales: un gasto con NCF y
 // RNC del suplidor entra al Formato 606 junto a las facturas de CxP.
+/** Un gasto o una factura anulada: queda a la vista y no cuenta. */
+export type Anulacion = { cuando: Date; quien?: string; motivo: string };
+
 export type Expense = {
     id: string;
     date: Date;
@@ -1045,6 +1049,9 @@ export type Expense = {
     isGoods: boolean;       // true = bienes, false = servicios (casillas 8/9 del 606)
     paymentForm?: string;   // forma de pago 606 ('01'..'07')
     userName?: string;
+    /** El comprobante que emitió la empresa, si se le pagó a una persona sin RNC. */
+    compra?: ComprobanteCompra;
+    anulado?: Anulacion;
 };
 
 // ---------- Cuentas por Pagar (facturas de suplidores, Formato 606 DGII) ----------
@@ -1118,6 +1125,9 @@ export type SupplierInvoice = {
   createdAt: Date;
   items: SupplierInvoiceItem[];
   payments: SupplierPayment[];
+  /** El comprobante que emitió la empresa, si el suplidor es una persona sin RNC. */
+  compra?: ComprobanteCompra;
+  anulado?: Anulacion;
 };
 
 // Resultado de la RPC register_supplier_payment.
