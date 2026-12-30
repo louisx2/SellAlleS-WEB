@@ -195,7 +195,7 @@ export default function Compras606Page() {
         <div className="mb-6 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4">
           <div className="flex items-center gap-2 font-medium text-amber-800 dark:text-amber-300 mb-2">
             <FileWarning className="h-4 w-4" />
-            {excluded.length} comprobante{excluded.length === 1 ? '' : 's'} del período excluido{excluded.length === 1 ? '' : 's'} del 606
+            {excluded.length} comprobante{excluded.length === 1 ? '' : 's'} del período que no va{excluded.length === 1 ? '' : 'n'} en el 606
           </div>
           <ul className="space-y-1 text-sm text-amber-800/90 dark:text-amber-300/90">
             {excluded.map((e) => (
@@ -258,8 +258,17 @@ export default function Compras606Page() {
         <span className="font-medium">Retenciones:</span> se reportan en el mes en que se <span className="font-medium">paga</span> la
         factura, no en el que se emite. Una factura pagada en un mes posterior aparece como
         <Badge variant="outline" className="mx-1 text-[10px] border-blue-400 text-blue-600 dark:text-blue-400">Solo retención</Badge>
-        en el 606 de ese mes; su base ya se reportó en el mes de emisión. Las de un comprobante de compra van en el mes en que se emite,
-        aunque se pague después.
+        en el 606 de ese mes: sale otra vez con todos sus montos, como pide la DGII, pero en los totales de arriba solo cuenta lo
+        retenido. Las de un comprobante de compra van en el mes en que se emite, aunque se pague después.
+      </p>
+      <p className="mt-2 text-xs text-muted-foreground">
+        <span className="font-medium">Notas de crédito de tus comprobantes de compra (E34):</span> la DGII no las recibe en el 606. Si la
+        nota fue por una parte, el comprobante sale con el monto que quedó; si fue por todo, no sale ninguno de los dos. Cuando la nota
+        es de un mes posterior, cambia el 606 del mes del comprobante: bájalo otra vez y envíalo de nuevo.
+      </p>
+      <p className="mt-2 text-xs text-muted-foreground">
+        <span className="font-medium">Vehículos y motores:</span> si le retuviste ISR a la persona, el monto sale en Monto Servicios,
+        aunque sea un bien, porque la DGII solo acepta esa retención en esa columna.
       </p>
     </div>
   );

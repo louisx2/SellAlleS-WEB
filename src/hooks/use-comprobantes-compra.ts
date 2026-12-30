@@ -120,7 +120,7 @@ const consultaDeCompras = () =>
   supabase.from('purchase_receipts').select(COMPRA_SELECT);
 
 /** Los comprobantes de compra emitidos en un mes (AAAA-MM) en la sucursal activa, para el 606 y el IT-1.
- *  Una nota de ese mes trae el comprobante que modifica, aunque sea de otro. */
+ *  Cada uno trae su nota, y una nota de ese mes trae el que modifica, aunque el otro sea de otro mes. */
 export function useComprasDelMes(periodo: string) {
   const { appUser } = useAuth();
   const { profile } = useCompanyProfile();
@@ -128,14 +128,10 @@ export function useComprasDelMes(periodo: string) {
   const { datos, error, loading } = useLectura<ComprobanteCompra[]>(profile.isFormalized && branchId && periodo ? `${branchId}|${periodo}` : '', async () => {
     const [anio, mes] = periodo.split('-').map(Number);
     const siguiente = `${mes === 12 ? anio + 1 : anio}-${String(mes === 12 ? 1 : mes + 1).padStart(2, '0')}-01`;
-    const delMes = (await fetchAllRows((desde, hasta) => consultaDeCompras()
+    const delMes = await fetchAllRows((desde, hasta) => supabase.from('purchase_receipts').select('id, modifies_id')
       .eq('branch_id', branchId!).in('status', ['emitido', 'externo']).gte('issued_on', `${periodo}-01`).lt('issued_on', siguiente)
-      .order('issued_on').order('id').range(desde, hasta))).map(rowToComprobanteCompra);
-    const tengo = new Set(delMes.map((c) => c.id));
-    const faltan = [...new Set(delMes.flatMap((c) => (c.modificaA && !tengo.has(c.modificaA) ? [c.modificaA] : [])))];
-    const originales = (await fetchAllByIds(faltan, (lote, desde, hasta) =>
-      consultaDeCompras().in('id', lote).order('id').range(desde, hasta))).map(rowToComprobanteCompra);
-    return juntarNotas([...delMes, ...originales]);
+      .order('issued_on').order('id').range(desde, hasta));
+    return leerCompras({ ids: [...new Set(delMes.map((c) => c.modifies_id ?? c.id))] });
   });
   return { compras: datos ?? SIN_COMPRAS, error, loading };
 }

@@ -120,7 +120,11 @@ la DGII rechaza el E41, la nota se cancela y no queda un número gastado que anu
 
 ### Reportes
 - **606:** una fila por comprobante (tipo 09, forma de pago 05 Permuta, Tipo Id 2, bienes = base, ITBIS
-  facturado y retenido, fecha de pago = la de la venta) y otra por su E34. Un pendiente no entra.
+  facturado y retenido, fecha de pago = la del comprobante). Un pendiente no entra.
+- **Sus notas (E34) no van en el 606** (corregido el 30-dic-2026; antes llevaban su propia fila). La DGII
+  responde que no se reportan y su prevalidador rechaza el archivo. Si la nota es por una parte, el E41 sale
+  por lo que quedó; si es por todo, no sale ninguno de los dos; si es de un mes posterior, se avisa que hay que
+  volver a enviar el 606 del mes del E41.
 - **Sin duplicar:** no se crean facturas de suplidor ni gastos. Si alguien ya anotó a mano ese mismo
   número en Gastos o en Cuentas por Pagar, se avisa.
 - **Impuestos:** el estimado del IT-1 hoy es «cobrado − adelantable». Este comprobante suma al adelantable,
