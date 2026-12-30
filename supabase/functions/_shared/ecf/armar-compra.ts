@@ -175,7 +175,8 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
   else if (!esNota) idDoc.TablaFormasPago = { FormaDePago: [{ FormaPago: d.formaPago ?? PERMUTA, MontoPago: total }] };
 
   // El 41 lleva la retención en todas las líneas, aunque sea cero (sin ella la DGII lo rechaza).
-  // En el 34 va solo donde existe: el cero lo observa.
+  // En el 34 va solo donde existe: el cero lo observa. El total sí va en cuanto se retiene algo,
+  // aunque sea solo ISR: sin él lo rechaza.
   const llevaRetencion = (itbisRetenido: number) => !esNota || itbisRetenido > 0;
 
   const totales: Record<string, unknown> = {};
@@ -190,7 +191,7 @@ export function armarCompra(d: DatosCompra): ResultadoArmado {
     totales.TotalITBIS1 = itbis;
   }
   totales.MontoTotal = total;
-  if (llevaRetencion(itbis)) totales.TotalITBISRetenido = itbis;
+  if (llevaRetencion(itbis) || isr > 0) totales.TotalITBISRetenido = itbis;
   if (isr > 0) totales.TotalISRRetencion = isr;
 
   const ecf: Record<string, unknown> = {
