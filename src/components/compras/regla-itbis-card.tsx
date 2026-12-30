@@ -110,7 +110,7 @@ export function ReglaItbisCard() {
                   <span className="space-y-1">
                     <span className="block text-sm font-medium">{o.titulo}</span>
                     <span className="block text-sm leading-snug text-muted-foreground">{o.texto}</span>
-                    {o.aviso && <span className="block text-sm leading-snug text-amber-600 dark:text-amber-400">{o.aviso}</span>}
+                    {o.aviso && <span className="block text-sm leading-snug text-amber-700 dark:text-amber-400">{o.aviso}</span>}
                   </span>
                 </Label>
               ))}

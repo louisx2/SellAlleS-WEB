@@ -82,7 +82,7 @@ export function PersonaSinRnc({ valor, onCambio, compra, queda, suplidor, disabl
           <p className="flex items-center gap-1.5 text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Consultando la DGII…</p>
         )}
         {aviso && (
-          <p className={aviso.tono === 'ok' ? 'flex items-start gap-1.5 text-emerald-700 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+          <p className={aviso.tono === 'ok' ? 'flex items-start gap-1.5 text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
             {aviso.tono === 'ok' && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
             <span>
               {aviso.texto}
@@ -133,7 +133,7 @@ export function PersonaSinRnc({ valor, onCambio, compra, queda, suplidor, disabl
           <button type="button" className="underline underline-offset-2" onClick={refrescar}>Reintentar</button>
         </p>
       )}
-      {pago && compra.otroMes && <p className="text-xs text-amber-600 dark:text-amber-400" role="alert">{compra.otroMes}</p>}
+      {pago && compra.otroMes && <p className="text-xs text-amber-700 dark:text-amber-400" role="alert">{compra.otroMes}</p>}
       {pago && <Cuadro pago={pago} tasa={tasa} asumido={valor.asumido && seLeDescuenta} queda={queda} />}
     </div>
   );

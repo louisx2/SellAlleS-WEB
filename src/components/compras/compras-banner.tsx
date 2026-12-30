@@ -48,7 +48,7 @@ export function ComprasBanner({ companyId, branchId, secciones }: { companyId?: 
       </div>
       <div className="flex flex-wrap gap-2 sm:flex-none">
         {donde.map((s) => (
-          <Button key={s.origen} asChild size="sm" className="flex-1 bg-amber-500 text-white hover:bg-amber-600 sm:flex-none">
+          <Button key={s.origen} asChild size="sm" className="flex-1 bg-amber-500 text-amber-950 hover:bg-amber-600 sm:flex-none">
             <Link href={`${s.ruta}?comprobante=pendiente`}>Ver en {s.nombre}{donde.length > 1 ? ` (${s.cuantos})` : ''}</Link>
           </Button>
         ))}
